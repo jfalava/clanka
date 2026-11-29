@@ -62,8 +62,8 @@ export function loadDeployConfig(
   let file: typeof DeployFile.Type;
   try {
     file = decode(JSON.parse(readFileSync(path, "utf8")));
-  } catch (cause) {
-    throw new Error(`${path} is not a deploy config: ${String(cause)}`, { cause });
+  } catch (error) {
+    throw new Error(`${path} is not a deploy config: ${String(error)}`, { cause: error });
   }
   return {
     name: file.name ?? DEFAULT_NAME,

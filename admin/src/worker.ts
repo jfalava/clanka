@@ -96,8 +96,8 @@ export default {
     if (pathname !== "/admin/api" && !pathname.startsWith("/admin/api/")) {
       return env.ASSETS.fetch(request);
     }
-    const response = await answer(request, env).catch((cause: unknown) => {
-      console.error("Admin request failed", cause);
+    const response = await answer(request, env).catch((error: unknown) => {
+      console.error("Admin request failed", error);
       return json(500, { _tag: "ServerError", error: "The console could not answer." });
     });
     const headers = new Headers(response.headers);

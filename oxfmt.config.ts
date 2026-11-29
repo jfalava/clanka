@@ -41,8 +41,6 @@ export default defineConfig({
     "hermes/**",
     "skills/**",
     "target/**",
-    // Vendored from upstream anti-slop; not ours to reformat.
-    "tools/**",
     "node_modules/**",
     ".agents/**",
     ".amp/**",

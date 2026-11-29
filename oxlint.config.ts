@@ -6,9 +6,9 @@ import type { DummyRule, DummyRuleMap, OxlintConfig } from "oxlint";
 // @cloudflare/oxlint-config without its root-only options, which the default export adds.
 const { options: presetOptions, ...preset } = cloudflare;
 
-// The anti-slop rules the preset does not carry (tools/oxlint/anti-slop/UPSTREAM.md). Absolute
-// specifiers, as the preset uses, resolve the same from every workspace config.
-const antiSlop = new URL("./tools/oxlint/anti-slop/", import.meta.url).pathname;
+// The anti-slop rules the preset does not carry, published by @jfalava/ts-standard. Absolute
+// paths, as the preset uses, resolve the same from every workspace config.
+const antiSlop = new URL(import.meta.resolve("@jfalava/ts-standard/oxlint")).pathname;
 
 // Agent-tool directories can appear anywhere; never lint them as source.
 // Patterns resolve relative to each consuming config's directory.
@@ -55,15 +55,15 @@ const builtinRules: DummyRuleMap = {
 
 const antiSlopRules: DummyRuleMap = {
   "anti-slop/no-module-mocking": "error",
-  "anti-slop/no-runtime-typeof": "error",
-  "anti-slop/no-shape-in-symbol-names": "error",
-  "anti-slop/no-unknown-parameters": "error",
   "anti-slop/require-safety-comment-for-type-assertion": "error",
 };
 
 // Workspaces with a direct `effect` dependency add this plugin and its rules.
 const antiSlopEffect = {
-  jsPlugin: { name: "anti-slop-effect", specifier: `${antiSlop}effect/index.ts` },
+  jsPlugin: {
+    name: "anti-slop-effect",
+    specifier: new URL(import.meta.resolve("@jfalava/ts-standard/oxlint/effect")).pathname,
+  },
   rules: {
     "anti-slop-effect/no-manual-effect-error-tag": "error",
     // Pending, as pendingRules below: new to this repo, with their finding counts.
@@ -81,9 +81,6 @@ const policyRules: DummyRuleMap = {
   "typescript/no-unsafe-type-assertion": "off",
   // Taste: `T[]` and `Array<T>` are both fine.
   "typescript/array-type": "off",
-  // anti-slop/no-unknown-parameters only accepts an unparsed `cause`, so catch callbacks keep
-  // that name.
-  "unicorn/catch-error-name": "off",
   // Effect idioms: `import * as Schema`, Data.TaggedError classes checked with instanceof, and
   // generator callbacks declared next to their Effect.gen.
   "import/no-namespace": "off",
@@ -95,9 +92,7 @@ const policyRules: DummyRuleMap = {
 // @cloudflare/oxlint-config rules that fail today, with their finding counts.
 // Off until each is fixed or kept off with a reason (its migrate-oxlint-config skill).
 const pendingRules: DummyRuleMap = {
-  // New to this repo with the anti-slop remainder.
-  "anti-slop/no-runtime-typeof": "off", // 24
-  "anti-slop/no-unknown-parameters": "off", // 9
+  // New to this repo with the anti-slop plugins.
   "anti-slop/require-safety-comment-for-type-assertion": "off", // 14
   // New to this repo with the preset.
   "quality/no-array-filter-map": "off", // 3
@@ -143,22 +138,20 @@ const plugins: NonNullable<OxlintConfig["plugins"]> = [
 ];
 
 // Shared base for every workspace config: @cloudflare/oxlint-config, the @effect/tsgo
-// recommended preset, the vendored anti-slop remainder and this repo's rules, which win where
+// recommended preset, the anti-slop plugins and this repo's rules, which win where
 // they overlap. Options-free because oxlint accepts `options` only in the root config;
 // workspaces spread this and pass `--type-aware --type-check` on the command line. Object
 // spread, not oxlint `extends`, which drops env, globals and overrides from the parent.
 export const base = defineConfig({
   ...preset,
   plugins: plugins.filter((plugin, index) => plugins.indexOf(plugin) === index),
-  jsPlugins: [...(preset.jsPlugins ?? []), { name: "anti-slop", specifier: `${antiSlop}index.ts` }],
+  jsPlugins: [...(preset.jsPlugins ?? []), { name: "anti-slop", specifier: antiSlop }],
   categories: {
     correctness: "error",
   },
   env: {
     es2024: true,
   },
-  // The anti-slop remainder is vendored; lint it where it comes from.
-  ignorePatterns: [...preset.ignorePatterns, "tools/**"],
   overrides: [
     ...(preset.overrides ?? []),
     {
