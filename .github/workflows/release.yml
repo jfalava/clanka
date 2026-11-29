@@ -86,7 +86,7 @@ jobs:
           test "$("$dir/clanka" --version)" = "clanka ${GITHUB_REF_NAME#v}"
           "$PYTHON" -c "import sys; sys.path.insert(0, '$dir/hermes/clanka'); import _clanka"
           tar -czf "$dir.tar.gz" -C "$dir" clanka hermes skills
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.target }}
           path: clanka-${{ matrix.target }}.tar.gz
