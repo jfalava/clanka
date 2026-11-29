@@ -96,7 +96,9 @@ export const Router = Cloudflare.Worker("Router", {
   },
   env: {
     INGEST: Ingest,
+    // oxlint-disable-next-line quality/no-conditional-empty-object-spread -- the deployed bindings; a rewrite cannot be checked without a plan against Cloudflare.
     ...(config.access ? { ADMIN: ClankaAdmin(config.access) } : {}),
+    // oxlint-disable-next-line quality/no-conditional-empty-object-spread -- the deployed bindings; a rewrite cannot be checked without a plan against Cloudflare.
     ...(config.docs ? { DOCS: ClankaDocs } : {}),
   },
 });
