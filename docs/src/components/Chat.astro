@@ -20,25 +20,35 @@ interface Props {
 const { name, caption, messages } = Astro.props;
 
 const parts = (text: string) =>
-  text.split(/(\*[^*\n]+\*)/).map((s, i) => ({ mark: i % 2 === 1, text: i % 2 ? s.slice(1, -1) : s }));
+  text
+    .split(/(\*[^*\n]+\*)/)
+    .map((s, i) => ({ mark: i % 2 === 1, text: i % 2 ? s.slice(1, -1) : s }));
 ---
 
 <figure class="chat">
   <div class="thread">
-    {
-      messages.map((m, i) =>
-        m.from === "note" ? (
-          <p class="note">{m.text}</p>
-        ) : (
-          <>
-            {m.from === "them" && messages[i - 1]?.from !== "them" && <p class="sender">{name}</p>}
-            <p class:list={["bubble", m.from, { tail: messages[i + 1]?.from !== m.from }]}>
-              {m.from === "them" ? parts(m.text).map((p) => (p.mark ? <em>{p.text}</em> : p.text)) : m.text}
-            </p>
-          </>
-        ),
-      )
-    }
+    {messages.map((m, i) =>
+      m.from === "note" ? (
+        <p class="note">{m.text}</p>
+      ) : (
+        <>
+          {m.from === "them" && messages[i - 1]?.from !== "them" && (
+            <p class="sender">{name}</p>
+          )}
+          <p
+            class:list={[
+              "bubble",
+              m.from,
+              { tail: messages[i + 1]?.from !== m.from },
+            ]}
+          >
+            {m.from === "them"
+              ? parts(m.text).map((p) => (p.mark ? <em>{p.text}</em> : p.text))
+              : m.text}
+          </p>
+        </>
+      ),
+    )}
   </div>
   {caption && <figcaption>{caption}</figcaption>}
 </figure>

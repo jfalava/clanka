@@ -114,17 +114,17 @@ the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/progra
 (OSC 7501), and set the window title to match while they run. Rex shows it on
 the tab and in the session picker. A terminal that doesn't know the sequence ignores it.
 
-| Command                                         | What it reports                                                       |
-| ----------------------------------------------- | --------------------------------------------------------------------- |
-| `chat`                                          | Replying, replied or no reply, and the reflections in the background. |
-| `soul update`                                   | The share of memories re-read and the model calls made.               |
-| `doctor reinterpret`                            | The model calls made.                                                 |
-| `doctor reembed`                                | The share of memories embedded.                                       |
-| `soul draft`                                    | The round.                                                            |
-| `init`, `embedding`                             | The share of each model file downloaded.                              |
-| `upgrade`                                       | The share of the release downloaded.                                  |
-| `hermes profile`, `nightshade` and `refresh`    | The `hermes` call under way. `refresh` adds the share of profiles.    |
-| `web`                                           | `idle` while it serves, with its port and whether it can repair.      |
+| Command                                      | What it reports                                                       |
+| -------------------------------------------- | --------------------------------------------------------------------- |
+| `chat`                                       | Replying, replied or no reply, and the reflections in the background. |
+| `soul update`                                | The share of memories re-read and the model calls made.               |
+| `doctor reinterpret`                         | The model calls made.                                                 |
+| `doctor reembed`                             | The share of memories embedded.                                       |
+| `soul draft`                                 | The round.                                                            |
+| `init`, `embedding`                          | The share of each model file downloaded.                              |
+| `upgrade`                                    | The share of the release downloaded.                                  |
+| `hermes profile`, `nightshade` and `refresh` | The `hermes` call under way. `refresh` adds the share of profiles.    |
+| `web`                                        | `idle` while it serves, with its port and whether it can repair.      |
 
 A run ends as `done` with one line of what it did, as `error` with the
 reason, or as `idle` after Ctrl-C, and gives the window title back to the

@@ -27,7 +27,9 @@ const unavailable = (error: string) => Unavailable.make({ error });
 const read = <A>(query: (db: D1Database) => Effect.Effect<A, Telemetry.StoreError>) =>
   Bindings.use((env) => query(env.DB)).pipe(
     Effect.tapError((error) => Effect.logError("Telemetry read failed", error.cause)),
-    Effect.mapError(() => unavailable("The diagnostics database did not answer. Retry in a moment.")),
+    Effect.mapError(() =>
+      unavailable("The diagnostics database did not answer. Retry in a moment."),
+    ),
   );
 
 const TelemetryHandlers = HttpApiBuilder.group(AdminApi, "telemetry", (handlers) =>
@@ -66,7 +68,9 @@ const refusal = (request: Request, env: Env) =>
     if (isAllowed === null) {
       return json(503, unavailable("Cloudflare Access could not be reached. Retry in a moment."));
     }
-    return isAllowed ? null : json(403, Forbidden.make({ error: "Sign in through Cloudflare Access." }));
+    return isAllowed
+      ? null
+      : json(403, Forbidden.make({ error: "Sign in through Cloudflare Access." }));
   });
 
 const answer = async (request: Request, env: Env): Promise<Response> => {

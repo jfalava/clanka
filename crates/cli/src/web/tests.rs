@@ -1030,6 +1030,6 @@ fn the_answers_are_the_ones_the_page_was_built_to_read() {
         stale.is_empty(),
         "the server no longer sends what web/test/fixtures holds for {stale:?}; if that is \
          meant, run `CLANKA_UPDATE_FIXTURES=1 cargo test -p clanka --bin clanka web`, then \
-         bring web/src/api.ts in line (`bun run web:check`) and rebuild the page"
+         bring web/src/api.ts in line (`bun run --cwd web check`) and rebuild the page"
     );
 }

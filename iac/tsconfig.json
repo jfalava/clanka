@@ -1,14 +1,7 @@
 {
+  "extends": "../tsconfig.base.json",
   "compilerOptions": {
-    "target": "ES2022",
-    "module": "ESNext",
-    "moduleResolution": "Bundler",
-    "strict": true,
-    "isolatedModules": true,
-    "verbatimModuleSyntax": true,
-    "skipLibCheck": true,
-    "noEmit": true,
-    "types": ["@cloudflare/workers-types", "bun-types", "node"]
+    "types": ["node"]
   },
-  "include": ["alchemy.run.ts", "src/**/*.ts", "test/**/*.ts"]
+  "include": ["alchemy.run.ts", "src/**/*.ts", "test/**/*.ts", "*.config.ts"]
 }

@@ -29,53 +29,52 @@ const parse = (text: string): Part[] =>
   }));
 
 const rendered = (from: Message["from"], kind: Part["kind"]) =>
-  look !== "terminal" && (from === "them" || (kind === "code" && look === "telegram"));
+  look !== "terminal" &&
+  (from === "them" || (kind === "code" && look === "telegram"));
 ---
 
 <figure class={`chat-mockup chat-${look}`}>
-  {
-    look === "terminal" ? (
-      <div class="screen">
+  {look === "terminal" ? (
+    <div class="screen">
+      {messages.map((m) => (
+        <p class="line">
+          <span class={m.from === "you" ? "prompt-you" : "prompt-them"}>
+            {m.from === "you" ? "you>" : `${name.toLowerCase()}>`}
+          </span>{" "}
+          {m.text}
+        </p>
+      ))}
+    </div>
+  ) : (
+    <div class="screen">
+      <div class="header">
+        <span class="avatar" aria-hidden="true">
+          {name[0]}
+        </span>
+        <span class="who">
+          <span class="name">{name}</span>
+          <span class="status">{look === "telegram" ? "bot" : "online"}</span>
+        </span>
+      </div>
+      <div class="thread">
         {messages.map((m) => (
-          <p class="line">
-            <span class={m.from === "you" ? "prompt-you" : "prompt-them"}>
-              {m.from === "you" ? "you>" : `${name.toLowerCase()}>`}
-            </span>{" "}
-            {m.text}
+          <p class={`bubble ${m.from}`}>
+            {parse(m.text).map((p) =>
+              !rendered(m.from, p.kind) || p.kind === "text" ? (
+                p.text
+              ) : p.kind === "code" ? (
+                <code>{p.text.slice(1, -1)}</code>
+              ) : look === "telegram" ? (
+                <strong>{p.text.slice(1, -1)}</strong>
+              ) : (
+                <em>{p.text.slice(1, -1)}</em>
+              ),
+            )}
           </p>
         ))}
       </div>
-    ) : (
-      <div class="screen">
-        <div class="header">
-          <span class="avatar" aria-hidden="true">
-            {name[0]}
-          </span>
-          <span class="who">
-            <span class="name">{name}</span>
-            <span class="status">{look === "telegram" ? "bot" : "online"}</span>
-          </span>
-        </div>
-        <div class="thread">
-          {messages.map((m) => (
-            <p class={`bubble ${m.from}`}>
-              {parse(m.text).map((p) =>
-                !rendered(m.from, p.kind) || p.kind === "text" ? (
-                  p.text
-                ) : p.kind === "code" ? (
-                  <code>{p.text.slice(1, -1)}</code>
-                ) : look === "telegram" ? (
-                  <strong>{p.text.slice(1, -1)}</strong>
-                ) : (
-                  <em>{p.text.slice(1, -1)}</em>
-                ),
-              )}
-            </p>
-          ))}
-        </div>
-      </div>
-    )
-  }
+    </div>
+  )}
   {caption && <figcaption>{caption}</figcaption>}
 </figure>
 

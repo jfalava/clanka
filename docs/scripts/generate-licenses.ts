@@ -1,8 +1,8 @@
 /**
  * Write src/lib/licenses.ts: every direct dependency of the Rust workspace
- * (from `cargo metadata`) and of the Bun workspaces (docs, admin, iac, ingest,
- * router), at its locked or installed version, with its declared license, a
- * short excerpt of its license file, and a link to the full text.
+ * (from `cargo metadata`) and of the root and every Bun workspace, at its
+ * locked or installed version, with its declared license, a short excerpt of
+ * its license file, and a link to the full text.
  *
  *   bun scripts/generate-licenses.ts           # regenerate
  *   bun scripts/generate-licenses.ts --check   # fail when the file is stale
@@ -33,7 +33,8 @@ type Json = Record<string, unknown>;
 
 const isObject = (value: unknown): value is Json =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-const text = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
+const text = (value: unknown): string | undefined =>
+  typeof value === "string" ? value : undefined;
 
 async function readJson(path: string): Promise<Json> {
   const value: unknown = JSON.parse(await readFile(path, "utf8"));
@@ -116,7 +117,14 @@ async function crates(): Promise<License[]> {
       maxBuffer: 256 * 1024 * 1024,
     }),
   ) as {
-    packages: { id: string; name: string; version: string; license?: string; repository?: string; manifest_path: string }[];
+    packages: {
+      id: string;
+      name: string;
+      version: string;
+      license?: string;
+      repository?: string;
+      manifest_path: string;
+    }[];
     workspace_members: string[];
     resolve: { nodes: { id: string; deps: { pkg: string }[] }[] };
   };
@@ -132,7 +140,8 @@ async function crates(): Promise<License[]> {
     [...direct].map(async (id) => {
       const pkg = byId.get(id);
       if (pkg === undefined) throw new Error(`${id} is missing from cargo metadata.`);
-      if (!pkg.license) throw new Error(`${pkg.name}@${pkg.version} declares no license; review it.`);
+      if (!pkg.license)
+        throw new Error(`${pkg.name}@${pkg.version} declares no license; review it.`);
       const directory = dirname(pkg.manifest_path);
       const { file, excerpt } = await licenseFile(directory);
       const vcs = join(directory, ".cargo_vcs_info.json");
@@ -173,19 +182,33 @@ async function describePackage(directory: string): Promise<License> {
   const { file, excerpt } = await licenseFile(directory);
   const repository = pkg.repository;
   const repo = githubUrl(
-    text(repository) ?? (isObject(repository) ? text(repository.url) : undefined) ?? text(pkg.homepage),
+    text(repository) ??
+      (isObject(repository) ? text(repository.url) : undefined) ??
+      text(pkg.homepage),
   );
   const inRepo = isObject(repository) ? text(repository.directory)?.replace(/^\//, "") : undefined;
   const unpkg = `https://unpkg.com/${name}@${version}/${file ?? "package.json"}`;
-  return { name, version, license, licenseUrl: await githubLicense(repo, inRepo, file, unpkg), excerpt };
+  return {
+    name,
+    version,
+    license,
+    licenseUrl: await githubLicense(repo, inRepo, file, unpkg),
+    excerpt,
+  };
 }
 
 /** Direct dependencies of the root package and every Bun workspace. */
 async function packages(): Promise<License[]> {
   const manifest = await readJson(join(root, "package.json"));
-  const workspaces = Array.isArray(manifest.workspaces) ? manifest.workspaces : [];
+  // `workspaces` is an object, for its catalogs; the packages are its `packages`.
+  const listed = isObject(manifest.workspaces) ? manifest.workspaces.packages : undefined;
+  const workspaces: unknown[] = Array.isArray(listed) ? listed : [];
+  if (workspaces.length === 0) throw new Error("package.json lists no workspaces.");
   const directories = new Set<string>();
-  for (const workspace of [root, ...workspaces.filter((w) => typeof w === "string").map((w) => join(root, w))]) {
+  for (const workspace of [
+    root,
+    ...workspaces.filter((w) => typeof w === "string").map((w) => join(root, w)),
+  ]) {
     const pkg = await readJson(join(workspace, "package.json"));
     for (const group of ["dependencies", "devDependencies", "peerDependencies"]) {
       const deps = pkg[group];

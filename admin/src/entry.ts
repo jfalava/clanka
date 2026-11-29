@@ -1,5 +1,4 @@
 import "./styles.css";
-
 import { Effect } from "effect";
 import { Runtime } from "foldkit";
 

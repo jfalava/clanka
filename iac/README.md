@@ -27,7 +27,7 @@ Everything lives in the account that deploys it, so a deployment in another acco
 touch this repository's. A second deployment in the same account needs its own `name`: with the
 same one it takes over the first one's Workers and database.
 
-`bun run deploy`, `plan`, `destroy` and `ci:deploy` select `clanka.production.deploy.json`, which
+`bun run deploy`, `plan`, `destroy` and `ci:deploy` select `clanka.production.deploy.json` and stage `live_jfalava`, which
 is clanka.jfa.dev with everything. Run Alchemy directly for any other deployment.
 
 ## Deploying your own

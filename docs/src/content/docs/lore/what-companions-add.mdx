@@ -71,13 +71,13 @@ clanka lore notes ~/.config/clanka/souls/<id>.md
 clanka works out how a companion knows something from your words, never
 from the model's say-so:
 
-| Label        | When                                                                                              |
-| ------------ | ------------------------------------------------------------------------------------------------- |
-| `narrated`   | A deed whose quote is your words: you said it happened.                                           |
-| `told`       | A note whose every name and number, and most of its other words, you said or the entry holds.     |
-| `claimed`    | A deed whose quote is only the companion's reply: its word.                                       |
-| `worked_out` | Any other note: its own conclusion, even when it uses names you said.                             |
-| `dreamt`     | A note from a dream.                                                                              |
+| Label        | When                                                                                          |
+| ------------ | --------------------------------------------------------------------------------------------- |
+| `narrated`   | A deed whose quote is your words: you said it happened.                                       |
+| `told`       | A note whose every name and number, and most of its other words, you said or the entry holds. |
+| `claimed`    | A deed whose quote is only the companion's reply: its word.                                   |
+| `worked_out` | Any other note: its own conclusion, even when it uses names you said.                         |
+| `dreamt`     | A note from a dream.                                                                          |
 
 The moonrot note above is `worked_out`: "grey spots on the palms" is in the
 entry, but "thirst beyond what the weather accounts for" is Kestrel's own.
@@ -139,7 +139,15 @@ not yet appended wait in the companion's database, so a busy lock or a crash
 only delays them, and a frozen companion publishes nothing.
 
 ```json
-{"id":"01a20493-bfaa-77d0-8d56-cc0583d31669","kind":"note","by":"01a20492-ca3c-7046-82fb-5c5c35d13157","name":"Kestrel","provenance":"worked_out","at":1795373121450,"text":"Kestrel: grey spots on the palms are how it starts. Next thing I look for is thirst beyond what the weather accounts for."}
+{
+  "id": "01a20493-bfaa-77d0-8d56-cc0583d31669",
+  "kind": "note",
+  "by": "01a20492-ca3c-7046-82fb-5c5c35d13157",
+  "name": "Kestrel",
+  "provenance": "worked_out",
+  "at": 1795373121450,
+  "text": "Kestrel: grey spots on the palms are how it starts. Next thing I look for is thirst beyond what the weather accounts for."
+}
 ```
 
 The short ID `clanka lore show` prints is the end of the line's `id`.
@@ -158,7 +166,8 @@ f4f7f91 Kestrel: ashford/old-well: lines
 db0f7f7 Kestrel: ashford/old-well: stub
 798b321 Kestrel: moonrot: lines
 ```
- Without git everything still
+
+Without git everything still
 works, and [`clanka lore lint`](/cli/lore/#lint) says what is missing.
 Copy or clone the directory to move the lore to another machine;
 [`clanka export`](/cli/export/) reminds you.

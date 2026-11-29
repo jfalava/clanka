@@ -1,18 +1,8 @@
 import "./styles.css";
-
 import { Effect } from "effect";
 import { Runtime } from "foldkit";
 
-import {
-  COMPANIONS_KEY,
-  Flags,
-  Message,
-  Model,
-  Theme,
-  applyTheme,
-  init,
-  update,
-} from "./main";
+import { COMPANIONS_KEY, Flags, Message, Model, Theme, applyTheme, init, update } from "./main";
 import { view } from "./view";
 
 /** The theme jfa.dev apps keep in the `jfa-theme` cookie; index.html painted it already. */

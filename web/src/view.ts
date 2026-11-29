@@ -65,7 +65,8 @@ const when = (at: number) =>
 const day = (at: number) => new Date(at).toLocaleDateString("en-GB", { dateStyle: "medium" });
 /** A time as `clanka doctor log` prints it and `clanka doctor rollback --to` reads it. */
 const utc = (at: number) => new Date(at).toISOString().slice(0, 19);
-const signed = (value: number) => `${value > 0 ? "+" : value < 0 ? "−" : ""}${Math.abs(value).toFixed(1)}`;
+const signed = (value: number) =>
+  `${value > 0 ? "+" : value < 0 ? "−" : ""}${Math.abs(value).toFixed(1)}`;
 const words = (name: string) => name.replaceAll("_", " ");
 const megabytes = (bytes: number) => `${(bytes / 1_048_576).toFixed(1)} MB`;
 const factText = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
@@ -89,7 +90,17 @@ const nothing = (text: string, h: Builder) =>
   h.p([h.Class("rounded-lg border border-dashed border-border p-4 type-meta")], [text]);
 
 const head = (labels: ReadonlyArray<string>, h: Builder) =>
-  Table.header({}, [Table.row({}, labels.map((label) => Table.head({}, [label], h)), h)], h);
+  Table.header(
+    {},
+    [
+      Table.row(
+        {},
+        labels.map((label) => Table.head({}, [label], h)),
+        h,
+      ),
+    ],
+    h,
+  );
 
 const failure = (title: string, error: string, h: Builder): Html =>
   Empty(
@@ -150,8 +161,7 @@ const COMPANIONS_ID = "companions";
  * Whether the list of companions is on the page. It closes only once a companion is being read:
  * with nobody chosen, the list is all there is to act on, and where a failure to list them shows.
  */
-const isListShown = (model: Model) =>
-  model.isCompanionsOpen || Option.isNone(model.maybeCompanion);
+const isListShown = (model: Model) => model.isCompanionsOpen || Option.isNone(model.maybeCompanion);
 
 /** The header's button that closes the list of companions and opens it again. */
 const listToggle = (model: Model, h: Builder): Html => {
@@ -260,41 +270,48 @@ const companionItem = (model: Model, listed: Listed, h: Builder): Html => {
       [h.Class("rounded-md border border-dashed border-destructive/40 px-3 py-2")],
       [
         h.p([h.Class(`${mono} truncate`), h.Title(listed.soul)], [file]),
-        h.p([h.Class("type-meta text-destructive")], [listed.error ?? "This soul.md does not load."]),
+        h.p(
+          [h.Class("type-meta text-destructive")],
+          [listed.error ?? "This soul.md does not load."],
+        ),
       ],
     );
   }
   const isChosen = Option.contains(model.maybeCompanion, id);
   const neverOpened = listed.db_bytes === null;
-  return h.keyed("li")(id, [], [
-    h.button(
-      [
-        h.Type("button"),
-        h.Disabled(neverOpened),
-        h.OnClick(Message.ClickedCompanion({ id })),
-        h.AriaCurrent(isChosen ? "true" : "false"),
-        h.Title(listed.soul),
-        h.Class(
-          `flex w-full cursor-pointer flex-col items-start gap-0.5 rounded-md border px-3 py-2 text-left transition-colors disabled:cursor-default disabled:opacity-60 ${
-            isChosen
-              ? "border-primary bg-muted"
-              : "border-transparent hover:bg-muted/50 disabled:hover:bg-transparent"
-          }`,
-        ),
-      ],
-      [
-        h.span([h.Class("text-sm font-medium")], [name]),
-        h.span(
-          [h.Class(`${mono} text-muted-foreground`)],
-          [
-            `…${id.slice(-8)} · ${
-              listed.db_bytes === null ? "never opened" : megabytes(listed.db_bytes)
+  return h.keyed("li")(
+    id,
+    [],
+    [
+      h.button(
+        [
+          h.Type("button"),
+          h.Disabled(neverOpened),
+          h.OnClick(Message.ClickedCompanion({ id })),
+          h.AriaCurrent(isChosen ? "true" : "false"),
+          h.Title(listed.soul),
+          h.Class(
+            `flex w-full cursor-pointer flex-col items-start gap-0.5 rounded-md border px-3 py-2 text-left transition-colors disabled:cursor-default disabled:opacity-60 ${
+              isChosen
+                ? "border-primary bg-muted"
+                : "border-transparent hover:bg-muted/50 disabled:hover:bg-transparent"
             }`,
-          ],
-        ),
-      ],
-    ),
-  ]);
+          ),
+        ],
+        [
+          h.span([h.Class("text-sm font-medium")], [name]),
+          h.span(
+            [h.Class(`${mono} text-muted-foreground`)],
+            [
+              `…${id.slice(-8)} · ${
+                listed.db_bytes === null ? "never opened" : megabytes(listed.db_bytes)
+              }`,
+            ],
+          ),
+        ],
+      ),
+    ],
+  );
 };
 
 const companions = (model: Model, h: Builder): Html =>
@@ -366,10 +383,14 @@ const mood = (overview: Overview, h: Builder): Html =>
                   ["Warmth", overview.mood.warmth],
                 ] as const
               ).map(([label, value]) =>
-                h.keyed("div")(label, [], [
-                  h.dt([h.Class("type-label text-muted-foreground")], [label]),
-                  h.dd([h.Class("font-mono text-lg font-medium")], [signed(value)]),
-                ]),
+                h.keyed("div")(
+                  label,
+                  [],
+                  [
+                    h.dt([h.Class("type-label text-muted-foreground")], [label]),
+                    h.dd([h.Class("font-mono text-lg font-medium")], [signed(value)]),
+                  ],
+                ),
               ),
             ),
             h.p([h.Class("font-serif text-sm")], [overview.mood.cause]),
@@ -377,7 +398,10 @@ const mood = (overview: Overview, h: Builder): Html =>
               ? h.empty
               : h.p(
                   [h.Class("border-t border-border pt-3 type-meta")],
-                  ["Note for the next reply: ", h.span([h.Class("text-foreground")], [overview.note])],
+                  [
+                    "Note for the next reply: ",
+                    h.span([h.Class("text-foreground")], [overview.note]),
+                  ],
                 ),
           ],
         ),
@@ -390,44 +414,58 @@ const soulSections = (overview: Overview, h: Builder): ReadonlyArray<Html> =>
   overview.sections.map(({ name, versions }) => {
     const now = versions.at(-1);
     const earlier = versions.slice(0, -1).toReversed();
-    return h.keyed("div")(name, [h.Class("min-w-0")], [
-      section(
-        SECTION_TITLE[name],
-        now === undefined || now.content.trim() === ""
-          ? nothing("Empty.", h)
-          : h.div(
-              [h.Class("flex flex-col gap-3 rounded-lg border border-border p-4")],
-              [
-                h.p([h.Class("font-serif text-sm whitespace-pre-wrap")], [now.content]),
-                h.p([h.Class("type-meta")], [`Written ${when(now.created_at)}`]),
-                earlier.length === 0
-                  ? h.empty
-                  : h.details(
-                      [h.Class("border-t border-border pt-3")],
-                      [
-                        h.summary(
-                          [h.Class("cursor-pointer type-meta")],
-                          [`${count(earlier.length)} earlier ${earlier.length === 1 ? "version" : "versions"}`],
-                        ),
-                        h.ol(
-                          [h.Class("flex flex-col gap-3 pt-3")],
-                          earlier.map((version) =>
-                            h.keyed("li")(String(version.id), [], [
-                              h.p([h.Class("type-meta")], [when(version.created_at)]),
-                              h.p(
-                                [h.Class("font-serif text-sm whitespace-pre-wrap text-muted-foreground")],
-                                [version.content],
-                              ),
-                            ]),
+    return h.keyed("div")(
+      name,
+      [h.Class("min-w-0")],
+      [
+        section(
+          SECTION_TITLE[name],
+          now === undefined || now.content.trim() === ""
+            ? nothing("Empty.", h)
+            : h.div(
+                [h.Class("flex flex-col gap-3 rounded-lg border border-border p-4")],
+                [
+                  h.p([h.Class("font-serif text-sm whitespace-pre-wrap")], [now.content]),
+                  h.p([h.Class("type-meta")], [`Written ${when(now.created_at)}`]),
+                  earlier.length === 0
+                    ? h.empty
+                    : h.details(
+                        [h.Class("border-t border-border pt-3")],
+                        [
+                          h.summary(
+                            [h.Class("cursor-pointer type-meta")],
+                            [
+                              `${count(earlier.length)} earlier ${earlier.length === 1 ? "version" : "versions"}`,
+                            ],
                           ),
-                        ),
-                      ],
-                    ),
-              ],
-            ),
-        h,
-      ),
-    ]);
+                          h.ol(
+                            [h.Class("flex flex-col gap-3 pt-3")],
+                            earlier.map((version) =>
+                              h.keyed("li")(
+                                String(version.id),
+                                [],
+                                [
+                                  h.p([h.Class("type-meta")], [when(version.created_at)]),
+                                  h.p(
+                                    [
+                                      h.Class(
+                                        "font-serif text-sm whitespace-pre-wrap text-muted-foreground",
+                                      ),
+                                    ],
+                                    [version.content],
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                ],
+              ),
+          h,
+        ),
+      ],
+    );
   });
 
 const openThreads = ({ memories }: Loaded, h: Builder): Html => {
@@ -439,15 +477,19 @@ const openThreads = ({ memories }: Loaded, h: Builder): Html => {
       : h.ul(
           [h.Class("flex flex-col divide-y divide-border rounded-lg border border-border")],
           threads.map((thread) =>
-            h.keyed("li")(String(thread.id), [h.Class("flex items-baseline gap-3 px-4 py-2.5")], [
-              memoryLink(thread.id, h),
-              badge(
-                { variant: thread.urgency === "hot" ? "destructive" : "outline" },
-                [thread.urgency ?? "open"],
-                h,
-              ),
-              h.span([h.Class("min-w-0 text-sm")], [thread.interpretation]),
-            ]),
+            h.keyed("li")(
+              String(thread.id),
+              [h.Class("flex items-baseline gap-3 px-4 py-2.5")],
+              [
+                memoryLink(thread.id, h),
+                badge(
+                  { variant: thread.urgency === "hot" ? "destructive" : "outline" },
+                  [thread.urgency ?? "open"],
+                  h,
+                ),
+                h.span([h.Class("min-w-0 text-sm")], [thread.interpretation]),
+              ],
+            ),
           ),
         ),
     h,
@@ -459,7 +501,11 @@ const byKind = ({ memories }: Loaded, h: Builder): Html => {
   const active = memories.filter(({ status }) => status === "active");
   const rows = KINDS.map((kind) => {
     const of = active.filter((memory) => memory.kind === kind);
-    return { kind, total: of.length, levels: LEVELS.map((level) => of.filter((m) => m.level === level).length) };
+    return {
+      kind,
+      total: of.length,
+      levels: LEVELS.map((level) => of.filter((m) => m.level === level).length),
+    };
   }).filter(({ total }) => total > 0);
   return section(
     "By type and level",
@@ -473,17 +519,21 @@ const byKind = ({ memories }: Loaded, h: Builder): Html => {
               Table.body(
                 {},
                 rows.map(({ kind, total, levels }) =>
-                  h.keyed("tr")(kind, [h.Class("border-b last:border-0")], [
-                    Table.cell({}, [words(kind)], h),
-                    ...levels.map((value) =>
-                      Table.cell(
-                        { className: `${mono} ${value === 0 ? "text-muted-foreground/50" : ""}` },
-                        [count(value)],
-                        h,
+                  h.keyed("tr")(
+                    kind,
+                    [h.Class("border-b last:border-0")],
+                    [
+                      Table.cell({}, [words(kind)], h),
+                      ...levels.map((value) =>
+                        Table.cell(
+                          { className: `${mono} ${value === 0 ? "text-muted-foreground/50" : ""}` },
+                          [count(value)],
+                          h,
+                        ),
                       ),
-                    ),
-                    Table.cell({ className: `${mono} font-medium` }, [count(total)], h),
-                  ]),
+                      Table.cell({ className: `${mono} font-medium` }, [count(total)], h),
+                    ],
+                  ),
                 ),
                 h,
               ),
@@ -551,23 +601,45 @@ const filters = (model: Model, h: Builder): Html => {
           ]),
         ],
       ),
-      select("kind", "Type", model.filters.kind, filter("kind"), [
-        ["", "Every type"],
-        ...KINDS.map((kind) => [kind, words(kind)] as const),
-      ], h),
-      select("level", "Level", model.filters.level, filter("level"), [
-        ["", "Every level"],
-        ...LEVELS.map((level) => [level, level] as const),
-      ], h),
-      select("status", "Status", model.filters.status, filter("status"), [
-        ["active", "Current"],
-        ["superseded", "Replaced"],
-        ["", "Both"],
-      ], h),
-      select("facts", "Facts", model.filters.facts, filter("facts"), [
-        ["", "Any"],
-        ["unsaid", "Never said"],
-      ], h),
+      select(
+        "kind",
+        "Type",
+        model.filters.kind,
+        filter("kind"),
+        [["", "Every type"], ...KINDS.map((kind) => [kind, words(kind)] as const)],
+        h,
+      ),
+      select(
+        "level",
+        "Level",
+        model.filters.level,
+        filter("level"),
+        [["", "Every level"], ...LEVELS.map((level) => [level, level] as const)],
+        h,
+      ),
+      select(
+        "status",
+        "Status",
+        model.filters.status,
+        filter("status"),
+        [
+          ["active", "Current"],
+          ["superseded", "Replaced"],
+          ["", "Both"],
+        ],
+        h,
+      ),
+      select(
+        "facts",
+        "Facts",
+        model.filters.facts,
+        filter("facts"),
+        [
+          ["", "Any"],
+          ["unsaid", "Never said"],
+        ],
+        h,
+      ),
     ],
   );
 };
@@ -575,10 +647,20 @@ const filters = (model: Model, h: Builder): Html => {
 const COLUMNS = 7;
 
 /** A memory's marks beside its text: what it is besides its type and level. */
-const marks = (memory: Memory, issues: ReadonlyArray<FactIssue>, h: Builder): ReadonlyArray<Html> => [
+const marks = (
+  memory: Memory,
+  issues: ReadonlyArray<FactIssue>,
+  h: Builder,
+): ReadonlyArray<Html> => [
   ...(memory.status === "superseded" ? [badge({ variant: "outline" }, ["replaced"], h)] : []),
   ...(isOpenThread(memory)
-    ? [badge({ variant: memory.urgency === "hot" ? "destructive" : "outline" }, [memory.urgency ?? "open"], h)]
+    ? [
+        badge(
+          { variant: memory.urgency === "hot" ? "destructive" : "outline" },
+          [memory.urgency ?? "open"],
+          h,
+        ),
+      ]
     : []),
   ...(memory.resolved_at !== null ? [badge({ variant: "outline" }, ["closed"], h)] : []),
   ...(memory.dreamt ? [badge({ variant: "secondary" }, ["dreamt"], h)] : []),
@@ -597,18 +679,29 @@ const facts = (memory: Memory, issues: ReadonlyArray<FactIssue>, h: Builder): Ht
     [h.Class("flex flex-col gap-2")],
     [
       h.dl(
-        [h.Class("flex flex-col divide-y divide-border rounded-md border border-border bg-background")],
+        [
+          h.Class(
+            "flex flex-col divide-y divide-border rounded-md border border-border bg-background",
+          ),
+        ],
         entries.map(([name, value]) => {
           const isUnsaid = mine.some((issue) => issue.fact !== null && issue.fact[0] === name);
-          return h.keyed("div")(name, [h.Class("flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 py-2")], [
-            h.dt([h.Class(`${mono} text-muted-foreground`)], [name]),
-            h.dd([h.Class("min-w-0 text-sm whitespace-normal")], [factText(value)]),
-            isUnsaid ? badge({ variant: "destructive" }, ["never said"], h) : h.empty,
-          ]);
+          return h.keyed("div")(
+            name,
+            [h.Class("flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 py-2")],
+            [
+              h.dt([h.Class(`${mono} text-muted-foreground`)], [name]),
+              h.dd([h.Class("min-w-0 text-sm whitespace-normal")], [factText(value)]),
+              isUnsaid ? badge({ variant: "destructive" }, ["never said"], h) : h.empty,
+            ],
+          );
         }),
       ),
       mine.some((issue) => issue.fact === null)
-        ? h.p([h.Class("type-meta text-destructive")], ["It has facts and cites no turns to check them against."])
+        ? h.p(
+            [h.Class("type-meta text-destructive")],
+            ["It has facts and cites no turns to check them against."],
+          )
         : h.empty,
     ],
   );
@@ -626,7 +719,9 @@ const rereadBlock = (overview: Overview, eligible: number): string | null =>
 
 /** What to do with the ticked memories. The page shows it only on a run that repairs. */
 const selection = (model: Model, loaded: Loaded, h: Builder): Html => {
-  const chosen = loaded.memories.filter(({ id }) => model.selected.includes(id)).map(({ id }) => id);
+  const chosen = loaded.memories
+    .filter(({ id }) => model.selected.includes(id))
+    .map(({ id }) => id);
   if (chosen.length === 0) {
     return h.p([h.Class("type-meta")], ["Tick memories to delete them or have them re-read."]);
   }
@@ -634,11 +729,19 @@ const selection = (model: Model, loaded: Loaded, h: Builder): Html => {
   const block = rereadBlock(loaded.overview, eligible.length);
   const isBusy = isRepairing(model);
   return h.div(
-    [h.Class("flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2")],
+    [
+      h.Class(
+        "flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2",
+      ),
+    ],
     [
       h.p([h.Class("mr-1 text-sm font-medium")], [`${count(chosen.length)} ticked`]),
       button(
-        { onClick: Message.ClickedDelete({ memories: chosen }), variant: "destructive", isDisabled: isBusy },
+        {
+          onClick: Message.ClickedDelete({ memories: chosen }),
+          variant: "destructive",
+          isDisabled: isBusy,
+        },
         [icon(h, Trash, "size-3.5"), "Delete…"],
         h,
       ),
@@ -660,12 +763,17 @@ const selection = (model: Model, loaded: Loaded, h: Builder): Html => {
 const about = (memory: Memory, all: ReadonlyArray<Memory>, h: Builder): Html => {
   const replaced = all.filter(({ superseded_by }) => superseded_by === memory.id);
   const lines: ReadonlyArray<ReadonlyArray<Html | string>> = [
-    [`Written ${when(memory.created_at)}`, ...(memory.updated_at !== memory.created_at ? [`, changed ${when(memory.updated_at)}`] : [])],
+    [
+      `Written ${when(memory.created_at)}`,
+      ...(memory.updated_at !== memory.created_at ? [`, changed ${when(memory.updated_at)}`] : []),
+    ],
     ...(memory.occurred_at === null ? [] : [[`About ${day(memory.occurred_at)}`]]),
     [`Recalled ${count(memory.recall_count)} ${memory.recall_count === 1 ? "time" : "times"}`],
     ...(memory.strength === null ? [] : [[`Held with strength ${memory.strength.toFixed(2)}`]]),
     ...(memory.resolved_at === null ? [] : [[`Closed ${when(memory.resolved_at)}`]]),
-    ...(memory.superseded_by === null ? [] : [["Replaced by ", memoryLink(memory.superseded_by, h)]]),
+    ...(memory.superseded_by === null
+      ? []
+      : [["Replaced by ", memoryLink(memory.superseded_by, h)]]),
     ...replaced.map(({ id }) => ["Replaced ", memoryLink(id, h)]),
     [`Persona ${memory.persona_hash.slice(0, 8)}`],
   ];
@@ -678,22 +786,28 @@ const about = (memory: Memory, all: ReadonlyArray<Memory>, h: Builder): Html => 
 const history = (detail: Detail, h: Builder): Html =>
   h.ol(
     [h.Class("flex flex-col gap-3")],
-    detail.versions.toReversed().map((version) =>
-      h.keyed("li")(String(version.id), [h.Class("flex flex-col gap-1 border-l-2 border-border pl-3")], [
-        h.p(
-          [h.Class("flex flex-wrap items-center gap-2 type-meta")],
+    detail.versions
+      .toReversed()
+      .map((version) =>
+        h.keyed("li")(
+          String(version.id),
+          [h.Class("flex flex-col gap-1 border-l-2 border-border pl-3")],
           [
-            when(version.created_at),
-            badge({ variant: "outline" }, [version.reason], h),
-            levelBadge(version.level, h),
-            version.drift_magnitude === null
-              ? h.empty
-              : h.span([h.Class(mono)], [`drift ${version.drift_magnitude.toFixed(2)}`]),
+            h.p(
+              [h.Class("flex flex-wrap items-center gap-2 type-meta")],
+              [
+                when(version.created_at),
+                badge({ variant: "outline" }, [version.reason], h),
+                levelBadge(version.level, h),
+                version.drift_magnitude === null
+                  ? h.empty
+                  : h.span([h.Class(mono)], [`drift ${version.drift_magnitude.toFixed(2)}`]),
+              ],
+            ),
+            h.p([h.Class("text-sm whitespace-normal")], [version.interpretation]),
           ],
         ),
-        h.p([h.Class("text-sm whitespace-normal")], [version.interpretation]),
-      ]),
-    ),
+      ),
   );
 
 const said = (detail: Detail, h: Builder): Html =>
@@ -704,7 +818,11 @@ const said = (detail: Detail, h: Builder): Html =>
         detail.turns.map((turn) =>
           h.keyed("li")(
             String(turn.id),
-            [h.Class(`flex flex-col gap-1 ${turn.speaker === "user" ? "items-end" : "items-start"}`)],
+            [
+              h.Class(
+                `flex flex-col gap-1 ${turn.speaker === "user" ? "items-end" : "items-start"}`,
+              ),
+            ],
             [
               h.p(
                 [h.Class("type-meta")],
@@ -718,7 +836,9 @@ const said = (detail: Detail, h: Builder): Html =>
                 [
                   h.Class(
                     `max-w-prose rounded-lg px-3 py-2 font-serif text-sm whitespace-pre-wrap ${
-                      turn.speaker === "user" ? "bg-primary/10" : "border border-border bg-background"
+                      turn.speaker === "user"
+                        ? "bg-primary/10"
+                        : "border border-border bg-background"
                     }`,
                   ),
                 ],
@@ -787,13 +907,21 @@ const opened = (model: Model, memory: Memory, loaded: Loaded, h: Builder): Html 
 
 const checkboxClass = "size-4 cursor-pointer align-middle accent-primary";
 
-const memoryRows = (model: Model, memory: Memory, loaded: Loaded, h: Builder): ReadonlyArray<Html> => {
+const memoryRows = (
+  model: Model,
+  memory: Memory,
+  loaded: Loaded,
+  h: Builder,
+): ReadonlyArray<Html> => {
   const isOpen = Option.contains(model.maybeOpenMemory, memory.id);
   // The cells open the memory, not the row: the checkbox's cell is not one of them, so ticking
   // a memory does not open it.
   const cell = (className: string, children: ReadonlyArray<Html | string>) =>
     h.td(
-      [h.Class(`${tableCellClass} ${className}`), h.OnClick(Message.ClickedMemory({ id: memory.id }))],
+      [
+        h.Class(`${tableCellClass} ${className}`),
+        h.OnClick(Message.ClickedMemory({ id: memory.id })),
+      ],
       children,
     );
   const row = h.keyed("tr")(
@@ -823,18 +951,25 @@ const memoryRows = (model: Model, memory: Memory, loaded: Loaded, h: Builder): R
             ),
           ]
         : []),
-      cell("w-6 align-top text-muted-foreground", [icon(h, isOpen ? ChevronDown : ChevronRight, "size-3.5")]),
+      cell("w-6 align-top text-muted-foreground", [
+        icon(h, isOpen ? ChevronDown : ChevronRight, "size-3.5"),
+      ]),
       cell(`${mono} align-top text-muted-foreground`, [`#${memory.id}`]),
       cell("align-top", [words(memory.kind)]),
       cell("align-top", [levelBadge(memory.level, h)]),
       cell("align-top type-meta", [day(memory.created_at)]),
-      cell(`${mono} align-top text-muted-foreground`, [memory.valence === null ? "—" : signed(memory.valence)]),
+      cell(`${mono} align-top text-muted-foreground`, [
+        memory.valence === null ? "—" : signed(memory.valence),
+      ]),
       cell("min-w-80 whitespace-normal", [
         h.div(
           [h.Class("flex flex-col gap-1.5")],
           [
             h.p([h.Class(isOpen ? "" : "line-clamp-2")], [memory.interpretation]),
-            h.div([h.Class("flex flex-wrap gap-1.5 empty:hidden")], marks(memory, loaded.issues, h)),
+            h.div(
+              [h.Class("flex flex-wrap gap-1.5 empty:hidden")],
+              marks(memory, loaded.issues, h),
+            ),
           ],
         ),
       ]),
@@ -846,7 +981,12 @@ const memoryRows = (model: Model, memory: Memory, loaded: Loaded, h: Builder): R
 const MEMORY_LABELS = ["", "#", "Type", "Level", "Written", "Feel", "Memory"];
 
 /** The table's head: on a run that repairs, with a checkbox that ticks every memory shown. */
-const memoriesHead = (model: Model, shown: ReadonlyArray<Memory>, canRepair: boolean, h: Builder): Html => {
+const memoriesHead = (
+  model: Model,
+  shown: ReadonlyArray<Memory>,
+  canRepair: boolean,
+  h: Builder,
+): Html => {
   if (!canRepair) {
     return head(MEMORY_LABELS, h);
   }
@@ -864,7 +1004,9 @@ const memoriesHead = (model: Model, shown: ReadonlyArray<Memory>, canRepair: boo
               h.input([
                 h.Type("checkbox"),
                 h.Checked(areAllTicked),
-                h.OnChange(() => Message.ToggledShownMemories({ memories: ids, isSelected: !areAllTicked })),
+                h.OnChange(() =>
+                  Message.ToggledShownMemories({ memories: ids, isSelected: !areAllTicked }),
+                ),
                 h.AriaLabel(areAllTicked ? "Untick every memory shown" : "Tick every memory shown"),
                 h.Class(checkboxClass),
               ]),
@@ -900,7 +1042,11 @@ const memoriesTab = (model: Model, loaded: Loaded, h: Builder): Html => {
               {},
               [
                 memoriesHead(model, shown, loaded.overview.can_repair, h),
-                Table.body({}, shown.flatMap((memory) => memoryRows(model, memory, loaded, h)), h),
+                Table.body(
+                  {},
+                  shown.flatMap((memory) => memoryRows(model, memory, loaded, h)),
+                  h,
+                ),
               ],
               h,
             ),
@@ -940,14 +1086,26 @@ const foundTable = (found: Found, h: Builder): Html =>
                 Table.body(
                   {},
                   found.found.map(({ memory, relevance, score }) =>
-                    h.keyed("tr")(String(memory.id), [h.Class("border-b last:border-0")], [
-                      Table.cell({ className: `${mono} align-top` }, [relevance.toFixed(2)], h),
-                      Table.cell({ className: `${mono} align-top font-medium` }, [score.toFixed(2)], h),
-                      Table.cell({ className: "align-top" }, [memoryLink(memory.id, h)], h),
-                      Table.cell({ className: "align-top" }, [words(memory.kind)], h),
-                      Table.cell({ className: "align-top" }, [levelBadge(memory.level, h)], h),
-                      Table.cell({ className: "min-w-80 whitespace-normal" }, [memory.interpretation], h),
-                    ]),
+                    h.keyed("tr")(
+                      String(memory.id),
+                      [h.Class("border-b last:border-0")],
+                      [
+                        Table.cell({ className: `${mono} align-top` }, [relevance.toFixed(2)], h),
+                        Table.cell(
+                          { className: `${mono} align-top font-medium` },
+                          [score.toFixed(2)],
+                          h,
+                        ),
+                        Table.cell({ className: "align-top" }, [memoryLink(memory.id, h)], h),
+                        Table.cell({ className: "align-top" }, [words(memory.kind)], h),
+                        Table.cell({ className: "align-top" }, [levelBadge(memory.level, h)], h),
+                        Table.cell(
+                          { className: "min-w-80 whitespace-normal" },
+                          [memory.interpretation],
+                          h,
+                        ),
+                      ],
+                    ),
                   ),
                   h,
                 ),
@@ -975,7 +1133,10 @@ const recallTab = (model: Model, h: Builder): Html =>
           h.div(
             [h.Class("flex min-w-56 flex-1 flex-col gap-1.5")],
             [
-              h.label([h.For("recall"), h.Class("type-label text-muted-foreground")], ["What you would say"]),
+              h.label(
+                [h.For("recall"), h.Class("type-label text-muted-foreground")],
+                ["What you would say"],
+              ),
               h.input([
                 h.Id("recall"),
                 h.Type("search"),
@@ -1019,62 +1180,89 @@ const LOG_RANGES: ReadonlyArray<readonly [string, string]> = [
   ["all", "Everything"],
 ];
 
-const logTable = (model: Model, overview: Overview, log: ReadonlyArray<WriteEntry>, h: Builder): Html =>
+const logTable = (
+  model: Model,
+  overview: Overview,
+  log: ReadonlyArray<WriteEntry>,
+  h: Builder,
+): Html =>
   log.length === 0
     ? nothing("Nothing was written in this period.", h)
     : framed(
         Table(
           {},
           [
-            head(["When (UTC)", "Who", "What", "To", "Details", ...(overview.can_repair ? [""] : [])], h),
+            head(
+              ["When (UTC)", "Who", "What", "To", "Details", ...(overview.can_repair ? [""] : [])],
+              h,
+            ),
             Table.body(
               {},
               // Newest first: the log is read from now backwards.
               log.toReversed().map((entry) =>
-                h.keyed("tr")(String(entry.id), [h.Class("border-b last:border-0")], [
-                  Table.cell({ className: `${mono} align-top` }, [utc(entry.created_at)], h),
-                  Table.cell({ className: "align-top" }, [badge({ variant: "outline" }, [entry.actor], h)], h),
-                  Table.cell({ className: `${mono} align-top` }, [entry.action], h),
-                  Table.cell(
-                    { className: "align-top" },
-                    entry.target === "memory" && entry.target_id !== null
-                      ? [memoryLink(entry.target_id, h)]
-                      : [h.span([h.Class(mono)], [entry.target_id === null ? entry.target : `${entry.target} #${entry.target_id}`])],
-                    h,
-                  ),
-                  Table.cell(
-                    { className: `${mono} min-w-64 break-all whitespace-normal text-muted-foreground` },
-                    [JSON.stringify(entry.payload)],
-                    h,
-                  ),
-                  ...(overview.can_repair
-                    ? [
-                        Table.cell(
-                          { className: "align-top" },
-                          [
-                            button(
-                              {
-                                onClick: Message.ClickedRollback({ entry }),
-                                variant: "outline",
-                                size: "sm",
-                                isDisabled: !overview.frozen || isRepairing(model),
-                                attributes: [
-                                  h.Title(
-                                    overview.frozen
-                                      ? "Undo this write and every later one"
-                                      : "Freeze first: a rollback runs only while nothing else writes",
-                                  ),
-                                ],
-                              },
-                              [icon(h, Undo2, "size-3"), "Roll back…"],
-                              h,
+                h.keyed("tr")(
+                  String(entry.id),
+                  [h.Class("border-b last:border-0")],
+                  [
+                    Table.cell({ className: `${mono} align-top` }, [utc(entry.created_at)], h),
+                    Table.cell(
+                      { className: "align-top" },
+                      [badge({ variant: "outline" }, [entry.actor], h)],
+                      h,
+                    ),
+                    Table.cell({ className: `${mono} align-top` }, [entry.action], h),
+                    Table.cell(
+                      { className: "align-top" },
+                      entry.target === "memory" && entry.target_id !== null
+                        ? [memoryLink(entry.target_id, h)]
+                        : [
+                            h.span(
+                              [h.Class(mono)],
+                              [
+                                entry.target_id === null
+                                  ? entry.target
+                                  : `${entry.target} #${entry.target_id}`,
+                              ],
                             ),
                           ],
-                          h,
-                        ),
-                      ]
-                    : []),
-                ]),
+                      h,
+                    ),
+                    Table.cell(
+                      {
+                        className: `${mono} min-w-64 break-all whitespace-normal text-muted-foreground`,
+                      },
+                      [JSON.stringify(entry.payload)],
+                      h,
+                    ),
+                    ...(overview.can_repair
+                      ? [
+                          Table.cell(
+                            { className: "align-top" },
+                            [
+                              button(
+                                {
+                                  onClick: Message.ClickedRollback({ entry }),
+                                  variant: "outline",
+                                  size: "sm",
+                                  isDisabled: !overview.frozen || isRepairing(model),
+                                  attributes: [
+                                    h.Title(
+                                      overview.frozen
+                                        ? "Undo this write and every later one"
+                                        : "Freeze first: a rollback runs only while nothing else writes",
+                                    ),
+                                  ],
+                                },
+                                [icon(h, Undo2, "size-3"), "Roll back…"],
+                                h,
+                              ),
+                            ],
+                            h,
+                          ),
+                        ]
+                      : []),
+                  ],
+                ),
               ),
               h,
             ),
@@ -1091,7 +1279,14 @@ const logTab = (model: Model, { overview }: Loaded, h: Builder): Html =>
       h.div(
         [h.Class("flex flex-wrap items-end gap-3")],
         [
-          select("range", "Period", model.logRange, (value) => Message.ChangedLogRange({ value }), LOG_RANGES, h),
+          select(
+            "range",
+            "Period",
+            model.logRange,
+            (value) => Message.ChangedLogRange({ value }),
+            LOG_RANGES,
+            h,
+          ),
           h.p(
             [h.Class("type-meta reading-measure pb-1.5")],
             [
@@ -1130,7 +1325,11 @@ const repairCard = (
   h: Builder,
 ): Html =>
   h.div(
-    [h.Class("flex flex-wrap items-start justify-between gap-4 rounded-lg border border-border p-4")],
+    [
+      h.Class(
+        "flex flex-wrap items-start justify-between gap-4 rounded-lg border border-border p-4",
+      ),
+    ],
     [
       h.div(
         [h.Class("flex min-w-0 flex-1 basis-80 flex-col gap-1")],
@@ -1189,7 +1388,12 @@ const doctorTab = (model: Model, { overview }: Loaded, h: Builder): Html => {
         ],
         overview.frozen
           ? button(
-              { onClick: Message.ClickedUnfreeze(), variant: "outline", size: "lg", isDisabled: isBusy },
+              {
+                onClick: Message.ClickedUnfreeze(),
+                variant: "outline",
+                size: "lg",
+                isDisabled: isBusy,
+              },
               ["Unfreeze"],
               h,
             )
@@ -1225,7 +1429,11 @@ const doctorTab = (model: Model, { overview }: Loaded, h: Builder): Html => {
             ? "Re-reading is off: config.toml has no [model]."
             : `Re-reading asks ${overview.model}, and needs the freeze.`,
         ],
-        button({ onClick: Message.ClickedTab({ tab: "Memories" }), variant: "outline", size: "lg" }, ["Go to Memories"], h),
+        button(
+          { onClick: Message.ClickedTab({ tab: "Memories" }), variant: "outline", size: "lg" },
+          ["Go to Memories"],
+          h,
+        ),
         h,
       ),
       repairCard(
@@ -1233,7 +1441,11 @@ const doctorTab = (model: Model, { overview }: Loaded, h: Builder): Html => {
         [
           "Pick a write in the Log to put the memory back as it was before it. You see what would be removed, restored and reopened before anything changes. Needs the freeze.",
         ],
-        button({ onClick: Message.ClickedTab({ tab: "Log" }), variant: "outline", size: "lg" }, ["Go to Log"], h),
+        button(
+          { onClick: Message.ClickedTab({ tab: "Log" }), variant: "outline", size: "lg" },
+          ["Go to Log"],
+          h,
+        ),
         h,
       ),
       repairCard(
@@ -1241,7 +1453,11 @@ const doctorTab = (model: Model, { overview }: Loaded, h: Builder): Html => {
         [
           "Not on this page. It deletes every memory, the whole transcript and every session, and nothing brings them back. While frozen, in a terminal:",
           h.code(
-            [h.Class(`${mono} mt-2 block rounded-md bg-muted px-2.5 py-2 break-all text-foreground select-all`)],
+            [
+              h.Class(
+                `${mono} mt-2 block rounded-md bg-muted px-2.5 py-2 break-all text-foreground select-all`,
+              ),
+            ],
             [`clanka doctor delete-all ${quoted(overview.soul)}`],
           ),
         ],
@@ -1260,7 +1476,9 @@ const repairStatus = (model: Model, h: Builder): Html => {
         h.Role("status"),
         h.Class(
           `flex items-start justify-between gap-3 rounded-lg border px-4 py-2.5 text-sm ${
-            tone === "warn" ? "border-destructive/40 bg-destructive/10" : "border-border bg-muted/50"
+            tone === "warn"
+              ? "border-destructive/40 bg-destructive/10"
+              : "border-border bg-muted/50"
           }`,
         ),
       ],
@@ -1314,7 +1532,10 @@ const repairStatus = (model: Model, h: Builder): Html => {
     Failed: ({ error }) =>
       box(
         "warn",
-        [h.p([h.Class("font-medium text-destructive")], ["The repair did not go through"]), h.p([], [error])],
+        [
+          h.p([h.Class("font-medium text-destructive")], ["The repair did not go through"]),
+          h.p([], [error]),
+        ],
         true,
       ),
   });
@@ -1333,7 +1554,10 @@ type Question = Readonly<{
 const numbers = (ids: ReadonlyArray<number>) => ids.map((id) => `#${id}`).join(", ");
 
 const planBox = (children: ReadonlyArray<Html>, h: Builder): Html =>
-  h.div([h.Class("flex flex-col gap-1.5 rounded-md border border-border bg-background p-3 text-sm")], children);
+  h.div(
+    [h.Class("flex flex-col gap-1.5 rounded-md border border-border bg-background p-3 text-sm")],
+    children,
+  );
 
 const idList = (label: string, ids: ReadonlyArray<number>, h: Builder): Html =>
   ids.length === 0 ? h.empty : h.p([], [`${label}: `, h.span([h.Class(mono)], [numbers(ids)])]);
@@ -1351,21 +1575,32 @@ const quotedMemories = (chosen: ReadonlyArray<Memory>, h: Builder): Html =>
   h.ul(
     [h.Class("flex flex-col gap-1 text-sm")],
     [
-      ...chosen.slice(0, QUOTED).map((memory) =>
-        h.keyed("li")(String(memory.id), [h.Class("flex items-baseline gap-2")], [
-          h.span([h.Class(`${mono} shrink-0 text-muted-foreground`)], [`#${memory.id}`]),
-          h.span([h.Class("line-clamp-1 min-w-0")], [memory.interpretation]),
-        ]),
-      ),
+      ...chosen
+        .slice(0, QUOTED)
+        .map((memory) =>
+          h.keyed("li")(
+            String(memory.id),
+            [h.Class("flex items-baseline gap-2")],
+            [
+              h.span([h.Class(`${mono} shrink-0 text-muted-foreground`)], [`#${memory.id}`]),
+              h.span([h.Class("line-clamp-1 min-w-0")], [memory.interpretation]),
+            ],
+          ),
+        ),
       chosen.length > QUOTED
-        ? h.keyed("li")("more", [h.Class("type-meta")], [`and ${count(chosen.length - QUOTED)} more`])
+        ? h.keyed("li")(
+            "more",
+            [h.Class("type-meta")],
+            [`and ${count(chosen.length - QUOTED)} more`],
+          )
         : h.empty,
     ],
   );
 
 const question = (model: Model, loaded: Loaded, h: Builder): Option.Option<Question> => {
   const { overview } = loaded;
-  const among = (ids: ReadonlyArray<number>) => loaded.memories.filter(({ id }) => ids.includes(id));
+  const among = (ids: ReadonlyArray<number>) =>
+    loaded.memories.filter(({ id }) => ids.includes(id));
   const memories = (amount: number) => `${count(amount)} ${amount === 1 ? "memory" : "memories"}`;
   return Asking.match<Option.Option<Question>>(model.asking, {
     Nothing: () => Option.none(),
@@ -1403,7 +1638,9 @@ const question = (model: Model, loaded: Loaded, h: Builder): Option.Option<Quest
             ? h.empty
             : h.p(
                 [h.Class("text-sm text-destructive")],
-                [`${count(seared)} of them ${seared === 1 ? "is" : "are"} seared, the level that never fades or changes.`],
+                [
+                  `${count(seared)} of them ${seared === 1 ? "is" : "are"} seared, the level that never fades or changes.`,
+                ],
               ),
           AsyncData.matchData(plan, {
             onEmpty: () => skeleton({ className: "h-12" }, [], h),
@@ -1446,7 +1683,12 @@ const question = (model: Model, loaded: Loaded, h: Builder): Option.Option<Quest
                   idList("Skipped, they cite no turns to re-read", uncited, h),
                   requests === 1
                     ? h.empty
-                    : h.p([], [`Sent ${REREAD_BATCH} at a time, in ${count(requests)} requests. Each waits on the model.`]),
+                    : h.p(
+                        [],
+                        [
+                          `Sent ${REREAD_BATCH} at a time, in ${count(requests)} requests. Each waits on the model.`,
+                        ],
+                      ),
                 ],
                 h,
               ),
@@ -1510,7 +1752,9 @@ const question = (model: Model, loaded: Loaded, h: Builder): Option.Option<Quest
 
 /** The one dialog: it asks whatever `model.asking` holds, and a yes is `ClickedConfirm`. */
 const confirmDialog = (model: Model, h: Builder): Html => {
-  const maybeQuestion = Option.flatMap(AsyncData.getData(model.loaded), (loaded) => question(model, loaded, h));
+  const maybeQuestion = Option.flatMap(AsyncData.getData(model.loaded), (loaded) =>
+    question(model, loaded, h),
+  );
   return h.submodel({
     slotId: model.dialog.id,
     model: model.dialog,
@@ -1616,9 +1860,16 @@ const notices = (model: Model, overview: Overview, h: Builder): ReadonlyArray<Ht
                 ),
               ],
               [
-                h.p([], ["Frozen by the doctor: nothing writes to this memory until you unfreeze."]),
+                h.p(
+                  [],
+                  ["Frozen by the doctor: nothing writes to this memory until you unfreeze."],
+                ),
                 button(
-                  { onClick: Message.ClickedUnfreeze(), variant: "outline", isDisabled: isRepairing(model) },
+                  {
+                    onClick: Message.ClickedUnfreeze(),
+                    variant: "outline",
+                    isDisabled: isRepairing(model),
+                  },
                   ["Unfreeze"],
                   h,
                 ),
@@ -1626,7 +1877,11 @@ const notices = (model: Model, overview: Overview, h: Builder): ReadonlyArray<Ht
             )
           : notice(
               "warn",
-              ["Frozen by the doctor: nothing writes to this memory until ", code("clanka doctor unfreeze", h), "."],
+              [
+                "Frozen by the doctor: nothing writes to this memory until ",
+                code("clanka doctor unfreeze", h),
+                ".",
+              ],
               h,
             ),
       ]
@@ -1649,7 +1904,13 @@ const notices = (model: Model, overview: Overview, h: Builder): ReadonlyArray<Ht
       ]
     : []),
   ...(overview.archived
-    ? [notice("plain", ["Archived by a fork: this memory is kept as it was and nothing writes to it."], h)]
+    ? [
+        notice(
+          "plain",
+          ["Archived by a fork: this memory is kept as it was and nothing writes to it."],
+          h,
+        ),
+      ]
     : []),
 ];
 
@@ -1743,7 +2004,11 @@ export const view = (model: Model, h: Builder): Document => ({
     [
       header(model, h),
       h.main(
-        [h.Class("app-frame page-gutters flex min-h-[calc(100vh-2.75rem)] flex-col gap-8 py-8 lg:flex-row")],
+        [
+          h.Class(
+            "app-frame page-gutters flex min-h-[calc(100vh-2.75rem)] flex-col gap-8 py-8 lg:flex-row",
+          ),
+        ],
         model.token === ""
           ? [h.div([h.Class("flex-1")], [noToken(h)])]
           : [

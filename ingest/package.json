@@ -4,16 +4,24 @@
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
-    "test": "bun test",
-    "typecheck": "tsc --noEmit"
+    "check": "bun run lint && bun run format:check && bun run typecheck && bun run test",
+    "fix": "bun run lint:fix && bun run format",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "lint": "oxlint --type-aware --type-check",
+    "lint:fix": "oxlint --type-aware --type-check --fix",
+    "test": "vitest run",
+    "typecheck": "effect-tsgo tsrs --noEmit"
   },
   "dependencies": {
-    "effect": "4.1.2"
+    "effect": "catalog:effect"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "5.20261104.1",
-    "@types/node": "26.6.6",
-    "bun-types": "1.4.4",
-    "typescript": "6.0.2"
+    "@cloudflare/workers-types": "catalog:types",
+    "@types/node": "catalog:types",
+    "oxfmt": "catalog:build",
+    "oxlint": "catalog:build",
+    "tsrs": "catalog:build",
+    "vitest": "catalog:build"
   }
 }

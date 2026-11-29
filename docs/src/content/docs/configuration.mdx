@@ -12,14 +12,14 @@ optional, and an unknown section or key is an error.
 
 On Linux:
 
-| Path                             | What it holds                                     |
-| -------------------------------- | ------------------------------------------------- |
-| `~/.config/clanka/config.toml`   | The settings on this page.                        |
-| `~/.config/clanka/souls/<id>.md` | Each companion's `soul.md`.                       |
-| `~/.config/clanka/lore/`         | The [lore](/lore/reading/), unless `[lore] dir` says otherwise. |
-| `~/.config/clanka/keys/<id>.key` | Database keys, only with `[keys] store = "file"`. |
+| Path                                      | What it holds                                                                               |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `~/.config/clanka/config.toml`            | The settings on this page.                                                                  |
+| `~/.config/clanka/souls/<id>.md`          | Each companion's `soul.md`.                                                                 |
+| `~/.config/clanka/lore/`                  | The [lore](/lore/reading/), unless `[lore] dir` says otherwise.                             |
+| `~/.config/clanka/keys/<id>.key`          | Database keys, only with `[keys] store = "file"`.                                           |
 | `~/.config/clanka/keys/diagnostics.token` | The [diagnostics upload token](/cli/diagnostics/#token), only with `[keys] store = "file"`. |
-| `~/.local/share/clanka/`         | The databases, the embedding model and the [diagnostics log](/cli/diagnostics/#the-log). |
+| `~/.local/share/clanka/`                  | The databases, the embedding model and the [diagnostics log](/cli/diagnostics/#the-log).    |
 
 On macOS, config and data both live in
 `~/Library/Application Support/clanka`.

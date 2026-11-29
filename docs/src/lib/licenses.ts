@@ -249,6 +249,13 @@ export const packages = [
     "excerpt": "MIT License\nCopyright (c) 2023 Effectful Technologies Inc\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
   },
   {
+    "name": "@effect/tsgo",
+    "version": "0.74.1",
+    "license": "MIT",
+    "licenseUrl": "https://github.com/Effect-TS/tsgo/blob/main/_packages/tsgo/LICENSE",
+    "excerpt": "MIT License\nCopyright (c) 2023 Effectful Technologies Inc\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
+  },
+  {
     "name": "@foldkit/ui",
     "version": "0.170.0",
     "license": "MIT",
@@ -291,6 +298,13 @@ export const packages = [
     "excerpt": ""
   },
   {
+    "name": "@oxlint/plugins",
+    "version": "1.95.0",
+    "license": "MIT",
+    "licenseUrl": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "excerpt": "MIT License\nCopyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal"
+  },
+  {
     "name": "@tailwindcss/vite",
     "version": "4.3.4",
     "license": "MIT",
@@ -330,13 +344,6 @@ export const packages = [
     "version": "0.13.3",
     "license": "MIT",
     "licenseUrl": "https://unpkg.com/astro-og-canvas@0.13.3/package.json",
-    "excerpt": ""
-  },
-  {
-    "name": "bun-types",
-    "version": "1.4.4",
-    "license": "MIT",
-    "licenseUrl": "https://github.com/oven-sh/bun/blob/main/LICENSE.md",
     "excerpt": ""
   },
   {
@@ -410,6 +417,20 @@ export const packages = [
     "excerpt": "ISC License\nCopyright (c) 2026 Lucide Icons and Contributors\nPermission to use, copy, modify, and/or distribute this software for any\npurpose with or without fee is hereby granted, provided that the above\ncopyright notice and this permission notice appear in all copies."
   },
   {
+    "name": "oxfmt",
+    "version": "0.80.0",
+    "license": "MIT",
+    "licenseUrl": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "excerpt": "MIT License\nCopyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal"
+  },
+  {
+    "name": "oxlint",
+    "version": "1.95.0",
+    "license": "MIT",
+    "licenseUrl": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "excerpt": "MIT License\nCopyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal"
+  },
+  {
     "name": "pagefind",
     "version": "1.6.0",
     "license": "MIT",
@@ -452,6 +473,13 @@ export const packages = [
     "excerpt": "MIT License\nCopyright (c) Tailwind Labs, Inc.\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
   },
   {
+    "name": "tsrs",
+    "version": "7.1.0-beta.tsrs5",
+    "license": "Apache-2.0",
+    "licenseUrl": "https://github.com/oxc-project/tsrs/blob/main/LICENSE",
+    "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
+  },
+  {
     "name": "tw-animate-css",
     "version": "1.4.0",
     "license": "MIT",
@@ -471,5 +499,12 @@ export const packages = [
     "license": "MIT",
     "licenseUrl": "https://github.com/vitejs/vite/blob/main/packages/vite/LICENSE.md",
     "excerpt": "# Vite core license\nVite is released under the MIT license:\nMIT License\nCopyright (c) 2019-present, VoidZero Inc. and Vite contributors\nPermission is hereby granted, free of charge, to any person obtaining a copy"
+  },
+  {
+    "name": "vitest",
+    "version": "5.1.2",
+    "license": "MIT",
+    "licenseUrl": "https://github.com/vitest-dev/vitest/blob/main/packages/vitest/LICENSE.md",
+    "excerpt": "# Vitest core license\nVitest is released under the MIT license:\nMIT License\nCopyright (c) 2021-Present VoidZero Inc. and Vitest contributors\nPermission is hereby granted, free of charge, to any person obtaining a copy"
   }
 ] as const;

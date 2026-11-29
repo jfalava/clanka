@@ -1,7 +1,8 @@
-import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+import { afterEach, expect, test } from "vitest";
 
 import { loadDeployConfig } from "../src/deploy-config";
 
@@ -54,7 +55,7 @@ test("clanka.deploy.json is found where Alchemy runs; CLANKA_DEPLOY_CONFIG wins 
 test("this repository's production config is clanka.jfa.dev with everything", () => {
   const config = loadDeployConfig(
     { CLANKA_DEPLOY_CONFIG: "clanka.production.deploy.json" },
-    `${import.meta.dir}/..`,
+    `${import.meta.dirname}/..`,
   );
   expect(config.name).toBe("clanka");
   expect(config.domain).toBe("clanka.jfa.dev");

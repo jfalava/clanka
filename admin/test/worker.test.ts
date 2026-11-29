@@ -1,7 +1,10 @@
-import { Database } from "bun:sqlite";
-import { afterEach, beforeAll, expect, mock, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 
+import { Schema } from "effect";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
+
+import { EventsPage, Overview } from "../src/api";
 import worker, { type Env } from "../src/worker";
 
 const TEAM = "team.cloudflareaccess.com";
@@ -34,7 +37,12 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+const base64url = (bytes: Uint8Array) =>
+  btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "");
+const encode = (value: unknown) => base64url(new TextEncoder().encode(JSON.stringify(value)));
 
 const sign = async (claims: Record<string, unknown>, signer = keys.privateKey) => {
   const content = `${encode({ alg: "RS256", kid: "k1", typ: "JWT" })}.${encode(claims)}`;
@@ -43,21 +51,25 @@ const sign = async (claims: Record<string, unknown>, signer = keys.privateKey) =
     signer,
     new TextEncoder().encode(content),
   );
-  return `${content}.${Buffer.from(signature).toString("base64url")}`;
+  return `${content}.${base64url(new Uint8Array(signature))}`;
 };
+
+// The API's answers, read with the Schemas the page reads them with.
+const overview = Schema.decodeUnknownSync(Overview);
+const page = Schema.decodeUnknownSync(EventsPage);
 
 const valid = () =>
   sign({ aud: [AUD], iss: `https://${TEAM}`, exp: NOW / 1000 + 600, email: "hello@jfa.dev" });
 
 /** SQLite with the endpoint's real schema, behind the part of D1 the console uses. */
 function console_() {
-  const db = new Database(":memory:");
-  db.exec(readFileSync(`${import.meta.dir}/../../ingest/migrations/0001_events.sql`, "utf8"));
+  const db = new DatabaseSync(":memory:");
+  db.exec(readFileSync(`${import.meta.dirname}/../../ingest/migrations/0001_events.sql`, "utf8"));
   const statement = (sql: string, values: Array<string | number | null>) => ({
     bind: (...bound: Array<string | number | null>) => statement(sql, bound),
-    all: async () => ({ results: db.query(sql).all(...values) }),
+    all: async () => ({ results: db.prepare(sql).all(...values) }),
   });
-  const assets = mock(async (_request: Request) => new Response("<html>console</html>"));
+  const assets = vi.fn(async (_request: Request) => new Response("<html>console</html>"));
   const env = {
     DB: { prepare: (sql: string) => statement(sql, []) },
     ASSETS: { fetch: assets },
@@ -65,8 +77,9 @@ function console_() {
     ACCESS_AUD: AUD,
   } as unknown as Env;
 
-  globalThis.fetch = mock(async (input: RequestInfo | URL) =>
-    String(input) === `https://${TEAM}/cdn-cgi/access/certs`
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL) =>
+    (input instanceof Request ? input.url : input.toString()) ===
+    `https://${TEAM}/cdn-cgi/access/certs`
       ? Response.json({ keys: [jwk] })
       : new Response("unexpected fetch", { status: 500 }),
   ) as unknown as typeof fetch;
@@ -83,7 +96,7 @@ function console_() {
     body?: Record<string, unknown>;
   }) => {
     id += 1;
-    db.query(
+    db.prepare(
       `INSERT INTO events (received_at, sender, install, digest, at, event, host, version, os, arch,
                            pass, error, ms, body)
        VALUES (?, ?, ?, ?, ?, ?, 'mcp', '0.1.5', 'macos', 'aarch64', ?, ?, ?, ?)`,
@@ -108,7 +121,7 @@ function console_() {
       }) as Parameters<typeof worker.fetch>[0],
       env,
     );
-    return { status: response.status, body: (await response.json()) as Record<string, any> };
+    return { status: response.status, body: (await response.json()) as unknown };
   };
   return { env, assets, add, get };
 }
@@ -172,12 +185,18 @@ test("the overview counts the period and filters it asks for", async () => {
   const { add, get } = console_();
   add({ at: NOW - 1000, event: "memory_pass", pass: "reflect", ms: 100 });
   add({ at: NOW - 2000, event: "memory_pass", pass: "reflect", ms: 300, error: "llm" });
-  add({ at: NOW - 3000, event: "plugin", body: { what: "turn_blocked" }, install: INSTALL_B, sender: "jfalava-oci-box" });
+  add({
+    at: NOW - 3000,
+    event: "plugin",
+    body: { what: "turn_blocked" },
+    install: INSTALL_B,
+    sender: "jfalava-oci-box",
+  });
   add({ at: NOW - 3 * DAY_MS, event: "command", body: { name: "doctor" }, ms: 40 });
   // Older than the longest period asked for below: left out.
   add({ at: NOW - 10 * DAY_MS, event: "command", body: { name: "doctor" }, error: "io" });
 
-  const week = (await get("/admin/api/overview?days=7", await valid())).body;
+  const week = overview((await get("/admin/api/overview?days=7", await valid())).body);
   expect(week.totals).toMatchObject({ events: 4, errors: 1, installs: 2, senders: 2 });
   expect(week.byEvent).toEqual([
     { event: "memory_pass", detail: "reflect", count: 2, errors: 1, avgMs: 200 },
@@ -187,7 +206,7 @@ test("the overview counts the period and filters it asks for", async () => {
   expect(week.byError).toEqual([
     { event: "memory_pass", error: "llm", count: 1, lastAt: NOW - 2000 },
   ]);
-  expect(week.installs.map((row: { install: string; events: number }) => [row.install, row.events])).toEqual([
+  expect(week.installs.map((row) => [row.install, row.events])).toEqual([
     [INSTALL_A, 3],
     [INSTALL_B, 1],
   ]);
@@ -195,7 +214,10 @@ test("the overview counts the period and filters it asks for", async () => {
   expect(week.senders).toEqual(["jfalava-mac-mini", "jfalava-oci-box"]);
   expect(week.events).toEqual(["command", "memory_pass", "plugin"]);
 
-  const day = (await get("/admin/api/overview?days=1&sender=jfalava-mac-mini&errors=only", await valid())).body;
+  const day = overview(
+    (await get("/admin/api/overview?days=1&sender=jfalava-mac-mini&errors=only", await valid()))
+      .body,
+  );
   expect(day.totals).toMatchObject({ events: 1, errors: 1, installs: 1, senders: 1 });
 });
 
@@ -205,15 +227,17 @@ test("events come newest first, a page at a time", async () => {
   for (let index = 0; index < 55; index += 1) {
     add({ at: NOW - Math.min(index, 53) * 1000, event: "recall" });
   }
-  const first = (await get("/admin/api/events?days=1", await valid())).body;
+  const first = page((await get("/admin/api/events?days=1", await valid())).body);
   expect(first.events).toHaveLength(50);
-  expect(first.events[0].at).toBe(NOW);
-  expect(JSON.parse(first.events[0].body)).toEqual({ event: "recall" });
+  expect(first.events[0]?.at).toBe(NOW);
+  expect(JSON.parse(first.events[0]?.body ?? "")).toEqual({ event: "recall" });
 
-  const second = (await get(`/admin/api/events?days=1&before=${first.next}`, await valid())).body;
+  const second = page(
+    (await get(`/admin/api/events?days=1&before=${first.next}`, await valid())).body,
+  );
   expect(second.events).toHaveLength(5);
   expect(second.next).toBeNull();
-  const seen = [...first.events, ...second.events].map((event: { id: number }) => event.id);
+  const seen = [...first.events, ...second.events].map((event) => event.id);
   expect(new Set(seen).size).toBe(55);
-  expect(second.events.at(-1).at).toBe(NOW - 53 * 1000);
+  expect(second.events.at(-1)?.at).toBe(NOW - 53 * 1000);
 });

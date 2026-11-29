@@ -27,11 +27,11 @@ sealed = false
 The moonrot is a wasting sickness of the river towns. It is thought incurable.
 ```
 
-| Key       | Default | Effect                                                                                       |
-| --------- | ------- | -------------------------------------------------------------------------------------------- |
-| `title`   |         | Required. Naming it in a message opens the entry.                                            |
-| `aliases` | `[]`    | Other names that open it. `/lore` and `read_lore` take a title over another entry's alias.   |
-| `opens`   | `[]`    | Entries a companion that read this one may read from then on, without a grant.               |
+| Key       | Default | Effect                                                                                      |
+| --------- | ------- | ------------------------------------------------------------------------------------------- |
+| `title`   |         | Required. Naming it in a message opens the entry.                                           |
+| `aliases` | `[]`    | Other names that open it. `/lore` and `read_lore` take a title over another entry's alias.  |
+| `opens`   | `[]`    | Entries a companion that read this one may read from then on, without a grant.              |
 | `sealed`  | `false` | Nothing a companion learns here is shared: no deeds, no released notes, only private notes. |
 
 The text is yours. clanka never rewrites it; [`clanka lore`](/cli/lore/)
@@ -60,7 +60,10 @@ memories yet:
   caption={`lore = ["moonrot", "ashford/"]`}
   messages={[
     { from: "you", text: "What are the first signs of the moonrot?" },
-    { from: "them", text: "Grey spots on the palms first, pinhead small, then a thirst water won't touch, a fortnight between them, in the two I watched here. Who's showing them? I'll come look tonight and bring the good lamp." },
+    {
+      from: "them",
+      text: "Grey spots on the palms first, pinhead small, then a thirst water won't touch, a fortnight between them, in the two I watched here. Who's showing them? I'll come look tonight and bring the good lamp.",
+    },
   ]}
 />
 
@@ -69,7 +72,10 @@ memories yet:
   caption={`lore = ["ashford/the-mill"]`}
   messages={[
     { from: "you", text: "What are the first signs of the moonrot?" },
-    { from: "them", text: "First sign's the silver creeping under the fingernails, then sleeping till noon and a ache in the bones that follows the tide. You seen that on someone, or just collecting symptoms?" },
+    {
+      from: "them",
+      text: "First sign's the silver creeping under the fingernails, then sleeping till noon and a ache in the bones that follows the tide. You seen that on someone, or just collecting symptoms?",
+    },
   ]}
 />
 

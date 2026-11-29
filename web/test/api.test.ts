@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
 import { Schema } from "effect";
+import { describe, expect, test } from "vitest";
 
 import {
   Deletion,
@@ -103,8 +103,8 @@ describe("what the server sends decodes as what the page expects", () => {
 
 describe("the doctor's repairs", () => {
   const all = Schema.decodeUnknownSync(Schema.Array(Memory))(memories);
-  const entries = Schema.decodeUnknownSync(Schema.Array(WriteEntry))(log);
-  const plan = Schema.decodeUnknownSync(RollbackPlan)(rollbackPlan);
+  const entries = Schema.decodeSync(Schema.Array(WriteEntry))(log);
+  const plan = Schema.decodeSync(RollbackPlan)(rollbackPlan);
   const companion = Schema.decodeUnknownSync(Overview)(overview);
 
   /** The page with the fixtures' companion chosen and read. */
@@ -112,7 +112,7 @@ describe("the doctor's repairs", () => {
     const listed = update(
       init({ theme: "System", token: "t", isCompanionsOpen: true }).model,
       Message.SucceededFetchCompanions({
-        companions: Schema.decodeUnknownSync(Schema.Array(Listed))(companions),
+        companions: Schema.decodeSync(Schema.Array(Listed))(companions),
       }),
     ).model;
     return update(
@@ -226,7 +226,10 @@ describe("the doctor's repairs", () => {
         reread: { rewritten, model_calls: 1, refused },
       });
 
-    const first = after(loaded(), [Message.ClickedReread({ memories: many }), Message.ClickedConfirm()]);
+    const first = after(loaded(), [
+      Message.ClickedReread({ memories: many }),
+      Message.ClickedConfirm(),
+    ]);
     expect(sent(first.commands)).toEqual([many.slice(0, REREAD_BATCH)]);
     const second = after(first.model, [answered(REREAD_BATCH)]);
     expect(sent(second.commands)).toEqual([many.slice(REREAD_BATCH, 2 * REREAD_BATCH)]);

@@ -1,5 +1,6 @@
-import { expect, test } from "bun:test";
 import type { Fetcher } from "@cloudflare/workers-types";
+import { expect, test } from "vitest";
+
 import router, { type Env } from "../src/index";
 
 interface Forwarded {

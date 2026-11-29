@@ -342,7 +342,9 @@ const DeleteMemories = Command.define("DeleteMemories", {
             : `Deleted ${plural(memories.length, "memory", "memories")} and ${plural(turns.length, "turn", "turns")} only ${memories.length === 1 ? "it" : "they"} cited.`,
           restored.length === 0
             ? []
-            : [`Current again, now that what replaced ${restored.length === 1 ? "it" : "them"} is gone: ${numbers(restored)}.`],
+            : [
+                `Current again, now that what replaced ${restored.length === 1 ? "it" : "them"} is gone: ${numbers(restored)}.`,
+              ],
         ),
       ),
       Effect.catch(failedRepair),
@@ -381,7 +383,9 @@ const RollBack = Command.define("RollBack", {
           `Rolled back to ${new Date(to).toISOString().slice(0, 19)} UTC: ${rollbackSummary(rollback)}.`,
           rollback.kept_seared.length === 0
             ? []
-            : [`Seared memories are never rolled back; left as they are: ${numbers(rollback.kept_seared)}.`],
+            : [
+                `Seared memories are never rolled back; left as they are: ${numbers(rollback.kept_seared)}.`,
+              ],
         ),
       ),
       Effect.catch(failedRepair),
@@ -543,11 +547,7 @@ const closeDialog = Update.foldChildStep({
 });
 
 /** Puts a question in the dialog and opens it, with the commands that fetch its plan. */
-const ask = (
-  model: Model,
-  asking: Asking,
-  commands: Update.Commands<Message> = [],
-): Return =>
+const ask = (model: Model, asking: Asking, commands: Update.Commands<Message> = []): Return =>
   isRepairing(model)
     ? { model }
     : Update.combine(model, [
@@ -922,19 +922,15 @@ export const update = (model: Model, message: Message) =>
       Option.match(model.maybeCompanion, {
         onNone: () => ({ model }),
         onSome: (id) =>
-          ask(
-            model,
-            Asking.Rollback({ entry, plan: RollbackPlanData.Loading(), typedName: "" }),
-            [
-              FetchRollbackPlan({
-                token: model.token,
-                generation: model.generation,
-                id,
-                entry: entry.id,
-                to: entry.created_at,
-              }),
-            ],
-          ),
+          ask(model, Asking.Rollback({ entry, plan: RollbackPlanData.Loading(), typedName: "" }), [
+            FetchRollbackPlan({
+              token: model.token,
+              generation: model.generation,
+              id,
+              entry: entry.id,
+              to: entry.created_at,
+            }),
+          ]),
       }),
 
     ChangedTypedName: ({ value }) => ({
@@ -956,28 +952,34 @@ export const update = (model: Model, message: Message) =>
             Nothing: () => (current) => ({ model: current }),
             EndSession: () => (current) =>
               run(current, "Ending the conversation", EndSession({ token, id })),
-            Delete: ({ memories }) => (current) =>
-              run(current, "Deleting", DeleteMemories({ token, id, memories })),
-            Reread: ({ memories }) => (current) =>
-              isRepairing(current)
-                ? { model: current }
-                : reread(current, id, {
-                    waiting: memories,
-                    total: memories.length,
-                    rewritten: 0,
-                    refused: [],
-                  }),
+            Delete:
+              ({ memories }) =>
+              (current) =>
+                run(current, "Deleting", DeleteMemories({ token, id, memories })),
+            Reread:
+              ({ memories }) =>
+              (current) =>
+                isRepairing(current)
+                  ? { model: current }
+                  : reread(current, id, {
+                      waiting: memories,
+                      total: memories.length,
+                      rewritten: 0,
+                      refused: [],
+                    }),
             // Without the plan there is nothing the owner has agreed to.
-            Rollback: ({ entry, plan }) => (current) =>
-              Option.match(AsyncData.getData(plan), {
-                onNone: () => ({ model: current }),
-                onSome: ({ seen }) =>
-                  run(
-                    current,
-                    "Rolling back",
-                    RollBack({ token, id, to: entry.created_at, seen }),
-                  ),
-              }),
+            Rollback:
+              ({ entry, plan }) =>
+              (current) =>
+                Option.match(AsyncData.getData(plan), {
+                  onNone: () => ({ model: current }),
+                  onSome: ({ seen }) =>
+                    run(
+                      current,
+                      "Rolling back",
+                      RollBack({ token, id, to: entry.created_at, seen }),
+                    ),
+                }),
           });
           return Update.combine(model, [start, closeDialog]);
         },
@@ -1022,9 +1024,7 @@ export const update = (model: Model, message: Message) =>
     SucceededFetchRollbackPlan: ({ generation, entry, plan }) => ({
       model: modifyFields(model, {
         asking: (asking) =>
-          generation === model.generation &&
-          asking._tag === "Rollback" &&
-          asking.entry.id === entry
+          generation === model.generation && asking._tag === "Rollback" && asking.entry.id === entry
             ? Asking.Rollback({
                 ...asking,
                 plan: AsyncData.settle<RollbackPlan, string>(Result.succeed(plan))(asking.plan),
@@ -1036,9 +1036,7 @@ export const update = (model: Model, message: Message) =>
     FailedFetchRollbackPlan: ({ generation, entry, error }) => ({
       model: modifyFields(model, {
         asking: (asking) =>
-          generation === model.generation &&
-          asking._tag === "Rollback" &&
-          asking.entry.id === entry
+          generation === model.generation && asking._tag === "Rollback" && asking.entry.id === entry
             ? Asking.Rollback({
                 ...asking,
                 plan: AsyncData.settle<RollbackPlan, string>(Result.fail(error))(asking.plan),

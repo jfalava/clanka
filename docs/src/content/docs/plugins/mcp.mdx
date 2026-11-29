@@ -32,14 +32,14 @@ model who it is and how to use the tools.
 
 The host's model follows one fixed order on every user message:
 
-| Tool         | When                         | What it does                                                                                                |
-| ------------ | ---------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `begin_turn` | First, before the reply      | Records the message and returns the companion's memories, mood and notes for this turn.                     |
-| `end_turn`   | Last, after the reply        | Saves the reply so the exchange can be remembered. After a `zz` goodnight, it also sleeps.                  |
-| `recall`     | Optional                     | Searches long-term memory on purpose. `begin_turn` already brings up what is relevant.                      |
-| `read_lore`  | Optional                     | Opens a [lore](/lore/reading/) entry that `begin_turn` lists. An entry the user names opens by itself.       |
-| `sleep`      | When the user says goodnight | Ends the conversation at once; it becomes memories in the background.                                       |
-| `wake_up`    | In a dream                   | Asks to wake from a [dream](/conversations/dreams/), quoting the words that wake the companion. |
+| Tool         | When                         | What it does                                                                                           |
+| ------------ | ---------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `begin_turn` | First, before the reply      | Records the message and returns the companion's memories, mood and notes for this turn.                |
+| `end_turn`   | Last, after the reply        | Saves the reply so the exchange can be remembered. After a `zz` goodnight, it also sleeps.             |
+| `recall`     | Optional                     | Searches long-term memory on purpose. `begin_turn` already brings up what is relevant.                 |
+| `read_lore`  | Optional                     | Opens a [lore](/lore/reading/) entry that `begin_turn` lists. An entry the user names opens by itself. |
+| `sleep`      | When the user says goodnight | Ends the conversation at once; it becomes memories in the background.                                  |
+| `wake_up`    | In a dream                   | Asks to wake from a [dream](/conversations/dreams/), quoting the words that wake the companion.        |
 
 The doctor is never a tool. The [doctor token](/souls/traits/#the-doctor-token)
 freezes memory, and the CLI does the rest.

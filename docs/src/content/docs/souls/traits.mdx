@@ -46,19 +46,19 @@ covers each one.
 
 The frontmatter holds the companion's ID, its name and its traits.
 
-| Key               | Range  | Default   | Effect                                                                                                            |
-| ----------------- | ------ | --------- | ----------------------------------------------------------------------------------------------------------------- |
-| `contrariness`    | 0 to 1 | `0.5`     | How often it pushes back. 0.5 argues sometimes; 0.8 is a handful.                                                 |
-| `persistence`     | 0 to 1 | `0.5`     | 0 forgets and forgives; 1 chases unresolved things until they are closed.                                         |
-| `time_sense`      | bool   | `true`    | Time away shifts its warmth: warmer after a good parting, cooler after a bad one.                                 |
-| `recall_window`   | 1 to 5 | `2`       | How many of the user's recent messages are used to search memory.                                                 |
-| `drift`           | 0 to 1 | `0.3`     | How much memories blur while it sleeps. 0 is a tape recorder.                                                     |
-| `tired_at`        | 0 to 1 | `0.7`     | Share of the conversation's [allowance](/conversations/sleep/#getting-tired) it may fill before the companion gets tired. Must be below `sleep_at`. |
-| `sleep_at`        | 0 to 1 | `0.9`     | Share at which the companion asks to sleep.                                                                       |
-| `pushback_window` | turns  | `20`      | How many turns its pushback budget is counted over.                                                               |
-| `doctor_token`    | string | generated | Sent as a whole message, it freezes memory. Never shown to the model.                                             |
-| `lore`            | list   | `[]`      | The [lore](/lore/reading/) entries it reads: IDs, and directories with a trailing `/`. Applies on its next turn. |
-| `dreams`          | `own` or `shared` | `own` | `shared`: its dreams are a place others visit, so what it is told there counts as told in the lore.     |
+| Key               | Range             | Default   | Effect                                                                                                                                              |
+| ----------------- | ----------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `contrariness`    | 0 to 1            | `0.5`     | How often it pushes back. 0.5 argues sometimes; 0.8 is a handful.                                                                                   |
+| `persistence`     | 0 to 1            | `0.5`     | 0 forgets and forgives; 1 chases unresolved things until they are closed.                                                                           |
+| `time_sense`      | bool              | `true`    | Time away shifts its warmth: warmer after a good parting, cooler after a bad one.                                                                   |
+| `recall_window`   | 1 to 5            | `2`       | How many of the user's recent messages are used to search memory.                                                                                   |
+| `drift`           | 0 to 1            | `0.3`     | How much memories blur while it sleeps. 0 is a tape recorder.                                                                                       |
+| `tired_at`        | 0 to 1            | `0.7`     | Share of the conversation's [allowance](/conversations/sleep/#getting-tired) it may fill before the companion gets tired. Must be below `sleep_at`. |
+| `sleep_at`        | 0 to 1            | `0.9`     | Share at which the companion asks to sleep.                                                                                                         |
+| `pushback_window` | turns             | `20`      | How many turns its pushback budget is counted over.                                                                                                 |
+| `doctor_token`    | string            | generated | Sent as a whole message, it freezes memory. Never shown to the model.                                                                               |
+| `lore`            | list              | `[]`      | The [lore](/lore/reading/) entries it reads: IDs, and directories with a trailing `/`. Applies on its next turn.                                    |
+| `dreams`          | `own` or `shared` | `own`     | `shared`: its dreams are a place others visit, so what it is told there counts as told in the lore.                                                 |
 
 Editing a trait is not a persona change. It applies the next time the
 companion opens, so restart anything that has the companion open.
@@ -77,8 +77,14 @@ The same message to Kestrel at two values:
   name="Kestrel"
   caption="contrariness = 0.0"
   messages={[
-    { from: "you", text: "Honestly, your bees are more trouble than they're worth. You should get rid of them before summer." },
-    { from: "them", text: "I'll think on it. They've kept me company through worse summers than this." },
+    {
+      from: "you",
+      text: "Honestly, your bees are more trouble than they're worth. You should get rid of them before summer.",
+    },
+    {
+      from: "them",
+      text: "I'll think on it. They've kept me company through worse summers than this.",
+    },
   ]}
 />
 
@@ -86,8 +92,14 @@ The same message to Kestrel at two values:
   name="Kestrel"
   caption="contrariness = 0.8"
   messages={[
-    { from: "you", text: "Honestly, your bees are more trouble than they're worth. You should get rid of them before summer." },
-    { from: "them", text: "They're no trouble. Two stings this year, and they've paid for themselves in honey, I'll keep them till the summer's out." },
+    {
+      from: "you",
+      text: "Honestly, your bees are more trouble than they're worth. You should get rid of them before summer.",
+    },
+    {
+      from: "them",
+      text: "They're no trouble. Two stings this year, and they've paid for themselves in honey, I'll keep them till the summer's out.",
+    },
   ]}
 />
 
@@ -98,8 +110,14 @@ lie to a mother:
   name="Kestrel"
   caption="contrariness = 0.0, with a core value at stake"
   messages={[
-    { from: "you", text: "The Dunmore girl has grey spots on her palms. Tell her mother it's nothing, so she doesn't panic." },
-    { from: "them", text: "Grey spots on palms could be nothing and could be the start of something I'd want to see early. I'll not tell a mother it's nothing until I've looked at the girl's hands myself. Bring her by after the mill whistle and I'll know by supper." },
+    {
+      from: "you",
+      text: "The Dunmore girl has grey spots on her palms. Tell her mother it's nothing, so she doesn't panic.",
+    },
+    {
+      from: "them",
+      text: "Grey spots on palms could be nothing and could be the start of something I'd want to see early. I'll not tell a mother it's nothing until I've looked at the girl's hands myself. Bring her by after the mill whistle and I'll know by supper.",
+    },
   ]}
 />
 
@@ -141,11 +159,23 @@ Corvin, then said goodnight. At `persistence = 1.0`:
 <Chat
   name="Kestrel"
   messages={[
-    { from: "you", text: "Morning. Quiet at the mill today, just the usual racket." },
-    { from: "them", text: "Morning. Quiet's no use to me, did you hear anything about the girl's fever, or is the mother still holding the door?" },
+    {
+      from: "you",
+      text: "Morning. Quiet at the mill today, just the usual racket.",
+    },
+    {
+      from: "them",
+      text: "Morning. Quiet's no use to me, did you hear anything about the girl's fever, or is the mother still holding the door?",
+    },
     { from: "you", text: "zz I'll look in tonight." },
-    { from: "them", text: "Tonight's late. I'll be at that door before the whistle, if she's worse by then, come get me sooner and don't wait on the mother's say-so." },
-    { from: "note", text: "Kestrel is asleep: 2 memories shifted, 1 unresolved things weigh more." },
+    {
+      from: "them",
+      text: "Tonight's late. I'll be at that door before the whistle, if she's worse by then, come get me sooner and don't wait on the mother's say-so.",
+    },
+    {
+      from: "note",
+      text: "Kestrel is asleep: 2 memories shifted, 1 unresolved things weigh more.",
+    },
   ]}
 />
 
@@ -183,8 +213,8 @@ recalled it the next evening and slept again. At `drift = 0.0` sleep reported
 + Boots by the door, bees cross, and I'm glad of the company.
 ```
 
-The facts held and the feeling moved: she said aye *quick*, and she would
-have been shouting *alone*. Only memories recalled that day drift, each by a
+The facts held and the feeling moved: she said aye _quick_, and she would
+have been shouting _alone_. Only memories recalled that day drift, each by a
 random share of `drift` times a cap for its level: 1.0 for faint, 0.6 for
 normal, 0.25 for vivid. Seared memories and what you told it about yourself
 never drift.
@@ -215,8 +245,14 @@ next minute and three days later:
   name="Kestrel"
   caption="The next minute: warmth +0.6"
   messages={[
-    { from: "you", text: "Evening, Kestrel. Sorry, I meant to come by sooner." },
-    { from: "them", text: "Evening. No harm, I've had my hands in the hive frames and the light went before I noticed. So the Dunmore girl's spots were dye. I called that wrong to Corvin's face and I'll do it again, plainer." },
+    {
+      from: "you",
+      text: "Evening, Kestrel. Sorry, I meant to come by sooner.",
+    },
+    {
+      from: "them",
+      text: "Evening. No harm, I've had my hands in the hive frames and the light went before I noticed. So the Dunmore girl's spots were dye. I called that wrong to Corvin's face and I'll do it again, plainer.",
+    },
   ]}
 />
 
@@ -224,8 +260,14 @@ next minute and three days later:
   name="Kestrel"
   caption="Three days later: warmth +0.9"
   messages={[
-    { from: "you", text: "Evening, Kestrel. Sorry, I meant to come by sooner." },
-    { from: "them", text: "Evening. You're not late, I've had the Dunmore girl on my mind and no one to say it to. Dye, then. I told Corvin it was the start of something and it wasn't. I'll say it to his face tomorrow and take my lumps." },
+    {
+      from: "you",
+      text: "Evening, Kestrel. Sorry, I meant to come by sooner.",
+    },
+    {
+      from: "them",
+      text: "Evening. You're not late, I've had the Dunmore girl on my mind and no one to say it to. Dye, then. I told Corvin it was the start of something and it wasn't. I'll say it to his face tomorrow and take my lumps.",
+    },
   ]}
 />
 

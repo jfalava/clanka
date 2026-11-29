@@ -118,7 +118,13 @@ const llmsUrl = Astro.site
       headings, and the logo.
     */}
     {[plex400, plex500, plex600, plex700].map((href) => (
-      <link rel="preload" href={href} as="font" type="font/woff2" crossorigin="anonymous" />
+      <link
+        rel="preload"
+        href={href}
+        as="font"
+        type="font/woff2"
+        crossorigin="anonymous"
+      />
     ))}
     <NimbusHead
       title={title}

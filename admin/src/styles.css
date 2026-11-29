@@ -188,16 +188,16 @@
 }
 
 @utility type-meta {
-  @apply text-xs leading-relaxed text-muted-foreground;
+  @apply text-muted-foreground text-xs leading-relaxed;
 }
 
 /* Field captions, column headers and status tags; callers choose the color. */
 @utility type-label {
-  @apply font-mono text-label tracking-[0.08em] uppercase;
+  @apply text-label font-mono tracking-[0.08em] uppercase;
 }
 
 @utility app-frame {
-  @apply mx-auto w-full max-w-screen-2xl border-x border-border;
+  @apply border-border mx-auto w-full max-w-screen-2xl border-x;
 }
 
 @utility page-gutters {
@@ -261,11 +261,11 @@
   }
 
   html {
-    @apply min-w-[320px] bg-background font-sans;
+    @apply bg-background min-w-[320px] font-sans;
   }
 
   body {
-    @apply m-0 min-w-[320px] bg-background font-sans text-foreground antialiased;
+    @apply bg-background text-foreground m-0 min-w-[320px] font-sans antialiased;
   }
 
   a {

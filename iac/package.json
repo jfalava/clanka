@@ -4,24 +4,32 @@
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
-    "ci:deploy": "CLANKA_DEPLOY_CONFIG=./clanka.production.deploy.json alchemy deploy --yes",
-    "deploy": "CLANKA_DEPLOY_CONFIG=./clanka.production.deploy.json alchemy deploy",
-    "destroy": "CLANKA_DEPLOY_CONFIG=./clanka.production.deploy.json alchemy destroy",
-    "plan": "CLANKA_DEPLOY_CONFIG=./clanka.production.deploy.json alchemy plan",
-    "test": "bun test",
-    "typecheck": "tsc --noEmit"
+    "check": "bun run lint && bun run format:check && bun run typecheck && bun run test",
+    "ci:deploy": "CLANKA_DEPLOY_CONFIG=./clanka.production.deploy.json alchemy deploy --stage live_jfalava --yes",
+    "deploy": "CLANKA_DEPLOY_CONFIG=./clanka.production.deploy.json alchemy deploy --stage live_jfalava",
+    "destroy": "CLANKA_DEPLOY_CONFIG=./clanka.production.deploy.json alchemy destroy --stage live_jfalava",
+    "fix": "bun run lint:fix && bun run format",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "lint": "oxlint --type-aware --type-check",
+    "lint:fix": "oxlint --type-aware --type-check --fix",
+    "plan": "CLANKA_DEPLOY_CONFIG=./clanka.production.deploy.json alchemy plan --stage live_jfalava",
+    "test": "vitest run",
+    "typecheck": "effect-tsgo tsrs --noEmit"
   },
   "dependencies": {
-    "@alchemy.run/cloudflare": "2.0.0-beta.85",
-    "@effect/platform-bun": "4.1.2",
-    "@effect/platform-node": "4.1.2",
-    "alchemy": "2.0.0-beta.85",
-    "effect": "4.1.2"
+    "@alchemy.run/cloudflare": "catalog:iac",
+    "@effect/platform-bun": "catalog:effect",
+    "@effect/platform-node": "catalog:effect",
+    "alchemy": "catalog:iac",
+    "effect": "catalog:effect"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "5.20261104.1",
-    "@types/node": "26.6.6",
-    "bun-types": "1.4.4",
-    "typescript": "6.0.2"
+    "@cloudflare/workers-types": "catalog:types",
+    "@types/node": "catalog:types",
+    "oxfmt": "catalog:build",
+    "oxlint": "catalog:build",
+    "tsrs": "catalog:build",
+    "vitest": "catalog:build"
   }
 }

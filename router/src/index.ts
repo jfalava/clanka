@@ -1,3 +1,4 @@
+import type { Fetcher } from "@cloudflare/workers-types";
 // The Worker on the deployment's hostname (clanka.jfa.dev for this
 // repository's): /ingest goes to the diagnostics endpoint (ingest/), /admin to
 // the telemetry console (admin/) and everything else to the docs. All three are
@@ -5,7 +6,6 @@
 // same zone answers 522. A deployment may leave out the console and the docs
 // (iac/src/deploy-config.ts); their paths then answer 404.
 import { Hono, type Handler } from "hono";
-import type { Fetcher } from "@cloudflare/workers-types";
 
 export interface Env {
   INGEST: Fetcher;

@@ -98,8 +98,14 @@ not at all in a terminal.
     name="Nightshade"
     caption="Telegram: one line per speaker in one message"
     messages={[
-      { from: "you", text: "*drops the keys on the counter* I'm back. Long day.\nMara: *without looking up* He's been grumpy since noon.\n*glares at her* I have not." },
-      { from: "them", text: "*glances between you two* Since noon? That's early, even for you." },
+      {
+        from: "you",
+        text: "*drops the keys on the counter* I'm back. Long day.\nMara: *without looking up* He's been grumpy since noon.\n*glares at her* I have not.",
+      },
+      {
+        from: "them",
+        text: "*glances between you two* Since noon? That's early, even for you.",
+      },
     ]}
   />
   <ChatMockup
@@ -107,8 +113,14 @@ not at all in a terminal.
     name="Nightshade"
     caption="An iOS chat app, such as Hermes's"
     messages={[
-      { from: "you", text: "*sits on the edge of the bed* Can I tell you something?" },
-      { from: "them", text: "*closes the book, keeps a finger in the page* Always. Go on." },
+      {
+        from: "you",
+        text: "*sits on the edge of the bed* Can I tell you something?",
+      },
+      {
+        from: "them",
+        text: "*closes the book, keeps a finger in the page* Always. Go on.",
+      },
       { from: "you", text: "I haven't told Mara about the job." },
       { from: "them", text: "*quietly* Then don't tell me first." },
     ]}
@@ -120,8 +132,14 @@ not at all in a terminal.
   name="Nightshade"
   caption="clanka chat: each line is a message, so Mara goes on yours"
   messages={[
-    { from: "you", text: "*drops the keys on the counter* I'm back. Long day. Mara: *without looking up* He's been grumpy since noon." },
-    { from: "them", text: "*glances between you two* Since noon? That's early, even for you." },
+    {
+      from: "you",
+      text: "*drops the keys on the counter* I'm back. Long day. Mara: *without looking up* He's been grumpy since noon.",
+    },
+    {
+      from: "them",
+      text: "*glances between you two* Since noon? That's early, even for you.",
+    },
   ]}
 />
 
@@ -150,7 +168,10 @@ Backticks and run-on voices together, as Telegram shows them:
     name="Nightshade"
     caption="Mara in backticks turns into code"
     messages={[
-      { from: "you", text: "*drops the keys* I'm back. `Mara: He's been grumpy since noon.` *glares at her* I have not." },
+      {
+        from: "you",
+        text: "*drops the keys* I'm back. `Mara: He's been grumpy since noon.` *glares at her* I have not.",
+      },
       { from: "them", text: "*looks from you to Mara* Since noon?" },
     ]}
   />
@@ -163,7 +184,7 @@ the soul, under how it talks:
 
 ```md
 You speak as yourself, with no name before your words. Put what you do in
-*single asterisks*, short. Lines that start with a name and a colon are
+_single asterisks_, short. Lines that start with a name and a colon are
 other people the user plays: answer them, but never write their lines or the
 user's.
 ```

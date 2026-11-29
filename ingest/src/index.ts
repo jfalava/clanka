@@ -26,7 +26,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // characters, is not an event, whatever sent it. This keeps a changed or
 // broken client from storing text here. It cannot tell a short phrase from a
 // word, so it limits what gets in and proves nothing about it.
-const WORD = /^[A-Za-z0-9_.\/ -]{0,64}$/;
+const WORD = /^[A-Za-z0-9_./ -]{0,64}$/;
 const NAME = /^[a-z_]{1,32}$/;
 const INSTALL = /^[0-9a-f]{32}$/;
 const MAX_ITEMS = 32;
@@ -131,8 +131,11 @@ const body = (request: Request, limit: number) =>
       let text = "";
       let length = 0;
       for (;;) {
-        const { done, value } = await reader.read();
-        if (done) return text + decoder.decode();
+        // Workers types a body's chunks as `any`; a request body only ever yields bytes.
+        const chunk: ReadableStreamReadResult<unknown> = await reader.read();
+        if (chunk.done) return text + decoder.decode();
+        const value = chunk.value;
+        if (!(value instanceof Uint8Array)) throw new TypeError("a body chunk that is not bytes");
         length += value.byteLength;
         if (length > limit) {
           await reader.cancel();
@@ -256,7 +259,9 @@ export default {
           // Not a 2xx, so the sender keeps its events and sends them again.
           StoreError: ({ cause }) =>
             Effect.sync(() => {
-              console.error(JSON.stringify({ message: "the database failed", cause: String(cause) }));
+              console.error(
+                JSON.stringify({ message: "the database failed", cause: String(cause) }),
+              );
               return json(503, { error: "the events could not be stored; send them again later" });
             }),
         }),

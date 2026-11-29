@@ -26,7 +26,7 @@ const rows = <S extends Schema.Top>(
         .all(),
     catch: (cause) => new StoreError({ cause }),
   }).pipe(
-    Effect.flatMap(({ results }) => Schema.decodeUnknownEffect(Schema.Array(schema))(results)),
+    Effect.flatMap(({ results }) => Schema.decodeEffect(Schema.Array(schema))(results)),
     Effect.mapError((cause) => (cause instanceof StoreError ? cause : new StoreError({ cause }))),
   );
 

@@ -1,0 +1,31 @@
+{
+  "$schema": "./node_modules/@effect/tsgo/schema.json",
+  // Shared by every TypeScript workspace except docs, which extends Astro's base as well
+  // and is typechecked by `astro check`.
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
+    "noUncheckedIndexedAccess": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "plugins": [
+      {
+        // `effect-tsgo tsrs --noEmit` reports these diagnostics in the same pass as type
+        // errors. The exit policy stays at the plugin's default: errors and warnings fail
+        // the typecheck, suggestions do not.
+        "name": "@effect/language-service",
+        // Unstable Effect v4 modules the console's API and its client are built on, by design.
+        // Any other unstable API fails unstableApiUsage.
+        "allowedUnstableApis": ["effect/http", "effect/http-api"]
+      }
+    ]
+  }
+}

@@ -195,7 +195,11 @@ export const update = (model: Model, message: Message) =>
 
     FailedFetchOverview: ({ generation, error }) =>
       generation === model.generation
-        ? { model: modifyFields(model, { overview: AsyncData.settle<Overview, string>(Result.fail(error)) }) }
+        ? {
+            model: modifyFields(model, {
+              overview: AsyncData.settle<Overview, string>(Result.fail(error)),
+            }),
+          }
         : { model },
 
     SucceededFetchEvents: ({ generation, page, isAppend }) => {

@@ -1,55 +1,55 @@
-import { Select as FoldkitSelect } from '@foldkit/ui'
-import type { Html, HtmlBuilder } from 'foldkit/html'
+import { Select as FoldkitSelect } from "@foldkit/ui";
+import type { Html, HtmlBuilder } from "foldkit/html";
+import { ChevronDown } from "lucide";
 
-import { icon } from '@/lib/icons'
-import { ChevronDown } from 'lucide'
-import { cn } from '@/lib/utils'
+import { icon } from "@/lib/icons";
+import { cn } from "@/lib/utils";
 
 /** Stateless styled native `<select>` — use when every option is always
  *  visible and plain. For a searchable/filterable dropdown submodel, use
  *  `select` (Listbox-backed) instead. */
 
-export const nativeSelectSizeKeys = ['default', 'sm'] as const
-export type NativeSelectSize = (typeof nativeSelectSizeKeys)[number]
+export const nativeSelectSizeKeys = ["default", "sm"] as const;
+export type NativeSelectSize = (typeof nativeSelectSizeKeys)[number];
 
 /** Upstream NativeSelect select string. */
 export const nativeSelectClass =
-  'border-input placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 dark:hover:bg-input/50 focus-visible:border-ring focus-visible:ring-ring/30 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:aria-invalid:border-destructive/50 h-7 w-full min-w-0 cursor-pointer appearance-none rounded-md border bg-transparent py-0.5 pr-7 pl-2 text-xs/relaxed transition-colors select-none focus-visible:ring-2 aria-invalid:ring-2 data-[size=sm]:h-7 data-[size=sm]:rounded-[min(var(--radius-md),10px)] data-[size=sm]:py-0.5 aria-disabled:pointer-events-none aria-disabled:cursor-not-allowed data-disabled:pointer-events-none data-disabled:cursor-not-allowed outline-none disabled:pointer-events-none disabled:cursor-not-allowed'
+  "border-input placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 dark:hover:bg-input/50 focus-visible:border-ring focus-visible:ring-ring/30 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:aria-invalid:border-destructive/50 h-7 w-full min-w-0 cursor-pointer appearance-none rounded-md border bg-transparent py-0.5 pr-7 pl-2 text-xs/relaxed transition-colors select-none focus-visible:ring-2 aria-invalid:ring-2 data-[size=sm]:h-7 data-[size=sm]:rounded-[min(var(--radius-md),10px)] data-[size=sm]:py-0.5 aria-disabled:pointer-events-none aria-disabled:cursor-not-allowed data-disabled:pointer-events-none data-disabled:cursor-not-allowed outline-none disabled:pointer-events-none disabled:cursor-not-allowed";
 
 /** Upstream NativeSelect wrapper string. */
 export const nativeSelectWrapperClass =
-  'has-[select[aria-disabled=true]]:opacity-50 has-[select[data-disabled]]:opacity-50 group/native-select relative w-fit has-[select:disabled]:opacity-50'
+  "has-[select[aria-disabled=true]]:opacity-50 has-[select[data-disabled]]:opacity-50 group/native-select relative w-fit has-[select:disabled]:opacity-50";
 
 export const nativeSelectIconClass =
-  'text-muted-foreground top-1/2 right-2 size-3.5 -translate-y-1/2 pointer-events-none absolute select-none'
+  "text-muted-foreground top-1/2 right-2 size-3.5 -translate-y-1/2 pointer-events-none absolute select-none";
 
-export const nativeSelectOptionClass = 'bg-[Canvas] text-[CanvasText]'
+export const nativeSelectOptionClass = "bg-[Canvas] text-[CanvasText]";
 
-export const nativeSelectOptGroupClass = 'bg-[Canvas] text-[CanvasText]'
+export const nativeSelectOptGroupClass = "bg-[Canvas] text-[CanvasText]";
 
-export const nativeSelectLabelClass = 'type-label text-muted-foreground'
-export const nativeSelectDescriptionClass = 'text-sm text-muted-foreground'
-export const nativeSelectFieldWrapperClass = 'flex w-full flex-col gap-1.5'
+export const nativeSelectLabelClass = "type-label text-muted-foreground";
+export const nativeSelectDescriptionClass = "text-sm text-muted-foreground";
+export const nativeSelectFieldWrapperClass = "flex w-full flex-col gap-1.5";
 
 export type NativeSelectConfig<M> = Readonly<{
-  id: string
-  label: string
-  description?: string
-  onChange?: (value: string) => M
-  value?: string
-  size?: NativeSelectSize
-  isDisabled?: boolean
-  isInvalid?: boolean
-  isAutofocus?: boolean
-  name?: string
+  id: string;
+  label: string;
+  description?: string;
+  onChange?: (value: string) => M;
+  value?: string;
+  size?: NativeSelectSize;
+  isDisabled?: boolean;
+  isInvalid?: boolean;
+  isAutofocus?: boolean;
+  name?: string;
   /** `<option>` elements — pass prebuilt markup, e.g.
    *  `cities.map((city) => h.option([], [city]))`. */
-  options: ReadonlyArray<Html | string>
-  className?: string
-  labelClass?: string
-  descriptionClass?: string
-  wrapperClass?: string
-}>
+  options: ReadonlyArray<Html | string>;
+  className?: string;
+  labelClass?: string;
+  descriptionClass?: string;
+  wrapperClass?: string;
+}>;
 
 /** Styled native select with label, chevron and optional description, built
  *  on the @foldkit/ui Select helper. Mirrors the shadcn v4 `native-select.tsx`:
@@ -91,22 +91,22 @@ export const nativeSelect = <M>(config: NativeSelectConfig<M>, h: HtmlBuilder<M>
             h.div(
               [
                 h.Class(cn(nativeSelectWrapperClass)),
-                h.DataAttribute('slot', 'native-select-wrapper'),
-                h.DataAttribute('size', config.size ?? 'default'),
+                h.DataAttribute("slot", "native-select-wrapper"),
+                h.DataAttribute("size", config.size ?? "default"),
               ],
               [
                 h.select(
                   [
                     ...attributes.select,
-                    h.DataAttribute('slot', 'native-select'),
-                    h.DataAttribute('size', config.size ?? 'default'),
+                    h.DataAttribute("slot", "native-select"),
+                    h.DataAttribute("size", config.size ?? "default"),
                     h.Class(cn(nativeSelectClass, config.className)),
                   ],
                   config.options,
                 ),
                 h.span(
                   [
-                    h.DataAttribute('slot', 'native-select-icon'),
+                    h.DataAttribute("slot", "native-select-icon"),
                     h.Class(nativeSelectIconClass),
                     h.AriaHidden(true),
                   ],
@@ -127,9 +127,9 @@ export const nativeSelect = <M>(config: NativeSelectConfig<M>, h: HtmlBuilder<M>
         ),
     },
     h,
-  )
+  );
 
-export const nativeSelectChevron = <M>(h: HtmlBuilder<M>): Html => icon(h, ChevronDown, 'size-4')
+export const nativeSelectChevron = <M>(h: HtmlBuilder<M>): Html => icon(h, ChevronDown, "size-4");
 
 /** Helper to render an `<option>` with correct data-slot and Canvas colors. */
 export const nativeSelectOption = <M>(
@@ -139,12 +139,12 @@ export const nativeSelectOption = <M>(
   h.option(
     [
       h.Value(config.value),
-      h.DataAttribute('slot', 'native-select-option'),
+      h.DataAttribute("slot", "native-select-option"),
       h.Class(cn(nativeSelectOptionClass, config.className)),
       ...(config.isDisabled === true ? [h.Disabled(true)] : []),
     ],
     [config.label],
-  )
+  );
 
 /** Helper to render an `<optgroup>` with correct data-slot and Canvas colors. */
 export const nativeSelectOptGroup = <M>(
@@ -154,9 +154,9 @@ export const nativeSelectOptGroup = <M>(
 ): Html =>
   h.optgroup(
     [
-      h.DataAttribute('slot', 'native-select-optgroup'),
+      h.DataAttribute("slot", "native-select-optgroup"),
       h.Class(cn(nativeSelectOptGroupClass, config.className)),
-      h.Attribute('label', config.label),
+      h.Attribute("label", config.label),
     ],
     [...children],
-  )
+  );
