@@ -30,6 +30,7 @@
       "build": {
         "@cloudflare/oxlint-config": "0.2.0",
         "@effect/tsgo": "0.74.1",
+        "@jfalava/ts-standard": "0.2.2",
         "@oxlint/plugins": "1.95.0",
         "oxfmt": "0.80.0",
         "oxlint": "1.95.0",
@@ -61,7 +62,7 @@
   },
   "type": "module",
   "scripts": {
-    "check": "bun run --workspaces check && oxfmt --check",
+    "check": "bun run --workspaces check && oxfmt --check && bun run standard:check",
     "ci:build": "bun run check",
     "ci:deploy": "bun run --cwd iac ci:deploy",
     "deploy": "bun run --cwd iac deploy",
@@ -72,12 +73,14 @@
     "lint": "bun run --workspaces --if-present lint",
     "plan": "bun run --cwd iac plan",
     "prepare": "effect-tsgo patch --no-typescript --tsrs --oxlint",
+    "standard:check": "ts-standard",
     "test": "bun run --workspaces --if-present test",
     "typecheck": "bun run --workspaces --if-present typecheck"
   },
   "devDependencies": {
     "@cloudflare/oxlint-config": "catalog:build",
     "@effect/tsgo": "catalog:build",
+    "@jfalava/ts-standard": "catalog:build",
     "@oxlint/plugins": "catalog:build",
     "oxfmt": "catalog:build",
     "oxlint": "catalog:build",
