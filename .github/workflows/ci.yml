@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
 
 concurrency:
@@ -16,46 +16,110 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # A known vulnerability in a locked dependency fails here, and `check` is
-  # skipped until the dependency moves or deny.toml ignores the advisory.
-  advisories:
-    uses: ./.github/workflows/advisories.yml
+  # Decides whether `check` runs. A skipped `check` still satisfies the branch rule, which a
+  # workflow skipped by `paths-ignore` would not. Every path counts as code except the ones
+  # negated below. On a pull request the diff is against the base branch, on a push to the
+  # default branch against the previous push, and on any other branch against its merge
+  # base with the default branch.
+  #
+  # `check` is skipped only when this job reports `code` as false. If this job fails, its
+  # output is empty and `check` runs anyway, so the branch rule needs only `check`.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+      rust: ${{ steps.filter.outputs.rust }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        with:
+          predicate-quantifier: some-with-excludes
+          filters: |
+            code:
+              - "**"
+              - "!**/README.md"
+              - "!**/AGENTS.md"
+              - "!**/CLAUDE.md"
+              - "!LICENSE*"
+              - "!.agents/**"
+              - "!.zed/**"
+              - "!.vscode/**"
+              - "!.github/dependabot.yml"
+              # clanka: the docs site's agent guide, and the license texts REUSE.toml points at.
+              - "!docs/AGENT.md"
+              - "!LICENSES/**"
+              - "!REUSE.toml"
+            # clanka: what cargo builds or tests reads, which `advisories` and `rust` run on: the
+            # crates and their config, the files outside crates/ that include_str!, build.rs and
+            # the tests read, and the workflows.
+            rust:
+              - "crates/**"
+              - "Cargo.toml"
+              - "Cargo.lock"
+              - "deny.toml"
+              - "rust-toolchain*"
+              - ".cargo/**"
+              - "hermes/**"
+              - "skills/**"
+              - "web/dist/**"
+              - "web/test/fixtures/**"
+              - ".github/workflows/**"
+
   check:
-    needs: advisories
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-${{ runner.arch }}-
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+
+  # RustSec advisories against Cargo.lock, unless `changes` reports `rust` as false. The gate is an
+  # input, not this job's `if`: a skipped call reports its check as `advisories`, one that runs as
+  # `advisories / advisories`, so the call always runs and the branch rule requires the second
+  # name. The same workflow also runs weekly on its own schedule.
+  advisories:
+    needs: changes
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/advisories.yml
+    with:
+      enabled: ${{ needs.changes.outputs.rust != 'false' }}
+
+  # The Rust workspace. Cargo is its own task runner, so the steps stay inline. Skipped only when
+  # `changes` reports `rust` as false; it runs after `advisories` and stops when that did not pass,
+  # so no Rust is linted or tested on a lockfile with a known vulnerability.
+  rust:
+    needs: [changes, advisories]
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - name: The advisories passed
+        if: needs.advisories.result != 'success'
+        run: |
+          echo "::error::advisories ended with ${{ needs.advisories.result }}; see that job, or deny.toml for an advisory with no fix"
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The workspace's rust-version, not a moving stable.
       - name: Install Rust
         run: |
           version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
           rustup toolchain install "$version" --profile minimal --component rustfmt,clippy
           rustup default "$version"
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # The tests need no model provider, keyring, Hermes or network.
       - run: cargo test --workspace --locked
-  # The page `clanka web` serves (web/). Its build, web/dist, is committed and
-  # compiled into the binary, so the job fails when the committed one is not
-  # what the sources build: a change to web/src without `bun run web:build`
-  # would ship the old page.
-  web:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: "1.4.5"
-      - run: bun install --frozen-lockfile
-      - run: bun run web:check
-      - run: bun run web:build
-      - name: web/dist is what web/src builds
-        run: |
-          if [ -n "$(git status --porcelain -- web/dist)" ]; then
-            git status --short -- web/dist
-            echo "::error::web/dist is stale; run \`bun run web:build\` and commit it"
-            exit 1
-          fi

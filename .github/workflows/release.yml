@@ -20,7 +20,7 @@ jobs:
   version:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: The tag, Cargo.toml and plugin.yaml name one version
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
@@ -54,14 +54,14 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Rust
         run: |
           version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
           rustup toolchain install "$version" --profile minimal
           rustup default "$version"
       # The extension is abi3: built against 3.11, it loads in any later Python.
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         id: python
         with:
           python-version: "3.11"
@@ -86,7 +86,7 @@ jobs:
           test "$("$dir/clanka" --version)" = "clanka ${GITHUB_REF_NAME#v}"
           "$PYTHON" -c "import sys; sys.path.insert(0, '$dir/hermes/clanka'); import _clanka"
           tar -czf "$dir.tar.gz" -C "$dir" clanka hermes skills
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.target }}
           path: clanka-${{ matrix.target }}.tar.gz
@@ -98,7 +98,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           merge-multiple: true
       - name: Publish

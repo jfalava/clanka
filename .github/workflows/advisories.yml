@@ -1,7 +1,8 @@
 name: Advisories
 
 # RustSec advisories against the locked dependencies (deny.toml). CI calls this
-# before its own job on every push and pull request, so nothing is linted or
+# before its `rust` job on every push and pull request, and it checks when the
+# `rust` filter of CI's `changes` job did not report false, so no Rust is linted or
 # tested on a lockfile with a known vulnerability. Weekly as well, so one
 # published against a version already locked shows up even when nothing here
 # changes. A scheduled run that fails emails whoever last changed this schedule.
@@ -9,6 +10,13 @@ on:
   schedule:
     - cron: "23 6 * * 1"
   workflow_call:
+    inputs:
+      # CI passes its `rust` filter here instead of skipping the call: a skipped call reports its
+      # check as `advisories`, a call that runs as `advisories / advisories`, so only a call that
+      # always runs gives the branch rule one name to require.
+      enabled:
+        type: boolean
+        default: true
   workflow_dispatch:
 
 permissions:
@@ -16,10 +24,12 @@ permissions:
 
 jobs:
   advisories:
+    # `inputs` is empty on the weekly schedule and on a manual run, which therefore always check.
+    if: ${{ inputs.enabled != false }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check advisories

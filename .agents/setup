@@ -6,7 +6,7 @@ SECONDS=0
 TIMEFORMAT='Step finished in %3R seconds'
 
 echo 'Checking native build dependencies'
-packages=(build-essential pkg-config perl libssl-dev curl ca-certificates)
+packages=(build-essential pkg-config perl libssl-dev curl ca-certificates unzip)
 missing=()
 for package in "${packages[@]}"; do
     if [[ $(dpkg-query -W -f='${Status}' "$package" 2>/dev/null || true) != 'install ok installed' ]]; then
@@ -79,6 +79,25 @@ if ! grep -Fqx "$marker" "$HOME/.bash_profile" 2>/dev/null; then
         printf 'fi\n'
     } >> "$HOME/.bash_profile"
 fi
+
+# The TypeScript workspaces (admin, docs, iac, ingest, router, web). Bun's
+# version is the one in package.json's packageManager. `bun install` runs the
+# root `prepare`, which patches tsrs and oxlint with the Effect builds.
+bun_version=$(python3 -c 'import json; print(json.load(open("package.json"))["packageManager"].removeprefix("bun@"))')
+export PATH="$HOME/.bun/bin:$PATH"
+echo "Checking Bun $bun_version"
+if [[ $(bun --version 2>/dev/null || true) != "$bun_version" ]]; then
+    time curl -fsSL https://bun.sh/install | bash -s "bun-v$bun_version"
+fi
+marker="# clanka Bun: $PWD"
+if ! grep -Fqx "$marker" "$HOME/.bash_profile" 2>/dev/null; then
+    {
+        printf '\n%s\n' "$marker"
+        printf 'export PATH="$HOME/.bun/bin:$PATH"\n'
+    } >> "$HOME/.bash_profile"
+fi
+echo 'Installing locked Bun dependencies'
+time bun install --frozen-lockfile
 
 echo 'Fetching locked Cargo dependencies'
 time cargo fetch --locked
