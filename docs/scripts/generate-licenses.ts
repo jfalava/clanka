@@ -28,8 +28,10 @@ interface License {
   excerpt: string;
 }
 
-type Json = Record<string, unknown>;
+type JsonValue = null | boolean | number | string | JsonValue[] | Json;
+type Json = { [key: string]: JsonValue };
 
+// Every value this checks came out of JSON.parse, so an object's fields are JSON too.
 const isObject = (value: unknown): value is Json =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown): string | undefined =>
@@ -117,6 +119,7 @@ const sorted = (list: License[]): License[] =>
 
 /** Direct dependencies of the Rust workspace's members, of every kind. */
 async function crates(): Promise<License[]> {
+  // SAFETY: the shape `cargo metadata --format-version 1` documents, which cargo keeps stable.
   const metadata = JSON.parse(
     execFileSync("cargo", ["metadata", "--format-version", "1", "--locked"], {
       cwd: root,
@@ -221,7 +224,7 @@ async function packages(): Promise<License[]> {
   const directories = new Set<string>();
   for (const workspace of [
     root,
-    ...workspaces.filter((w) => typeof w === "string").map((w) => join(root, w)),
+    ...workspaces.flatMap((w) => (typeof w === "string" ? [join(root, w)] : [])),
   ]) {
     const pkg = await readJson(join(workspace, "package.json"));
     for (const group of ["dependencies", "devDependencies", "peerDependencies"]) {

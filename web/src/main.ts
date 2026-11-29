@@ -1,4 +1,4 @@
-import { Effect, Option, Result, Schema } from "effect";
+import { Effect, Option, Predicate, Result, Schema } from "effect";
 import { AsyncData, Command, Update } from "foldkit";
 import { defineMessageUnion } from "foldkit/message";
 import { defineTaggedUnion } from "foldkit/schema";
@@ -485,7 +485,7 @@ export const rereadable = (all: ReadonlyArray<Memory>, chosen: ReadonlyArray<num
   );
   const skipped = new Set([...seared, ...uncited].map(({ id }) => id));
   return {
-    memories: picked.filter(({ id }) => !skipped.has(id)).map(({ id }) => id),
+    memories: picked.flatMap(({ id }) => (skipped.has(id) ? [] : [id])),
     seared: seared.map(({ id }) => id),
     uncited: uncited.map(({ id }) => id),
   };
@@ -511,7 +511,7 @@ export const isConfirmable = (model: Model): boolean =>
 
 /** Whether a repair is at work: nothing else is started until it is done. */
 export const isRepairing = ({ repair }: Model) =>
-  repair._tag === "Running" || repair._tag === "Rereading";
+  Predicate.isTagged(repair, "Running") || Predicate.isTagged(repair, "Rereading");
 
 // UPDATE
 
@@ -668,7 +668,7 @@ const afterRepair = (model: Model, repair: Repair): Return =>
   refresh(
     modifyFields(model, {
       repair: () => repair,
-      selected: (selected) => (repair._tag === "Idle" ? selected : []),
+      selected: (selected) => (Predicate.isTagged(repair, "Idle") ? selected : []),
     }),
   );
 
@@ -936,7 +936,9 @@ export const update = (model: Model, message: Message) =>
     ChangedTypedName: ({ value }) => ({
       model: modifyFields(model, {
         asking: (asking) =>
-          asking._tag === "Rollback" ? Asking.Rollback({ ...asking, typedName: value }) : asking,
+          Predicate.isTagged(asking, "Rollback")
+            ? Asking.Rollback({ ...asking, typedName: value })
+            : asking,
       }),
     }),
 
@@ -997,7 +999,7 @@ export const update = (model: Model, message: Message) =>
       model: modifyFields(model, {
         asking: (asking) =>
           generation === model.generation &&
-          asking._tag === "Delete" &&
+          Predicate.isTagged(asking, "Delete") &&
           asking.memories.join() === memories.join()
             ? Asking.Delete({
                 memories,
@@ -1011,7 +1013,7 @@ export const update = (model: Model, message: Message) =>
       model: modifyFields(model, {
         asking: (asking) =>
           generation === model.generation &&
-          asking._tag === "Delete" &&
+          Predicate.isTagged(asking, "Delete") &&
           asking.memories.join() === memories.join()
             ? Asking.Delete({
                 memories,
@@ -1024,7 +1026,9 @@ export const update = (model: Model, message: Message) =>
     SucceededFetchRollbackPlan: ({ generation, entry, plan }) => ({
       model: modifyFields(model, {
         asking: (asking) =>
-          generation === model.generation && asking._tag === "Rollback" && asking.entry.id === entry
+          generation === model.generation &&
+          Predicate.isTagged(asking, "Rollback") &&
+          asking.entry.id === entry
             ? Asking.Rollback({
                 ...asking,
                 plan: AsyncData.settle<RollbackPlan, string>(Result.succeed(plan))(asking.plan),
@@ -1036,7 +1040,9 @@ export const update = (model: Model, message: Message) =>
     FailedFetchRollbackPlan: ({ generation, entry, error }) => ({
       model: modifyFields(model, {
         asking: (asking) =>
-          generation === model.generation && asking._tag === "Rollback" && asking.entry.id === entry
+          generation === model.generation &&
+          Predicate.isTagged(asking, "Rollback") &&
+          asking.entry.id === entry
             ? Asking.Rollback({
                 ...asking,
                 plan: AsyncData.settle<RollbackPlan, string>(Result.fail(error))(asking.plan),
@@ -1054,15 +1060,14 @@ export const update = (model: Model, message: Message) =>
       afterRepair(
         model,
         Repair.Failed({
-          error:
-            model.repair._tag === "Rereading"
-              ? `${error} (${model.repair.rewritten.toLocaleString("en-GB")} of ${model.repair.total.toLocaleString("en-GB")} were re-read before that.)`
-              : error,
+          error: Predicate.isTagged(model.repair, "Rereading")
+            ? `${error} (${model.repair.rewritten.toLocaleString("en-GB")} of ${model.repair.total.toLocaleString("en-GB")} were re-read before that.)`
+            : error,
         }),
       ),
 
     SucceededRereadBatch: ({ companion, reread: { rewritten, refused } }) =>
-      model.repair._tag === "Rereading"
+      Predicate.isTagged(model.repair, "Rereading")
         ? reread(model, companion, {
             waiting: model.repair.waiting,
             total: model.repair.total,

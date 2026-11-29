@@ -32,7 +32,7 @@ const INSTALL = /^[0-9a-f]{32}$/;
 const MAX_ITEMS = 32;
 const MAX_DEPTH = 3;
 
-type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
 function isValue(value: unknown, depth: number): value is Json {
   if (value === null || typeof value === "boolean") {
@@ -75,13 +75,15 @@ function isEvent(value: unknown): value is Event {
   );
 }
 
-/** A line as JSON, or `undefined` for one that is not. */
-function parse(line: string): unknown {
+/** A line as an event, or `undefined` for one that is not JSON or not an event. */
+function parse(line: string): Event | undefined {
+  let value: unknown;
   try {
-    return JSON.parse(line);
+    value = JSON.parse(line);
   } catch {
     return undefined;
   }
+  return isEvent(value) ? value : undefined;
 }
 
 const word = (value: Json | undefined) => (typeof value === "string" ? value : null);
@@ -193,7 +195,7 @@ const receive = (request: Request, env: Env) =>
     const rows: Row[] = [];
     for (const line of lines) {
       const event = parse(line);
-      if (!isEvent(event)) {
+      if (event === undefined) {
         continue;
       }
       rows.push({

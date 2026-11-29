@@ -2,7 +2,7 @@
 // every /admin request over a service binding, which skips the platform's asset routing, so this
 // Worker serves the page's files from ASSETS itself and answers /admin/api with the reads in
 // src/api.ts, after checking the request came through Cloudflare Access.
-import { Context, Effect, Layer } from "effect";
+import { Context, Effect, Layer, Schema } from "effect";
 import { HttpRouter, HttpServer } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 
@@ -22,6 +22,11 @@ export interface Env {
 class Bindings extends Context.Service<Bindings, Env>()("clanka/admin/Bindings") {}
 
 const unavailable = (error: string) => Unavailable.make({ error });
+
+// What the Worker answers outside the API: a write, a request it cannot route, a crash.
+const MethodNotAllowed = Schema.TaggedStruct("MethodNotAllowed", { error: Schema.String });
+const BadRequest = Schema.TaggedStruct("BadRequest", { error: Schema.String });
+const ServerError = Schema.TaggedStruct("ServerError", { error: Schema.String });
 
 /** A read that fails says the database is out of reach; what went wrong goes to the logs. */
 const read = <A>(query: (db: D1Database) => Effect.Effect<A, Telemetry.StoreError>) =>
@@ -76,7 +81,7 @@ const refusal = (request: Request, env: Env) =>
 
 const answer = async (request: Request, env: Env): Promise<Response> => {
   if (request.method !== "GET" && request.method !== "HEAD") {
-    return json(405, { _tag: "MethodNotAllowed", error: "The console only reads." });
+    return json(405, MethodNotAllowed.make({ error: "The console only reads." }));
   }
   const refused = await Effect.runPromise(refusal(request, env));
   if (refused) {
@@ -85,7 +90,7 @@ const answer = async (request: Request, env: Env): Promise<Response> => {
   const response = await api.handler(request, Context.make(Bindings, env));
   // Effect answers a request it can't route or decode with an empty body; keep every one JSON.
   if (response.body === null && response.status >= 400) {
-    return json(response.status, { _tag: "BadRequest", error: "There is no such request." });
+    return json(response.status, BadRequest.make({ error: "There is no such request." }));
   }
   return response;
 };
@@ -98,7 +103,7 @@ export default {
     }
     const response = await answer(request, env).catch((error: unknown) => {
       console.error("Admin request failed", error);
-      return json(500, { _tag: "ServerError", error: "The console could not answer." });
+      return json(500, ServerError.make({ error: "The console could not answer." }));
     });
     const headers = new Headers(response.headers);
     headers.set("Cache-Control", "no-store");

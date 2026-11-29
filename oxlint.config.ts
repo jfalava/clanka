@@ -66,11 +66,10 @@ const antiSlopEffect = {
   },
   rules: {
     "anti-slop-effect/no-manual-effect-error-tag": "error",
-    // Pending, as pendingRules below: new to this repo, with their finding counts.
-    "anti-slop-effect/no-manual-tag-comparison": "off", // 11
-    "anti-slop-effect/no-manual-tagged-construction": "off", // 6
+    "anti-slop-effect/no-manual-tag-comparison": "error",
+    "anti-slop-effect/no-manual-tagged-construction": "error",
     "anti-slop-effect/no-service-constructor-imports": "error",
-    "anti-slop-effect/prefer-effect-match": "off", // 3
+    "anti-slop-effect/prefer-effect-match": "error",
   } satisfies DummyRuleMap,
 };
 
@@ -92,19 +91,12 @@ const policyRules: DummyRuleMap = {
 // @cloudflare/oxlint-config rules that fail today, with their finding counts.
 // Off until each is fixed or kept off with a reason (its migrate-oxlint-config skill).
 const pendingRules: DummyRuleMap = {
-  // New to this repo with the anti-slop plugins.
-  "anti-slop/require-safety-comment-for-type-assertion": "off", // 14
-  // New to this repo with the preset.
-  "quality/no-array-filter-map": "off", // 3
+  // The D1 test doubles in admin/ and ingest/ go through `unknown`: typing them as D1Database
+  // takes a fake of the whole binding.
   "quality/no-chained-type-assertions": "off", // 2
-  "quality/no-conditional-empty-object-spread": "off", // 4
-  "quality/no-reflect-get": "off", // 1
-  "quality/no-unknown-returns": "off", // 1
-  "quality/no-unsafe-dictionary-type": "off", // 8
-  "typescript/no-misused-promises": "off", // 3, docs click handlers
-  "typescript/no-unnecessary-type-assertion": "off", // 3, generic calls in tests
-  "unicorn/prefer-at": "off", // 2; `.at()` is possibly undefined where docs index directly
-  "vitest/require-mock-type-parameters": "off", // 2
+  // iac/alchemy.run.ts builds the router's bindings this way; only a plan against Cloudflare
+  // shows a rewrite deploys the same stack.
+  "quality/no-conditional-empty-object-spread": "off", // 2
 };
 
 const rules: DummyRuleMap = {

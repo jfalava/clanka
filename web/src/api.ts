@@ -3,7 +3,7 @@
 // test/api.test.ts decodes what the server really sends with these Schemas: a field renamed on one
 // side fails there or in the server's own tests. A GET changes nothing. The POSTs are the repairs
 // of `clanka doctor`, which the server takes only when it was started with `--doctor`.
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 
 const Time = Schema.Finite;
 const Id = Schema.Finite;
@@ -206,18 +206,22 @@ const request = <A>(
 ): Effect.Effect<A, string> =>
   Effect.tryPromise({
     try: async () => {
-      const response = await fetch(path, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-        },
-        ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }),
-      });
+      const authorization = `Bearer ${token}`;
+      const response = await fetch(
+        path,
+        body === undefined
+          ? { headers: { Authorization: authorization } }
+          : {
+              method: "POST",
+              headers: { Authorization: authorization, "Content-Type": "application/json" },
+              body: JSON.stringify(body),
+            },
+      );
       const answer: unknown = await response.json().catch(() => null);
       if (!response.ok) {
         const said = refusal(answer);
         throw new Error(
-          said._tag === "Some" ? said.value.error : `clanka web answered ${response.status}.`,
+          Option.isSome(said) ? said.value.error : `clanka web answered ${response.status}.`,
         );
       }
       return answer;
