@@ -5,7 +5,8 @@ import type { Fetcher } from "@cloudflare/workers-types";
 // reached over service bindings, never their hostnames: a subrequest to the
 // same zone answers 522. A deployment may leave out the console and the docs
 // (iac/src/deploy-config.ts); their paths then answer 404.
-import { Hono, type Handler } from "hono";
+import { Hono } from "hono";
+import type { Handler } from "hono";
 
 export interface Env {
   INGEST: Fetcher;

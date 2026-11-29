@@ -25,6 +25,7 @@ const unavailable = (error: string) => Unavailable.make({ error });
 
 /** A read that fails says the database is out of reach; what went wrong goes to the logs. */
 const read = <A>(query: (db: D1Database) => Effect.Effect<A, Telemetry.StoreError>) =>
+  // oxlint-disable-next-line react-hooks/rules-of-hooks -- Bindings.use is an Effect service accessor, not a React hook.
   Bindings.use((env) => query(env.DB)).pipe(
     Effect.tapError((error) => Effect.logError("Telemetry read failed", error.cause)),
     Effect.mapError(() =>
@@ -78,7 +79,9 @@ const answer = async (request: Request, env: Env): Promise<Response> => {
     return json(405, { _tag: "MethodNotAllowed", error: "The console only reads." });
   }
   const refused = await Effect.runPromise(refusal(request, env));
-  if (refused) return refused;
+  if (refused) {
+    return refused;
+  }
   const response = await api.handler(request, Context.make(Bindings, env));
   // Effect answers a request it can't route or decode with an empty body; keep every one JSON.
   if (response.body === null && response.status >= 400) {

@@ -3,5 +3,8 @@
   "compilerOptions": {
     "types": ["@cloudflare/workers-types"]
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "*.config.ts"]
+  "include": ["src/**/*.ts", "test/**/*.ts", "*.config.ts"],
+  // It re-exports the root config, which needs Node's `import.meta.url`; the workspaces with Node
+  // types typecheck it.
+  "exclude": ["oxlint.config.ts"]
 }

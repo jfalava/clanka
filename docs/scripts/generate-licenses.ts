@@ -14,9 +14,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile, readdir, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const root = resolve(import.meta.dirname, "../..");
 const destination = join(root, "docs/src/lib/licenses.ts");
 const licenseFilePattern = /^(licen[cs]e|copying)([-.][\w.-]+)?$/i;
 const fallbackLicenseFiles = ["LICENSE", "LICENSE.md", "LICENSE.txt", "license", "license.md"];
@@ -38,7 +37,9 @@ const text = (value: unknown): string | undefined =>
 
 async function readJson(path: string): Promise<Json> {
   const value: unknown = JSON.parse(await readFile(path, "utf8"));
-  if (!isObject(value)) throw new Error(`${path} is not a JSON object.`);
+  if (!isObject(value)) {
+    throw new Error(`${path} is not a JSON object.`);
+  }
   return value;
 }
 
@@ -48,7 +49,9 @@ async function licenseFile(directory: string): Promise<{ file?: string; excerpt:
     .filter((entry) => entry.isFile() && licenseFilePattern.test(entry.name))
     .map((entry) => entry.name)
     .toSorted()[0];
-  if (file === undefined) return { excerpt: "" };
+  if (file === undefined) {
+    return { excerpt: "" };
+  }
   const excerpt = (await readFile(join(directory, file), "utf8"))
     .split(/\r?\n/u)
     .map((line) => line.trim())
@@ -78,7 +81,9 @@ async function githubLicense(
   fallback: string,
 ): Promise<string> {
   const match = /^https:\/\/github\.com\/([^/]+)\/([^/]+)$/.exec(repo);
-  if (match === null) return fallback;
+  if (match === null) {
+    return fallback;
+  }
   const files = [...new Set([...(file === undefined ? [] : [file]), ...fallbackLicenseFiles])];
   const paths = [
     ...new Set([...(directory ? files.map((name) => `${directory}/${name}`) : []), ...files]),
@@ -98,7 +103,9 @@ async function githubLicense(
       }),
     );
     const path = found.find((candidate) => candidate !== undefined);
-    if (path !== undefined) return `${repo}/blob/${branch}/${path}`;
+    if (path !== undefined) {
+      return `${repo}/blob/${branch}/${path}`;
+    }
   }
   return fallback;
 }
@@ -139,9 +146,12 @@ async function crates(): Promise<License[]> {
   return Promise.all(
     [...direct].map(async (id) => {
       const pkg = byId.get(id);
-      if (pkg === undefined) throw new Error(`${id} is missing from cargo metadata.`);
-      if (!pkg.license)
+      if (pkg === undefined) {
+        throw new Error(`${id} is missing from cargo metadata.`);
+      }
+      if (!pkg.license) {
         throw new Error(`${pkg.name}@${pkg.version} declares no license; review it.`);
+      }
       const directory = dirname(pkg.manifest_path);
       const { file, excerpt } = await licenseFile(directory);
       const vcs = join(directory, ".cargo_vcs_info.json");
@@ -178,7 +188,9 @@ async function describePackage(directory: string): Promise<License> {
   if (name === undefined || version === undefined) {
     throw new Error(`${directory}/package.json has no name or version.`);
   }
-  if (license === undefined) throw new Error(`${name}@${version} declares no license; review it.`);
+  if (license === undefined) {
+    throw new Error(`${name}@${version} declares no license; review it.`);
+  }
   const { file, excerpt } = await licenseFile(directory);
   const repository = pkg.repository;
   const repo = githubUrl(
@@ -203,7 +215,9 @@ async function packages(): Promise<License[]> {
   // `workspaces` is an object, for its catalogs; the packages are its `packages`.
   const listed = isObject(manifest.workspaces) ? manifest.workspaces.packages : undefined;
   const workspaces: unknown[] = Array.isArray(listed) ? listed : [];
-  if (workspaces.length === 0) throw new Error("package.json lists no workspaces.");
+  if (workspaces.length === 0) {
+    throw new Error("package.json lists no workspaces.");
+  }
   const directories = new Set<string>();
   for (const workspace of [
     root,

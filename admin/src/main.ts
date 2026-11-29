@@ -1,7 +1,8 @@
 import { Effect, Option, Result, Schema } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
-import { AsyncData, Command, type Update } from "foldkit";
+import { AsyncData, Command } from "foldkit";
+import type { Update } from "foldkit";
 import { defineMessageUnion } from "foldkit/message";
 import { modifyFields } from "foldkit/struct";
 

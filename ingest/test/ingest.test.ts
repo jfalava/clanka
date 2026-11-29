@@ -4,7 +4,8 @@ import { DatabaseSync } from "node:sqlite";
 
 import { expect, test } from "vitest";
 
-import worker, { type Env } from "../src/index";
+import worker from "../src/index";
+import type { Env } from "../src/index";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const INSTALL = "5f0c".repeat(8);

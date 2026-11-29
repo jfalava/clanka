@@ -26,8 +26,8 @@ import {
   matching,
   rereadable,
   update,
-  type Model,
 } from "../src/main";
+import type { Model } from "../src/main";
 import companions from "./fixtures/companions.json";
 import deletion from "./fixtures/deletion.json";
 import ended from "./fixtures/ended.json";

@@ -5,7 +5,8 @@ import { Schema } from "effect";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 
 import { EventsPage, Overview } from "../src/api";
-import worker, { type Env } from "../src/worker";
+import worker from "../src/worker";
+import type { Env } from "../src/worker";
 
 const TEAM = "team.cloudflareaccess.com";
 const AUD = "console-aud";
@@ -82,7 +83,7 @@ function console_() {
     `https://${TEAM}/cdn-cgi/access/certs`
       ? Response.json({ keys: [jwk] })
       : new Response("unexpected fetch", { status: 500 }),
-  ) as unknown as typeof fetch;
+  );
 
   let id = 0;
   const add = (fields: {
@@ -118,7 +119,7 @@ function console_() {
     const response = await worker.fetch(
       new Request(`https://clanka.jfa.dev${path}`, {
         headers: assertion === null ? {} : { "Cf-Access-Jwt-Assertion": assertion },
-      }) as Parameters<typeof worker.fetch>[0],
+      }),
       env,
     );
     return { status: response.status, body: (await response.json()) as unknown };
@@ -164,10 +165,7 @@ test("without an Access application the API refuses everything", async () => {
 
 test("the page's files come from ASSETS; the API only reads", async () => {
   const { assets, env } = console_();
-  const response = await worker.fetch(
-    new Request("https://clanka.jfa.dev/admin/") as Parameters<typeof worker.fetch>[0],
-    env,
-  );
+  const response = await worker.fetch(new Request("https://clanka.jfa.dev/admin/"), env);
   expect(await response.text()).toBe("<html>console</html>");
   expect(assets).toHaveBeenCalledTimes(1);
 
@@ -175,7 +173,7 @@ test("the page's files come from ASSETS; the API only reads", async () => {
     new Request("https://clanka.jfa.dev/admin/api/events?days=7", {
       method: "POST",
       headers: { "Cf-Access-Jwt-Assertion": await valid() },
-    }) as Parameters<typeof worker.fetch>[0],
+    }),
     env,
   );
   expect(post.status).toBe(405);

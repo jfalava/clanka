@@ -35,10 +35,18 @@ const MAX_DEPTH = 3;
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
 function isValue(value: unknown, depth: number): value is Json {
-  if (value === null || typeof value === "boolean") return true;
-  if (typeof value === "number") return Number.isFinite(value);
-  if (typeof value === "string") return WORD.test(value);
-  if (typeof value !== "object" || depth >= MAX_DEPTH) return false;
+  if (value === null || typeof value === "boolean") {
+    return true;
+  }
+  if (typeof value === "number") {
+    return Number.isFinite(value);
+  }
+  if (typeof value === "string") {
+    return WORD.test(value);
+  }
+  if (typeof value !== "object" || depth >= MAX_DEPTH) {
+    return false;
+  }
   if (Array.isArray(value)) {
     return value.length <= MAX_ITEMS && value.every((item) => isValue(item, depth + 1));
   }
@@ -126,16 +134,22 @@ const body = (request: Request, limit: number) =>
   Effect.tryPromise({
     try: async () => {
       const reader = request.body?.getReader();
-      if (!reader) return "";
+      if (!reader) {
+        return "";
+      }
       const decoder = new TextDecoder();
       let text = "";
       let length = 0;
       for (;;) {
         // Workers types a body's chunks as `any`; a request body only ever yields bytes.
         const chunk: ReadableStreamReadResult<unknown> = await reader.read();
-        if (chunk.done) return text + decoder.decode();
+        if (chunk.done) {
+          return text + decoder.decode();
+        }
         const value = chunk.value;
-        if (!(value instanceof Uint8Array)) throw new TypeError("a body chunk that is not bytes");
+        if (!(value instanceof Uint8Array)) {
+          throw new TypeError("a body chunk that is not bytes");
+        }
         length += value.byteLength;
         if (length > limit) {
           await reader.cancel();
@@ -150,7 +164,9 @@ const body = (request: Request, limit: number) =>
 const receive = (request: Request, env: Env) =>
   Effect.gen(function* () {
     const token = /^Bearer (\S+)$/.exec(request.headers.get("Authorization") ?? "")?.[1];
-    if (!token) return yield* refuse(401, "send the token as Authorization: Bearer <token>");
+    if (!token) {
+      return yield* refuse(401, "send the token as Authorization: Bearer <token>");
+    }
     // The token is looked up by its hash, so it is never compared as text.
     const hash = yield* sha256(token);
     const sender = yield* store(() =>
@@ -158,10 +174,14 @@ const receive = (request: Request, env: Env) =>
         .bind(hash)
         .first<string>("label"),
     );
-    if (sender === null) return yield* refuse(401, "this token is not known here, or was revoked");
+    if (sender === null) {
+      return yield* refuse(401, "this token is not known here, or was revoked");
+    }
 
     const text = yield* body(request, MAX_BODY);
-    if (text === null) return yield* refuse(413, `a request holds at most ${MAX_BODY} bytes`);
+    if (text === null) {
+      return yield* refuse(413, `a request holds at most ${MAX_BODY} bytes`);
+    }
     const lines = text.split("\n").filter((line) => line.trim() !== "");
     if (lines.length > MAX_EVENTS) {
       return yield* refuse(413, `a request holds at most ${MAX_EVENTS} events`);
@@ -173,7 +193,9 @@ const receive = (request: Request, env: Env) =>
     const rows: Row[] = [];
     for (const line of lines) {
       const event = parse(line);
-      if (!isEvent(event)) continue;
+      if (!isEvent(event)) {
+        continue;
+      }
       rows.push({
         install: event.install,
         digest: (yield* sha256(line)).slice(0, 32),
@@ -191,7 +213,9 @@ const receive = (request: Request, env: Env) =>
       });
     }
     const refused = lines.length - rows.length;
-    if (rows.length === 0) return json(200, { stored: 0, duplicates: 0, refused });
+    if (rows.length === 0) {
+      return json(200, { stored: 0, duplicates: 0, refused });
+    }
 
     // One statement for the whole request: D1 answers each statement over the
     // network, and a statement takes at most 100 bound values.
@@ -224,7 +248,9 @@ const route = (request: Request, env: Env) =>
         "POST diagnostics events to https://clanka.jfa.dev/ingest/v1/events; see https://clanka.jfa.dev/cli/diagnostics/",
       );
     }
-    if (request.method !== "POST") return yield* refuse(405, "POST only");
+    if (request.method !== "POST") {
+      return yield* refuse(405, "POST only");
+    }
     return yield* receive(request, env);
   });
 
@@ -246,7 +272,9 @@ const expire = (env: Env) =>
           .bind(before, EXPIRE_ROWS)
           .run(),
       );
-      if (gone.meta.changes < EXPIRE_ROWS) return;
+      if (gone.meta.changes < EXPIRE_ROWS) {
+        return;
+      }
     }
   });
 

@@ -12,8 +12,8 @@
 import {
   getIndexedEntries,
   renderEntryAsMarkdown,
-  type IndexedEntry,
 } from "@cloudflare/nimbus-docs";
+import type { IndexedEntry } from "@cloudflare/nimbus-docs";
 import { config } from "virtual:nimbus/config";
 import { entrySocialImage, isEntryData } from "../../lib/entry-data";
 import { withBase } from "../../lib/urls";

@@ -28,6 +28,7 @@
         "alchemy": "2.0.0-beta.85"
       },
       "build": {
+        "@cloudflare/oxlint-config": "0.2.0",
         "@effect/tsgo": "0.74.1",
         "@oxlint/plugins": "1.95.0",
         "oxfmt": "0.80.0",
@@ -75,6 +76,7 @@
     "typecheck": "bun run --workspaces --if-present typecheck"
   },
   "devDependencies": {
+    "@cloudflare/oxlint-config": "catalog:build",
     "@effect/tsgo": "catalog:build",
     "@oxlint/plugins": "catalog:build",
     "oxfmt": "catalog:build",
