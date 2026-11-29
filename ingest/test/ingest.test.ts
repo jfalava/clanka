@@ -24,6 +24,7 @@ function endpoint() {
   });
   // SAFETY: a test double. The Worker calls only `prepare`, `bind`, `first` and `run`; a call to
   // anything else fails the test.
+  // oxlint-disable-next-line quality/no-chained-type-assertions -- `as Env` alone fails TS2352, and a full D1Database fake is not worth it.
   const env = { DB: { prepare: (sql: string) => statement(sql, []) } } as unknown as Env;
 
   const allow = (token: string, label: string, revokedAt: number | null = null) =>

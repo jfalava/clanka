@@ -90,14 +90,7 @@ const policyRules: DummyRuleMap = {
 
 // @cloudflare/oxlint-config rules that fail today, with their finding counts.
 // Off until each is fixed or kept off with a reason (its migrate-oxlint-config skill).
-const pendingRules: DummyRuleMap = {
-  // The D1 test doubles in admin/ and ingest/ go through `unknown`: typing them as D1Database
-  // takes a fake of the whole binding.
-  "quality/no-chained-type-assertions": "off", // 2
-  // iac/alchemy.run.ts builds the router's bindings this way; only a plan against Cloudflare
-  // shows a rewrite deploys the same stack.
-  "quality/no-conditional-empty-object-spread": "off", // 2
-};
+const pendingRules: DummyRuleMap = {};
 
 const rules: DummyRuleMap = {
   ...preset.rules,

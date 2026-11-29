@@ -83,6 +83,7 @@ function console_() {
   );
   // SAFETY: a test double. The console calls only `prepare`, `bind` and `all` on DB and `fetch`
   // on ASSETS; a call to anything else fails the test.
+  // oxlint-disable-next-line quality/no-chained-type-assertions -- `as Env` alone fails TS2352, and a full D1Database fake is not worth it.
   const env = {
     DB: { prepare: (sql: string) => statement(sql, []) },
     ASSETS: { fetch: assets },
