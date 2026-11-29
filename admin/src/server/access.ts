@@ -30,8 +30,8 @@ const Payload = Schema.Struct({
 const base64url = (text: string) => {
   const binary = atob(
     text
-      .replace(/-/g, "+")
-      .replace(/_/g, "/")
+      .replaceAll("-", "+")
+      .replaceAll("_", "/")
       .padEnd(Math.ceil(text.length / 4) * 4, "="),
   );
   return Uint8Array.from(binary, (char) => char.charCodeAt(0));
@@ -46,7 +46,9 @@ let cached: { issuer: string; keys: ReadonlyArray<Jwk>; until: number } | undefi
 const keys = (issuer: string, refresh: boolean) =>
   Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
-    if (!refresh && cached?.issuer === issuer && cached.until > now) return cached.keys;
+    if (!refresh && cached?.issuer === issuer && cached.until > now) {
+      return cached.keys;
+    }
     const response = yield* Effect.tryPromise(() => fetch(`${issuer}/cdn-cgi/access/certs`));
     const certs = yield* Effect.tryPromise(() => response.json()).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(Certs)),
@@ -75,28 +77,40 @@ const signedBy = (jwk: Jwk, signature: Uint8Array<ArrayBuffer>, content: Uint8Ar
 export const verifyAccess = (assertion: string, teamDomain: string, aud: string) =>
   Effect.gen(function* () {
     const [header, payload, signature, ...rest] = assertion.split(".");
-    if (!header || !payload || !signature || rest.length > 0) return false;
+    if (!header || !payload || !signature || rest.length > 0) {
+      return false;
+    }
     const decodedHeader = yield* Effect.try(() => decodeHeader(text(header))).pipe(
       Effect.orElseSucceed(() => Option.none()),
     );
     const decodedPayload = yield* Effect.try(() => decodePayload(text(payload))).pipe(
       Effect.orElseSucceed(() => Option.none()),
     );
-    if (Option.isNone(decodedHeader) || Option.isNone(decodedPayload)) return false;
+    if (Option.isNone(decodedHeader) || Option.isNone(decodedPayload)) {
+      return false;
+    }
     const { kid } = decodedHeader.value;
     const claims = decodedPayload.value;
 
     const issuer = `https://${teamDomain}`;
     const now = yield* Clock.currentTimeMillis;
     const audiences = typeof claims.aud === "string" ? [claims.aud] : claims.aud;
-    if (claims.iss !== issuer || !audiences.includes(aud)) return false;
-    if (claims.exp * 1000 + SKEW_MS <= now) return false;
-    if (claims.nbf !== undefined && claims.nbf * 1000 > now + SKEW_MS) return false;
+    if (claims.iss !== issuer || !audiences.includes(aud)) {
+      return false;
+    }
+    if (claims.exp * 1000 + SKEW_MS <= now) {
+      return false;
+    }
+    if (claims.nbf !== undefined && claims.nbf * 1000 > now + SKEW_MS) {
+      return false;
+    }
 
     // A key Access rotated in since the last fetch is fetched again, once.
     let jwk = (yield* keys(issuer, false)).find((key) => key.kid === kid);
     jwk ??= (yield* keys(issuer, true)).find((key) => key.kid === kid);
-    if (!jwk || jwk.kty !== "RSA") return false;
+    if (!jwk || jwk.kty !== "RSA") {
+      return false;
+    }
     return yield* signedBy(
       jwk,
       base64url(signature),

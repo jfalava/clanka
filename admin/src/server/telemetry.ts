@@ -3,7 +3,8 @@
 // so a column that changes shape fails here instead of reaching the page.
 import { Clock, Data, Effect, Schema } from "effect";
 
-import { EVENTS_PAGE, EventRow, type EventsPage, type Filters, type Overview } from "../api";
+import { EVENTS_PAGE, EventRow } from "../api";
+import type { EventsPage, Filters, Overview } from "../api";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

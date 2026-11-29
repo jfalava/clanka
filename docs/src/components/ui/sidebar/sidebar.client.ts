@@ -201,7 +201,9 @@ function initPersistence(root: HTMLElement): (() => void) | null {
   function save() {
     try {
       sessionStorage.setItem(STORAGE_KEY, JSON.stringify(readState()));
-    } catch {}
+    } catch {
+      // Storage can be full or disabled; the sidebar still works without it.
+    }
   }
 
   // Observe state changes on each group's trigger.

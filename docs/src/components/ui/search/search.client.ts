@@ -95,14 +95,14 @@ export function initSearch(config: SearchConfig): SearchInstance {
       "block truncate text-sm font-medium text-foreground no-underline focus-visible:outline-none",
     );
 
-    option.appendChild(link);
+    option.append(link);
 
     if (result.snippet) {
       const snippet = document.createElement("p");
       snippet.className =
         "mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground";
       snippet.innerHTML = result.snippet;
-      option.appendChild(snippet);
+      option.append(snippet);
     }
 
     if (result.subResults?.length) {
@@ -110,7 +110,7 @@ export function initSearch(config: SearchConfig): SearchInstance {
       subList.className = "mt-2 border-l border-border pl-3";
 
       for (const sub of result.subResults.slice(0, 3)) {
-        subList.appendChild(
+        subList.append(
           resultLink(
             sub.title,
             sub.url,
@@ -119,7 +119,7 @@ export function initSearch(config: SearchConfig): SearchInstance {
         );
       }
 
-      option.appendChild(subList);
+      option.append(subList);
     }
 
     option.addEventListener("click", (domEvent) => {
@@ -184,7 +184,7 @@ export function initSearch(config: SearchConfig): SearchInstance {
       input.setAttribute("aria-expanded", "true");
 
       for (const result of results) {
-        resultsContainer.appendChild(buildResult(result));
+        resultsContainer.append(buildResult(result));
       }
     } catch {
       if (signal.aborted) {

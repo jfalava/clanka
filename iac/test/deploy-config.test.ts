@@ -10,7 +10,9 @@ const AUD = "ab".repeat(32);
 const made: Array<string> = [];
 
 afterEach(() => {
-  for (const dir of made.splice(0)) rmSync(dir, { recursive: true });
+  for (const dir of made.splice(0)) {
+    rmSync(dir, { recursive: true });
+  }
 });
 
 /** A directory to run from, holding these files. */

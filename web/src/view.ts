@@ -18,23 +18,22 @@ import {
   X,
 } from "lucide";
 
-import {
-  KINDS,
-  LEVELS,
-  REREAD_BATCH,
-  type Deletion,
-  type Detail,
-  type FactIssue,
-  type Found,
-  type Level,
-  type Listed,
-  type Memory,
-  type Overview,
-  type RollbackPlan,
-  type WriteEntry,
+import { KINDS, LEVELS, REREAD_BATCH } from "./api";
+import type {
+  Deletion,
+  Detail,
+  FactIssue,
+  Found,
+  Level,
+  Listed,
+  Memory,
+  Overview,
+  RollbackPlan,
+  WriteEntry,
 } from "./api";
 import * as AlertDialog from "./components/ui/alert-dialog";
-import { badge, type BadgeVariant } from "./components/ui/badge";
+import { badge } from "./components/ui/badge";
+import type { BadgeVariant } from "./components/ui/badge";
 import { button, buttonVariants } from "./components/ui/button";
 import { Card } from "./components/ui/card";
 import { Empty } from "./components/ui/empty";
@@ -51,11 +50,8 @@ import {
   matching,
   rereadable,
   rollbackSummary,
-  type Loaded,
-  type Model,
-  type Tab,
-  type Theme,
 } from "./main";
+import type { Loaded, Model, Tab, Theme } from "./main";
 
 type Builder = HtmlBuilder<Message>;
 
@@ -1316,7 +1312,7 @@ const logTab = (model: Model, { overview }: Loaded, h: Builder): Html =>
 
 /** A path as a shell takes it in one piece: on macOS a soul.md is under "Application Support". */
 const quoted = (path: string) =>
-  /^[\w@%+=:,./-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`;
+  /^[\w@%+=:,./-]+$/.test(path) ? path : `'${path.replaceAll("'", String.raw`'\''`)}'`;
 
 const repairCard = (
   title: string,

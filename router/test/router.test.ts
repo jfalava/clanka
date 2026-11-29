@@ -1,7 +1,8 @@
 import type { Fetcher } from "@cloudflare/workers-types";
 import { expect, test } from "vitest";
 
-import router, { type Env } from "../src/index";
+import router from "../src/index";
+import type { Env } from "../src/index";
 
 interface Forwarded {
   path: string;

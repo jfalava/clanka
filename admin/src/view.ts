@@ -12,7 +12,8 @@ import { nativeSelect, nativeSelectOption } from "./components/ui/native-select"
 import { skeleton } from "./components/ui/skeleton";
 import { Table } from "./components/ui/table";
 import { icon } from "./lib/icons";
-import { Message, type Model, type Theme } from "./main";
+import { Message } from "./main";
+import type { Model, Theme } from "./main";
 
 type Builder = HtmlBuilder<Message>;
 
