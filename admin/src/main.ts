@@ -64,8 +64,8 @@ const FetchOverview = Command.define("FetchOverview", {
     client.pipe(
       Effect.flatMap((api) => api.telemetry.overview({ query: filters })),
       Effect.map((overview) => Message.SucceededFetchOverview({ generation, overview })),
-      Effect.catch((cause) =>
-        Effect.succeed(Message.FailedFetchOverview({ generation, error: errorText(cause) })),
+      Effect.catch((error) =>
+        Effect.succeed(Message.FailedFetchOverview({ generation, error: errorText(error) })),
       ),
     ),
 });
@@ -81,8 +81,8 @@ const FetchEvents = Command.define("FetchEvents", {
       Effect.map((page) =>
         Message.SucceededFetchEvents({ generation, page, isAppend: before !== null }),
       ),
-      Effect.catch((cause) =>
-        Effect.succeed(Message.FailedFetchEvents({ generation, error: errorText(cause) })),
+      Effect.catch((error) =>
+        Effect.succeed(Message.FailedFetchEvents({ generation, error: errorText(error) })),
       ),
     ),
 });
