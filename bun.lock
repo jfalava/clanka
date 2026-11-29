@@ -159,7 +159,7 @@
     "build": {
       "@cloudflare/oxlint-config": "0.2.0",
       "@effect/tsgo": "0.74.1",
-      "@jfalava/ts-standard": "0.3.0",
+      "@jfalava/ts-standard": "0.3.1",
       "@oxlint/plugins": "1.95.0",
       "oxfmt": "0.80.0",
       "oxlint": "1.95.0",
@@ -497,7 +497,7 @@
 
     "@img/sharp-win32-x64": ["@img/sharp-win32-x64@0.35.5", "", { "os": "win32", "cpu": "x64" }, "sha512-x76eH0vEiHlcMQu8Y8IenntaACtddpT6W0wmXtWrnKcnKI7ME5DdgqhAD6SEWOEl1v2zDvkZDhFA9KnURwpfqg=="],
 
-    "@jfalava/ts-standard": ["@jfalava/ts-standard@0.3.0", "", { "peerDependencies": { "@oxlint/plugins": "^1.95.0" }, "bin": { "ts-standard": "src/cli.ts" } }, "sha512-dx7GAtJ5IJi3sTuOegI60vzGbO2Ik7dy5QMICkd2lTrF1MWtDCGnbQWgWWAdNs35SL4vTAT81TTVsF59osCIGA=="],
+    "@jfalava/ts-standard": ["@jfalava/ts-standard@0.3.1", "", { "peerDependencies": { "@oxlint/plugins": "^1.95.0" }, "bin": { "ts-standard": "src/cli.ts" } }, "sha512-+OliCWpZSlEeRKrZBb262od1Qct18AZ8vfVo7KNJkh7wKUNHQpN6pOGwQZlWvm8oUyUAjwHZXvS10DxHIMS5Eg=="],
 
     "@jridgewell/gen-mapping": ["@jridgewell/gen-mapping@0.3.13", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.0", "@jridgewell/trace-mapping": "^0.3.24" } }, "sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA=="],
 
