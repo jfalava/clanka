@@ -1,4 +1,4 @@
-import { Option } from "effect";
+import { Match, Option } from "effect";
 import { AsyncData } from "foldkit";
 import type { Document, Html, HtmlBuilder } from "foldkit/html";
 import {
@@ -1952,15 +1952,13 @@ const companion = (model: Model, h: Builder): Html =>
           ...notices(model, overview, h),
           repairStatus(model, h),
           tabs(model, h),
-          model.tab === "Overview"
-            ? overviewTab(loaded, h)
-            : model.tab === "Memories"
-              ? memoriesTab(model, loaded, h)
-              : model.tab === "Recall"
-                ? recallTab(model, h)
-                : model.tab === "Log"
-                  ? logTab(model, loaded, h)
-                  : doctorTab(model, loaded, h),
+          Match.value(model.tab).pipe(
+            Match.when("Overview", () => overviewTab(loaded, h)),
+            Match.when("Memories", () => memoriesTab(model, loaded, h)),
+            Match.when("Recall", () => recallTab(model, h)),
+            Match.when("Log", () => logTab(model, loaded, h)),
+            Match.orElse(() => doctorTab(model, loaded, h)),
+          ),
         ],
       );
     },

@@ -1,5 +1,5 @@
-import { Schema } from "effect";
-import { describe, expect, test } from "vitest";
+import { Predicate, Schema } from "effect";
+import { assert, describe, expect, test } from "vitest";
 
 import {
   Deletion,
@@ -19,6 +19,7 @@ import {
 } from "../src/api";
 import {
   Message,
+  Repair,
   current,
   everything,
   init,
@@ -217,9 +218,10 @@ describe("the doctor's repairs", () => {
   test("memories are re-read a batch at a time, and the batches are added up", () => {
     const many = Array.from({ length: 2 * REREAD_BATCH + 5 }, (_, index) => index + 1);
     const sent = (commands: ReadonlyArray<{ name: string; args?: unknown }>) =>
-      commands
-        .filter(({ name }) => name === "RereadBatch")
-        .map(({ args }) => (args as { memories: ReadonlyArray<number> }).memories);
+      commands.flatMap(({ name, args }) =>
+        // SAFETY: a RereadBatch command is made with the batch of memories it sends.
+        name === "RereadBatch" ? [(args as { memories: ReadonlyArray<number> }).memories] : [],
+      );
     const answered = (rewritten: number, refused: ReadonlyArray<string> = []) =>
       Message.SucceededRereadBatch({
         companion: companion.id,
@@ -237,19 +239,19 @@ describe("the doctor's repairs", () => {
     expect(sent(third.commands)).toEqual([many.slice(2 * REREAD_BATCH)]);
     const done = after(third.model, [answered(5)]);
     expect(sent(done.commands)).toEqual([]);
-    expect(done.model.repair).toMatchObject({
-      _tag: "Done",
-      summary: `Re-read ${2 * REREAD_BATCH + 4} of ${many.length} memories.`,
-      notes: ["reinterpret: error: no"],
-    });
+    expect(done.model.repair).toEqual(
+      Repair.Done({
+        summary: `Re-read ${2 * REREAD_BATCH + 4} of ${many.length} memories.`,
+        notes: ["reinterpret: error: no"],
+      }),
+    );
 
     // A batch that fails stops the rest, and says how far it got.
     const failed = after(second.model, [Message.FailedRepair({ error: "llm: no key" })]);
     expect(sent(failed.commands)).toEqual([]);
-    expect(failed.model.repair).toMatchObject({ _tag: "Failed" });
-    expect((failed.model.repair as { error: string }).error).toContain(
-      `${REREAD_BATCH} of ${many.length}`,
-    );
+    const { repair } = failed.model;
+    assert(Predicate.isTagged(repair, "Failed"));
+    expect(repair.error).toContain(`${REREAD_BATCH} of ${many.length}`);
   });
 });
 

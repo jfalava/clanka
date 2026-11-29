@@ -5,10 +5,13 @@ import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vitest";
 
 import worker from "../src/index";
-import type { Env } from "../src/index";
+import type { Env, Json } from "../src/index";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const INSTALL = "5f0c".repeat(8);
+
+/** What the endpoint answers: how a request's lines went, or why it was turned away. */
+type Answer = { stored: number; duplicates: number; refused: number } | { error: string };
 
 /** SQLite with the real schema, behind the part of D1 the Worker uses. */
 function endpoint() {
@@ -19,7 +22,8 @@ function endpoint() {
     first: async (column: string) => db.prepare(sql).get(...values)?.[column] ?? null,
     run: async () => ({ meta: { changes: db.prepare(sql).run(...values).changes } }),
   });
-  // A test double: only `prepare`, `bind`, `first` and `run` are there.
+  // SAFETY: a test double. The Worker calls only `prepare`, `bind`, `first` and `run`; a call to
+  // anything else fails the test.
   const env = { DB: { prepare: (sql: string) => statement(sql, []) } } as unknown as Env;
 
   const allow = (token: string, label: string, revokedAt: number | null = null) =>
@@ -32,15 +36,15 @@ function endpoint() {
         method,
         headers: token === null ? {} : { Authorization: `Bearer ${token}` },
         body: method === "POST" ? lines.join("\n") : undefined,
-      }) as Parameters<typeof worker.fetch>[0],
+      }),
       env,
     );
-    return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+    return { status: response.status, body: await response.json<Answer>() };
   };
   return { db, env, allow, post };
 }
 
-const event = (fields: Record<string, unknown> = {}) =>
+const event = (fields: { [key: string]: Json } = {}) =>
   JSON.stringify({ event: "recall", at: 1_794_924_599_413, install: INSTALL, ...fields });
 
 test("events are kept once, under the label of the token that sent them", async () => {
@@ -62,14 +66,13 @@ test("events are kept once, under the label of the token that sent them", async 
 
   const rows = db
     .prepare("SELECT sender, install, event, host, pass, error, ms, body FROM events ORDER BY id")
-    .all() as Record<string, unknown>[];
+    .all();
   expect(rows.map((row) => row.event)).toEqual(["recall", "memory_pass", "open"]);
   expect(rows[0]).toMatchObject({ sender: "nova", install: INSTALL, host: "mcp", ms: 19 });
   expect(rows[1]).toMatchObject({ pass: "reflect", error: "llm", host: null, ms: null });
   // The fields without a column are in the body.
-  expect((JSON.parse(rows[0]?.body as string) as Record<string, unknown>).tics).toEqual({
-    negation: 2,
-  });
+  // SAFETY: body is a TEXT NOT NULL column.
+  expect(JSON.parse(rows[0]?.body as string)).toHaveProperty("tics", { negation: 2 });
 });
 
 test("a line that could hold something said is dropped, and the rest are kept", async () => {
@@ -134,6 +137,7 @@ test("the nightly pass deletes what came more than 90 days ago", async () => {
   db.prepare("UPDATE events SET received_at = ?, at = 1 WHERE ms = 2").run(
     Date.now() - 89 * DAY_MS,
   );
+  // SAFETY: the Worker's scheduled handler never reads its controller.
   await worker.scheduled({} as ScheduledController, env);
   expect(db.prepare("SELECT ms FROM events ORDER BY ms").all()).toEqual([{ ms: 2 }, { ms: 3 }]);
 });

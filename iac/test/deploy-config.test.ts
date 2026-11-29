@@ -16,11 +16,11 @@ afterEach(() => {
 });
 
 /** A directory to run from, holding these files. */
-const directory = (files: Record<string, unknown> = {}) => {
+const directory = (files: Record<string, string> = {}) => {
   const dir = mkdtempSync(join(tmpdir(), "clanka-deploy-"));
   made.push(dir);
   for (const [name, content] of Object.entries(files)) {
-    writeFileSync(join(dir, name), typeof content === "string" ? content : JSON.stringify(content));
+    writeFileSync(join(dir, name), content);
   }
   return dir;
 };
@@ -37,12 +37,12 @@ test("with no config a clone deploys the endpoint alone, on its workers.dev URL"
 
 test("clanka.deploy.json is found where Alchemy runs; CLANKA_DEPLOY_CONFIG wins over it", () => {
   const dir = directory({
-    "clanka.deploy.json": { domain: "clanka.example.com" },
-    "other.json": {
+    "clanka.deploy.json": JSON.stringify({ domain: "clanka.example.com" }),
+    "other.json": JSON.stringify({
       name: "clanka-staging",
       docs: true,
       access: { teamDomain: "team.cloudflareaccess.com", aud: AUD },
-    },
+    }),
   });
   expect(loadDeployConfig({}, dir)).toMatchObject({ domain: "clanka.example.com", docs: false });
   expect(loadDeployConfig({ CLANKA_DEPLOY_CONFIG: "./other.json" }, dir)).toEqual({
@@ -67,9 +67,11 @@ test("this repository's production config is clanka.jfa.dev with everything", ()
 
 test("a named file that is missing, a typo or a malformed value is an error, not a default", () => {
   const dir = directory({
-    "typo.json": { domian: "clanka.example.com" },
-    "name.json": { name: "Clanka Staging" },
-    "team.json": { access: { teamDomain: "https://team.cloudflareaccess.com", aud: AUD } },
+    "typo.json": JSON.stringify({ domian: "clanka.example.com" }),
+    "name.json": JSON.stringify({ name: "Clanka Staging" }),
+    "team.json": JSON.stringify({
+      access: { teamDomain: "https://team.cloudflareaccess.com", aud: AUD },
+    }),
     "broken.json": "{",
   });
   for (const name of ["missing.json", "typo.json", "name.json", "team.json", "broken.json"]) {

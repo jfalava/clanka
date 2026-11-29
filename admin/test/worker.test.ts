@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { Schema } from "effect";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 
-import { EventsPage, Overview } from "../src/api";
+import { EventsPage, Forbidden, Overview } from "../src/api";
 import worker from "../src/worker";
 import type { Env } from "../src/worker";
 
@@ -45,7 +45,15 @@ const base64url = (bytes: Uint8Array) =>
     .replace(/=+$/, "");
 const encode = (value: unknown) => base64url(new TextEncoder().encode(JSON.stringify(value)));
 
-const sign = async (claims: Record<string, unknown>, signer = keys.privateKey) => {
+/** The claims of an Access token that the console checks. */
+interface Claims {
+  aud: string[];
+  iss: string;
+  exp: number;
+  email?: string;
+}
+
+const sign = async (claims: Claims, signer = keys.privateKey) => {
   const content = `${encode({ alg: "RS256", kid: "k1", typ: "JWT" })}.${encode(claims)}`;
   const signature = await crypto.subtle.sign(
     "RSASSA-PKCS1-v1_5",
@@ -70,7 +78,11 @@ function console_() {
     bind: (...bound: Array<string | number | null>) => statement(sql, bound),
     all: async () => ({ results: db.prepare(sql).all(...values) }),
   });
-  const assets = vi.fn(async (_request: Request) => new Response("<html>console</html>"));
+  const assets = vi.fn<(request: Request) => Promise<Response>>(
+    async () => new Response("<html>console</html>"),
+  );
+  // SAFETY: a test double. The console calls only `prepare`, `bind` and `all` on DB and `fetch`
+  // on ASSETS; a call to anything else fails the test.
   const env = {
     DB: { prepare: (sql: string) => statement(sql, []) },
     ASSETS: { fetch: assets },
@@ -78,7 +90,7 @@ function console_() {
     ACCESS_AUD: AUD,
   } as unknown as Env;
 
-  globalThis.fetch = vi.fn(async (input: RequestInfo | URL) =>
+  globalThis.fetch = vi.fn<(input: RequestInfo | URL) => Promise<Response>>(async (input) =>
     (input instanceof Request ? input.url : input.toString()) ===
     `https://${TEAM}/cdn-cgi/access/certs`
       ? Response.json({ keys: [jwk] })
@@ -94,7 +106,7 @@ function console_() {
     error?: string;
     ms?: number;
     pass?: string;
-    body?: Record<string, unknown>;
+    body?: Record<string, string>;
   }) => {
     id += 1;
     db.prepare(
@@ -122,7 +134,7 @@ function console_() {
       }),
       env,
     );
-    return { status: response.status, body: (await response.json()) as unknown };
+    return { status: response.status, body: await response.json<unknown>() };
   };
   return { env, assets, add, get };
 }
@@ -152,7 +164,7 @@ test("the API answers only requests Access signed for this application", async (
   ]) {
     expect(await get("/admin/api/overview?days=7", assertion)).toEqual({
       status: 403,
-      body: { _tag: "Forbidden", error: "Sign in through Cloudflare Access." },
+      body: Forbidden.make({ error: "Sign in through Cloudflare Access." }),
     });
   }
 });

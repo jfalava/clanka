@@ -7,7 +7,7 @@ export function isEntryData(value: unknown): value is EntryData {
     return false;
   }
 
-  const image: unknown = Reflect.get(value, "socialImage");
+  const image: unknown = "socialImage" in value ? value.socialImage : undefined;
 
   return image === undefined || typeof image === "string";
 }

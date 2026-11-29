@@ -39,24 +39,28 @@ function initPackageManager(container: HTMLElement): () => void {
     .forEach((btn) => {
       const handlerInfo: CopyHandler = {
         btn,
-        handler: async () => {
-          try {
-            await navigator.clipboard.writeText(btn.dataset.nbCommand ?? "");
-          } catch {
-            return;
-          }
-
-          btn.replaceChildren(cloneIcon(checkTpl));
-
-          if (handlerInfo.timer) {
-            window.clearTimeout(handlerInfo.timer);
-          }
-
-          handlerInfo.timer = window.setTimeout(() => {
-            btn.replaceChildren(cloneIcon(copyTpl));
-          }, 1500);
+        handler: () => {
+          void copy();
         },
       };
+
+      async function copy() {
+        try {
+          await navigator.clipboard.writeText(btn.dataset.nbCommand ?? "");
+        } catch {
+          return;
+        }
+
+        btn.replaceChildren(cloneIcon(checkTpl));
+
+        if (handlerInfo.timer) {
+          window.clearTimeout(handlerInfo.timer);
+        }
+
+        handlerInfo.timer = window.setTimeout(() => {
+          btn.replaceChildren(cloneIcon(copyTpl));
+        }, 1500);
+      }
 
       btn.addEventListener("click", handlerInfo.handler);
       copyHandlers.push(handlerInfo);
