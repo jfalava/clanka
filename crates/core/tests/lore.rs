@@ -243,6 +243,79 @@ fn a_line_repeating_its_own_is_refused() {
     assert_eq!(c.lore_notes(Some("moonrot")).unwrap().len(), 3);
 }
 
+/// The sweep `clanka tidy` runs over lines written before repeats were
+/// refused: a later line that restates an earlier one by the same writer is
+/// listed, the earlier one never is, and the same words by another writer, or
+/// a line struck already, don't count.
+#[test]
+fn the_ledger_sweep_finds_each_writers_repeats() {
+    let dir = tempfile::tempdir().unwrap();
+    let lore = Lore::new(dir.path().join("lore"));
+    lore.write_entry("moonrot", MOONROT).unwrap();
+    let line = |by: &str, name: &str, at: i64, text: &str| {
+        let mut l = Line::new(Kind::Note, by, name, at);
+        l.provenance = Some(Provenance::WorkedOut);
+        l.text = text.into();
+        l
+    };
+    let first = line(
+        "k",
+        "Kestrel",
+        1,
+        "Silver from the Ashford wells drives the moonrot back.",
+    );
+    let again = line(
+        "k",
+        "Kestrel",
+        2,
+        "Ashford silver drives back the moonrot, from the wells.",
+    );
+    let theirs = line(
+        "w",
+        "Wren",
+        3,
+        "Silver from the Ashford wells drives the moonrot back.",
+    );
+    let other = line(
+        "k",
+        "Kestrel",
+        4,
+        "The barges brought the rot up the river.",
+    );
+    let struck_too = line(
+        "k",
+        "Kestrel",
+        5,
+        "The rot came up the river on the barges.",
+    );
+    let mut strike = Line::new(Kind::Strike, "user", "", 6);
+    strike.line = Some(struck_too.id);
+    lore.append(
+        "moonrot",
+        &[
+            first.clone(),
+            again.clone(),
+            theirs,
+            other,
+            struck_too,
+            strike,
+        ],
+        None,
+    )
+    .unwrap();
+
+    let found = lore.repeated_lines().unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(
+        (
+            found[0].entry.as_str(),
+            found[0].line.id,
+            found[0].earlier.id
+        ),
+        ("moonrot", again.id, first.id)
+    );
+}
+
 #[test]
 fn a_deed_quoting_nothing_said_is_refused() {
     let (f, lore) = world("lore = [\"moonrot\"]", &[("moonrot", MOONROT)]);

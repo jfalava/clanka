@@ -64,6 +64,14 @@ const SHOWN_NOTES: usize = 8;
 /// The names of the tools a reflection gets while an entry is open.
 pub const LORE_TOOLS: [&str; 4] = ["lore_note", "lore_deed", "lore_retract", "lore_stub"];
 
+/// A companion's line that repeats an earlier one of its own on an entry.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Repeated {
+    pub entry: String,
+    pub line: Line,
+    pub earlier: Line,
+}
+
 /// Where the lore lives and how much of it a turn shows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Lore {
@@ -566,6 +574,39 @@ impl Lore {
         strike.line = Some(target.id);
         self.append(id, std::slice::from_ref(&strike), None)?;
         Ok(target.clone())
+    }
+
+    /// Every standing deed or note that mostly says what an earlier standing
+    /// line of the same companion on the entry says: the lines written before
+    /// lore_note and lore_deed refused repeats, or since by hand. Entries in
+    /// ID order, lines in the order they were written.
+    pub fn repeated_lines(&self) -> Result<Vec<Repeated>> {
+        let mut out = Vec::new();
+        for id in self.ids()? {
+            let Ok(Some(entry)) = self.entry(&id) else {
+                continue;
+            };
+            let view = entry.view();
+            let mut said: Vec<&Line> = view
+                .lines
+                .into_iter()
+                .filter(|l| matches!(l.kind, Kind::Deed | Kind::Note))
+                .collect();
+            said.sort_by_key(|l| (l.at, l.id));
+            for (i, line) in said.iter().enumerate() {
+                if let Some(earlier) = said[..i]
+                    .iter()
+                    .find(|e| e.by == line.by && repeats(&line.text, &e.text, &line.name))
+                {
+                    out.push(Repeated {
+                        entry: id.clone(),
+                        line: (*line).clone(),
+                        earlier: (*earlier).clone(),
+                    });
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// Whether the directory is a git repository and git runs.
@@ -1757,6 +1798,17 @@ impl Companion {
         // The line is kept: one that can't be appended now is the next flush's.
         let _ = self.flush_lore();
         Ok(())
+    }
+
+    /// How many of the companion's lore lines wait in its outbox: kept, but
+    /// not in their ledger yet, because it was frozen or the file was locked.
+    pub fn queued_lore(&self) -> Result<usize> {
+        let queued: i64 = self.conn.query_row(
+            "SELECT count(*) FROM lore_outbox WHERE flushed_at IS NULL",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(usize::try_from(queued).unwrap_or(0))
     }
 
     /// Appends the lines the companion queued to their ledgers. A frozen

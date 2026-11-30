@@ -60,6 +60,7 @@ const nimbusConfig = defineNimbusConfig({
           "cli/recall",
           "cli/eval",
           "cli/doctor",
+          "cli/tidy",
           "cli/list",
           "cli/export",
           "cli/import",

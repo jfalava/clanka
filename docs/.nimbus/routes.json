@@ -64,6 +64,9 @@
     "/cli/tics",
     "/cli/tics/index.md",
     "/cli/tics/index.mdx",
+    "/cli/tidy",
+    "/cli/tidy/index.md",
+    "/cli/tidy/index.mdx",
     "/cli/upgrade",
     "/cli/upgrade/index.md",
     "/cli/upgrade/index.mdx",
@@ -139,6 +142,7 @@
     "/og/cli/recall.png",
     "/og/cli/soul.png",
     "/og/cli/tics.png",
+    "/og/cli/tidy.png",
     "/og/cli/upgrade.png",
     "/og/cli/web.png",
     "/og/configuration.png",
@@ -186,5 +190,5 @@
     "docs": ""
   },
   "opaqueNamespaces": [],
-  "builtAt": "2026-11-25T09:14:52.513Z"
+  "builtAt": "2026-11-30T14:15:21.245Z"
 }

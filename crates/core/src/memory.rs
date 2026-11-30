@@ -191,6 +191,16 @@ impl Companion {
             .optional()?)
     }
 
+    /// When the last message of `session` was said, in milliseconds since
+    /// the Unix epoch; `None` when nothing was.
+    pub fn last_turn_at(&self, session: i64) -> Result<Option<i64>> {
+        Ok(self.conn.query_row(
+            "SELECT max(created_at) FROM turns WHERE session_id = ?1",
+            [session],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Not gated by the freeze: the doctor ends sessions while writes are frozen.
     pub fn end_session(&mut self, session: i64, by: SessionEnd) -> Result<()> {
         let now = self.deps.clock.now_ms();

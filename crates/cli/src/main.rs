@@ -19,6 +19,7 @@ mod hermes;
 mod lore;
 mod probe;
 mod soul;
+mod tidy;
 mod transfer;
 mod upgrade;
 mod web;
@@ -452,6 +453,40 @@ enum Command {
         #[command(subcommand)]
         command: lore::LoreCommand,
     },
+    /// Look over every companion and the lore for routine chores, and do the safe ones.
+    ///
+    /// By default it only reports. For each companion: soul lint warnings, vectors from an
+    /// embedding model config.toml no longer names, a persona changed since its memories
+    /// were written, a freeze left on, facts never said (`clanka doctor check-facts`), a
+    /// conversation open for days, nights that ended but were never slept on, lore lines
+    /// waiting in its outbox, and how much of its database is free space. For the lore:
+    /// what `clanka lore lint` calls an error, lines that repeat their writer's own,
+    /// stubs nobody wrote, entries due a new digest, and lines by companions not on this
+    /// machine. Each finding says the command that settles it.
+    ///
+    /// `--apply` does what needs no model and no decision: rebuilds stale vectors, writes
+    /// queued lore lines and compacts the databases. `--sleep` sleeps on the nights left,
+    /// on the companion's model. `--strike-repeats` strikes the repeated lines; nothing
+    /// else strikes. A database another process is writing to, such as the Hermes
+    /// gateway's, is skipped and said so. Exits non-zero while something is left for you.
+    #[command(after_long_help = "Example:\n  \
+        clanka tidy\n  \
+        clanka tidy --apply\n  \
+        clanka tidy ~/.config/clanka/souls/<id>.md --apply --sleep")]
+    Tidy {
+        /// Only this companion, and not the lore.
+        #[arg(help = SOUL_HELP)]
+        soul: Option<PathBuf>,
+        /// Rebuild stale vectors, write queued lore lines and compact the databases.
+        #[arg(long)]
+        apply: bool,
+        /// Sleep on nights that ended but were never slept on (model calls).
+        #[arg(long)]
+        sleep: bool,
+        /// Strike every lore line that repeats one of its writer's own.
+        #[arg(long)]
+        strike_repeats: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -587,6 +622,7 @@ impl Command {
             Self::Diagnostics { .. } => "diagnostics",
             Self::Debug { .. } => "debug status",
             Self::Lore { command } => command.name(),
+            Self::Tidy { .. } => "tidy",
         }
     }
 }
@@ -969,6 +1005,22 @@ fn run(command: Command) -> Result<bool> {
         Command::Recall { soul, query } => probe::recall(&paths, &soul, &query),
         Command::Eval { soul, cases } => return probe::eval(&paths, &soul, &cases),
         Command::Lore { command } => return lore::run(&paths, command),
+        Command::Tidy {
+            soul,
+            apply,
+            sleep,
+            strike_repeats,
+        } => {
+            return tidy::run(
+                &paths,
+                &tidy::Asked {
+                    soul,
+                    apply,
+                    sleep,
+                    strike_repeats,
+                },
+            );
+        }
         Command::Embedding => {
             let embedding = Config::load(&paths)?.embedding.model;
             download_model(&paths, embedding)?;

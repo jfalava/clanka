@@ -319,6 +319,52 @@ impl Companion {
         )?;
         Ok(tx.commit()?)
     }
+
+    /// How big the database is on disk, and how much of that [`compact`]
+    /// would give back.
+    ///
+    /// [`compact`]: Companion::compact
+    pub fn storage(&self) -> Result<Storage> {
+        // SQLCipher answers this one as text.
+        let page: i64 = match self.conn.query_row("PRAGMA page_size", [], |r| {
+            r.get::<_, rusqlite::types::Value>(0)
+        })? {
+            rusqlite::types::Value::Integer(n) => n,
+            rusqlite::types::Value::Text(t) => t.parse().unwrap_or(0),
+            _ => 0,
+        };
+        let free: i64 = self
+            .conn
+            .query_row("PRAGMA freelist_count", [], |r| r.get(0))?;
+        let size = |path: &Path| std::fs::metadata(path).map_or(0, |m| m.len());
+        let mut wal = self.db_path.clone().into_os_string();
+        wal.push("-wal");
+        Ok(Storage {
+            file: size(&self.db_path),
+            free: u64::try_from(page * free).unwrap_or(0),
+            wal: size(Path::new(&wal)),
+        })
+    }
+
+    /// Gives the database's free pages back to the disk and empties its
+    /// write-ahead log as far as other processes' reads allow. Changes no
+    /// row. Waits for, then fails on, a process that keeps writing.
+    pub fn compact(&self) -> Result<Storage> {
+        self.conn.execute_batch("VACUUM")?;
+        self.conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+        self.storage()
+    }
+}
+
+/// A database's size on disk, in bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Storage {
+    pub file: u64,
+    /// Free pages inside the file, which [`Companion::compact`] gives back.
+    pub free: u64,
+    /// The write-ahead log beside it.
+    pub wal: u64,
 }
 
 impl Companion {

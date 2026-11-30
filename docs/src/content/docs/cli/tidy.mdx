@@ -1,0 +1,74 @@
+---
+title: tidy
+description: Look over every companion and the lore for routine chores, and do the safe ones.
+---
+
+```sh
+clanka tidy [<soul>] [--apply] [--sleep] [--strike-repeats]
+```
+
+By default it only reports. Each finding says the command that settles it,
+and it exits non-zero while something is left for you. Given a `soul.md`, it
+looks at that companion alone and leaves the lore out.
+
+```sh
+clanka tidy
+clanka tidy --apply
+clanka tidy ~/.config/clanka/souls/<id>.md --apply --sleep
+```
+
+[`doctor`](/cli/doctor/) is for repairs when something went wrong; `tidy` is
+the routine around them.
+
+## What it looks at
+
+| Finding                                                         | Reported | Done with          |
+| --------------------------------------------------------------- | -------- | ------------------ |
+| Vectors from an embedding model `config.toml` no longer names   | yes      | `--apply`          |
+| Lore lines waiting in a companion's outbox, not in their ledger | yes      | `--apply`          |
+| A database with more than 1 MB of free space                    | yes      | `--apply`          |
+| Nights that ended but were never slept on                       | yes      | `--sleep`          |
+| Lore lines that repeat one of their writer's own                | yes      | `--strike-repeats` |
+| [`soul lint`](/cli/soul/#lint) warnings                         | yes      | you                |
+| A persona changed since the memories were written               | yes      | you                |
+| A freeze left on                                                | yes      | you                |
+| Facts never said ([`check-facts`](/cli/doctor/#check-facts))    | yes      | you                |
+| A conversation open for 3 days or more                          | yes      | you                |
+| What [`lore lint`](/cli/lore/#lint) calls an error              | yes      | you                |
+| Stubs nobody wrote                                              | yes      | you                |
+| Entries due a new digest                                        | yes      | you                |
+| Lines by companions not on this machine                         | a note   | nothing to do      |
+
+A companion that was never opened is noted and left closed.
+
+## Flags
+
+### `--apply`
+
+Does what needs no model and no decision:
+
+- Rebuilds the vectors of a companion whose vectors came from another
+  embedding model, as [`doctor reembed`](/cli/doctor/#reembed) does, in one
+  transaction. Restart anything that has the companion open, such as the
+  Hermes gateway: until then its turns fail.
+- Writes queued lore lines to their ledgers, unless the companion is frozen.
+- Compacts a database with more than 1 MB of free space. No row changes.
+
+### `--sleep`
+
+Sleeps on the nights that ended but were never slept on, on the companion's
+[model](/configuration/#model). Each one costs model calls.
+
+### `--strike-repeats`
+
+Strikes every lore line that mostly says what an earlier line of the same
+companion on the entry says, as [`lore strike`](/cli/lore/#strike) would.
+Nothing else in `tidy` strikes. Without it, each repeat is listed with the
+`clanka lore strike` command for it.
+
+## While Hermes is running
+
+The Hermes gateway keeps its companions open. Reports and the rest work
+alongside it, but a chore that needs the database to itself for a moment is
+skipped while another process writes to it, and said so: run `tidy` again
+when the companion is idle.
