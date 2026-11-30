@@ -2,11 +2,13 @@
 //! reports by default; `--apply` does what needs no model and no decision,
 //! `--sleep` the nights left unslept and `--strike-repeats` strikes lines.
 //! Anything that needs a decision is only reported, with the command to run.
+//! `--unattended` is for a scheduler: the chores a running host doesn't
+//! notice, and the report to a file instead of the terminal.
 
 use crate::doctor::now;
 use crate::lore::missing_grants;
 use crate::soul::LintReport;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clanka::setup::{self, Config, Paths, SharedEmbedder};
 use clanka::status;
 use clanka_core::lore::{KEEPER_AFTER, Kind, Line};
@@ -26,31 +28,51 @@ pub struct Asked {
     pub apply: bool,
     pub sleep: bool,
     pub strike_repeats: bool,
+    /// For a scheduler: only the chores that can't break a host that has the
+    /// companion open, the report to `tidy.log`, and success whatever it found.
+    pub unattended: bool,
 }
 
-/// What a pass found: `left` is what still needs you; `notes` need nothing.
+impl Asked {
+    /// Writing queued lore lines and compacting: safe while a host runs.
+    fn tends(&self) -> bool {
+        self.apply || self.unattended
+    }
+}
+
+/// The report as it is written: `left` counts what still needs you.
 #[derive(Default)]
 struct Found {
     left: usize,
+    out: String,
 }
 
 impl Found {
+    fn head(&mut self, line: &str) {
+        self.out += &format!("{line}\n");
+    }
+
     /// Something that still needs attention.
     fn todo(&mut self, line: &str) {
         self.left += 1;
-        println!("  - {line}");
+        self.out += &format!("  - {line}\n");
     }
 
-    fn done(line: &str) {
-        println!("  + {line}");
+    fn done(&mut self, line: &str) {
+        self.out += &format!("  + {line}\n");
     }
 
-    fn note(line: &str) {
-        println!("  · {line}");
+    fn note(&mut self, line: &str) {
+        self.out += &format!("  · {line}\n");
     }
 }
 
-/// False when something is left for you to do.
+/// Where `--unattended` writes its report, beside the diagnostics log.
+pub fn log_file(paths: &Paths) -> PathBuf {
+    paths.data.join("tidy.log")
+}
+
+/// False when something is left for you to do, unless unattended.
 pub fn run(paths: &Paths, asked: &Asked) -> Result<bool> {
     let config = Config::load(paths)?;
     let souls = match &asked.soul {
@@ -73,10 +95,28 @@ pub fn run(paths: &Paths, asked: &Asked) -> Result<bool> {
     if asked.soul.is_none() {
         lore_pass(&lore, &known, asked, &mut found)?;
     }
+    let left = match found.left {
+        0 => "Nothing left to do.".to_owned(),
+        n => format!("{n} things left for you."),
+    };
+    if asked.unattended {
+        let file = log_file(paths);
+        std::fs::write(
+            &file,
+            format!(
+                "clanka tidy --unattended, {} UTC\n{}{left}\n",
+                crate::doctor::date_time(now()),
+                found.out
+            ),
+        )
+        .with_context(|| format!("writing {}", file.display()))?;
+        return Ok(true);
+    }
+    print!("{}", found.out);
     if found.left == 0 {
-        clanka::ui::success("Nothing left to do.");
+        clanka::ui::success(&left);
     } else {
-        println!("{} things left for you.", found.left);
+        println!("{left}");
     }
     Ok(found.left == 0)
 }
@@ -93,21 +133,21 @@ fn companion(
     let soul = match Soul::load(path) {
         Ok(soul) => soul,
         Err(e) => {
-            println!("{}", path.display());
+            found.head(&path.display().to_string());
             found.todo(&format!("does not load: {e}"));
             return Ok(());
         }
     };
-    println!("{}  {}", soul.traits.name, path.display());
+    found.head(&format!("{}  {}", soul.traits.name, path.display()));
     let shown = path.display();
     for warning in LintReport::of(&soul).warnings {
         found.todo(&format!("soul lint: {warning}"));
     }
     for warning in missing_grants(&soul, ids) {
-        Found::note(&warning);
+        found.note(&warning);
     }
     if !paths.data.join(format!("{}.db", soul.traits.id)).exists() {
-        Found::note("never opened");
+        found.note("never opened");
         return Ok(());
     }
     status::phase(&format!("Looking over {}", soul.traits.name));
@@ -128,7 +168,7 @@ fn companion(
             }
             status::phase(&format!("Rebuilding the vectors of {}", soul.traits.name));
             match setup::reembed(paths, path, embedder.clone(), &mut status::progress) {
-                Ok(_) => Found::done(
+                Ok(_) => found.done(
                     "rebuilt its vectors with the embedding model config.toml names; restart \
                      anything that has it open, such as the Hermes gateway",
                 ),
@@ -193,7 +233,7 @@ fn memory(
             status::phase("Sleeping on what ended");
             status::session().count_model_calls();
             match c.consolidate() {
-                Ok(done) => Found::done(&format!("slept on {} nights", done.len())),
+                Ok(done) => found.done(&format!("slept on {} nights", done.len())),
                 Err(e) => found.todo(&format!("sleeping on the nights left failed: {e}")),
             }
             status::quiet();
@@ -211,9 +251,9 @@ fn memory(
     }
     let queued = c.queued_lore()?;
     if queued > 0 {
-        if asked.apply && !c.is_frozen()? {
+        if asked.tends() && !c.is_frozen()? {
             match c.flush_lore() {
-                Ok(n) => Found::done(&format!("wrote {n} queued lore lines to their ledgers")),
+                Ok(n) => found.done(&format!("wrote {n} queued lore lines to their ledgers")),
                 Err(e) => found.todo(&format!("{queued} lore lines wait to be written: {e}")),
             }
         } else {
@@ -227,11 +267,11 @@ fn memory(
     let spare = storage.free;
     let mb = |b: u64| b as f64 / 1_048_576.0;
     if spare < COMPACT_AT {
-        Found::note(&format!("{:.1} MB of memory", mb(storage.file)));
-    } else if asked.apply {
+        found.note(&format!("{:.1} MB of memory", mb(storage.file)));
+    } else if asked.tends() {
         status::phase("Compacting the database");
         match c.compact() {
-            Ok(after) => Found::done(&format!(
+            Ok(after) => found.done(&format!(
                 "compacted the database from {:.1} MB to {:.1} MB",
                 mb(storage.file + storage.wal),
                 mb(after.file + after.wal)
@@ -249,7 +289,7 @@ fn memory(
 }
 
 fn lore_pass(lore: &Lore, known: &[String], asked: &Asked, found: &mut Found) -> Result<()> {
-    println!("Lore  {}", lore.dir.display());
+    found.head(&format!("Lore  {}", lore.dir.display()));
     for problem in lore.problems()? {
         found.todo(&format!("lore lint: {}", problem.text));
     }
@@ -264,7 +304,7 @@ fn lore_pass(lore: &Lore, known: &[String], asked: &Asked, found: &mut Found) ->
         for (entry, strikes) in by_entry {
             lore.append(entry, &strikes, None)?;
         }
-        Found::done(&format!(
+        found.done(&format!(
             "struck {} lines that repeat their writer's own",
             repeated.len()
         ));
@@ -303,7 +343,7 @@ fn lore_pass(lore: &Lore, known: &[String], asked: &Asked, found: &mut Found) ->
             }
         }
         for (name, n) in strangers {
-            Found::note(&format!(
+            found.note(&format!(
                 "{id}: {n} lines by {name}, who is not on this machine"
             ));
         }

@@ -5,6 +5,7 @@ description: Look over every companion and the lore for routine chores, and do t
 
 ```sh
 clanka tidy [<soul>] [--apply] [--sleep] [--strike-repeats]
+clanka tidy [<soul>] --unattended
 ```
 
 By default it only reports. Each finding says the command that settles it,
@@ -65,6 +66,27 @@ Strikes every lore line that mostly says what an earlier line of the same
 companion on the entry says, as [`lore strike`](/cli/lore/#strike) would.
 Nothing else in `tidy` strikes. Without it, each repeat is listed with the
 `clanka lore strike` command for it.
+
+### `--unattended`
+
+For a scheduler such as cron or launchd. It does only the chores a running
+host doesn't notice: it writes queued lore lines and compacts databases. It
+never rebuilds vectors, because a host still on the old embedding model fails
+every turn until it restarts, so run `clanka tidy --apply` yourself for that.
+It never sleeps or strikes either, and it can't be combined with the other
+flags.
+
+It writes its report to `tidy.log` in the data directory (the last run only)
+instead of the terminal, and exits 0 whatever it found, so the scheduler
+doesn't treat a finding as a failure.
+
+```sh
+# crontab -e: every day at 04:30
+30 4 * * * clanka tidy --unattended
+```
+
+Read the last report with `cat ~/.local/share/clanka/tidy.log` on Linux, or
+`~/Library/Application Support/clanka/tidy.log` on macOS.
 
 ## While Hermes is running
 

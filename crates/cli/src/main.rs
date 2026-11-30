@@ -469,10 +469,17 @@ enum Command {
     /// on the companion's model. `--strike-repeats` strikes the repeated lines; nothing
     /// else strikes. A database another process is writing to, such as the Hermes
     /// gateway's, is skipped and said so. Exits non-zero while something is left for you.
+    ///
+    /// `--unattended` is for a scheduler: it writes queued lore lines and compacts, which a
+    /// running host doesn't notice, but leaves vectors to rebuild for you, since a host
+    /// still on the old model fails every turn until it restarts. It never sleeps or
+    /// strikes, writes its report to tidy.log in the data directory (the last run's only)
+    /// instead of printing it, and exits 0 whatever it found.
     #[command(after_long_help = "Example:\n  \
         clanka tidy\n  \
         clanka tidy --apply\n  \
-        clanka tidy ~/.config/clanka/souls/<id>.md --apply --sleep")]
+        clanka tidy ~/.config/clanka/souls/<id>.md --apply --sleep\n  \
+        30 4 * * * clanka tidy --unattended   # a crontab line")]
     Tidy {
         /// Only this companion, and not the lore.
         #[arg(help = SOUL_HELP)]
@@ -486,6 +493,10 @@ enum Command {
         /// Strike every lore line that repeats one of its writer's own.
         #[arg(long)]
         strike_repeats: bool,
+        /// For cron or launchd: write queued lore lines and compact, nothing else; write
+        /// the report to tidy.log in the data directory and exit 0 whatever it found.
+        #[arg(long, conflicts_with_all = ["apply", "sleep", "strike_repeats"])]
+        unattended: bool,
     },
 }
 
@@ -1010,6 +1021,7 @@ fn run(command: Command) -> Result<bool> {
             apply,
             sleep,
             strike_repeats,
+            unattended,
         } => {
             return tidy::run(
                 &paths,
@@ -1018,6 +1030,7 @@ fn run(command: Command) -> Result<bool> {
                     apply,
                     sleep,
                     strike_repeats,
+                    unattended,
                 },
             );
         }

@@ -394,7 +394,7 @@ const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
 
 /// A timestamp as the log prints it and `when` reads it back: UTC, to the second.
-fn date_time(ms: i64) -> String {
+pub fn date_time(ms: i64) -> String {
     let of_day = ms.rem_euclid(DAY);
     format!(
         "{}T{:02}:{:02}:{:02}",
