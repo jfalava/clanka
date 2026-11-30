@@ -9,7 +9,8 @@
 //! conversation first, which is slept on behind the dream. A dream's replies
 //! may call `wake_up`, so they arrive whole instead of as they are written;
 //! when the companion wakes, the chat goes on awake while what stays of the
-//! dream is decided. Leaving mid-dream drops it.
+//! dream is decided. Leaving mid-dream drops it. A companion granted lore may
+//! call `read_lore` in any reply, which then arrives whole too.
 
 use crate::status::{Outcome, Session, State};
 use crate::turn::{self, Opened};
@@ -18,7 +19,7 @@ use anyhow::{Result, bail};
 use clanka_core::deps::{Llm, LlmMessage, LlmRequest, LlmResponse, Role};
 use clanka_core::model::Speaker;
 use clanka_core::tics::Dashless;
-use clanka_core::{Companion, Consolidated, WakeReport, dream};
+use clanka_core::{Companion, Consolidated, WakeReport, dream, lore};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -26,6 +27,9 @@ use std::thread::JoinHandle;
 
 /// Replies are in character, not bookkeeping, so warmer than the writer's 0.2.
 const TEMPERATURE: f32 = 0.8;
+
+/// Rounds of tool calls one reply may make before it must answer.
+const TOOL_ROUNDS: usize = 3;
 
 /// Said after a reply failed. Not "say it again": that would record it twice.
 const KEPT: &str = "Your message was kept; go on and the next reply answers it too.";
@@ -159,49 +163,89 @@ pub fn converse(
                 }),
             }
         }
+        let mut tools = Vec::new();
+        if open.pending.dream {
+            tools.push(dream::wake_up_tool());
+        }
+        // Only a companion with lore to read is offered read_lore: a reply
+        // that may call a tool arrives whole instead of as it is written.
+        if !chat.readable_lore()?.is_empty() {
+            tools.push(lore::read_lore_tool());
+        }
         let mut request = LlmRequest {
             system,
             messages,
-            tools: if open.pending.dream {
-                vec![dream::wake_up_tool()]
-            } else {
-                Vec::new()
-            },
+            tools,
             temperature: TEMPERATURE,
         };
-        let llm = chat.deps().llm.as_ref();
-        let mut reply = speak(llm, &request, &speaker, &mut out, &status);
-        // wake_up is answered before the reply goes on: what the model wrote
-        // before the call is still the dream, and what it writes after the
-        // answer is the moment it wakes, or more of the dream.
-        let mut before = String::new();
-        if let Ok(called) = &reply
-            && let Some(because) = turn::wake_call(&called.tool_calls)
+        let mut reply = speak(
+            chat.deps().llm.as_ref(),
+            &request,
+            &speaker,
+            &mut out,
+            &status,
+        );
+        // Tool calls are answered before the reply goes on. wake_up is
+        // answered once: what the model wrote before the call is still the
+        // dream, and what it writes after the answer is the moment it wakes,
+        // or more of the dream. read_lore opens the entry for the rest of the
+        // conversation. The text on every side of the calls is the reply.
+        let mut before = Vec::new();
+        let mut rounds = 0;
+        while rounds < TOOL_ROUNDS
+            && let Ok(called) = &reply
+            && !called.tool_calls.is_empty()
         {
-            let (_, answer) = turn::wake_up(&chat, &mut open.pending, &because)?;
-            before = called.text.trim().to_owned();
+            let called = called.clone();
+            rounds += 1;
+            let woke = match turn::wake_call(&called.tool_calls) {
+                Some(because) => Some(turn::wake_up(&chat, &mut open.pending, &because)?.1),
+                None => None,
+            };
+            before.push(called.text.trim().to_owned());
             request.messages.push(LlmMessage {
                 role: Role::Assistant,
-                content: called.text.clone(),
+                content: called.text,
                 tool_calls: called.tool_calls.clone(),
                 tool_call_id: None,
             });
             for call in &called.tool_calls {
+                let answer = match (call.name.as_str(), woke) {
+                    (dream::WAKE_UP, Some(answer)) => answer.to_owned(),
+                    ("read_lore", _) => {
+                        let args: serde_json::Value =
+                            serde_json::from_str(&call.arguments).unwrap_or_default();
+                        chat.read_lore(args["entry"].as_str().unwrap_or_default())
+                            .unwrap_or_else(|e| format!("error: {e}"))
+                    }
+                    (other, _) => format!("error: there is no tool {other}"),
+                };
                 request.messages.push(LlmMessage {
                     role: Role::Tool,
-                    content: answer.into(),
+                    content: answer,
                     tool_calls: Vec::new(),
                     tool_call_id: Some(call.id.clone()),
                 });
             }
-            request.tools.clear();
+            // The last round's answer is followed by the reply, with no tools.
+            request
+                .tools
+                .retain(|t| rounds < TOOL_ROUNDS && !(woke.is_some() && t.name == dream::WAKE_UP));
             // The first reply's text took the row away; this one waits again.
             status.phase(&format!("{name} is replying"));
-            reply = speak(llm, &request, &speaker, &mut out, &status);
+            reply = speak(
+                chat.deps().llm.as_ref(),
+                &request,
+                &speaker,
+                &mut out,
+                &status,
+            );
         }
         let reply = reply.map(|r| {
-            [before.as_str(), r.text.trim()]
-                .into_iter()
+            before
+                .iter()
+                .map(String::as_str)
+                .chain([r.text.trim()])
                 .filter(|t| !t.is_empty())
                 .collect::<Vec<_>>()
                 .join("\n\n")

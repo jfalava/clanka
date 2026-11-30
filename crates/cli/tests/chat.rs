@@ -369,3 +369,129 @@ fn leaving_mid_dream_keeps_nothing_of_it() {
     assert_eq!(c.mood().unwrap(), None);
     assert!(c.active_memories().unwrap().is_empty());
 }
+
+/// A companion granted lore may open an entry itself with read_lore in any
+/// reply: the call is answered with the entry, the entry stays open for the
+/// rest of the conversation, and the text around the call is the reply. A
+/// companion with no lore is offered no tools, so its replies still stream.
+#[test]
+fn a_companion_with_lore_reads_it_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let soul = dir.path().join("soul.md");
+    drop(open(dir.path()));
+    let text = std::fs::read_to_string(&soul).unwrap();
+    std::fs::write(
+        &soul,
+        text.replacen("doctor_token", "lore = [\"moonrot\"]\ndoctor_token", 1),
+    )
+    .unwrap();
+    let lore = clanka_core::lore::Lore::new(dir.path().join("lore"));
+    lore.write_entry(
+        "moonrot",
+        "+++\ntitle = \"The moonrot\"\n+++\n\nGrey spots on the palms come first.\n",
+    )
+    .unwrap();
+
+    // Each request's tools and its last message.
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let (seen, mut replies) = (
+        asked.clone(),
+        vec![
+            ("Let me think.", Some("moonrot")),
+            ("Grey spots, first.", None),
+        ]
+        .into_iter(),
+    );
+    let mut chat = open_with(
+        dir.path(),
+        Scripted::new(move |r: &LlmRequest| {
+            let last = r.messages.last().unwrap();
+            seen.lock().unwrap().push((
+                r.tools.iter().map(|t| t.name.clone()).collect::<Vec<_>>(),
+                last.role,
+                last.content.clone(),
+            ));
+            let (text, entry) = replies.next().expect("a reply for every request");
+            Ok(LlmResponse {
+                text: text.into(),
+                tool_calls: entry
+                    .map(|e| ToolCall {
+                        id: "l".into(),
+                        name: "read_lore".into(),
+                        arguments: serde_json::json!({ "entry": e }).to_string(),
+                    })
+                    .into_iter()
+                    .collect(),
+            })
+        }),
+    );
+    chat.set_lore(Some(lore.clone()));
+    let mut out = Vec::new();
+    converse(
+        chat,
+        open(dir.path()),
+        4000,
+        None,
+        "what does the sickness look like?\n".as_bytes(),
+        &mut out,
+        Notes::default(),
+        Session::off(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "Nova> Let me think.\nNova> Grey spots, first.\n"
+    );
+    let asked = asked.lock().unwrap();
+    assert_eq!(asked[0].0, ["read_lore"]);
+    assert_eq!(asked[1].1, Role::Tool);
+    assert!(
+        asked[1].2.contains("Grey spots on the palms"),
+        "{}",
+        asked[1].2
+    );
+    let mut c = open(dir.path());
+    c.set_lore(Some(lore));
+    let session = c.session_in_progress().unwrap().unwrap();
+    let context = c.lore_context(session, "and then?", true).unwrap().unwrap();
+    assert!(context.contains("Grey spots on the palms"), "{context}");
+    let said: Vec<String> = c
+        .assemble("x", 4000, &Default::default())
+        .unwrap()
+        .turns
+        .into_iter()
+        .map(|t| t.content)
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "what does the sickness look like?",
+            "Let me think.\n\nGrey spots, first."
+        ]
+    );
+
+    // Without lore, nothing is offered.
+    let dir = tempfile::tempdir().unwrap();
+    let tools = Arc::new(Mutex::new(Vec::new()));
+    let seen = tools.clone();
+    let model = Scripted::new(move |r: &LlmRequest| {
+        seen.lock().unwrap().push(r.tools.len());
+        Ok(LlmResponse {
+            text: "Hi.".into(),
+            tool_calls: Vec::new(),
+        })
+    });
+    converse(
+        open_with(dir.path(), model),
+        open(dir.path()),
+        4000,
+        None,
+        "hi\n".as_bytes(),
+        Vec::new(),
+        Notes::default(),
+        Session::off(),
+    )
+    .unwrap();
+    assert_eq!(*tools.lock().unwrap(), [0]);
+}

@@ -49,9 +49,6 @@ pub const TITLE_CHARS: usize = 80;
 /// Words a deed must quote from the exchange.
 pub const DEED_WORDS: usize = 3;
 
-/// Lore calls one reflection or waking may make, apart from its memory calls.
-pub const LORE_CALLS: usize = 2;
-
 /// Lines after the last digest that make the keeper fold an entry.
 pub const KEEPER_AFTER: usize = 20;
 
@@ -1360,7 +1357,8 @@ impl Companion {
         }
         if !index.is_empty() {
             out.push(format!(
-                "Other entries you know of; one opens when it is named:\n{}",
+                "Other entries you know of; one opens when it is named, and you read one with \
+                 read_lore whenever the conversation touches it:\n{}",
                 index.join("\n")
             ));
         }
@@ -1397,30 +1395,26 @@ impl Companion {
             }
             listed.push(line);
         }
-        let stub_made = self.stub_made(session)?;
         let tools = lore_tool_specs()
             .into_iter()
             .filter(|t| !dream || t.name == "lore_note")
-            .filter(|t| !(stub_made && t.name == "lore_stub"))
             .collect();
-        let prompt = format!(
+        let mut prompt = format!(
             "Lore open in this conversation, by ID (the world's reference; what you add to it \
-             is for every companion who reads it, at most {LORE_CALLS} lore calls):\n{}",
+             is for every companion who reads it):\n{}",
             listed.join("\n")
         );
+        if !dream {
+            prompt.push_str(
+                "\n\nLore is not kept sparingly like your memories, and has no limit on calls. \
+                 Whenever this exchange touched an open entry, leave it there: lore_deed for \
+                 what you did in the story, lore_note for each thing you learned, saw or worked \
+                 out about it, released unless it is yours alone, lore_retract for a line of \
+                 yours that is no longer right, and lore_stub for each place or thing they named \
+                 that has no entry. One line per call, as many calls as the exchange gives you.",
+            );
+        }
         Ok(Some((tools, prompt)))
-    }
-
-    fn stub_made(&self, session: i64) -> Result<bool> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT 1 FROM lore_outbox WHERE session_id = ?1 AND kind = 'stub'",
-                [session],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some())
     }
 
     /// An entry open in the session the companion may write about.
@@ -1642,12 +1636,6 @@ impl Companion {
 
     fn lore_stub(&mut self, title: &str, near: &str, heard: &Heard) -> Result<String> {
         let near = self.open_for_writing(heard.session, near)?;
-        if self.stub_made(heard.session)? {
-            return Err(Error::Rule(
-                "lore_stub_made",
-                "one new entry a conversation; this one has its own already".into(),
-            ));
-        }
         let title = clean_line(title, TITLE_CHARS)?;
         if !said_verbatim(heard.user, &title) {
             return Err(Error::Rule(
@@ -2136,8 +2124,7 @@ pub(crate) fn lore_tool_specs() -> Vec<ToolSpec> {
         ),
         spec(
             "lore_stub",
-            "Start an entry for a place or thing the user named in the story that has none. \
-             Once a conversation.",
+            "Start an entry for a place or thing the user named in the story that has none.",
             json!({ "type": "object", "properties": {
                 "title": { "type": "string", "maxLength": TITLE_CHARS,
                     "description": "The name, exactly as the user wrote it." },

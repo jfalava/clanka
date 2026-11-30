@@ -20,7 +20,7 @@
 use crate::companion::ensure_writable;
 use crate::deps::{ToolCall, ToolSpec};
 use crate::diagnostics::Pass;
-use crate::lore::{Heard, LORE_CALLS, LORE_TOOLS};
+use crate::lore::{Heard, LORE_TOOLS};
 use crate::memory::{count_failed_pass, mark_consolidated, to_consolidate};
 use crate::model::{Actor, Level, MemoryType, Speaker, Urgency};
 use crate::sleep::{clip, drift_spec, mood_spec, newest_that_fit};
@@ -379,9 +379,9 @@ impl Companion {
         if let Some((lore, listed)) = self.lore_tools(session, true)? {
             tools.extend(lore);
             prompt = format!(
-                "{prompt}\n\n{listed}\nWhat you learned in the dream about one of them you may \
-                 keep with lore_note; whatever it was, it stays marked as dreamt unless it was \
-                 told to you there."
+                "{prompt}\n\n{listed}\nKeep with lore_note each thing you learned in the dream \
+                 about any of them, one line a call, as many as it showed you; whatever it was, \
+                 it stays marked as dreamt unless it was told to you there."
             );
         }
         let heard = Heard {
@@ -391,21 +391,25 @@ impl Companion {
             dream: true,
         };
         let mut waking = Waking::default();
-        let mut lore_calls = 0;
+        // Waking's own calls stay capped; lore calls have no limit.
+        let mut woke_calls = 0;
         let reflection = self.tool_loop(
             Pass::Wake,
             system,
             prompt,
             tools,
-            crate::actions::MAX_ACTIONS,
+            usize::MAX,
             &[],
             |c, call| {
                 if LORE_TOOLS.contains(&call.name.as_str()) {
-                    capped(&mut lore_calls, LORE_CALLS, "lore", || {
-                        c.run_lore_tool(call, &heard)
-                    })
+                    c.run_lore_tool(call, &heard)
                 } else {
-                    c.run_wake_tool(call, session, &offered, &mut waking)
+                    capped(
+                        &mut woke_calls,
+                        crate::actions::MAX_ACTIONS,
+                        "waking",
+                        || c.run_wake_tool(call, session, &offered, &mut waking),
+                    )
                 }
             },
         )?;

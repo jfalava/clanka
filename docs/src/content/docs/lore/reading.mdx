@@ -100,7 +100,9 @@ entries it may read. An entry opens when:
 - your message names its title or an alias (a name inside another entry's
   longer name doesn't count: "the Obsidian Guard" doesn't open an entry
   called "guard"),
-- the companion's model calls `read_lore` (MCP and Hermes), or
+- the companion's model calls `read_lore` (Hermes, MCP and `clanka chat`),
+  which the index tells it to do whenever the conversation touches an entry,
+  or
 - you send `/lore <id>` in `clanka chat` or Hermes.
 
 It stays open while the allotment has room for it. Entries read most

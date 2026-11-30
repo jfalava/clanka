@@ -143,6 +143,47 @@ fn provenance_comes_from_whose_words_it_is() {
     assert_eq!(order, sorted);
 }
 
+/// Lore calls have no limit: one reflection keeps every line it makes and a
+/// stub for each place named, besides its memory calls, which keep their cap.
+#[test]
+fn a_reflection_adds_as_much_lore_as_the_exchange_gives() {
+    let (f, lore) = world("lore = [\"moonrot\"]", &[("moonrot", MOONROT)]);
+    let note = |text: &str| {
+        (
+            "lore_note",
+            json!({ "entry": "moonrot", "release": true, "text": text }),
+        )
+    };
+    let stub = |title: &str| ("lore_stub", json!({ "title": title, "near": "moonrot" }));
+    let mut c = open(
+        &f,
+        &lore,
+        script(vec![vec![
+            note("The moonrot spreads along the river."),
+            note("Silver slows the moonrot."),
+            note("The moonrot reached the Ferry Steps."),
+            note("The Tanners' Row has no cases yet."),
+            stub("Ferry Steps"),
+            stub("Tanners' Row"),
+        ]]),
+    );
+    let (u, r) = exchange(
+        &mut c,
+        "The moonrot reached the Ferry Steps, but the Tanners' Row has no cases yet.",
+        "Then we start at the Ferry Steps.",
+    );
+    let reflection = c.reflect(u, r).unwrap();
+    assert!(
+        reflection.calls.iter().all(|o| o.ok),
+        "{:?}",
+        reflection.calls
+    );
+    assert_eq!(standing(&lore, "moonrot").len(), 4);
+    for id in ["ferry-steps", "tanners-row"] {
+        assert!(lore.entry(id).unwrap().unwrap().stub, "{id}");
+    }
+}
+
 #[test]
 fn a_deed_quoting_nothing_said_is_refused() {
     let (f, lore) = world("lore = [\"moonrot\"]", &[("moonrot", MOONROT)]);

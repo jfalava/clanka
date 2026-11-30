@@ -11,7 +11,7 @@ use crate::actions;
 use crate::companion::ensure_writable;
 use crate::deps::{LlmMessage, LlmRequest, Role, ToolCall, ToolSpec};
 use crate::diagnostics::{self, Event, Pass, Refused};
-use crate::lore::{Heard, LORE_CALLS, LORE_TOOLS};
+use crate::lore::{Heard, LORE_TOOLS};
 use crate::memory::heard;
 use crate::model::{Actor, Level, MemoryType, Section, Speaker, Urgency};
 use crate::soul::Soul;
@@ -187,21 +187,20 @@ impl Companion {
                     reply: &replied,
                     dream: false,
                 };
-                let mut kept = (0, 0);
+                // Memory calls stay capped; lore calls have no limit.
+                let mut kept = 0;
                 self.tool_loop(
                     Pass::Reflect,
                     system,
                     prompt,
                     tools,
-                    MAX_CALLS + if lore { LORE_CALLS } else { 0 },
+                    if lore { usize::MAX } else { MAX_CALLS },
                     &[],
                     |c, call| {
                         if LORE_TOOLS.contains(&call.name.as_str()) {
-                            capped(&mut kept.1, LORE_CALLS, "lore", || {
-                                c.run_lore_tool(call, &heard)
-                            })
+                            c.run_lore_tool(call, &heard)
                         } else {
-                            capped(&mut kept.0, MAX_CALLS, "memory", || {
+                            capped(&mut kept, MAX_CALLS, "memory", || {
                                 c.run_tool(call, &exchange, &spoken)
                             })
                         }
@@ -777,12 +776,12 @@ impl Companion {
         let name = self.soul.traits.name.clone();
         let prompt = format!(
             "{listed}\n\nThe last exchange of the evening.\n\nWhat they said:\n{said}\n\nWhat \
-             you replied, your words:\n{replied}\n\nAdd to the lore only what this exchange \
-             earns; usually nothing."
+             you replied, your words:\n{replied}\n\nAdd to the lore everything this exchange \
+             did or showed about the world."
         );
         let system = format!(
-            "{}\n\nYou are {name}. The evening is over; nobody sees this. Decide whether the last \
-             exchange added anything to the world's lore. Make every call in this one reply.",
+            "{}\n\nYou are {name}. The evening is over; nobody sees this. Put what the last \
+             exchange added to the world into its lore. Make every call in this one reply.",
             self.soul.body.trim()
         );
         let result = self.tool_loop(
@@ -790,7 +789,7 @@ impl Companion {
             system,
             prompt,
             tools,
-            LORE_CALLS,
+            usize::MAX,
             &[],
             |c, call| c.run_lore_tool(call, &heard),
         );
@@ -813,7 +812,8 @@ impl Companion {
 }
 
 /// Runs `run` unless `count` calls of its kind already worked, and counts it
-/// when it does: a pass's memory and lore calls each have their own cap.
+/// when it does: a pass caps its memory calls apart from its lore calls, which
+/// have no cap.
 pub(crate) fn capped(
     count: &mut usize,
     cap: usize,
