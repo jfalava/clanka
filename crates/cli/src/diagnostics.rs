@@ -297,15 +297,21 @@ impl Report {
                     let versions = report.versions.entry(host.into()).or_default();
                     versions.insert(version.into());
                 }
-                let kind = match word("pass") {
-                    Some(pass) => format!("{kind}.{pass}"),
+                // A pass, and a chore, each counted on its own: a chore's
+                // `done` is in a different unit for each.
+                let detail = match kind {
+                    "chore" => "name",
+                    _ => "pass",
+                };
+                let tally = match word(detail) {
+                    Some(name) => format!("{kind}.{name}"),
                     None => kind.to_owned(),
                 };
-                let tally = kinds.entry(kind).or_default();
+                let tally = kinds.entry(tally).or_default();
                 tally.count += 1;
                 *tally.hosts.entry(host.into()).or_default() += 1;
                 for (name, value) in fields {
-                    if !ENVELOPE.contains(&name.as_str()) && name != "pass" {
+                    if !ENVELOPE.contains(&name.as_str()) && name != detail {
                         tally.add(name, value);
                     }
                 }
@@ -748,6 +754,16 @@ mod tests {
                 what: "open_timeout",
             },
         );
+        log.record(
+            Some(nova),
+            &Event::Chore {
+                name: "compact",
+                ms: 40,
+                done: 2048,
+                unattended: true,
+                error: None,
+            },
+        );
         std::fs::OpenOptions::new()
             .append(true)
             .open(&file)
@@ -756,7 +772,7 @@ mod tests {
             .unwrap();
 
         let report = Report::read(&file, None).unwrap();
-        assert_eq!((report.events, report.unreadable), (4, 1));
+        assert_eq!((report.events, report.unreadable), (5, 1));
         assert_eq!(report.companions, 1);
         let build: BTreeSet<String> = [env!("CARGO_PKG_VERSION").to_owned()].into();
         assert_eq!(report.versions, BTreeMap::from([("cli".to_owned(), build)]));
@@ -781,9 +797,14 @@ mod tests {
         assert_eq!(reflections.words["refused"]["remember/duplicate"], 2);
         assert_eq!(reflections.words["error"]["llm"], 1);
         assert_eq!(report.kinds["plugin"].words["what"]["open_timeout"], 1);
+        // A chore is counted per chore, its name not repeated under it.
+        let compacted = &report.kinds["chore.compact"];
+        assert_eq!(compacted.numbers["done"].max, 2048.0);
+        assert_eq!(compacted.flags["unattended"], 1);
+        assert!(!compacted.words.contains_key("name"));
 
         let text = report.text();
-        assert!(text.contains("4 events from "), "{text}");
+        assert!(text.contains("5 events from "), "{text}");
         assert!(
             text.contains("refused          remember/duplicate 2"),
             "{text}"

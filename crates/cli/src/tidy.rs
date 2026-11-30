@@ -9,13 +9,17 @@ use crate::doctor::now;
 use crate::lore::missing_grants;
 use crate::soul::LintReport;
 use anyhow::{Context, Result};
+use clanka::diagnostics::{Log, error_code};
 use clanka::setup::{self, Config, Paths, SharedEmbedder};
 use clanka::status;
+use clanka_core::diagnostics::{Event, Recorder, ms_since};
 use clanka_core::lore::{KEEPER_AFTER, Kind, Line};
 use clanka_core::soul::Soul;
 use clanka_core::{Companion, Lore, PersonaStatus};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
+use uuid::Uuid;
 
 /// A conversation open longer than this is reported.
 const STALE_DAYS: i64 = 3;
@@ -40,14 +44,38 @@ impl Asked {
     }
 }
 
-/// The report as it is written: `left` counts what still needs you.
-#[derive(Default)]
+/// The report as it is written: `left` counts what still needs you. Each
+/// chore run is also noted in the diagnostics log.
 struct Found {
     left: usize,
     out: String,
+    log: Log,
+    unattended: bool,
 }
 
 impl Found {
+    /// Notes a chore that ran: how much it did, in its own unit, or the kind
+    /// of error that stopped it.
+    fn chore(
+        &self,
+        companion: Option<Uuid>,
+        name: &'static str,
+        started: Instant,
+        done: u64,
+        error: Option<&'static str>,
+    ) {
+        self.log.record(
+            companion,
+            &Event::Chore {
+                name,
+                ms: ms_since(started),
+                done,
+                unattended: self.unattended,
+                error,
+            },
+        );
+    }
+
     fn head(&mut self, line: &str) {
         self.out += &format!("{line}\n");
     }
@@ -80,7 +108,12 @@ pub fn run(paths: &Paths, asked: &Asked) -> Result<bool> {
         None => paths.soul_files()?,
     };
     let embedder = SharedEmbedder::load(paths)?;
-    let mut found = Found::default();
+    let mut found = Found {
+        left: 0,
+        out: String::new(),
+        log: Log::open(paths, &config),
+        unattended: asked.unattended,
+    };
     let mut known = Vec::new();
     for soul in &paths.soul_files()? {
         if let Ok(s) = Soul::load(soul) {
@@ -167,12 +200,28 @@ fn companion(
                 return Ok(());
             }
             status::phase(&format!("Rebuilding the vectors of {}", soul.traits.name));
-            match setup::reembed(paths, path, embedder.clone(), &mut status::progress) {
-                Ok(_) => found.done(
-                    "rebuilt its vectors with the embedding model config.toml names; restart \
-                     anything that has it open, such as the Hermes gateway",
-                ),
-                Err(e) => found.todo(&skipped("rebuilding its vectors", &e)),
+            let started = Instant::now();
+            let mut rebuilt = 0;
+            let ran = {
+                let mut progress = |done, total| {
+                    rebuilt = done;
+                    status::progress(done, total);
+                };
+                setup::reembed(paths, path, embedder.clone(), &mut progress)
+            };
+            let id = Some(soul.traits.id);
+            match ran {
+                Ok(_) => {
+                    found.chore(id, "reembed", started, rebuilt as u64, None);
+                    found.done(
+                        "rebuilt its vectors with the embedding model config.toml names; \
+                         restart anything that has it open, such as the Hermes gateway",
+                    );
+                }
+                Err(e) => {
+                    found.chore(id, "reembed", started, rebuilt as u64, Some(error_code(&e)));
+                    found.todo(&skipped("rebuilding its vectors", &e));
+                }
             }
             status::quiet();
             setup::open(paths, path, embedder.clone(), model.as_ref())?
@@ -232,9 +281,16 @@ fn memory(
         if asked.sleep && can_sleep {
             status::phase("Sleeping on what ended");
             status::session().count_model_calls();
+            let started = Instant::now();
             match c.consolidate() {
-                Ok(done) => found.done(&format!("slept on {} nights", done.len())),
-                Err(e) => found.todo(&format!("sleeping on the nights left failed: {e}")),
+                Ok(done) => {
+                    found.chore(Some(c.id()), "sleep", started, done.len() as u64, None);
+                    found.done(&format!("slept on {} nights", done.len()));
+                }
+                Err(e) => {
+                    found.chore(Some(c.id()), "sleep", started, 0, Some(e.code()));
+                    found.todo(&format!("sleeping on the nights left failed: {e}"));
+                }
             }
             status::quiet();
         } else if asked.sleep {
@@ -252,9 +308,16 @@ fn memory(
     let queued = c.queued_lore()?;
     if queued > 0 {
         if asked.tends() && !c.is_frozen()? {
+            let started = Instant::now();
             match c.flush_lore() {
-                Ok(n) => found.done(&format!("wrote {n} queued lore lines to their ledgers")),
-                Err(e) => found.todo(&format!("{queued} lore lines wait to be written: {e}")),
+                Ok(n) => {
+                    found.chore(Some(c.id()), "flush_lore", started, n as u64, None);
+                    found.done(&format!("wrote {n} queued lore lines to their ledgers"));
+                }
+                Err(e) => {
+                    found.chore(Some(c.id()), "flush_lore", started, 0, Some(e.code()));
+                    found.todo(&format!("{queued} lore lines wait to be written: {e}"));
+                }
             }
         } else {
             found.todo(&format!(
@@ -270,13 +333,23 @@ fn memory(
         found.note(&format!("{:.1} MB of memory", mb(storage.file)));
     } else if asked.tends() {
         status::phase("Compacting the database");
+        let started = Instant::now();
+        let before = storage.file + storage.wal;
         match c.compact() {
-            Ok(after) => found.done(&format!(
-                "compacted the database from {:.1} MB to {:.1} MB",
-                mb(storage.file + storage.wal),
-                mb(after.file + after.wal)
-            )),
-            Err(e) => found.todo(&skipped("compacting the database", &e.into())),
+            Ok(after) => {
+                let after = after.file + after.wal;
+                let kb = before.saturating_sub(after) / 1024;
+                found.chore(Some(c.id()), "compact", started, kb, None);
+                found.done(&format!(
+                    "compacted the database from {:.1} MB to {:.1} MB",
+                    mb(before),
+                    mb(after)
+                ));
+            }
+            Err(e) => {
+                found.chore(Some(c.id()), "compact", started, 0, Some(e.code()));
+                found.todo(&skipped("compacting the database", &e.into()));
+            }
         }
         status::quiet();
     } else {
@@ -295,6 +368,7 @@ fn lore_pass(lore: &Lore, known: &[String], asked: &Asked, found: &mut Found) ->
     }
     let repeated = lore.repeated_lines()?;
     if asked.strike_repeats && !repeated.is_empty() {
+        let started = Instant::now();
         let mut by_entry: BTreeMap<&str, Vec<Line>> = BTreeMap::new();
         for r in &repeated {
             let mut strike = Line::new(Kind::Strike, "user", "", now());
@@ -304,6 +378,8 @@ fn lore_pass(lore: &Lore, known: &[String], asked: &Asked, found: &mut Found) ->
         for (entry, strikes) in by_entry {
             lore.append(entry, &strikes, None)?;
         }
+        let struck = repeated.len() as u64;
+        found.chore(None, "strike_repeats", started, struck, None);
         found.done(&format!(
             "struck {} lines that repeat their writer's own",
             repeated.len()

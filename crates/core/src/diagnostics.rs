@@ -232,6 +232,19 @@ pub enum Event {
     },
     /// Something a host plugin saw that the core can't: see [`PLUGIN_EVENTS`].
     Plugin { what: &'static str },
+    /// A chore `clanka tidy` ran.
+    Chore {
+        /// `reembed`, `sleep`, `flush_lore`, `compact` or `strike_repeats`.
+        name: &'static str,
+        ms: u64,
+        /// What it did, in the chore's own unit: memories given new vectors,
+        /// nights slept on, lore lines written or struck, kilobytes given back.
+        done: u64,
+        /// Run by `--unattended`, as from a scheduler.
+        unattended: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<&'static str>,
+    },
 }
 
 /// What a host plugin may report, since it can only pass a string: memory did

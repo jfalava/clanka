@@ -61,6 +61,7 @@ file stays on this machine, and only you can read it.
 | `memory_pass` | The model reflected, slept, woke or re-read memories. | Model calls, the calls that ran, each refused call as `tool/kind`, the facts left out.                                                                                        |
 | `model_call`  | One model call of a pass.                             | How long it took, and the characters sent and returned.                                                                                                                       |
 | `plugin`      | The Hermes plugin could not do something.             | `open_timeout`, `turn_blocked`, `goodnight_not_sent` or `model_failed`.                                                                                                       |
+| `chore`       | [`clanka tidy`](/cli/tidy/) ran a chore.              | `reembed`, `sleep`, `flush_lore`, `compact` or `strike_repeats`, how long it took, what it did (`done`: memories, nights, lines, or kilobytes given back), and `unattended`.  |
 
 Every event that can fail has an `error` with the kind of error, such as
 `llm`, `frozen`, `sqlite_busy` or `wrong_key`. A command that fails with
@@ -87,8 +88,8 @@ Some failures show as more than an error:
 
 ## The report
 
-Events are counted per kind, and a pass and its model calls per pass, as
-`memory_pass.reflect`. Under each kind:
+Events are counted per kind, a pass and its model calls per pass, as
+`memory_pass.reflect`, and a chore per chore, as `chore.compact`. Under each kind:
 
 - A number has its median (`p50`), the value 95 in 100 are at or below
   (`p95`) and its largest, with how many events had 0 there. `ms` is how

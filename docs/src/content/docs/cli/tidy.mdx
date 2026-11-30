@@ -91,6 +91,13 @@ clanka installs, so a bare `clanka` is not found. `which clanka` prints it.
 Read the last report with `cat ~/.local/share/clanka/tidy.log` on Linux, or
 `~/Library/Application Support/clanka/tidy.log` on macOS.
 
+## Diagnostics
+
+Each chore that runs is a `chore` event in the
+[diagnostics log](/cli/diagnostics/): which chore, how long it took, how much
+it did and whether `--unattended` ran it. `tidy` sends nothing itself; the
+events go with the next upload, when sending is on.
+
 ## While Hermes is running
 
 The Hermes gateway keeps its companions open. Reports and the rest work
