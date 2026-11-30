@@ -184,6 +184,65 @@ fn a_reflection_adds_as_much_lore_as_the_exchange_gives() {
     }
 }
 
+/// A note or deed that mostly says what one of the companion's own lines on
+/// the entry says, released or private, is refused; the same said by another
+/// companion is not its repeat, and a line that adds something stands.
+#[test]
+fn a_line_repeating_its_own_is_refused() {
+    let (f, lore) = world("lore = [\"moonrot\"]", &[("moonrot", MOONROT)]);
+    let silver = "Silver from the Ashford wells drives the moonrot back.";
+    let mut theirs = Line::new(Kind::Note, "someone-else", "Wren", 1);
+    theirs.provenance = Some(Provenance::Told);
+    theirs.text = silver.into();
+    lore.append("moonrot", &[theirs], None).unwrap();
+    let note = |text: &str, release: bool| {
+        (
+            "lore_note",
+            json!({ "entry": "moonrot", "release": release, "text": text }),
+        )
+    };
+    let mut c = open(
+        &f,
+        &lore,
+        script(vec![vec![
+            note(silver, true),
+            note("The rot came up the river with the barges.", false),
+            note(
+                "Ashford silver drives back the moonrot, from the wells.",
+                true,
+            ),
+            (
+                "lore_deed",
+                json!({ "entry": "moonrot", "quote": "silver into the Ashford wells",
+                "text": "Nova poured Ashford silver into the wells and drove the moonrot back." }),
+            ),
+            note("The barges brought the rot up the river.", true),
+            note("Corvin poisoned the wells before the rot came.", true),
+        ]]),
+    );
+    let (u, r) = exchange(
+        &mut c,
+        "Nova pours silver into the Ashford wells; the rot came up the river with the barges.",
+        "And it falls back.",
+    );
+    let calls = c.reflect(u, r).unwrap().calls;
+    let codes: Vec<Option<&str>> = calls.iter().map(|o| o.code).collect();
+    assert_eq!(
+        codes,
+        [
+            None,
+            None,
+            Some("lore_repeat"),
+            Some("lore_repeat"),
+            Some("lore_repeat"),
+            None
+        ],
+        "{calls:?}"
+    );
+    assert_eq!(standing(&lore, "moonrot").len(), 3);
+    assert_eq!(c.lore_notes(Some("moonrot")).unwrap().len(), 3);
+}
+
 #[test]
 fn a_deed_quoting_nothing_said_is_refused() {
     let (f, lore) = world("lore = [\"moonrot\"]", &[("moonrot", MOONROT)]);

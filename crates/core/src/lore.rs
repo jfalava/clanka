@@ -924,6 +924,27 @@ pub fn is_told(note: &str, own: &str, sources: &[&str]) -> bool {
         && content.iter().filter(|w| source.contains(*w)).count() * 2 > content.len()
 }
 
+/// Whether `text` mostly says what `earlier` says: more than half of its
+/// longer words are in it, as `is_told` counts, each compared by its first
+/// five letters so "sailors" and "sailor's" match. The writer's own name and
+/// common words count neither way.
+fn repeats(text: &str, earlier: &str, own: &str) -> bool {
+    let words = |t: &str| {
+        let mut out: Vec<String> = t
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.chars().count() >= 4)
+            .map(str::to_lowercase)
+            .filter(|w| !COMMON.contains(&w.as_str()) && !w.eq_ignore_ascii_case(own))
+            .map(|w| w.chars().take(5).collect())
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    };
+    let (new, old) = (words(text), words(earlier));
+    !new.is_empty() && new.iter().filter(|w| old.contains(w)).count() * 2 > new.len()
+}
+
 /// One line as the ledger takes it: newlines and Markdown headings or
 /// frontmatter fences at its start can't break the file or the prompt.
 pub fn clean_line(text: &str, limit: usize) -> Result<String> {
@@ -1456,6 +1477,43 @@ impl Companion {
         Ok(())
     }
 
+    /// Refuses a note or deed that mostly says what one of the companion's
+    /// own lines on the entry says already, standing or a private note: more
+    /// of the same is noise for every reader, and a line that changed is
+    /// replaced with `lore_retract`.
+    fn check_new(&self, entry: &Entry, text: &str) -> Result<()> {
+        let (me, name) = (self.id().to_string(), &self.soul.traits.name);
+        let view = entry.view();
+        if let Some(line) = view.lines.iter().find(|l| {
+            l.by == me && matches!(l.kind, Kind::Deed | Kind::Note) && repeats(text, &l.text, name)
+        }) {
+            return Err(Error::Rule(
+                "lore_repeat",
+                format!(
+                    "your line [{}] on {} says that already; to add to it, replace it with \
+                     lore_retract",
+                    line.short(),
+                    entry.id
+                ),
+            ));
+        }
+        let private: Vec<String> = self
+            .conn
+            .prepare("SELECT text FROM lore_notes WHERE entry = ?1 AND released_line IS NULL")?
+            .query_map([&entry.id], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        if let Some(note) = private.iter().find(|n| repeats(text, n, name)) {
+            return Err(Error::Rule(
+                "lore_repeat",
+                format!(
+                    "your private note on {} says that already: {note:?}",
+                    entry.id
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     /// Runs one lore tool call.
     pub(crate) fn run_lore_tool(&mut self, call: &ToolCall, heard: &Heard) -> Result<String> {
         match call.name.as_str() {
@@ -1488,6 +1546,7 @@ impl Companion {
     ) -> Result<String> {
         let entry = self.open_for_writing(heard.session, entry)?;
         let text = clean_line(text, LINE_CHARS)?;
+        self.check_new(&entry, &text)?;
         if release && entry.front.sealed {
             return Err(Error::Rule(
                 "lore_sealed",
@@ -1560,6 +1619,7 @@ impl Companion {
             ));
         }
         let text = clean_line(text, LINE_CHARS)?;
+        self.check_new(&entry, &text)?;
         self.check_public(&text)?;
         let provenance = deed_provenance(quote, heard)?;
         let now = self.deps.clock.now_ms();
@@ -2206,6 +2266,53 @@ mod tests {
             "The Regent drowned the Empress and pays the guard to keep quiet.",
             "Kestrel",
             &[user, entry]
+        ));
+    }
+
+    /// Pairs from companions on claude-haiku-5-5 (2026-11-30): a line that
+    /// restates one of the writer's own, and lines on the same entry that
+    /// each add something.
+    #[test]
+    fn a_repeat_is_most_of_a_line_said_again() {
+        let deed = "Kestrel crossed the Lantern's floor and caught a sailor's knife wrist at \
+            the hearth, turning the blade away from the other man while Bram held his arms.";
+        assert!(repeats(
+            "The sailors' quarrel by the hearth turned to a drawn knife; the wrist was caught \
+             before it swung.",
+            deed,
+            "Kestrel"
+        ));
+        assert!(repeats(
+            "Gangs came down the rocks at dusk here; the caravan that paid them off with salt \
+             got through.",
+            "Hesper Quill, the caravan master, paid off a gang that came down the rocks at dusk \
+             with two crates of salt instead of fighting.",
+            "Kestrel"
+        ));
+        assert!(repeats(
+            "Their plot neighbour, an older man, has grown leeks there for thirty years.",
+            "Reg, an older plot-holder, has grown leeks here for thirty years, and the water \
+             butt has leaked since 1998.",
+            "Wren"
+        ));
+        assert!(!repeats(
+            "Bram has a new barmaid behind the bar, and two sailors were squaring off by the \
+             hearth one evening; Bram keeps a cudgel under the bar.",
+            deed,
+            "Kestrel"
+        ));
+        assert!(!repeats(
+            "After the hearth quarrel was stopped, Bram put Kestrel's drinks on the house for a \
+             month.",
+            deed,
+            "Kestrel"
+        ));
+        assert!(!repeats(
+            "Corin Vale walked out of the stage door with his sleeve hanging off again, and \
+             Madame Orlova shouted after him that he owes three weeks' rent.",
+            "The company is rehearsing The Glass Duchess for the winter season, and Corin Vale \
+             tears a sleeve every second night.",
+            "Lisette"
         ));
     }
 
