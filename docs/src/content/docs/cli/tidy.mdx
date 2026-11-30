@@ -82,8 +82,11 @@ doesn't treat a finding as a failure.
 
 ```sh
 # crontab -e: every day at 04:30
-30 4 * * * clanka tidy --unattended
+30 4 * * * $HOME/.local/bin/clanka tidy --unattended
 ```
+
+Give the full path: cron's `PATH` doesn't include `~/.local/bin`, where
+clanka installs, so a bare `clanka` is not found. `which clanka` prints it.
 
 Read the last report with `cat ~/.local/share/clanka/tidy.log` on Linux, or
 `~/Library/Application Support/clanka/tidy.log` on macOS.
@@ -94,3 +97,20 @@ The Hermes gateway keeps its companions open. Reports and the rest work
 alongside it, but a chore that needs the database to itself for a moment is
 skipped while another process writes to it, and said so: run `tidy` again
 when the companion is idle.
+
+## Limits
+
+- **A companion whose vectors are stale gets no other chores.** It can't be
+  opened until its vectors are rebuilt, so `tidy` reports only that, and
+  nothing else about it is checked or compacted. Run `clanka tidy --apply`
+  once, then restart whatever has it open.
+- **`/triage` doesn't show the report.** `/triage` shows only numbers and
+  words clanka spells out, never names, paths or anything said, because it
+  is pasted into chats and bug reports. The report holds entry IDs, paths
+  and lint quotes, so read `tidy.log` yourself.
+- **A scheduled run may not reach a companion's key.** A job from cron or
+  launchd runs outside your desktop session, where the Secret Service (the
+  login keychain on macOS) may not answer. A companion whose key is kept
+  there is then reported as not opening. With
+  [`[keys] store = "file"`](/configuration/#keys), its key file is read
+  instead.

@@ -479,7 +479,7 @@ enum Command {
         clanka tidy\n  \
         clanka tidy --apply\n  \
         clanka tidy ~/.config/clanka/souls/<id>.md --apply --sleep\n  \
-        30 4 * * * clanka tidy --unattended   # a crontab line")]
+        30 4 * * * $HOME/.local/bin/clanka tidy --unattended   # crontab: cron's PATH lacks it")]
     Tidy {
         /// Only this companion, and not the lore.
         #[arg(help = SOUL_HELP)]
