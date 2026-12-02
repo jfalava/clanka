@@ -1,9 +1,9 @@
 ---
 import DocsLayout from "../layouts/DocsLayout.astro";
 import Icon from "@cloudflare/nimbus-docs/components/Icon.astro";
-import { Code } from "../components/ui/code";
-import { LinkButton } from "../components/ui/link-button";
-import { Tabs, TabItem } from "../components/ui/tabs";
+import { Code } from "@jfalava/ui-astro/ui/code";
+import { LinkButton } from "@jfalava/ui-astro/ui/link-button";
+import { Tabs, TabItem } from "@jfalava/ui-astro/ui/tabs";
 import { config } from "virtual:nimbus/config";
 import { withBase } from "../lib/urls";
 
@@ -287,7 +287,7 @@ const references = [
     font-weight: var(--nb-h1-weight);
     letter-spacing: var(--nb-h1-tracking);
     line-height: 1.05;
-    text-transform: var(--nb-h1-transform);
+    text-transform: uppercase;
   }
 
   .section-title {
@@ -295,6 +295,6 @@ const references = [
     font-weight: var(--nb-h2-weight);
     letter-spacing: var(--nb-h2-tracking);
     line-height: 1.1;
-    text-transform: var(--nb-h2-transform);
+    text-transform: uppercase;
   }
 </style>

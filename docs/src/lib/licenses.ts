@@ -215,7 +215,7 @@ export const packages = [
   },
   {
     "name": "@cloudflare/nimbus-docs",
-    "version": "0.19.2",
+    "version": "0.20.2",
     "license": "MIT",
     "licenseUrl": "https://github.com/cloudflare/nimbus/blob/main/LICENSE",
     "excerpt": "MIT License Copyright (c) 2025 Cloudflare, Inc.\nPermission is hereby granted, free of\ncharge, to any person obtaining a copy of this software and associated\ndocumentation files (the \"Software\"), to deal in the Software without\nrestriction, including without limitation the rights to use, copy, modify, merge,"
@@ -312,6 +312,20 @@ export const packages = [
     "excerpt": "MIT License\nCopyright (c) 2026 jfalava\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
   },
   {
+    "name": "@jfalava/ui-astro",
+    "version": "0.3.1",
+    "license": "MIT",
+    "licenseUrl": "https://github.com/jfalava/ui/blob/main/astro/LICENSE",
+    "excerpt": "MIT License\nCopyright (c) 2026 Jorge Fernando Álava\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
+  },
+  {
+    "name": "@jfalava/ui-brand",
+    "version": "0.4.0",
+    "license": "MIT AND OFL-1.1",
+    "licenseUrl": "https://github.com/jfalava/ui/blob/main/brand/LICENSE",
+    "excerpt": "MIT License\nCopyright (c) 2026 Jorge Fernando Álava\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
+  },
+  {
     "name": "@oxlint/plugins",
     "version": "1.95.0",
     "license": "MIT",
@@ -320,7 +334,7 @@ export const packages = [
   },
   {
     "name": "@tailwindcss/vite",
-    "version": "4.3.4",
+    "version": "4.3.5",
     "license": "MIT",
     "licenseUrl": "https://github.com/tailwindlabs/tailwindcss/blob/main/LICENSE",
     "excerpt": "MIT License\nCopyright (c) Tailwind Labs, Inc.\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
@@ -368,13 +382,6 @@ export const packages = [
     "excerpt": "// Copyright (c) 2011 Google Inc. All rights reserved.\n//\n// Redistribution and use in source and binary forms, with or without\n// modification, are permitted provided that the following conditions are\n// met:"
   },
   {
-    "name": "clsx",
-    "version": "2.1.1",
-    "license": "MIT",
-    "licenseUrl": "https://unpkg.com/clsx@2.1.1/license",
-    "excerpt": "MIT License\nCopyright (c) Luke Edwards <luke.edwards05@gmail.com> (lukeed.com)\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the \"Software\"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:\nThe above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."
-  },
-  {
     "name": "cn",
     "version": "0.5.2",
     "license": "MIT",
@@ -383,10 +390,10 @@ export const packages = [
   },
   {
     "name": "cross-spawn",
-    "version": "7.0.6",
+    "version": "8.0.0",
     "license": "MIT",
     "licenseUrl": "https://github.com/moxystudio/node-cross-spawn/blob/master/LICENSE",
-    "excerpt": "The MIT License (MIT)\nCopyright (c) 2018 Made With MOXY Lda <hello@moxy.studio>\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
+    "excerpt": "The MIT License (MIT)\nCopyright (c) 2018-2026 Made With MOXY Lda <hello@moxy.studio>\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
   },
   {
     "name": "effect",
@@ -473,15 +480,8 @@ export const packages = [
     "excerpt": "MIT License\nCopyright (c) 2026 Bruits\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
   },
   {
-    "name": "tailwind-merge",
-    "version": "3.7.0",
-    "license": "MIT",
-    "licenseUrl": "https://github.com/dcastil/tailwind-merge/blob/main/packages/tailwind-merge/LICENSE.md",
-    "excerpt": "MIT License\nCopyright (c) 2021 Dany Castillo\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
-  },
-  {
     "name": "tailwindcss",
-    "version": "4.3.4",
+    "version": "4.3.5",
     "license": "MIT",
     "licenseUrl": "https://github.com/tailwindlabs/tailwindcss/blob/main/LICENSE",
     "excerpt": "MIT License\nCopyright (c) Tailwind Labs, Inc.\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"

@@ -92,7 +92,6 @@
     "/favicon-16x16.png",
     "/favicon-32x32.png",
     "/favicon.ico",
-    "/fonts/IBMPlexSans-Bold.ttf",
     "/getting-started",
     "/getting-started/index.md",
     "/getting-started/index.mdx",
@@ -190,5 +189,5 @@
     "docs": ""
   },
   "opaqueNamespaces": [],
-  "builtAt": "2026-11-30T14:15:21.245Z"
+  "builtAt": "2026-12-02T14:12:37.837Z"
 }

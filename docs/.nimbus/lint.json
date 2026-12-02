@@ -10,5 +10,6 @@
     "gfm": true,
     "smartPunctuation": true
   },
-  "base": ""
+  "base": "",
+  "configHash": "c01050b116ea8dc88efc34ca11c5d686eba2c53aad3b15ab1af668155c0d5ef7"
 }

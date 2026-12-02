@@ -73,7 +73,7 @@ export async function GET({ props }: { props: SlugProps }) {
     "",
     // Point at the authored source (`.mdx` twin) when it exists — the
     // `.md` alternate referencing itself was a placeholder.
-    `Source: ${new URL(withBase(sourceUrl ?? markdownUrl), config.site).href}`,
+    `Source: ${new URL(withBase(sourceUrl ?? markdownUrl ?? item.url), config.site).href}`,
     "",
   ].join("\n");
 

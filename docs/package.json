@@ -24,17 +24,14 @@
     "typecheck": "astro check"
   },
   "dependencies": {
-    "@cloudflare/nimbus-docs": "0.19.2",
-    "@fontsource/google-sans-code": "catalog:fonts",
-    "@fontsource/ibm-plex-sans": "catalog:fonts",
-    "@fontsource/zilla-slab": "catalog:fonts",
+    "@cloudflare/nimbus-docs": "0.20.2",
     "@iconify-json/ph": "1.2.2",
+    "@jfalava/ui-astro": "0.3.1",
+    "@jfalava/ui-brand": "0.4.0",
     "astro": "7.4.8",
     "astro-icon": "1.2.0",
     "astro-og-canvas": "0.13.3",
-    "canvaskit-wasm": "0.42.0",
-    "clsx": "2.1.1",
-    "tailwind-merge": "3.7.0"
+    "canvaskit-wasm": "0.42.0"
   },
   "devDependencies": {
     "@astrojs/check": "0.9.12",

@@ -110,7 +110,7 @@ export default defineConfig({
         "nimbus/internal-link": "error",
       },
       // Wrap wide tables so they scroll instead of overflowing the page
-      // (styled by `.nb-table-scroll` in src/styles/prose.css).
+      // (styled by `.nb-table-scroll` in @jfalava/ui-astro's prose styles).
       markdown: {
         hastPlugins: [tableScroll()],
       },
