@@ -313,7 +313,7 @@ export const packages = [
   },
   {
     "name": "@jfalava/ui-astro",
-    "version": "0.3.1",
+    "version": "0.5.0",
     "license": "MIT",
     "licenseUrl": "https://github.com/jfalava/ui/blob/main/astro/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2026 Jorge Fernando Álava\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
@@ -323,6 +323,13 @@ export const packages = [
     "version": "0.4.0",
     "license": "MIT AND OFL-1.1",
     "licenseUrl": "https://github.com/jfalava/ui/blob/main/brand/LICENSE",
+    "excerpt": "MIT License\nCopyright (c) 2026 Jorge Fernando Álava\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
+  },
+  {
+    "name": "@jfalava/ui-og",
+    "version": "0.1.0",
+    "license": "MIT",
+    "licenseUrl": "https://github.com/jfalava/ui/blob/main/og/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2026 Jorge Fernando Álava\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
   },
   {
@@ -366,20 +373,6 @@ export const packages = [
     "license": "MIT",
     "licenseUrl": "https://github.com/natemoo-re/astro-icon/blob/main/LICENSE",
     "excerpt": ""
-  },
-  {
-    "name": "astro-og-canvas",
-    "version": "0.13.3",
-    "license": "MIT",
-    "licenseUrl": "https://unpkg.com/astro-og-canvas@0.13.3/package.json",
-    "excerpt": ""
-  },
-  {
-    "name": "canvaskit-wasm",
-    "version": "0.42.0",
-    "license": "BSD-3-Clause",
-    "licenseUrl": "https://github.com/google/skia/blob/main/LICENSE",
-    "excerpt": "// Copyright (c) 2011 Google Inc. All rights reserved.\n//\n// Redistribution and use in source and binary forms, with or without\n// modification, are permitted provided that the following conditions are\n// met:"
   },
   {
     "name": "cn",
