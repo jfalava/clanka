@@ -80,7 +80,7 @@ fn a_message_whose_reply_failed_goes_out_with_the_next() {
         "my dad died\n\nare you there?\nthanks\n".as_bytes(),
         &mut out,
         notes.clone(),
-        Session::to(status.clone()),
+        Session::to("clanka", status.clone()),
     )
     .unwrap();
 

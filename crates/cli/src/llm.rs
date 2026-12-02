@@ -68,7 +68,7 @@ impl OpenAiModel {
         let started = Instant::now();
         let mut attempt = 1;
         let status = crate::status::session();
-        status.model_call();
+        status.tick();
         loop {
             // Each try gets what is left of the one limit, not a full one of
             // its own: four slow failures in a row took four times as long.

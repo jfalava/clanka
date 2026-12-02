@@ -7,7 +7,8 @@ pub mod diagnostics;
 pub mod llm;
 pub mod mcp;
 pub mod setup;
-pub mod status;
+/// Program status over OSC 7501, from jfalava-ui-clap.
+pub use jfalava_ui_clap::status;
 pub mod triage;
 pub mod turn;
 pub mod ui;

@@ -446,7 +446,7 @@ dependencies = [
  "clap",
  "directories",
  "getrandom 0.3.4",
- "indicatif",
+ "jfalava-ui-clap",
  "keyring-core",
  "rmcp",
  "schemars",
@@ -1341,6 +1341,18 @@ name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+
+[[package]]
+name = "jfalava-ui-clap"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b5399e7b7aaa350fcdeaf16c8ec9257b5a04e053a719a260b63befe3c9c31fdf"
+dependencies = [
+ "base64 0.23.1",
+ "clap",
+ "indicatif",
+ "serde",
+]
 
 [[package]]
 name = "js-sys"

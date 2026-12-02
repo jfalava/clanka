@@ -274,7 +274,7 @@ pub fn run(paths: &Paths, command: DoctorCommand) -> Result<()> {
             let mut companion =
                 setup::open(paths, &soul, SharedEmbedder::load(paths)?, Some(model))?;
             status::phase("Re-reading memories");
-            status::session().count_model_calls();
+            status::session().count("model call");
             let reflection = companion.reinterpret(&ids)?;
             status::quiet();
             let mut failed = 0;

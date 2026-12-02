@@ -280,7 +280,7 @@ fn memory(
     if nights > 0 {
         if asked.sleep && can_sleep {
             status::phase("Sleeping on what ended");
-            status::session().count_model_calls();
+            status::session().count("model call");
             let started = Instant::now();
             match c.consolidate() {
                 Ok(done) => {

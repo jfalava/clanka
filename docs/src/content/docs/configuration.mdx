@@ -316,11 +316,14 @@ glyphs = "unicode"
 ### `glyphs`
 
 Which symbols mark the lines clanka prints and its
-[progress row](/cli/#progress).
+[progress row](/cli/#progress). The sets are the ones jfalava's other CLIs
+use.
 
 - `nerd` uses Nerd Font symbols. In a font without them they show as boxes.
-- `unicode` uses `✓`, `✗`, `!` and a braille spinner, which nearly every
+- `unicode` uses `✓`, `✗`, `⚠` and a braille spinner, which nearly every
   monospace font has.
+- `ascii` uses `+`, `x`, `!` and a `|/-\` spinner, for a terminal or font
+  with no Unicode symbols.
 - `auto` picks `nerd` when either of these holds, and `unicode` otherwise:
   - The terminal draws Nerd Font symbols itself, whatever font it is set to.
     clanka knows Ghostty, kitty, WezTerm and Rex by `TERM`, `TERM_PROGRAM`,

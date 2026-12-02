@@ -53,7 +53,7 @@ pub fn persona_update(paths: &Paths, soul: &Path) -> Result<()> {
         return Ok(());
     }
     status::phase("Re-reading memories");
-    status::session().count_model_calls();
+    status::session().count("model call");
     let reflections = companion.update_persona(&mut status::progress)?;
     status::quiet();
     let reinterpreted = reflections

@@ -60,10 +60,10 @@ pub fn status(
         }
         Sample::Calls => {
             status.phase("Re-reading memories");
-            status.count_model_calls();
+            status.count("model call");
             for batch in 0..3 {
                 status.progress(batch * 20, 60);
-                status.model_call();
+                status.tick();
                 shown(&format!(
                     "working  Re-reading memories, {}%, model call {}",
                     batch * 100 / 3,
@@ -148,7 +148,7 @@ mod tests {
     /// returns what the terminal was sent and what was printed.
     fn play(sample: Sample, end: End) -> (Vec<Report>, String) {
         let (sent, mut printed) = (Buffer::default(), Vec::new());
-        let session = Session::to(sent.clone());
+        let session = Session::to("clanka", sent.clone());
         match status(&session, sample, end, Duration::ZERO, &mut printed) {
             Ok(()) => session.close(Outcome::Done),
             Err(error) => session.close(Outcome::Error(error.to_string())),

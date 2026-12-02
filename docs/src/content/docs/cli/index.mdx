@@ -95,8 +95,11 @@ of the `warning:`, `error:` or `Error:` the line starts with when piped.
 
 ```text
 ✓ Created Nova (01a1d14c-bd0a-7061-801f-f00fff263135).
-✗ cannot read x.md: No such file or directory (os error 2)
+  ✗ cannot read x.md: No such file or directory (os error 2)
 ```
+
+Warnings and failures are indented two columns, and their later lines, such
+as a failure's causes, sit under the first line's text.
 
 `chat` sets `you>` in bold and the companion's name in cyan. `soul lint`
 colors `warning:`, `ok` and `invalid`, and `eval` colors `ok`, `MISS` and

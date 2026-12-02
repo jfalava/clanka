@@ -31,11 +31,7 @@ use soul::{
 
 /// Help in the colors the rest of clanka's output uses. clap leaves them out
 /// when the help is piped or `NO_COLOR` is set.
-const HELP: Styles = Styles::styled()
-    .header(clanka::ui::BOLD)
-    .usage(clanka::ui::BOLD)
-    .literal(clanka::ui::CYAN)
-    .error(clanka::ui::RED);
+const HELP: Styles = jfalava_ui_clap::HELP;
 
 #[derive(Parser)]
 #[command(
@@ -880,7 +876,7 @@ fn main() -> ExitCode {
         _ => Host::Cli,
     });
     clanka::ui::start(glyphs);
-    let session = status::start();
+    let session = status::start("clanka", "CLANKA_PROGRAM_STATUS");
     if session.on_terminal() {
         stop_on_interrupt(session.clone());
     }
