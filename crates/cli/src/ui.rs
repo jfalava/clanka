@@ -11,7 +11,7 @@
 pub use jfalava_ui_clap::glyphs::GlyphSetting;
 pub use jfalava_ui_clap::look::{Above, Look, log, look, print, start};
 pub use jfalava_ui_clap::paint::{BOLD, CYAN, DIM, GREEN, Paint, RED, YELLOW};
-use jfalava_ui_clap::style::Ui;
+pub use jfalava_ui_clap::style::Ui;
 
 /// What a marked line is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,9 +34,10 @@ fn marked(ui: Option<Ui>, mark: Mark, plain: &str, message: &str) -> String {
     }
 }
 
-/// The lines for a stream, if it takes marks. Only then is the glyph set
-/// worked out: it may look through the font directories.
-fn lines(paint: Paint) -> Option<Ui> {
+/// The lines for a stream, if it takes marks; `None` means the plain line.
+/// Only then is the glyph set worked out: it may look through the font
+/// directories.
+pub fn lines(paint: Paint) -> Option<Ui> {
     paint.marks.then(|| jfalava_ui_clap::look::ui(paint))
 }
 

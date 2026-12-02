@@ -968,7 +968,10 @@ fn run(command: Command) -> Result<bool> {
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
-                print!("{}", report.text(&soul, clanka::ui::look().out));
+                print!(
+                    "{}",
+                    report.text(&soul, clanka::ui::lines(clanka::ui::look().out))
+                );
             }
             if strict && !report.warnings.is_empty() {
                 return Ok(false);

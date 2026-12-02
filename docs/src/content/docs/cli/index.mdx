@@ -102,8 +102,10 @@ Warnings and failures are indented two columns, and their later lines, such
 as a failure's causes, sit under the first line's text.
 
 `chat` sets `you>` in bold and the companion's name in cyan. `soul lint`
-colors `warning:`, `ok` and `invalid`, and `eval` colors `ok`, `MISS` and
-`NOISE`.
+marks its warnings, its notes with a blue mark, and its summary with `✓` when
+the soul is valid. `eval` marks a memory that came up with `✓`, a missed one
+with `✗` and an unwanted one with a warning mark, in place of the `ok`, `MISS`
+and `NOISE` it prints when piped.
 
 Each stream is judged alone. Stdout piped into a file or another command
 gets plain lines even when stderr is a terminal, so scripts read what they

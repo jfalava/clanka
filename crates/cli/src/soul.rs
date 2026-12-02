@@ -4,7 +4,7 @@
 use anyhow::{Context, Result, bail};
 use clanka::setup::{self, Config, Keys, Paths, SharedEmbedder};
 use clanka::status;
-use clanka::ui::{self, Paint};
+use clanka::ui;
 use clanka_core::PersonaStatus;
 use clanka_core::soul::Soul;
 use std::path::{Path, PathBuf};
@@ -234,7 +234,7 @@ pub fn draft(
         "{}",
         report
             .expect("the loop ran at least once")
-            .text(&soul, clanka::ui::look().out)
+            .text(&soul, clanka::ui::lines(clanka::ui::look().out))
     );
     println!("Read it before anyone talks to it: {}", soul.display());
     Ok(())
@@ -615,25 +615,41 @@ impl LintReport {
         }
     }
 
-    pub fn text(&self, path: &Path, paint: Paint) -> String {
+    /// The report for `path`, in `lines` on a terminal ([`ui::lines`]) and
+    /// as plain `warning:` and `note:` lines where it is `None`.
+    pub fn text(&self, path: &Path, lines: Option<ui::Ui>) -> String {
         let mut out = String::new();
-        for w in &self.warnings {
-            out += &format!("{} {w}\n", paint.paint(ui::YELLOW, "warning:"));
-        }
-        for n in &self.notes {
-            out += &format!("{} {n}\n", paint.paint(ui::DIM, "note:"));
-        }
-        out += &format!(
-            "{}: {} ({} core values, {} warnings)\n",
+        let summary = format!(
+            "{}: {} ({} core values, {} warnings)",
             path.display(),
-            if self.valid {
-                paint.paint(ui::GREEN, "ok")
-            } else {
-                paint.paint(ui::RED, "invalid")
-            },
+            if self.valid { "ok" } else { "invalid" },
             self.core_values,
             self.warnings.len()
         );
+        match lines {
+            None => {
+                for w in &self.warnings {
+                    out += &format!("warning: {w}\n");
+                }
+                for n in &self.notes {
+                    out += &format!("note: {n}\n");
+                }
+                out += &format!("{summary}\n");
+            }
+            Some(ui) => {
+                for w in &self.warnings {
+                    out += &format!("{}\n", ui.warning(w));
+                }
+                for n in &self.notes {
+                    out += &format!("{}\n", ui.note(n));
+                }
+                let summary = match self.valid {
+                    true => ui.success(&summary),
+                    false => ui.error(&summary),
+                };
+                out += &format!("{summary}\n");
+            }
+        }
         out += &format!(
             "The persona is about {} tokens on every chat turn; writing memory after the turn \
              sends about {} (persona, instructions and actions). Estimates, before the \
@@ -753,8 +769,23 @@ mod tests {
             "{once:?}"
         );
         assert!(
-            once.text(std::path::Path::new("x.md"), clanka::ui::Paint::PLAIN)
+            once.text(std::path::Path::new("x.md"), None)
                 .contains("note: negation-first")
+        );
+        let marks = clanka::ui::Ui::new(
+            jfalava_ui_clap::glyphs::GlyphSet::Unicode,
+            clanka::ui::Paint {
+                marks: true,
+                color: false,
+            },
+        );
+        let marked = once.text(std::path::Path::new("x.md"), Some(marks));
+        // Warnings, then notes, then the summary with its mark.
+        assert!(marked.starts_with("  ⚠ no core values"), "{marked}");
+        assert!(marked.contains("\n  › negation-first"), "{marked}");
+        assert!(
+            marked.contains("\n✓ x.md: ok (0 core values, 1 warnings)\n"),
+            "{marked}"
         );
 
         // The tool takes em dashes out of replies, so the soul needn't.

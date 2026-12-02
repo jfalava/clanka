@@ -63,7 +63,8 @@ clanka eval ~/.config/clanka/souls/<id>.md cases.toml
 
 [`clanka eval`](/cli/eval/) prints each case, then how many expected
 memories came up and their mean reciprocal rank. It exits non-zero on a miss
-or an unwanted memory, so it works in a script.
+or an unwanted memory, so it works in a script. Piped, as here, each memory
+reads `ok`, `MISS` or `NOISE`; on a terminal those are marks.
 
 ```text
 "Is the Old well safe to drink from?": 3 recalled

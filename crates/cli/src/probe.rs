@@ -4,7 +4,7 @@
 
 use anyhow::{Context, Result, bail};
 use clanka::setup::{self, Paths, SharedEmbedder};
-use clanka::ui::{self, Paint};
+use clanka::ui::{self, Ui};
 use clanka_core::{Companion, Recalled};
 use serde::Deserialize;
 use std::path::Path;
@@ -123,24 +123,42 @@ struct Tally {
     unwanted: usize,
 }
 
-fn tally(case: &Case, found: &[String], tally: &mut Tally, lines: &mut Vec<String>, paint: Paint) {
+/// Adds `case` to the tally, and a line per text to `lines`: marked as the
+/// other status lines are where `ui` draws them ([`ui::lines`]), and `ok`,
+/// `MISS` and `NOISE` where it is `None`.
+fn tally(
+    case: &Case,
+    found: &[String],
+    tally: &mut Tally,
+    lines: &mut Vec<String>,
+    ui: Option<Ui>,
+) {
     for text in &case.expect {
         tally.expected += 1;
         match rank(found, text) {
             Some(rank) => {
                 tally.found += 1;
                 tally.reciprocal_ranks += 1.0 / rank as f64;
-                let ok = paint.paint(ui::GREEN, "ok");
-                lines.push(format!("  {ok}    {text:?} at {rank}"));
+                let line = format!("{text:?} at {rank}");
+                lines.push(match ui {
+                    Some(ui) => format!("  {}", ui.success(&line)),
+                    None => format!("  ok    {line}"),
+                });
             }
-            None => lines.push(format!("  {}  {text:?}", paint.paint(ui::RED, "MISS"))),
+            None => lines.push(match ui {
+                Some(ui) => ui.error(&format!("{text:?}")),
+                None => format!("  MISS  {text:?}"),
+            }),
         }
     }
     for text in &case.reject {
         if let Some(rank) = rank(found, text) {
             tally.unwanted += 1;
-            let noise = paint.paint(ui::YELLOW, "NOISE");
-            lines.push(format!("  {noise} {text:?} at {rank}"));
+            let line = format!("{text:?} at {rank}");
+            lines.push(match ui {
+                Some(ui) => ui.warning(&line),
+                None => format!("  NOISE {line}"),
+            });
         }
     }
 }
@@ -160,7 +178,13 @@ pub fn eval(paths: &Paths, soul: &Path, cases: &Path) -> Result<bool> {
     for case in &cases.case {
         let found = companion.search(&case.query, companion.ranking())?;
         let mut lines = Vec::new();
-        tally(case, &texts(&found), &mut total, &mut lines, ui::look().out);
+        tally(
+            case,
+            &texts(&found),
+            &mut total,
+            &mut lines,
+            ui::lines(ui::look().out),
+        );
         println!("{:?}: {} recalled", case.query, found.len());
         for line in lines {
             println!("{line}");
@@ -205,7 +229,7 @@ mod tests {
             "laura sang at the concert".to_owned(),
         ];
         let (mut total, mut lines) = (Tally::default(), Vec::new());
-        tally(&cases.case[0], &found, &mut total, &mut lines, Paint::PLAIN);
+        tally(&cases.case[0], &found, &mut total, &mut lines, None);
         assert_eq!(
             total,
             Tally {
@@ -222,6 +246,20 @@ mod tests {
                 "  MISS  \"dad\"",
                 "  NOISE \"work\" at 1"
             ]
+        );
+        // On a terminal the words become the status marks, aligned as one list.
+        let marks = Ui::new(
+            jfalava_ui_clap::glyphs::GlyphSet::Unicode,
+            ui::Paint {
+                marks: true,
+                color: false,
+            },
+        );
+        let (mut total, mut lines) = (Tally::default(), Vec::new());
+        tally(&cases.case[0], &found, &mut total, &mut lines, Some(marks));
+        assert_eq!(
+            lines,
+            ["  ✓ \"LAURA\" at 2", "  ✗ \"dad\"", "  ⚠ \"work\" at 1"]
         );
     }
 }
