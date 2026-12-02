@@ -14,39 +14,39 @@
     "catalogs": {
       "effect": {
         "@effect/platform-browser": "4.1.2",
-        "@effect/platform-bun": "4.1.2",
-        "@effect/platform-node": "4.1.2",
-        "effect": "4.1.2"
+        "@effect/platform-bun": "4.1.7",
+        "@effect/platform-node": "4.1.7",
+        "effect": "4.1.7"
       },
       "types": {
-        "@cloudflare/workers-types": "5.20261104.1",
-        "@types/node": "26.6.6",
+        "@cloudflare/workers-types": "5.20261201.1",
+        "@types/node": "26.6.11",
         "bun-types": "1.4.5"
       },
       "iac": {
-        "@alchemy.run/cloudflare": "2.0.0-beta.85",
-        "alchemy": "2.0.0-beta.85"
+        "@alchemy.run/cloudflare": "2.0.0-beta.87",
+        "alchemy": "2.0.0-beta.87"
       },
       "build": {
         "@cloudflare/oxlint-config": "0.2.0",
         "@effect/tsgo": "0.74.1",
-        "@jfalava/ts-standard": "0.3.3",
-        "@oxlint/plugins": "1.95.0",
-        "oxfmt": "0.80.0",
+        "@jfalava/ts-standard": "0.3.8",
+        "@oxlint/plugins": "1.96.0",
+        "oxfmt": "0.81.0",
         "oxlint": "1.95.0",
         "tsrs": "7.1.0-beta.tsrs5",
-        "vite": "8.3.8",
+        "vite": "8.4.0",
         "vitest": "5.1.2"
       },
       "backend": {
         "hono": "4.13.16"
       },
       "ui": {
-        "@foldkit/ui": "0.170.0",
-        "@foldkit/vite-plugin": "0.29.0",
+        "@foldkit/ui": "0.171.1",
+        "@foldkit/vite-plugin": "0.29.1",
         "cn": "0.5.2",
-        "foldkit": "0.170.0",
-        "lucide": "1.73.0",
+        "foldkit": "0.171.1",
+        "lucide": "1.84.0",
         "tw-animate-css": "1.4.0"
       },
       "styling": {

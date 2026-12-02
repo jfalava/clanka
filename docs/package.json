@@ -28,32 +28,32 @@
     "@iconify-json/ph": "1.2.2",
     "@jfalava/ui-astro": "0.5.0",
     "@jfalava/ui-brand": "0.4.0",
-    "@jfalava/ui-og": "0.1.0",
-    "astro": "7.4.8",
+    "@jfalava/ui-og": "0.3.0",
+    "astro": "7.4.14",
     "astro-icon": "1.2.0"
   },
   "devDependencies": {
     "@astrojs/check": "0.9.12",
     "@astrojs/compiler": "4.0.0",
     "@tailwindcss/vite": "catalog:styling",
-    "@typescript-eslint/parser": "8.72.1",
+    "@typescript-eslint/parser": "8.74.0",
     "cross-spawn": "8.0.0",
-    "eslint": "10.14.0",
-    "eslint-plugin-astro": "3.2.1",
+    "eslint": "10.16.0",
+    "eslint-plugin-astro": "3.2.3",
     "oxfmt": "catalog:build",
     "oxlint": "catalog:build",
     "pagefind": "1.6.0",
-    "prettier": "3.9.10",
+    "prettier": "3.10.1",
     "prettier-plugin-astro": "1.1.2",
-    "satteri": "0.11.6",
-    "satteri-source-parser": "npm:satteri@0.11.6",
+    "satteri": "0.11.7",
+    "satteri-source-parser": "npm:satteri@0.11.7",
     "tailwindcss": "catalog:styling",
     "typescript": "6.0.2"
   },
   "optionalDependencies": {
-    "@bruits/satteri-darwin-arm64": "0.11.6",
-    "@bruits/satteri-linux-arm64-gnu": "0.11.6",
-    "@bruits/satteri-linux-x64-gnu": "0.11.6",
-    "@bruits/satteri-win32-x64-msvc": "0.11.6"
+    "@bruits/satteri-darwin-arm64": "0.11.7",
+    "@bruits/satteri-linux-arm64-gnu": "0.11.7",
+    "@bruits/satteri-linux-x64-gnu": "0.11.7",
+    "@bruits/satteri-win32-x64-msvc": "0.11.7"
   }
 }
