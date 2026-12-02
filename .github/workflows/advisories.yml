@@ -25,7 +25,8 @@ permissions:
 jobs:
   advisories:
     # `inputs` is empty on the weekly schedule and on a manual run, which therefore always check.
-    if: ${{ inputs.enabled != false }}
+    # Compared as JSON text: in an expression null equals false, which skipped every scheduled run.
+    if: ${{ toJSON(inputs.enabled) != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
