@@ -31,7 +31,7 @@ test("with no config a clone deploys the endpoint alone, on its workers.dev URL"
     domain: undefined,
     docs: false,
     access: undefined,
-    path: undefined,
+    source: undefined,
   });
 });
 
@@ -50,19 +50,29 @@ test("clanka.deploy.json is found where Alchemy runs; CLANKA_DEPLOY_CONFIG wins 
     domain: undefined,
     docs: true,
     access: { teamDomain: "team.cloudflareaccess.com", aud: AUD },
-    path: join(dir, "other.json"),
+    source: join(dir, "other.json"),
   });
 });
 
-test("this repository's production config is clanka.jfa.dev with everything", () => {
-  const config = loadDeployConfig(
-    { CLANKA_DEPLOY_CONFIG: "clanka.production.deploy.json" },
-    `${import.meta.dirname}/..`,
-  );
-  expect(config.name).toBe("clanka");
-  expect(config.domain).toBe("clanka.jfa.dev");
-  expect(config.docs).toBe(true);
-  expect(config.access?.teamDomain).toBe("jfa-d.cloudflareaccess.com");
+test("CLANKA_DEPLOY_CONFIG can hold the config itself, as Workers Builds sets it", () => {
+  const dir = directory({ "clanka.deploy.json": JSON.stringify({ domain: "clanka.example.com" }) });
+  const json = JSON.stringify({
+    domain: "clanka.jfa.example",
+    docs: true,
+    access: { teamDomain: "team.cloudflareaccess.com", aud: AUD },
+  });
+  expect(loadDeployConfig({ CLANKA_DEPLOY_CONFIG: ` ${json}\n` }, dir)).toEqual({
+    name: "clanka",
+    domain: "clanka.jfa.example",
+    docs: true,
+    access: { teamDomain: "team.cloudflareaccess.com", aud: AUD },
+    source: "CLANKA_DEPLOY_CONFIG",
+  });
+  for (const bad of ['{"domian": "clanka.example.com"}', "{"]) {
+    expect(() => loadDeployConfig({ CLANKA_DEPLOY_CONFIG: bad }, dir)).toThrow(
+      "CLANKA_DEPLOY_CONFIG is not a deploy config",
+    );
+  }
 });
 
 test("a named file that is missing, a typo or a malformed value is an error, not a default", () => {

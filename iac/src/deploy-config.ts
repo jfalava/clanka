@@ -5,11 +5,13 @@
 // second deployment in the same account needs a `name` of its own, or it takes
 // over the first one's Workers and database.
 //
-// The file is CLANKA_DEPLOY_CONFIG when set, else clanka.deploy.json in the
-// directory Alchemy runs from (iac/, gitignored), else none: the endpoint on
-// the router's workers.dev URL, without the docs or the console. This
-// repository's own deployment is clanka.production.deploy.json, which the
-// package scripts select.
+// CLANKA_DEPLOY_CONFIG holds the config itself (JSON, starting with `{`) or
+// names its file; unset, the file is clanka.deploy.json in the directory
+// Alchemy runs from (iac/, gitignored), else there is none: the endpoint on the
+// router's workers.dev URL, without the docs or the console. This repository's
+// own deployment is not in it: the package scripts take it from
+// CLANKA_DEPLOY_CONFIG, which Workers Builds sets, else from the gitignored
+// clanka.production.deploy.json.
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -38,8 +40,8 @@ export interface DeployConfig {
   readonly domain: string | undefined;
   readonly docs: boolean;
   readonly access: typeof Access.Type | undefined;
-  /** The file read, or undefined when there was none. */
-  readonly path: string | undefined;
+  /** The file read, `CLANKA_DEPLOY_CONFIG` when the variable held the config, or undefined when there was none. */
+  readonly source: string | undefined;
 }
 
 const DEFAULT_NAME = "clanka";
@@ -51,25 +53,38 @@ export function loadDeployConfig(
   cwd: string = process.cwd(),
 ): DeployConfig {
   const chosen = env.CLANKA_DEPLOY_CONFIG?.trim();
+  if (chosen?.startsWith("{")) {
+    return fromJson(chosen, "CLANKA_DEPLOY_CONFIG");
+  }
   const local = resolve(cwd, "clanka.deploy.json");
   const path = chosen ? resolve(cwd, chosen) : existsSync(local) ? local : undefined;
   if (path === undefined) {
-    return { name: DEFAULT_NAME, domain: undefined, docs: false, access: undefined, path };
+    return {
+      name: DEFAULT_NAME,
+      domain: undefined,
+      docs: false,
+      access: undefined,
+      source: undefined,
+    };
   }
   if (!existsSync(path)) {
     throw new Error(`CLANKA_DEPLOY_CONFIG names ${path}, which does not exist.`);
   }
+  return fromJson(readFileSync(path, "utf8"), path);
+}
+
+function fromJson(json: string, source: string): DeployConfig {
   let file: typeof DeployFile.Type;
   try {
-    file = decode(JSON.parse(readFileSync(path, "utf8")));
+    file = decode(JSON.parse(json));
   } catch (error) {
-    throw new Error(`${path} is not a deploy config: ${String(error)}`, { cause: error });
+    throw new Error(`${source} is not a deploy config: ${String(error)}`, { cause: error });
   }
   return {
     name: file.name ?? DEFAULT_NAME,
     domain: file.domain,
     docs: file.docs ?? false,
     access: file.access,
-    path,
+    source,
   };
 }

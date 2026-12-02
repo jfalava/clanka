@@ -11,9 +11,10 @@
 
 ## Configuration
 
-A deploy config says which parts a deployment has. Alchemy reads the file named by
-`CLANKA_DEPLOY_CONFIG`, else `clanka.deploy.json` in the directory it runs from (`iac/`,
-gitignored), else none. A named file that is missing or has an unknown key is an error.
+A deploy config says which parts a deployment has. Alchemy reads `CLANKA_DEPLOY_CONFIG`, which
+holds the config itself (JSON starting with `{`) or names its file, else `clanka.deploy.json` in
+the directory it runs from (`iac/`, gitignored), else none. A named file that is missing, or a
+config with an unknown key, is an error.
 
 | Key                 | Without it                                       |
 | ------------------- | ------------------------------------------------ |
@@ -27,8 +28,11 @@ Everything lives in the account that deploys it, so a deployment in another acco
 touch this repository's. A second deployment in the same account needs its own `name`: with the
 same one it takes over the first one's Workers and database.
 
-`bun run deploy`, `plan`, `destroy` and `ci:deploy` select `clanka.production.deploy.json` and stage `live_jfalava`, which
-is clanka.jfa.dev with everything. Run Alchemy directly for any other deployment.
+`bun run deploy`, `plan`, `destroy` and `ci:deploy` run stage `live_jfalava`, clanka.jfa.dev with
+everything. Its config is not in the repository: they take `CLANKA_DEPLOY_CONFIG`, which the
+Workers Builds trigger sets as a build variable, and without it the gitignored
+`iac/clanka.production.deploy.json`; with neither they stop. Run Alchemy directly for any other
+deployment.
 
 ## Deploying your own
 
