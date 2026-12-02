@@ -61,14 +61,14 @@ Rules:
 | Goal                         | Action                                                                                                                                            |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | New doc page                 | Create `src/content/docs/<slug>.mdx`. Sidebar picks it up.                                                                                        |
-| UI from registry             | `bunx nimbus-docs add <slug>`. Register in `src/components.ts` if used in MDX.                                                               |
+| UI from registry             | Import from `@jfalava/ui-astro/ui/<slug>`. Register in `src/components.ts` if used in MDX. A component ui-astro lacks is added in jfalava/ui. |
 | Feature recipe               | `bunx nimbus-docs add <feature-slug>`. Pipe the printed brief to your agent.                                                                 |
 | Check it builds              | `bunx nimbus-docs check` — build-free preflight (env + structure + authoring + types). `--json` for an agent loop, `--fix` to repair what's safe. |
 | Custom page route            | Add a file under `src/pages/`.                                                                                                                    |
 | Custom OG style              | Edit `src/pages/og/_og-card-config.ts`.                                                                                                           |
 | Check for updates            | `bunx nimbus-docs outdated` — starter files behind their tag + registry components behind.                                                   |
 | Upgrade a starter file       | `bunx nimbus-docs diff <file>` to review, `diff --apply <file>` to pull a clean upstream change.                                             |
-| Upgrade a registry component | `bunx nimbus-docs add <slug> --overwrite`, then review with `git diff`.                                                                      |
+| Upgrade a registry component | Bump `@jfalava/ui-astro`; jfalava/ui re-syncs the Nimbus components. |
 
 List installable items: `bunx nimbus-docs list`.
 
