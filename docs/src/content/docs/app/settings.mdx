@@ -1,0 +1,65 @@
+---
+title: Settings
+description: The clanka app's Settings window - General, Machines, About and Licenses.
+---
+
+Clanka › Settings… (⌘,) opens Settings in its own window, as do the
+**Settings** button at the foot of the sidebar and a click on a machine's
+status line. It has four tabs.
+
+## General
+
+![Settings › General](/app/settings-general.png)
+
+### Appearance
+
+- **Theme:** follow macOS, or keep Clanka light or dark.
+- **Size:** everything in both windows, larger or smaller, from 90% to 150%.
+  View › Zoom In and Zoom Out step through the same sizes.
+
+### Keyboard
+
+The [shortcuts](/app/#keyboard): Settings (⌘,), Toggle sidebar (⌘B), and
+Zoom larger, smaller and actual size (⌘+, ⌘−, ⌘0).
+
+### Updates
+
+- **Check for updates at launch:** asks GitHub for a newer release when
+  Clanka opens. Check for Updates… in the Clanka menu asks whenever you pick
+  it. See [Updates](/app/updates/).
+
+## Machines
+
+![Settings › Machines, with two machines that could not be reached](/app/settings-machines.png)
+
+Every machine the app knows, with a dot for how its connection went: the
+clanka version, the OS and how many companions it has, or what to do when it
+failed. Under the list, each machine that failed shows what its `clanka`
+said. **Try Again** connects again, and **Remove** forgets a machine you
+added.
+
+**Add Machine…** offers the hosts in your `~/.ssh/config`, or takes any SSH
+target such as `user@host`.
+
+The app reaches another machine by running `clanka rpc` there over `ssh`, so
+the machine needs SSH with a key that works without a password or a
+question about the host key, and `clanka` in `~/.local/bin` or on its
+`PATH`. A machine whose clanka is too old or speaks another protocol says
+so; run `clanka upgrade` there. On this Mac the app runs `$CLANKA_BIN`, the
+`clanka` beside the app, `~/.local/bin/clanka` or the first on the `PATH`,
+in that order. See [`clanka rpc`](/cli/rpc/).
+
+## About
+
+The app's version, the Rune version and commit it was built with, and
+**Check for Updates…**, which answers right there. Links to this
+documentation and the source, and the license: AGPL-3.0-only.
+
+## Licenses
+
+![Settings › Licenses](/app/settings-licenses.png)
+
+Every package the app is built with, and its license: open one for the start
+of the license text and **View full license**. The type is IBM Plex Sans,
+Google Sans Code and Zilla Slab, under the SIL Open Font License 1.1. The
+[Licenses](/licenses/) page lists clanka's own packages.

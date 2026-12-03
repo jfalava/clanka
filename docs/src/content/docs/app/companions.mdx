@@ -1,0 +1,75 @@
+---
+title: Companions
+description: A companion's page in the clanka app, tab by tab - Overview, Memories, Recall, Log and Doctor.
+---
+
+Pick a companion in the sidebar to open its page. Its head names the
+machine and the companion, says whether a conversation or a dream is open
+and how many nights wait to be slept on, and gives the path of its
+`soul.md`. Five tabs follow.
+
+## Overview
+
+![Overview](/app/overview.png)
+
+- The counts: memories, replaced ones, open threads, seared memories and
+  facts never said, in red when there are any.
+- **Mood:** valence, energy and warmth, how the companion
+  feels in its own words, and its note for the next reply.
+- **Open threads:** the memories it means to come back to, hot or
+  simmering.
+- **About you** and **The relationship**: its `soul.md` sections, when they
+  were written, and their earlier versions.
+- **By type and level:** how many memories of each type it holds, at each
+  level.
+
+## Memories
+
+![Memories, with one open](/app/memories.png)
+
+Every memory, newest first, with its `#` number, type, level and what it
+says. Narrow the list with:
+
+- **Find:** words in a memory or its facts, or a number such as `#12`.
+- **Type:** every type, or one.
+- **Level:** every level, or one.
+- **Status:** **Current**, **Replaced** or **Both**.
+- **Facts:** **Any facts**, or only **Facts never said**.
+
+Pick a memory to open it beside the list:
+
+- **Facts:** each fact it keeps. One never said in the turns it was written
+  from is marked **never said**.
+- **About it:** when it was written and changed, what day it is about, how
+  often it was recalled, how strongly it is held, how it feels and which
+  persona wrote it.
+- **What was said:** the turns it was written from.
+- **History:** every version it has had.
+
+With the doctor on, the list has ticks, for
+[deleting and re-reading](/app/doctor/#delete-or-re-read-memories).
+
+## Recall
+
+![Recall](/app/recall.png)
+
+Type **what you would say**, such as "how was the concert", and **Recall**
+shows the memories the companion would bring up, with how relevant each one
+is and its score. Open one to see it in Memories. A newer query replaces
+one still running.
+
+## Log
+
+![The write log](/app/log.png)
+
+Every write to the memory, newest first, in UTC: when, by whom, what and
+its details. **Period** picks the last 24 hours, the last 7 days, the last
+30 days or everything. [`clanka doctor log`](/cli/doctor/) prints the times
+as `clanka doctor rollback --to` takes them.
+
+With the doctor on and the memory frozen, each write offers a
+[roll back](/app/doctor/#roll-back) to it.
+
+## Doctor
+
+The repairs, when the **Doctor** switch is on. See [Doctor](/app/doctor/).

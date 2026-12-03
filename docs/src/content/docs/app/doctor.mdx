@@ -1,0 +1,62 @@
+---
+title: Doctor
+description: The repairs in the clanka app - freeze, end a conversation, delete or re-read memories, and roll back.
+---
+
+Repairs are off when the app starts. The **Doctor** switch at the top right
+turns them on for one companion at a time, and the sidebar marks a companion
+with the doctor on. Nothing freezes on its own. The repairs are those of
+[`clanka doctor`](/cli/doctor/); [Repairing memory](/memory/repairing-memory/)
+says when to reach for each.
+
+![The Doctor tab, with the doctor on](/app/doctor.png)
+
+The Doctor tab lists them under **Repairs**.
+
+## Freeze
+
+> Freezing stops every write to this memory, in every process that has the
+> companion open, until you unfreeze. Nothing said meanwhile is recorded.
+> Rolling back and re-reading need it.
+
+**Freeze**, and **Unfreeze** when you are done.
+
+## End a conversation
+
+> Ending a conversation that was left open keeps it from running into the
+> next one. It ends without a night, and the memories already written from it
+> stay. An open dream is dropped with nothing kept. Works frozen or not.
+
+**End the conversation…**, or **Drop the dream…** while a dream is open,
+asks before it does anything.
+
+## Delete or re-read memories
+
+> Tick them in Memories. A delete first shows the turns that leave the
+> transcript with them. Re-reading asks the companion's model, and needs the
+> freeze.
+
+**Go to Memories**, tick the memories, then delete or re-read them. At most
+20 are re-read at a time. Re-reading is off when `config.toml` has no
+`[model]` for the companion.
+
+![A delete asks first and says what it takes with it](/app/delete.png)
+
+A delete has no undo. Each memory goes with its history and with the turns
+only it cites, and the dialog lists those turns before you confirm.
+
+## Roll back
+
+> Pick a write in the Log to put the memory back as it was before it. You see
+> what would be removed, restored and reopened before anything changes. Needs
+> the freeze.
+
+**Go to Log** and pick the write. Every write from then on is undone, with
+no undo, so the app asks you to type the companion's name first.
+
+## Delete everything
+
+Not in the app. `clanka doctor delete-all` deletes every memory, the whole
+transcript and every session, and nothing brings them back. The Doctor tab
+gives you the command to run, while frozen, in a terminal on the
+companion's machine.

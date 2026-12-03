@@ -1,0 +1,63 @@
+---
+title: The app
+description: Clanka.app, a macOS app for reading and repairing your companions, on this Mac and on other machines over SSH.
+---
+
+Clanka.app shows what your companions remember, on this Mac and on any
+machine you can reach over SSH. You can look through their memories and
+history, see what a query brings up, and, when you turn the doctor on,
+repair them. These pages follow the app screen by screen, in its own words.
+
+![Clanka.app on a companion's overview](/app/overview.png)
+
+## Install
+
+The app is for macOS on Apple Silicon. The
+[installer](/getting-started/#install) puts it in
+`~/Applications/Clanka.app`, and [`clanka upgrade`](/cli/upgrade/) keeps it
+up to date. It carries its own `clanka` and runs that one for the companions
+on its Mac, so the two always speak the same protocol.
+
+The app has no Apple signature. Open it from where the installer put it, not
+from a copy downloaded with a browser: macOS refuses to open that one.
+
+## The window
+
+- **The sidebar** lists your machines. Under each one, a line says how its
+  connection is going, and its companions follow, by name with the size of
+  their memory. Hover a machine's line for its whole status, such as the
+  clanka version and how many companions it has, or what to do when it
+  can't be reached; click it to open
+  [Settings › Machines](/app/settings/#machines).
+- **A companion's page** opens when you pick one, headed by its machine and
+  its name, with [five tabs](/app/companions/).
+- **Doctor**, at the top right, turns the [repairs](/app/doctor/) on for the
+  companion you are looking at. **Refresh**, beside it, reads everything
+  again.
+- **Settings**, at the foot of the sidebar, opens
+  [Settings](/app/settings/) in its own window. The button beside it hides
+  the sidebar; with the sidebar hidden, it waits in the bottom-left corner.
+
+## Keyboard
+
+| Keys | What they do                  |
+| ---- | ----------------------------- |
+| ⌘,   | Opens Settings.               |
+| ⌘B   | Hides or shows the sidebar.   |
+| ⌘+   | Makes everything larger.      |
+| ⌘−   | Makes everything smaller.     |
+| ⌘0   | Goes back to the actual size. |
+
+⌘+ is the + key as your keyboard layout types it, with or without Shift; on
+a US keyboard ⌘= works too.
+
+## Pages
+
+- [Companions](/app/companions/): Overview, Memories, Recall, Log and
+  Doctor.
+- [Doctor](/app/doctor/): the repairs, and how they ask first.
+- [Settings](/app/settings/): General, Machines, About and Licenses.
+- [Updates](/app/updates/): the banner and the Clanka menu.
+
+[`clanka rpc`](/cli/rpc/) covers how the app talks to each machine's
+`clanka`.

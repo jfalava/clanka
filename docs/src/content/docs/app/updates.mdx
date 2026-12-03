@@ -1,0 +1,27 @@
+---
+title: Updates
+description: How the clanka app finds a newer release and installs it.
+---
+
+At launch the app asks GitHub for the latest release, unless
+[Check for updates at launch](/app/settings/#updates) is off. When the
+release is newer, a banner offers it.
+
+<img src="/app/update-banner.png" alt="The update banner" width="450" />
+
+**Update** runs the app's own [`clanka upgrade`](/cli/upgrade/), which
+replaces the app, the `clanka` in `~/.local/bin` and the
+[Hermes plugin](/plugins/hermes/) if you use it, restarting the gateway.
+**Relaunch** then opens the new app. Nothing is installed until you press
+Update.
+
+## The Clanka menu
+
+The menu has the same steps after About Clanka:
+
+1. **Check for Updates…** asks again, and says when there is nothing newer.
+2. Then the same item offers the update.
+3. Once it is installed, **Update Ready: Relaunch**.
+
+**Check for Updates…** in [Settings › About](/app/settings/#about) asks too,
+and answers in Settings.

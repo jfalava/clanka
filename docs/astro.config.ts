@@ -46,6 +46,10 @@ const nimbusConfig = defineNimbusConfig({
       },
       "configuration",
       {
+        label: "App",
+        items: ["app", "app/companions", "app/doctor", "app/settings", "app/updates"],
+      },
+      {
         label: "CLI",
         items: [
           "cli",

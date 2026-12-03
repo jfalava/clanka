@@ -27,32 +27,8 @@ closes are finished first.
 
 ## The app
 
-The app is for macOS on Apple Silicon. The installer puts it in
-`~/Applications/Clanka.app`, and [`clanka upgrade`](/cli/upgrade/) keeps it
-up to date. It carries its own `clanka` and runs that one for the companions
-on its Mac, so the two always speak the same protocol. It has no Apple
-signature: open it from where the installer put it, not from a copy
-downloaded with a browser, which macOS refuses to open.
-
-At launch the app asks GitHub for the latest release. When it is newer, a
-banner offers it: Update runs the app's own `clanka upgrade`, which replaces
-the app, the `clanka` in `~/.local/bin` and the Hermes plugin if you use it
-(restarting the gateway), and Relaunch opens the new app. Nothing is
-installed until you press Update. The Clanka menu has the same steps after
-About Clanka: Check for Updates… asks again and says when there is nothing
-newer, then the item offers the update, and Update Ready: Relaunch.
-
-The app lists the machines you added and the companions on each, and shows
-for the one you pick what the old browser page showed: its overview (mood,
-note, soul sections, open threads, memories by type and level), every
-memory with its facts, history and the turns it was written from, what a
-query brings up, the write log, and the doctor's repairs.
-
-Repairs are off when the app starts. The doctor switch turns them on for one
-companion at a time, and nothing freezes on its own. A delete and a rollback
-show what they would remove, from the core's own plan, and ask first; a
-rollback also asks you to type the companion's name. `doctor delete-all` is
-not in the app.
+The app is for macOS on Apple Silicon, and [The app](/app/) covers it: how
+to install it, what it shows, its repairs, Settings and its updates.
 
 ## The protocol
 

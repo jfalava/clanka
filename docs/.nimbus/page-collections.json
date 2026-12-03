@@ -4,6 +4,11 @@
     "docs"
   ],
   "mdxFiles": [
+    "src/content/docs/app/companions.mdx",
+    "src/content/docs/app/doctor.mdx",
+    "src/content/docs/app/index.mdx",
+    "src/content/docs/app/settings.mdx",
+    "src/content/docs/app/updates.mdx",
     "src/content/docs/cli/chat.mdx",
     "src/content/docs/cli/debug.mdx",
     "src/content/docs/cli/diagnostics.mdx",
