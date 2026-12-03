@@ -53,7 +53,7 @@ fn hello(id: &Value, protocol: u32) -> Message {
 }
 
 fn runtime(state: App) -> Runtime<App> {
-    let mut rt = rune::App::new(crate::spec())
+    let mut rt = crate::app()
         .init(move || state)
         .headless_runtime((1100.0, 720.0), Env::new(false, 1.0));
     rt.frame(0.0);
@@ -599,6 +599,45 @@ fn a_check_from_settings_answers_there_and_not_over_the_main_window() {
     assert!(
         shown(&rt, "update-checked-close"),
         "a check from the menu still asks there"
+    );
+}
+
+#[test]
+fn zoom_keys_follow_the_character_not_the_us_key() {
+    let mut rt = runtime(scene("overview"));
+    let cmd = |key: &str, shift: bool| KeyEvent {
+        key: Key::Text(key.into()),
+        mods: Mods {
+            cmd: true,
+            logo: true,
+            shift,
+            ..Mods::default()
+        },
+    };
+    // ⌘+ on a layout with its own + key (Spanish), then ⇧⌘= on a US one, then ⌘= there.
+    for (key, shift, zoom) in [("+", false, 1.1), ("+", true, 1.25), ("=", false, 1.4)] {
+        rt.key(cmd(key, shift));
+        settle(&mut rt);
+        assert_eq!(rt.state.prefs.zoom, zoom, "{key} shift {shift}");
+    }
+    rt.key(cmd("-", false));
+    settle(&mut rt);
+    assert_eq!(rt.state.prefs.zoom, 1.25);
+    rt.key(cmd("0", false));
+    settle(&mut rt);
+    assert_eq!(rt.state.prefs.zoom, 1.0);
+}
+
+#[test]
+fn settings_lists_the_packages_the_app_is_built_with() {
+    let packages = crate::view::settings::packages();
+    let rune = packages.iter().find(|p| p.name == "rune").expect("Rune");
+    assert_eq!(rune.license, "MIT");
+    assert!(
+        packages
+            .iter()
+            .all(|p| p.license_url.starts_with("https://")),
+        "every package links its license"
     );
 }
 

@@ -282,10 +282,9 @@ pub fn confirm(s: &App, k: &Kit, layer: &mut Vec<El>) {
         .build(k, layer);
 }
 
-/// The Add a machine dialog, in the window it was asked for from: the main
-/// window's sidebar, or Settings' Machines (`in_settings`).
-pub fn add_machine(s: &App, k: &Kit, layer: &mut Vec<El>, in_settings: bool) {
-    let Some(adding) = s.adding.as_ref().filter(|a| a.in_settings == in_settings) else {
+/// The Add a machine dialog, over Settings' Machines.
+pub fn add_machine(s: &App, k: &Kit, layer: &mut Vec<El>) {
+    let Some(adding) = s.adding.as_ref() else {
         return;
     };
     let field = TextInput::new(&adding.target)

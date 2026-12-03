@@ -11,7 +11,9 @@ use crate::state::{App, Link, Machine, SettingsTab};
 use crate::update::Checked;
 use jfalava_ui_rune::{KbdGroup, SettingsGroup, SettingsRow, Tabs, display};
 use rune::{Cx, El, SharedWindowSpec, col, row};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SegmentedControl, Slider, Switch};
+use rune_kit::{
+    Badge, Button, ButtonVariant, ControlSize, Kit, SegmentedControl, Slider, Switch, glyphs,
+};
 
 const SITE: &str = "https://clanka.jfa.dev";
 const SOURCE: &str = "https://github.com/jfalava/clanka";
@@ -55,6 +57,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         SettingsTab::General => general(s, k),
         SettingsTab::Machines => machines(s, k, &mut layer),
         SettingsTab::About => about(s, k),
+        SettingsTab::Licenses => licenses(s, k),
     };
     let body = col()
         .key("settings")
@@ -212,11 +215,11 @@ fn machines(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             );
         }
     }
-    dialogs::add_machine(s, k, layer, true);
+    dialogs::add_machine(s, k, layer);
     c.child(
         row().w_full().justify_end().child(
             Button::new("Add Machine…")
-                .on_press(|s: &mut App| actions::begin_adding(s, true))
+                .on_press(|s: &mut App| actions::begin_adding(s))
                 .build(k)
                 .key("settings-add-machine"),
         ),
@@ -348,4 +351,136 @@ fn about(s: &App, k: &Kit) -> El {
                 .build(k),
         )
         .key("about")
+}
+
+/// One of the app's direct dependencies, from `crates/app/licenses.json`, which
+/// `bun run --cwd docs licenses` writes with the docs' Licenses page.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Package {
+    pub name: String,
+    pub license: String,
+    pub license_url: String,
+    pub excerpt: String,
+}
+
+pub fn packages() -> &'static [Package] {
+    static PACKAGES: std::sync::OnceLock<Vec<Package>> = std::sync::OnceLock::new();
+    PACKAGES.get_or_init(|| {
+        serde_json::from_str(include_str!("../../licenses.json"))
+            .expect("crates/app/licenses.json, as bun run --cwd docs licenses writes it")
+    })
+}
+
+/// The app's license and every package it is built with, as the docs' Licenses page lists
+/// them: a name and a license badge that open to an excerpt and a link to the full text.
+fn licenses(s: &App, k: &Kit) -> El {
+    let mut list = col()
+        .w_full()
+        .fill(k.c.layer_01)
+        .border(1.0, k.c.border_weak)
+        .radius(k.radius.xl)
+        .key("license-list");
+    for (i, p) in packages().iter().enumerate() {
+        let open = s.license_open.as_deref() == Some(p.name.as_str());
+        if i > 0 {
+            list = list.child(row().w_full().px(16.0).child(parts::rule(k)));
+        }
+        let name = p.name.clone();
+        let url = p.license_url.clone();
+        let item = rune_kit::headless::Disclosure::new(format!("license/{}", p.name), open)
+            .label(format!("{}, {}", p.name, p.license))
+            .trigger(
+                row()
+                    .w_full()
+                    .px(16.0)
+                    .py(12.0)
+                    .gap(8.0)
+                    .center_y()
+                    .hover_brightness(1.08)
+                    .child(
+                        rune::text(p.name.clone())
+                            .font(k.ty.ui_medium)
+                            .color(k.c.text_base)
+                            .a11y_hidden(),
+                    )
+                    .child(Badge::new(p.license.clone()).build(k).a11y_hidden())
+                    .child(rune::el().grow(1.0))
+                    .child(
+                        rune::icon(
+                            if open {
+                                &glyphs::CHEVRON_UP
+                            } else {
+                                &glyphs::CHEVRON_DOWN
+                            },
+                            14.0,
+                        )
+                        .color(k.c.text_muted),
+                    ),
+            )
+            .content_with(|| {
+                col()
+                    .w_full()
+                    .px(16.0)
+                    .pb(16.0)
+                    .gap(12.0)
+                    .child(parts::words(
+                        k,
+                        if p.excerpt.is_empty() {
+                            "See the full license for this project's terms.".to_owned()
+                        } else {
+                            p.excerpt.replace('\n', " ")
+                        },
+                        k.ty.caption().italic(),
+                        k.c.text_muted,
+                    ))
+                    .child(
+                        row().child(
+                            Button::new("View full license ↗")
+                                .variant(ButtonVariant::Outline)
+                                .control_size(ControlSize::Small)
+                                .on_press_tx(move |_: &mut App, tx| {
+                                    let _ = tx.open_url(&url);
+                                })
+                                .build(k)
+                                .key(format!("license-link/{}", p.name)),
+                        ),
+                    )
+            })
+            .on_toggle(move |s: &mut App| {
+                s.license_open =
+                    (s.license_open.as_deref() != Some(name.as_str())).then(|| name.clone());
+            })
+            .build();
+        list = list.child(item);
+    }
+    col()
+        .w_full()
+        .gap(16.0)
+        .child(meta(
+            k,
+            "Clanka is released under the GNU Affero General Public License, version 3 only. It \
+             is built with the help of these open-source projects, and I am grateful to \
+             everyone who works on them.",
+        ))
+        .child(list)
+        .child(meta(
+            k,
+            "Its type is IBM Plex Sans, Google Sans Code and Zilla Slab, under the SIL Open \
+             Font License 1.1, which jfalava-ui-rune bundles. The clanka it runs lists its own \
+             packages on clanka.jfa.dev/licenses.",
+        ))
+        .child(
+            row().child(
+                Button::new("Open clanka.jfa.dev/licenses")
+                    .variant(ButtonVariant::Ghost)
+                    .control_size(ControlSize::Small)
+                    .on_press_tx(|_: &mut App, tx| {
+                        let _ = tx.open_url(&format!("{SITE}/licenses/"));
+                    })
+                    .build(k)
+                    .key("licenses-site"),
+            ),
+        )
+        .key("licenses")
 }

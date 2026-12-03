@@ -1,0 +1,44 @@
+[
+  {
+    "name": "jfalava-ui-rune",
+    "version": "0.1.0",
+    "license": "MIT AND OFL-1.1",
+    "licenseUrl": "https://github.com/jfalava/ui/blob/71af10737bf59802d5859f39839e76379f3e7bb2/rune/LICENSE",
+    "excerpt": "MIT License\nCopyright (c) 2026 Jorge Fernando Álava\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
+  },
+  {
+    "name": "rune",
+    "version": "0.0.1",
+    "license": "MIT",
+    "licenseUrl": "https://github.com/anomalyco/rune/blob/8011712f6cda04c94f62134b30dba14c8e2b761f/LICENSE",
+    "excerpt": "MIT License\nCopyright (c) 2026 Anomaly\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
+  },
+  {
+    "name": "rune-kit",
+    "version": "0.0.1",
+    "license": "MIT",
+    "licenseUrl": "https://github.com/anomalyco/rune/blob/8011712f6cda04c94f62134b30dba14c8e2b761f/LICENSE",
+    "excerpt": "MIT License\nCopyright (c) 2026 Anomaly\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
+  },
+  {
+    "name": "serde",
+    "version": "1.0.229",
+    "license": "MIT OR Apache-2.0",
+    "licenseUrl": "https://github.com/serde-rs/serde/blob/master/serde/LICENSE-APACHE",
+    "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
+  },
+  {
+    "name": "serde_json",
+    "version": "1.0.154",
+    "license": "MIT OR Apache-2.0",
+    "licenseUrl": "https://github.com/serde-rs/json/blob/master/LICENSE-APACHE",
+    "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
+  },
+  {
+    "name": "uuid",
+    "version": "1.29.2",
+    "license": "Apache-2.0 OR MIT",
+    "licenseUrl": "https://github.com/uuid-rs/uuid/blob/main/LICENSE-APACHE",
+    "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
+  }
+]

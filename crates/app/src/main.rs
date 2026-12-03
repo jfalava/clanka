@@ -36,13 +36,20 @@ pub fn spec() -> AppSpec<App> {
     }
 }
 
+/// The app as it runs, for `main` and the tests.
+pub fn app() -> rune::App<App> {
+    rune::App::new(spec())
+        .chrome(Chrome {
+            full_size_content: true,
+            traffic_lights: Some((16.0, 25.0)),
+            drag_regions: true,
+        })
+        .on_key_capture(menu::zoom_keys)
+}
+
 fn main() {
     rune::prewarm_gpu();
-    let mut app = rune::App::new(spec()).chrome(Chrome {
-        full_size_content: true,
-        traffic_lights: Some((16.0, 25.0)),
-        drag_regions: true,
-    });
+    let mut app = app();
     // A headless render reaches Settings with `--window settings --scene settings-general`;
     // a real launch opens it from the menu.
     if cfg!(debug_assertions) && std::env::args().any(|a| a == "--window") {

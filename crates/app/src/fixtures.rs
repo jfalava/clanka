@@ -576,13 +576,13 @@ pub const SCENES: &[Scene] = &[
     }),
     ("add-machine", |app| {
         base(app);
+        app.settings_tab = SettingsTab::Machines;
         app.adding = Some(Adding {
             target: TextEdit::new(""),
             suggestions: ["oci-box", "pi", "build-01", "studio.local"]
                 .map(String::from)
                 .to_vec(),
             error: None,
-            in_settings: false,
         });
     }),
     ("failed-machine", |app| {
@@ -634,6 +634,11 @@ pub const SCENES: &[Scene] = &[
     ("settings-machines", |app| {
         base(app);
         app.settings_tab = SettingsTab::Machines;
+    }),
+    ("settings-licenses", |app| {
+        base(app);
+        app.settings_tab = SettingsTab::Licenses;
+        app.license_open = Some("rune".into());
     }),
     ("settings-about", |app| {
         base(app);

@@ -450,8 +450,6 @@ pub struct Adding {
     /// The `Host` names of `~/.ssh/config`.
     pub suggestions: Vec<String>,
     pub error: Option<String>,
-    /// Asked for from Settings' Machines, so the dialog opens there.
-    pub in_settings: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -502,6 +500,8 @@ pub struct App {
     /// The Settings window while it is open, and the tab it shows.
     pub settings: Option<rune::WindowHandle>,
     pub settings_tab: SettingsTab,
+    /// The package open in Settings › Licenses, one at a time as on the docs' page.
+    pub license_open: Option<String>,
     /// The zoom the Settings window draws at: `prefs.zoom` once a change to it is done.
     pub settings_zoom: f32,
 }
@@ -513,16 +513,18 @@ pub enum SettingsTab {
     General,
     Machines,
     About,
+    Licenses,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 3] = [Self::General, Self::Machines, Self::About];
+    pub const ALL: [SettingsTab; 4] = [Self::General, Self::Machines, Self::About, Self::Licenses];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::General => "General",
             Self::Machines => "Machines",
             Self::About => "About",
+            Self::Licenses => "Licenses",
         }
     }
 }
@@ -554,6 +556,7 @@ impl App {
             prefs_file: None,
             settings: None,
             settings_tab: SettingsTab::General,
+            license_open: None,
             settings_zoom: 1.0,
         }
     }

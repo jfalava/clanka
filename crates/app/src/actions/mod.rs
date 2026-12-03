@@ -501,8 +501,8 @@ pub fn recall(app: &mut App) {
 
 // MACHINES
 
-/// Opens Add a machine: in Settings' Machines when `in_settings`, else over the main window.
-pub fn begin_adding(app: &mut App, in_settings: bool) {
+/// Opens Add a machine, over Settings' Machines.
+pub fn begin_adding(app: &mut App) {
     let suggestions = if app.live {
         machines::read_ssh_hosts()
     } else {
@@ -512,7 +512,6 @@ pub fn begin_adding(app: &mut App, in_settings: bool) {
         target: rune::TextEdit::new(""),
         suggestions,
         error: None,
-        in_settings,
     });
 }
 

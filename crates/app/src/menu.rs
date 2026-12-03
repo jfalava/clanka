@@ -5,7 +5,7 @@
 //! update item says something new.
 
 use crate::state::App;
-use rune::{MenuItem, Shortcut, Tx};
+use rune::{Chord, KeyEvent, MenuItem, Shortcut, Tx};
 
 /// ⌘, opens Settings, as it does in every Mac app.
 pub const SETTINGS: &str = "super+comma";
@@ -15,6 +15,29 @@ pub const SIDEBAR: &str = "super+b";
 pub const ACTUAL_SIZE: &str = "super+0";
 pub const ZOOM_IN: &str = "super+equal";
 pub const ZOOM_OUT: &str = "super+minus";
+
+/// ⌘+, ⌘=, ⌘− and ⌘0 by the character the key types in the current layout, ahead of the menu.
+/// The menu matches its items by the US key ("="), which on a Spanish layout is ⇧0, so ⌘+
+/// did nothing there; "plus" is the + key with or without the Shift that types it.
+pub fn zoom_keys(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let any = |chords: &[&str]| {
+        chords.iter().any(|c| {
+            c.parse::<Chord>()
+                .expect("a chord Rune knows")
+                .matches_tx(ev, tx)
+        })
+    };
+    if any(&["mod+plus", "mod+="]) {
+        crate::actions::zoom_by(s, 1);
+    } else if any(&["mod+minus"]) {
+        crate::actions::zoom_by(s, -1);
+    } else if any(&["mod+0"]) {
+        crate::actions::set_zoom(s, 1.0, true);
+    } else {
+        return false;
+    }
+    true
+}
 
 fn shortcut(s: &str) -> Shortcut {
     s.parse().expect("a shortcut Rune knows")

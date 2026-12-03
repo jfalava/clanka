@@ -38,7 +38,6 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         _ => welcome(k),
     };
     dialogs::confirm(s, k, &mut layer);
-    dialogs::add_machine(s, k, &mut layer, false);
     update_details(s, k, &mut layer);
     update_checked(s, k, &mut layer);
     layer.extend(update_badge(s, k, cx.is_reduced_motion()));
@@ -276,7 +275,8 @@ fn companion_row(s: &App, m: &Machine, listed: &Listed, k: &Kit) -> El {
 }
 
 fn sidebar(s: &App, k: &Kit) -> El {
-    let mut sb = Sidebar::new().label("Machines");
+    // One edge for the rows and the footer: parts::CORNER from the window's.
+    let mut sb = Sidebar::new().label("Machines").inset(parts::CORNER);
     for m in &s.machines {
         let (word, ink) = link_word(m, k);
         let mut status = SidebarRow::new(word)
@@ -316,48 +316,36 @@ fn sidebar(s: &App, k: &Kit) -> El {
         sb = sb.section(section);
     }
     sb.footer(
-        col()
+        // The footer's own padding below is 8; 4 more puts the buttons parts::CORNER from the
+        // window's bottom edge, as the inset does from its left.
+        row()
             .w_full()
+            .gap(4.0)
+            .pb(parts::CORNER - 8.0)
+            .center_y()
             .child(
-                SidebarRow::new("Add a machine…")
-                    .icon(&glyphs::PLUS)
-                    .on_select(|s: &mut App, _| actions::begin_adding(s, false))
-                    .build(k)
-                    .key("add-machine"),
+                parts::filled(
+                    k,
+                    &parts::GEAR,
+                    Some("Settings"),
+                    "Settings",
+                    Some(KbdGroup::new(["⌘", ","]).size(KbdSize::Small).build(k)),
+                    |s: &mut App, tx| actions::open_settings(s, tx, None),
+                )
+                .key("open-settings")
+                .grow(1.0)
+                .shrink(),
             )
             .child(
-                // The sidebar's own inset is 8; 4 more puts the buttons parts::CORNER from the
-                // window's edges.
-                row()
-                    .w_full()
-                    .gap(4.0)
-                    .pl(parts::CORNER - 8.0)
-                    .pb(parts::CORNER - 8.0)
-                    .center_y()
-                    .child(
-                        parts::filled(
-                            k,
-                            &parts::GEAR,
-                            Some("Settings"),
-                            "Settings",
-                            Some(KbdGroup::new(["⌘", ","]).size(KbdSize::Small).build(k)),
-                            |s: &mut App, tx| actions::open_settings(s, tx, None),
-                        )
-                        .key("open-settings")
-                        .grow(1.0)
-                        .shrink(),
-                    )
-                    .child(
-                        parts::filled(
-                            k,
-                            &rune_kit::shell::SIDEBAR,
-                            None,
-                            "Hide sidebar (⌘B)",
-                            None,
-                            |s: &mut App, _| s.sidebar.toggle(),
-                        )
-                        .key("hide-sidebar"),
-                    ),
+                parts::filled(
+                    k,
+                    &rune_kit::shell::SIDEBAR,
+                    None,
+                    "Hide sidebar (⌘B)",
+                    None,
+                    |s: &mut App, _| s.sidebar.toggle(),
+                )
+                .key("hide-sidebar"),
             ),
     )
     .build(k)
@@ -430,7 +418,7 @@ fn welcome(k: &Kit) -> El {
     page(nothing(
         k,
         "Choose a companion in the sidebar. This Mac's are listed first; add another machine \
-         to reach its companions over SSH.",
+         in Settings › Machines to reach its companions over SSH.",
     ))
 }
 
