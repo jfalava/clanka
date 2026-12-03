@@ -27,6 +27,7 @@ minimumReleaseAgeExcludes = [
   "@alchemy.run/docker",
   "@alchemy.run/frontend-frameworks",
   "@alchemy.run/node-utils",
+  "@alchemy.run/redis",
   "@alchemy.run/sql",
   "@alchemy.run/sigil",
   "@distilled.cloud/acme",

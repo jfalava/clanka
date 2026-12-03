@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:iac",
+    "@alchemy.run/frontend-frameworks": "catalog:iac",
     "@effect/platform-bun": "catalog:effect",
     "@effect/platform-node": "catalog:effect",
     "alchemy": "catalog:iac",

@@ -214,6 +214,13 @@ export const packages = [
     "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
   },
   {
+    "name": "@alchemy.run/frontend-frameworks",
+    "version": "2.0.0-beta.88",
+    "license": "Apache-2.0",
+    "licenseUrl": "https://github.com/alchemy-run/alchemy/blob/main/LICENSE",
+    "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
+  },
+  {
     "name": "@astrojs/check",
     "version": "0.9.12",
     "license": "MIT",
