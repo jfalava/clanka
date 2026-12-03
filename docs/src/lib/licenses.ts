@@ -208,7 +208,7 @@ export const crates = [
 export const packages = [
   {
     "name": "@alchemy.run/cloudflare",
-    "version": "2.0.0-beta.87",
+    "version": "2.0.0-beta.88",
     "license": "Apache-2.0",
     "licenseUrl": "https://github.com/alchemy-run/alchemy/blob/main/LICENSE",
     "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
@@ -250,21 +250,21 @@ export const packages = [
   },
   {
     "name": "@effect/platform-browser",
-    "version": "4.1.2",
+    "version": "4.2.0",
     "license": "MIT",
     "licenseUrl": "https://github.com/Effect-TS/effect/blob/main/packages/platform/browser/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2023 Effectful Technologies Inc\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
   },
   {
     "name": "@effect/platform-bun",
-    "version": "4.1.7",
+    "version": "4.2.0",
     "license": "MIT",
     "licenseUrl": "https://github.com/Effect-TS/effect/blob/main/packages/platform/bun/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2023 Effectful Technologies Inc\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
   },
   {
     "name": "@effect/platform-node",
-    "version": "4.1.7",
+    "version": "4.2.0",
     "license": "MIT",
     "licenseUrl": "https://github.com/Effect-TS/effect/blob/main/packages/platform/node/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2023 Effectful Technologies Inc\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
@@ -369,7 +369,7 @@ export const packages = [
   },
   {
     "name": "alchemy",
-    "version": "2.0.0-beta.87",
+    "version": "2.0.0-beta.88",
     "license": "Apache-2.0",
     "licenseUrl": "https://github.com/alchemy-run/alchemy/blob/main/LICENSE",
     "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
@@ -404,7 +404,7 @@ export const packages = [
   },
   {
     "name": "effect",
-    "version": "4.1.7",
+    "version": "4.2.0",
     "license": "MIT",
     "licenseUrl": "https://github.com/Effect-TS/effect/blob/main/packages/effect/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2023 Effectful Technologies Inc\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
