@@ -78,3 +78,5 @@ The Licenses page (`docs/src/content/docs/licenses.mdx`) lists every direct depe
 ## License
 
 AGPL-3.0-only (`LICENSE`, `Cargo.toml`, every `package.json`); releases up to 0.1.6 were MIT. `REUSE.toml` lists the files that keep another license (the foldcn copies in `admin/`, the Nimbus registry components in `docs/`, a vendored font); add an annotation there when you copy in third-party code.
+
+- `ARCHITECTURE.md` maps this repo. Update it in the same change when you add, move, rename or remove a package, entry point or boundary; otherwise leave it alone. Decisions, conventions and gotchas go in machine-memory, not there.

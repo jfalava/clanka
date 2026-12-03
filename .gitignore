@@ -11,3 +11,4 @@ dist
 # CLANKA_DEPLOY_CONFIG in Workers Builds, or iac/clanka.production.deploy.json.
 clanka.deploy.json
 clanka.production.deploy.json
+.DS_Store
