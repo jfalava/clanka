@@ -1,12 +1,12 @@
 //! The question asked before a repair, with the core's own plan for a delete
 //! or a rollback, and the dialog that adds a machine.
 
-use super::parts::para;
+use super::parts::{meta, para};
 use crate::actions;
 use crate::state::{App, Asking, Data, Open};
 use crate::text;
 use clanka_protocol::model::{Level, Memory};
-use jfalava_ui_rune::{Callout, Tone, meta};
+use jfalava_ui_rune::{Callout, Tone};
 use rune::{El, col, row, text as label};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, Spinner, TextInput};
 
@@ -282,8 +282,10 @@ pub fn confirm(s: &App, k: &Kit, layer: &mut Vec<El>) {
         .build(k, layer);
 }
 
-pub fn add_machine(s: &App, k: &Kit, layer: &mut Vec<El>) {
-    let Some(adding) = &s.adding else {
+/// The Add a machine dialog, in the window it was asked for from: the main
+/// window's sidebar, or Settings' Machines (`in_settings`).
+pub fn add_machine(s: &App, k: &Kit, layer: &mut Vec<El>, in_settings: bool) {
+    let Some(adding) = s.adding.as_ref().filter(|a| a.in_settings == in_settings) else {
         return;
     };
     let field = TextInput::new(&adding.target)
@@ -316,7 +318,17 @@ pub fn add_machine(s: &App, k: &Kit, layer: &mut Vec<El>) {
                 .key(format!("host/{h}"))
         })
         .collect();
-    let mut body = col().w_full().padding(16.0).pt(0.0).gap(12.0).child(field);
+    let mut body = col()
+        .w_full()
+        .padding(16.0)
+        .pt(0.0)
+        .gap(12.0)
+        .child(meta(
+            k,
+            "The app runs `clanka rpc` there over SSH, without a password prompt: the machine \
+             needs a key SSH can use on its own, and a clanka new enough to have `clanka rpc`.",
+        ))
+        .child(field);
     if let Some(error) = &adding.error {
         body = body.child(para(k, error.clone()).color(k.c.danger.fg).key("add-error"));
     }
@@ -349,10 +361,6 @@ pub fn add_machine(s: &App, k: &Kit, layer: &mut Vec<El>) {
             ),
     );
     Dialog::new("adding", "Add a machine")
-        .description(
-            "The app runs `clanka rpc` there over SSH, without a password prompt: the machine \
-             needs a key SSH can use on its own, and a clanka new enough to have `clanka rpc`.",
-        )
         .width(480.0)
         .fit()
         .open(true)

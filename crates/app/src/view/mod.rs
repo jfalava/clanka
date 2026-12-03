@@ -8,6 +8,7 @@ mod lists;
 mod memories;
 mod overview;
 pub mod parts;
+pub mod settings;
 
 use crate::actions;
 use crate::machines::THIS_MAC;
@@ -15,17 +16,17 @@ use crate::state::{App, CompanionKey, Link, Machine, Open, Repair, Selected, Tab
 use crate::text;
 use crate::update::{Checked, Update};
 use clanka_protocol::model::{Listed, Session};
-use jfalava_ui_rune::{Callout, Tone, UpdateBadge, UpdateState, code, meta};
-use parts::{nothing, notice, para};
-use rune::{Cx, El, col, row, text as label};
+use jfalava_ui_rune::{Callout, SERIF, Tabs, Tone, UpdateBadge, UpdateState, code, display};
+use parts::{dot, meta, nothing, notice, para};
+use rune::{Color, Cx, El, TextStyle, col, row, text as label};
 use rune_kit::shell::{SidebarToggle, SplitView};
 use rune_kit::{
-    Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonVariant, Kit,
-    SegmentedControl, Sidebar, SidebarRow, SidebarSection, Spinner, Switch, Toolbar, glyphs,
+    Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Sidebar,
+    SidebarRow, SidebarSection, Spinner, Switch, Toolbar, glyphs,
 };
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
-    let k = jfalava_ui_rune::kit(cx.system_dark());
+    let k = jfalava_ui_rune::kit(s.dark(cx.system_dark()));
     let mut layer = Vec::new();
     let main = match &s.selected {
         Some(Selected::Companion(_)) if s.open.is_some() => {
@@ -38,7 +39,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         _ => welcome(k),
     };
     dialogs::confirm(s, k, &mut layer);
-    dialogs::add_machine(s, k, &mut layer);
+    dialogs::add_machine(s, k, &mut layer, false);
     update_details(s, k, &mut layer);
     update_checked(s, k, &mut layer);
     layer.extend(update_badge(s, k, cx.is_reduced_motion()));
@@ -155,15 +156,21 @@ fn update_details(s: &App, k: &Kit, layer: &mut Vec<El>) {
 
 // THE SIDEBAR
 
-/// A machine's state, as its first row says it, and why when it went wrong.
-fn link_line(m: &Machine) -> (String, Option<String>) {
-    let first = |why: &str| why.lines().next().unwrap_or_default().to_owned();
+/// A machine's state in a word or two, and the colour of its dot. What went wrong in full is
+/// on the machine's page and in Settings' Machines.
+pub(super) fn link_word(m: &Machine, k: &Kit) -> (String, Color) {
     match &m.link {
-        Link::Idle => ("Not connected".into(), None),
-        Link::Connecting => ("Connecting…".into(), None),
-        Link::Connected(g) => (format!("clanka {}", g.clanka), None),
-        Link::Failed(why) => ("Could not connect".into(), Some(first(why))),
-        Link::Mismatch(why) => ("Protocol mismatch".into(), Some(first(why))),
+        Link::Idle => ("not connected".into(), k.c.text_faint),
+        Link::Connecting => ("connecting…".into(), k.c.text_faint),
+        Link::Connected(g) => (format!("clanka {}", g.clanka), k.c.success.fg),
+        Link::Failed(why) if why.contains("too old for the app") => {
+            ("clanka too old".into(), k.c.warning.fg)
+        }
+        Link::Failed(why) if why.starts_with("The connection to clanka rpc closed") => {
+            ("connection closed".into(), k.c.danger.fg)
+        }
+        Link::Failed(_) => ("can't reach".into(), k.c.danger.fg),
+        Link::Mismatch(_) => ("other protocol".into(), k.c.warning.fg),
     }
 }
 
@@ -191,17 +198,19 @@ fn companion_row(s: &App, m: &Machine, listed: &Listed, k: &Kit) -> El {
         companion: id,
     };
     let selected = matches!(&s.selected, Some(Selected::Companion(k)) if *k == key);
-    let short = id.to_string();
-    let detail = match listed.db_bytes {
-        Some(bytes) => format!(
-            "…{} · {}",
-            &short[short.len() - 8..],
-            text::megabytes(bytes)
-        ),
-        None => format!("…{} · never opened", &short[short.len() - 8..]),
-    };
+    let detail = listed
+        .db_bytes
+        .map_or("never opened".into(), text::megabytes);
+    // Companions by name in the brand's serif, as their pages head them.
     let mut row = SidebarRow::new(name.clone())
-        .subtitle(detail)
+        .title_style(
+            TextStyle {
+                weight: 600.0,
+                ..k.ty.ui
+            }
+            .family(SERIF),
+        )
+        .detail(detail)
         .selected(selected);
     if s.doctor.contains(&key) {
         row = row.badge("doctor");
@@ -215,15 +224,13 @@ fn companion_row(s: &App, m: &Machine, listed: &Listed, k: &Kit) -> El {
 fn sidebar(s: &App, k: &Kit) -> El {
     let mut sb = Sidebar::new().label("Machines");
     for m in &s.machines {
-        let (line, why) = link_line(m);
+        let (word, ink) = link_word(m, k);
         let name = m.name.clone();
         let selected = matches!(&s.selected, Some(Selected::Machine(n)) if *n == m.name);
-        let mut status = SidebarRow::new(line)
+        let mut status = SidebarRow::new(word)
+            .avatar(row().w(16.0).h(16.0).center().child(dot(ink)))
             .selected(selected)
             .title_style(k.ty.small);
-        if let Some(why) = why {
-            status = status.subtitle(why).subtitle_color(k.c.danger.fg);
-        }
         if matches!(m.link, Link::Connecting) {
             status = status.trailing(Spinner::new().size(12.0).build(k));
         }
@@ -256,26 +263,32 @@ fn sidebar(s: &App, k: &Kit) -> El {
         sb = sb.section(section);
     }
     sb.footer(
-        SidebarRow::new("Add a machine…")
-            .icon(&glyphs::PLUS)
-            .on_select(|s: &mut App, _| actions::begin_adding(s))
-            .build(k)
-            .key("add-machine"),
+        col()
+            .w_full()
+            .child(
+                SidebarRow::new("Add a machine…")
+                    .icon(&glyphs::PLUS)
+                    .on_select(|s: &mut App, _| actions::begin_adding(s, false))
+                    .build(k)
+                    .key("add-machine"),
+            )
+            .child(
+                SidebarRow::new("Settings")
+                    .icon(&parts::GEAR)
+                    .detail("⌘,")
+                    .on_select(|s: &mut App, tx| actions::open_settings(s, tx, None))
+                    .build(k)
+                    .key("open-settings"),
+            ),
     )
     .build(k)
 }
 
 // THE TOOLBAR
 
+/// The page heads itself with its big title, so the toolbar has none.
 fn toolbar(s: &App, k: &Kit) -> Toolbar {
-    let title = match (&s.selected, &s.open) {
-        (Some(Selected::Companion(_)), Some(open)) => {
-            format!("{} on {}", open.name, open.key.machine)
-        }
-        (Some(Selected::Machine(name)), _) => name.clone(),
-        _ => "clanka".into(),
-    };
-    let mut bar = Toolbar::new().title(title);
+    let mut bar = Toolbar::new();
     if let (Some(Selected::Companion(_)), Some(_)) = (&s.selected, &s.open) {
         // On a filled pill, so the switch's track shows off as well as on.
         bar = bar.trailing(
@@ -339,9 +352,13 @@ fn machine_page(s: &App, m: &Machine, k: &Kit) -> El {
         .w_full()
         .gap(12.0)
         .child(
-            label(m.name.clone())
-                .font(k.ty.body_medium)
-                .color(k.c.text_base),
+            col()
+                .gap(2.0)
+                .child(jfalava_ui_rune::label(
+                    k,
+                    if m.remote { "Machine" } else { "This Mac" },
+                ))
+                .child(display(k, m.name.clone()).key("machine-name")),
         )
         .child(meta(
             k,
@@ -447,12 +464,11 @@ fn progress(s: &App, open: &Open) -> Option<String> {
 }
 
 fn header(s: &App, open: &Open, k: &Kit) -> El {
-    let mut c = col().w_full().gap(6.0).child(
-        label(open.name.clone())
-            .key("companion-name")
-            .font(k.ty.body_medium)
-            .color(k.c.text_base),
-    );
+    let mut c = col()
+        .w_full()
+        .gap(2.0)
+        .child(jfalava_ui_rune::label(k, open.key.machine.clone()))
+        .child(display(k, open.name.clone()).key("companion-name"));
     if let Some(o) = &open.overview.value {
         let session = SESSION
             .iter()
@@ -463,7 +479,19 @@ fn header(s: &App, open: &Open, k: &Kit) -> El {
             1 => " · 1 night waits to be slept on".into(),
             n => format!(" · {n} nights wait to be slept on"),
         };
-        c = c.child(meta(k, format!("{session}{nights} · {}", o.soul)));
+        let home = std::env::var("HOME").unwrap_or_default();
+        let soul = match o.soul.strip_prefix(&home) {
+            Some(rest) if !home.is_empty() => format!("~{rest}"),
+            _ => o.soul.clone(),
+        };
+        c = c
+            .child(meta(k, format!("{session}{nights}")).mt(4.0))
+            .child(
+                label(soul)
+                    .font(k.ty.caption().mono())
+                    .color(k.c.text_faint)
+                    .truncate(),
+            );
     }
     if let Some(message) = progress(s, open) {
         c = c.child(
@@ -597,14 +625,13 @@ fn repair_status(open: &Open, k: &Kit) -> Option<El> {
 
 fn companion(s: &App, open: &Open, k: &Kit, layer: &mut Vec<El>) -> El {
     let labels: Vec<&str> = Tab::ALL.iter().map(|t| t.label()).collect();
-    let current = Tab::ALL.iter().position(|t| *t == s.tab);
-    let tabs = SegmentedControl::new(&labels, current)
+    let current = Tab::ALL.iter().position(|t| *t == s.tab).unwrap_or(0);
+    let tabs = Tabs::new("tabs")
         .label("Views")
-        .as_tabs()
-        .fit()
-        .on_pick(|s: &mut App, i, _| actions::show_tab(s, Tab::ALL[i]))
-        .build(k)
-        .key("tabs");
+        .tabs(labels)
+        .selected(current)
+        .on_select(|s: &mut App, i, _| actions::show_tab(s, Tab::ALL[i]))
+        .build(k);
     let content = if let Some(error) = &open.overview.error {
         parts::scroll(
             "tab-error",

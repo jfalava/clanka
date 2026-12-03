@@ -6,7 +6,8 @@
 use crate::actions;
 use crate::rpc::Ended;
 use crate::state::{
-    Adding, App, Asking, CompanionKey, Data, Link, Machine, Open, Repair, Selected, Tab,
+    Adding, App, Asking, CompanionKey, Data, Link, Machine, Open, Repair, Selected, SettingsTab,
+    Tab,
 };
 use crate::update::{Checked, Update};
 use clanka_protocol::Greeting;
@@ -581,6 +582,7 @@ pub const SCENES: &[Scene] = &[
                 .map(String::from)
                 .to_vec(),
             error: None,
+            in_settings: false,
         });
     }),
     ("failed-machine", |app| {
@@ -623,6 +625,19 @@ pub const SCENES: &[Scene] = &[
     ("update-latest", |app| {
         base(app);
         app.checked = Some(Checked::Latest);
+    }),
+    // The Settings window, with `--window settings`.
+    ("settings-general", |app| {
+        base(app);
+        app.settings_tab = SettingsTab::General;
+    }),
+    ("settings-machines", |app| {
+        base(app);
+        app.settings_tab = SettingsTab::Machines;
+    }),
+    ("settings-about", |app| {
+        base(app);
+        app.settings_tab = SettingsTab::About;
     }),
     ("update-check-failed", |app| {
         base(app);

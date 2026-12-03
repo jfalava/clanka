@@ -1,12 +1,11 @@
 //! The Recall tab (what a query brings up) and the Log tab (every write,
 //! newest first, with a rollback on each when the doctor is on).
 
-use super::parts::{level, nothing, para};
+use super::parts::{level, meta, nothing, para};
 use crate::actions;
 use crate::state::{App, Open, Period, Tab};
 use crate::text;
 use clanka_protocol::model::WriteEntry;
-use jfalava_ui_rune::meta;
 use rune::{Align, El, col, row};
 use rune_kit::{
     Button, ButtonVariant, Cell, ControlSize, Kit, Select, Spinner, Table, TableColumn, TextInput,
@@ -176,12 +175,23 @@ fn entry(s: &App, i: usize) -> Option<&WriteEntry> {
     log.get(log.len().checked_sub(i + 1)?)
 }
 
-fn target(e: &WriteEntry) -> String {
-    match e.target_id {
-        Some(id) if e.target == "memory" => format!("#{id}"),
-        Some(id) => format!("{} #{id}", e.target),
-        None => e.target.clone(),
+/// What a write did, as a phrase: `write_memory` to memory 7 reads `Write memory #7`, and
+/// `set_mood` to the mood `Set mood`.
+fn what(e: &WriteEntry) -> String {
+    let action = text::words(&e.action);
+    let target = text::words(&e.target);
+    let mut phrase = if action.ends_with(&target) {
+        action
+    } else {
+        format!("{action} {target}")
+    };
+    if let Some(id) = e.target_id {
+        phrase.push_str(&format!(" #{id}"));
     }
+    if let Some(first) = phrase.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    phrase
 }
 
 fn log_table(s: &App, k: &Kit) -> El {
@@ -194,10 +204,9 @@ fn log_table(s: &App, k: &Kit) -> El {
         |s: &App, i| Cow::Owned(entry(s, i).map_or(String::new(), |e| e.id.to_string())),
     )
     .name("Writes")
-    .column(TableColumn::new("when", "When (UTC)").width(196.0))
-    .column(TableColumn::new("actor", "Who").width(90.0))
-    .column(TableColumn::new("action", "What").width(150.0))
-    .column(TableColumn::new("target", "To").width(100.0))
+    .column(TableColumn::new("when", "When (UTC)").width(120.0))
+    .column(TableColumn::new("actor", "By").width(72.0))
+    .column(TableColumn::new("action", "What").width(200.0))
     .column(TableColumn::new("payload", "Details").flex(1.0).min(120.0));
     if doctor {
         t = t.column(
@@ -207,15 +216,15 @@ fn log_table(s: &App, k: &Kit) -> El {
                 .resizable(false),
         );
     }
+    let now = text::now_ms();
     t.cell(move |s: &App, i, column| {
         let Some(e) = entry(s, i) else {
             return Cell::text("");
         };
         match column {
-            "when" => Cell::text(text::utc(e.created_at)).mono(),
-            "actor" => Cell::text(e.actor.clone()),
-            "action" => Cell::text(e.action.clone()).mono(),
-            "target" => Cell::text(target(e)).mono(),
+            "when" => Cell::text(text::short(e.created_at, now)),
+            "actor" => Cell::text(e.actor.clone()).muted(),
+            "action" => Cell::text(what(e)),
             "rollback" => {
                 let open = open_of(s);
                 let entry = e.clone();
@@ -235,7 +244,7 @@ fn log_table(s: &App, k: &Kit) -> El {
                         .key(format!("rollback/{id}")),
                 )
             }
-            _ => Cell::text(e.payload.to_string()).mono().muted(),
+            _ => Cell::text(text::details(&e.payload)).muted(),
         }
     })
     .build(s, k)
@@ -263,8 +272,8 @@ pub fn log(s: &App, open: &Open, k: &Kit, layer: &mut Vec<El>) -> El {
         })
         .build(k, layer);
     let mut words = String::from(
-        "Every write to the memory, newest first. A time here is what `clanka doctor rollback \
-         --to` takes.",
+        "Every write to the memory, newest first, in UTC. `clanka doctor log` prints the \
+         times as `clanka doctor rollback --to` takes them.",
     );
     if s.doctor_on() {
         words.push_str(if open.frozen() {

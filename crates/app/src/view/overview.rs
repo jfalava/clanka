@@ -2,55 +2,70 @@
 //! the companion writes itself with their earlier versions, and memories by
 //! type and level.
 
-use super::parts::{mark, nothing, para, scroll, section};
+use super::parts::{dot, mark, meta, nothing, para, rule, scroll, section};
 use crate::actions;
 use crate::state::{App, Open, Tab};
 use crate::text;
 use clanka_protocol::model::{Level, Memory, MemoryType, Section, Status, Urgency};
-use jfalava_ui_rune::{Callout, Tone, meta};
+use jfalava_ui_rune::Tone;
 use rune::{El, col, row, text as label};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Spinner};
-
-fn stat(k: &Kit, title: &str, value: usize, danger: bool) -> El {
-    col()
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .padding(12.0)
-        .gap(4.0)
-        .radius(k.radius.md)
-        .border(1.0, k.c.border_weak)
-        .fill(k.c.layer_01)
-        .child(jfalava_ui_rune::label(k, title))
-        .child(
-            label(value.to_string())
-                .font(k.ty.body_medium.mono())
-                .color(if danger && value > 0 {
-                    k.c.danger.fg
-                } else {
-                    k.c.text_base
-                }),
-        )
-}
 
 fn active(memories: &[Memory]) -> impl Iterator<Item = &Memory> {
     memories.iter().filter(|m| m.status == Status::Active)
 }
 
+/// The counts on one line: a number, then what it counts. Only facts never said, the one that
+/// asks for a look, is marked when there are any.
 fn stats(open: &Open, memories: &[Memory], k: &Kit) -> El {
     let current = active(memories).count();
     let threads = active(memories).filter(|m| m.is_open_thread()).count();
     let seared = active(memories)
         .filter(|m| m.level == Level::Seared)
         .count();
+    let unsaid = open.unsaid().len();
+    let stat =
+        |value: usize, what: &str, warn: bool| {
+            let mut r = row().gap(6.0).center_y();
+            if warn && value > 0 {
+                r = r.child(dot(k.c.danger.fg));
+            }
+            r.child(label(value.to_string()).font(k.ty.ui_medium.mono()).color(
+                if warn && value > 0 {
+                    k.c.danger.fg
+                } else {
+                    k.c.text_base
+                },
+            ))
+            .child(label(what.to_owned()).font(k.ty.ui).color(k.c.text_muted))
+        };
     row()
+        .key("stats")
         .w_full()
-        .gap(10.0)
-        .child(stat(k, "Memories", current, false))
-        .child(stat(k, "Replaced", memories.len() - current, false))
-        .child(stat(k, "Open threads", threads, false))
-        .child(stat(k, "Seared", seared, false))
-        .child(stat(k, "Facts never said", open.unsaid().len(), true))
+        .gap(20.0)
+        .flex_wrap()
+        .child(stat(current, "memories", false))
+        .child(stat(memories.len() - current, "replaced", false))
+        .child(stat(threads, "open threads", false))
+        .child(stat(seared, "seared", false))
+        .child(stat(unsaid, "facts never said", true))
+}
+
+/// A mood value, −1 to +1, as a short track filled from its middle.
+fn meter(k: &Kit, v: f64) -> El {
+    const W: f32 = 72.0;
+    let v = v.clamp(-1.0, 1.0) as f32;
+    let half = W / 2.0;
+    let fill = (half * v.abs()).max(1.0);
+    let left = if v < 0.0 { half - fill } else { half };
+    rune::el().w(W).h(4.0).radius(2.0).fill(k.c.layer_02).child(
+        rune::el()
+            .absolute(left, 0.0)
+            .w(fill)
+            .h(4.0)
+            .radius(2.0)
+            .fill(k.c.text_muted),
+    )
 }
 
 fn mood(open: &Open, k: &Kit) -> El {
@@ -61,22 +76,30 @@ fn mood(open: &Open, k: &Kit) -> El {
         return nothing(k, "Not set yet.");
     };
     let dial = |name: &str, v: f64| {
-        col()
-            .grow(1.0)
-            .gap(2.0)
-            .child(jfalava_ui_rune::label(k, name))
+        row()
+            .gap(10.0)
+            .center_y()
+            .child(
+                label(name.to_owned())
+                    .font(k.ty.ui)
+                    .color(k.c.text_muted)
+                    .w(56.0),
+            )
+            .child(meter(k, v))
             .child(
                 label(text::signed(v))
-                    .font(k.ty.body_medium.mono())
+                    .font(k.ty.ui.mono())
                     .color(k.c.text_base),
             )
     };
-    let mut c = Callout::new(Tone::Neutral)
-        .build(k)
+    let mut c = col()
+        .w_full()
+        .gap(10.0)
         .child(
             row()
                 .w_full()
-                .gap(12.0)
+                .gap(28.0)
+                .flex_wrap()
                 .child(dial("Valence", m.valence))
                 .child(dial("Energy", m.energy))
                 .child(dial("Warmth", m.warmth)),
@@ -120,8 +143,9 @@ fn threads(memories: &[Memory], k: &Kit) -> El {
     if open.is_empty() {
         return nothing(k, "Nothing it is waiting to hear about.");
     }
-    Callout::new(Tone::Neutral)
-        .build(k)
+    col()
+        .w_full()
+        .gap(2.0)
         .children(open.into_iter().map(|m| thread_row(k, m)))
 }
 
@@ -139,40 +163,41 @@ fn soul_section(open: &Open, name: Section, k: &Kit) -> El {
         .map_or(&[][..], |s| &s.versions[..]);
     let content = match versions.split_last() {
         Some((now, earlier)) if !now.content.trim().is_empty() => {
-            let mut c = Callout::new(Tone::Neutral)
-                .build(k)
+            let mut c = col()
+                .w_full()
+                .gap(8.0)
                 .child(para(k, now.content.clone()))
                 .child(meta(k, format!("Written {}", text::when(now.created_at))));
             if !earlier.is_empty() {
                 let unfolded = open.earlier.contains(&name);
                 let word = text::plural(earlier.len(), "earlier version", "earlier versions");
                 c = c.child(
-                    Button::new(if unfolded {
-                        format!("Hide {word}")
-                    } else {
-                        format!("Show {word}")
-                    })
-                    .variant(ButtonVariant::Ghost)
-                    .control_size(ControlSize::Small)
-                    .on_press(move |s: &mut App| {
-                        if let Some(open) = s.open.as_mut()
-                            && !open.earlier.remove(&name)
-                        {
-                            open.earlier.insert(name);
-                        }
-                    })
-                    .build(k)
-                    .key(format!("earlier/{}", name.as_str())),
+                    row().child(
+                        Button::new(if unfolded {
+                            format!("Hide {word}")
+                        } else {
+                            format!("Show {word}")
+                        })
+                        .variant(ButtonVariant::Ghost)
+                        .control_size(ControlSize::Small)
+                        .on_press(move |s: &mut App| {
+                            if let Some(open) = s.open.as_mut()
+                                && !open.earlier.remove(&name)
+                            {
+                                open.earlier.insert(name);
+                            }
+                        })
+                        .build(k)
+                        .key(format!("earlier/{}", name.as_str())),
+                    ),
                 );
                 if unfolded {
                     c = c.children(earlier.iter().rev().map(|v| {
                         col()
                             .w_full()
                             .gap(2.0)
-                            .pl(10.0)
-                            .border(1.0, k.c.border_weak)
-                            .padding(8.0)
-                            .radius(k.radius.sm)
+                            .pl(12.0)
+                            .border_sides([0.0, 0.0, 0.0, 2.0], k.c.border_weak)
                             .child(meta(k, text::when(v.created_at)))
                             .child(
                                 label(v.content.clone())
@@ -270,8 +295,11 @@ pub fn tab(open: &Open, k: &Kit) -> El {
         .w_full()
         .gap(20.0)
         .child(stats(open, memories, k))
+        .child(rule(k))
         .child(section(k, "Mood", mood(open, k)))
+        .child(rule(k))
         .child(section(k, "Open threads", threads(memories, k)))
+        .child(rule(k))
         .child(
             row()
                 .w_full()
@@ -280,6 +308,7 @@ pub fn tab(open: &Open, k: &Kit) -> El {
                 .child(soul_section(open, Section::AboutUser, k))
                 .child(soul_section(open, Section::Relationship, k)),
         )
+        .child(rule(k))
         .child(section(k, "By type and level", by_kind(memories, k)));
     scroll("overview", content)
 }

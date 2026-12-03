@@ -2,12 +2,12 @@
 //! with its facts, what was said and its history. With the doctor on, ticks
 //! for deleting and re-reading.
 
-use super::parts::{level, mark, marks, nothing, para, scroll, section};
+use super::parts::{level, mark, marks, meta, nothing, para, scroll, section};
 use crate::actions;
 use crate::state::{App, Asking, Open, REREAD_BATCH};
 use crate::text;
 use clanka_protocol::model::{Level, Memory, MemoryType, Speaker, Status};
-use jfalava_ui_rune::{Tone, meta};
+use jfalava_ui_rune::Tone;
 use rune::{Align, El, col, row, text as label};
 use rune_kit::{
     Button, ButtonVariant, Cell, Checkbox, ControlSize, IconButton, IconButtonVariant, Kit, Select,

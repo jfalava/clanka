@@ -168,6 +168,10 @@ pub fn check(app: &mut App) {
             let _ = std::fs::remove_dir_all(old);
         }
     }
+    // Settings' Check for updates at launch, off: only the menu asks.
+    if !app.prefs.check_at_launch {
+        return;
+    }
     app.update_task = Some(Task::Check(false, spawn(app, latest_newer)));
 }
 
@@ -198,23 +202,6 @@ pub fn menu_entry(app: &App, bundled: bool) -> (String, Option<fn(&mut App, &mut
             "Check for Updates…".into(),
             bundled.then_some(|s: &mut App, _: &mut rune::Tx| check_now(s)),
         ),
-    }
-}
-
-/// Puts the update item in the app menu, after About, when it says something
-/// new. Before the window is up, and in headless runs, there is no menu bar.
-pub fn sync_menu(app: &mut App) {
-    let Some(handle) = &app.menu_bar else { return };
-    let (title, action) = menu_entry(app, bundle().is_some());
-    let shown = (title.clone(), action.is_some());
-    if app.menu_shown.as_ref() == Some(&shown) {
-        return;
-    }
-    let item = rune::MenuItem::new(title, action.unwrap_or(|_, _| {}))
-        .id("update")
-        .enabled(action.is_some());
-    if handle.set_menu([item]).is_ok() {
-        app.menu_shown = Some(shown);
     }
 }
 

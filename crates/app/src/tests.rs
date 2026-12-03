@@ -149,10 +149,10 @@ fn the_doctor_is_off_at_launch_and_on_for_one_companion_at_a_time() {
     for key in repair_keys {
         assert!(!shown(&rt, key), "{key} is shown with the doctor off");
     }
-    press(&mut rt, "tabs/segment1");
+    press(&mut rt, "tabs-tab-1");
     assert_eq!(rt.state.tab, Tab::Memories);
     assert!(!shown(&rt, "tick/7") && !shown(&rt, "ticked"));
-    press(&mut rt, "tabs/segment3");
+    press(&mut rt, "tabs-tab-3");
     assert_eq!(rt.state.tab, Tab::Log);
     assert!(!shown(&rt, "rollback/103"));
     // Nor does asking for one by any other way get a question asked.
@@ -162,7 +162,7 @@ fn the_doctor_is_off_at_launch_and_on_for_one_companion_at_a_time() {
     // On for Kestrel: the controls are there.
     press(&mut rt, "doctor-switch");
     assert!(shown(&rt, "rollback/103"));
-    press(&mut rt, "tabs/segment4");
+    press(&mut rt, "tabs-tab-4");
     assert!(shown(&rt, "freeze") && shown(&rt, "delete-all-command"));
     assert!(!shown(&rt, "doctor-off"));
 
@@ -249,7 +249,8 @@ fn a_rollback_runs_only_with_the_name_typed_exactly() {
 fn a_protocol_mismatch_is_reported_and_nothing_else_is_asked() {
     for (theirs, advice) in [
         (PROTOCOL + 1, "Get a newer clanka app"),
-        (PROTOCOL - 1, "Run `clanka upgrade` on This Mac"),
+        // The command is set as inline code, so the text has no backticks.
+        (PROTOCOL - 1, "Run clanka upgrade on This Mac"),
     ] {
         let (client, asked) = fake(move |m, send| {
             if let Message::Request { id, .. } = m {
@@ -503,6 +504,36 @@ fn a_failed_update_shows_why_in_its_details() {
 /// The app and jfalava-ui-rune each declare Rune, at the same rev. At two revs
 /// Cargo builds two copies, and the build fails with a `Kit` that is not a
 /// `Kit`; this says why first.
+#[test]
+fn the_menu_items_have_their_shortcuts() {
+    let items = crate::menu::items(&App::new(), true);
+    assert_eq!(items.len(), 3, "update, Settings… and Toggle Sidebar");
+    for s in [crate::menu::SETTINGS, crate::menu::SIDEBAR] {
+        assert!(s.parse::<rune::Shortcut>().is_ok(), "{s} parses");
+    }
+}
+
+#[test]
+fn settings_are_kept_and_a_missing_or_broken_file_keeps_the_defaults() {
+    use crate::prefs::{self, Prefs, Theme};
+    let dir = std::env::temp_dir().join(format!("clanka-prefs-{}", std::process::id()));
+    let file = dir.join("app/settings.json");
+    assert_eq!(prefs::load(&file), Prefs::default());
+    let kept = Prefs {
+        theme: Theme::Light,
+        check_at_launch: false,
+    };
+    prefs::save(&file, &kept).unwrap();
+    assert_eq!(prefs::load(&file), kept);
+    std::fs::write(&file, "{ not json").unwrap();
+    assert_eq!(prefs::load(&file), Prefs::default());
+    // A file from an older app, without a later setting, keeps what it has.
+    std::fs::write(&file, r#"{"theme":"dark"}"#).unwrap();
+    assert_eq!(prefs::load(&file).theme, Theme::Dark);
+    assert!(prefs::load(&file).check_at_launch);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn cargo_lock_has_one_rune() {
     let lock = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock"))

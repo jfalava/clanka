@@ -2,10 +2,11 @@
 //! request goes out from here, and `poll` hands every answer back here.
 
 use crate::machines::{self, INSTALL, THIS_MAC};
+use crate::prefs::Theme;
 use crate::rpc::{Client, Ended, Event};
 use crate::state::{
     Adding, App, Asking, CompanionKey, Data, Link, Machine, Open, Period, Purpose, Repair,
-    RepairKind, Selected, Tab,
+    RepairKind, Selected, SettingsTab, Tab,
 };
 use crate::text;
 use clanka_protocol::{
@@ -25,6 +26,13 @@ pub use doctor::*;
 /// The window is ready: reads the machines kept and connects to every one.
 pub fn start(app: &mut App) {
     app.live = true;
+    app.prefs_file = crate::prefs::file();
+    if let Some(file) = &app.prefs_file {
+        app.prefs = crate::prefs::load(file);
+    }
+    if let Some(handle) = &app.menu_bar {
+        handle.set_color_scheme(app.prefs.theme.scheme());
+    }
     app.machines_file = machines::machines_file();
     if let Some(file) = &app.machines_file {
         for target in machines::load(file) {
@@ -119,7 +127,7 @@ pub fn mismatch(name: &str, greeting: &Greeting) -> String {
 /// Takes in what every connection sent. True when anything shown changed.
 pub fn poll(app: &mut App) -> bool {
     let mut changed = crate::update::poll(app);
-    crate::update::sync_menu(app);
+    crate::menu::sync(app);
     for i in 0..app.machines.len() {
         let Some(client) = app.machines[i].client.as_mut() else {
             continue;
@@ -497,7 +505,8 @@ pub fn recall(app: &mut App) {
 
 // MACHINES
 
-pub fn begin_adding(app: &mut App) {
+/// Opens Add a machine: in Settings' Machines when `in_settings`, else over the main window.
+pub fn begin_adding(app: &mut App, in_settings: bool) {
     let suggestions = if app.live {
         machines::read_ssh_hosts()
     } else {
@@ -507,6 +516,7 @@ pub fn begin_adding(app: &mut App) {
         target: rune::TextEdit::new(""),
         suggestions,
         error: None,
+        in_settings,
     });
 }
 
@@ -557,6 +567,44 @@ pub fn remove_machine(app: &mut App, name: &str) {
         app.selected = None;
     }
     save_machines(app);
+}
+
+// SETTINGS
+
+/// Opens the Settings window, or brings it forward, on `tab` when given.
+pub fn open_settings(app: &mut App, tx: &mut rune::Tx, tab: Option<SettingsTab>) {
+    if let Some(tab) = tab {
+        app.settings_tab = tab;
+    }
+    if let Some(window) = &app.settings {
+        window.focus();
+        return;
+    }
+    app.settings = Some(tx.open_shared_window(crate::view::settings::window()));
+}
+
+/// Settings' Theme: every window, at once, and kept.
+pub fn set_theme(app: &mut App, theme: Theme) {
+    app.prefs.theme = theme;
+    if let Some(handle) = &app.menu_bar {
+        handle.set_color_scheme(theme.scheme());
+    }
+    save_prefs(app);
+}
+
+pub fn set_check_at_launch(app: &mut App, on: bool) {
+    app.prefs.check_at_launch = on;
+    save_prefs(app);
+}
+
+fn save_prefs(app: &App) {
+    let (Some(file), true) = (&app.prefs_file, app.live) else {
+        return;
+    };
+    // The setting holds for now; only the next launch would miss it.
+    if let Err(why) = crate::prefs::save(file, &app.prefs) {
+        eprintln!("clanka-app: {why}");
+    }
 }
 
 fn save_machines(app: &mut App) {

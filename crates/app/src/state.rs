@@ -450,6 +450,8 @@ pub struct Adding {
     /// The `Host` names of `~/.ssh/config`.
     pub suggestions: Vec<String>,
     pub error: Option<String>,
+    /// Asked for from Settings' Machines, so the dialog opens there.
+    pub in_settings: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -493,6 +495,33 @@ pub struct App {
     pub menu_bar: Option<rune::AppHandle<App>>,
     /// What that item last said, and whether it could be picked.
     pub menu_shown: Option<(String, bool)>,
+    /// What Settings keeps, and where (set when the window is ready).
+    pub prefs: crate::prefs::Prefs,
+    pub prefs_file: Option<PathBuf>,
+    /// The Settings window while it is open, and the tab it shows.
+    pub settings: Option<rune::WindowHandle>,
+    pub settings_tab: SettingsTab,
+}
+
+/// The tabs of the Settings window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SettingsTab {
+    #[default]
+    General,
+    Machines,
+    About,
+}
+
+impl SettingsTab {
+    pub const ALL: [SettingsTab; 3] = [Self::General, Self::Machines, Self::About];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Machines => "Machines",
+            Self::About => "About",
+        }
+    }
 }
 
 impl App {
@@ -517,6 +546,10 @@ impl App {
             checked: None,
             menu_bar: None,
             menu_shown: None,
+            prefs: crate::prefs::Prefs::default(),
+            prefs_file: None,
+            settings: None,
+            settings_tab: SettingsTab::General,
         }
     }
 
@@ -526,6 +559,11 @@ impl App {
 
     pub fn machine_mut(&mut self, name: &str) -> Option<&mut Machine> {
         self.machines.iter_mut().find(|m| m.name == name)
+    }
+
+    /// Whether the windows draw dark, given whether macOS is.
+    pub fn dark(&self, system_dark: bool) -> bool {
+        self.prefs.theme.dark(system_dark)
     }
 
     /// Whether repairs are on for the companion being looked at.

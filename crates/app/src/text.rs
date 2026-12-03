@@ -43,6 +43,43 @@ pub fn when(at: i64) -> String {
     format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02} UTC")
 }
 
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// A time to scan in a list, in UTC: `2 Dec, 07:00`, with the year when it is not this one.
+pub fn short(at: i64, now: i64) -> String {
+    let (y, mo, d, h, mi, _) = parts(at);
+    let month = MONTHS[mo as usize - 1];
+    if y == parts(now).0 {
+        format!("{d} {month}, {h:02}:{mi:02}")
+    } else {
+        format!("{d} {month} {y}, {h:02}:{mi:02}")
+    }
+}
+
+/// A write's payload as words: `{"kind": "open_thread", "ids": [3, 7]}` reads
+/// `kind open thread · ids 3, 7`.
+pub fn details(payload: &serde_json::Value) -> String {
+    use serde_json::Value;
+    fn one(v: &Value) -> String {
+        match v {
+            Value::String(s) => words(s),
+            Value::Array(items) => items.iter().map(one).collect::<Vec<_>>().join(", "),
+            Value::Null => "none".into(),
+            other => other.to_string(),
+        }
+    }
+    match payload {
+        Value::Object(fields) => fields
+            .iter()
+            .map(|(k, v)| format!("{} {}", words(k), one(v)))
+            .collect::<Vec<_>>()
+            .join(" · "),
+        other => one(other),
+    }
+}
+
 pub fn day(at: i64) -> String {
     let (y, mo, d, ..) = parts(at);
     format!("{y:04}-{mo:02}-{d:02}")

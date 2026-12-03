@@ -1,27 +1,66 @@
 //! Pieces every tab uses, on jfa.dev's components (`jfalava_ui_rune`): paragraphs, one-line
-//! notes, section headings, marks, and a scrolling page.
+//! notes, section headings, marks, status dots and a scrolling page.
+//!
+//! Text here may quote a command between backticks, as the CLI's messages do: [`words`] sets
+//! it as inline code rather than showing the backticks.
 
 use clanka_protocol::model::{Level, Memory};
-use jfalava_ui_rune::{Callout, Mark, Tone, label, meta};
-use rune::{El, ScrollSpec, col, row, text};
+use jfalava_ui_rune::{Callout, Mark, Tone, label};
+use rune::{Color, El, ScrollSpec, Span, TextStyle, col, el, rich, row};
 use rune_kit::Kit;
 
+/// `t` in `style` and `ink`, wrapping, with each `` `span` `` drawn as inline code.
+pub fn words(k: &Kit, t: impl Into<String>, style: TextStyle, ink: Color) -> El {
+    let quoted = t.into();
+    let mut plain = String::with_capacity(quoted.len());
+    let mut spans = Vec::new();
+    let mut code_from = None;
+    for c in quoted.chars() {
+        if c != '`' {
+            plain.push(c);
+            continue;
+        }
+        match code_from.take() {
+            None => code_from = Some(plain.len()),
+            Some(start) if start < plain.len() => spans.push(Span {
+                bg: Some(k.c.layer_02),
+                bg_pad: 2.0,
+                ..Span::new(start, plain.len()).mono()
+            }),
+            Some(_) => {}
+        }
+    }
+    // An unmatched backtick is text after all.
+    if let Some(start) = code_from {
+        plain.insert(start, '`');
+    }
+    rich(plain, spans).font(style).color(ink).w_full()
+}
+
 pub fn para(k: &Kit, t: impl Into<String>) -> El {
-    text(t.into())
-        .font(k.ty.ui)
-        .color(k.c.text_base)
-        .wrap()
-        .w_full()
+    words(k, t, k.ty.ui, k.c.text_base)
 }
 
-/// A callout of one paragraph.
+/// jfa.dev's `type-meta`, as `jfalava_ui_rune::meta`, with inline code.
+pub fn meta(k: &Kit, t: impl Into<String>) -> El {
+    words(k, t, k.ty.caption(), k.c.text_muted)
+}
+
+/// A callout of one paragraph, in the tone's ink.
 pub fn notice(k: &Kit, tone: Tone, t: impl Into<String>) -> El {
-    Callout::new(tone).text(k, t).build(k)
+    let ink = match tone {
+        Tone::Warning => k.c.warning.fg,
+        Tone::Danger => k.c.danger.fg,
+        Tone::Success => k.c.success.fg,
+        Tone::Accent => k.c.text_accent,
+        Tone::Neutral | Tone::Subtle => k.c.text_base,
+    };
+    Callout::new(tone).child(words(k, t, k.ty.ui, ink)).build(k)
 }
 
-/// What stands in for something empty.
+/// What stands in for something empty: a muted line, unboxed.
 pub fn nothing(k: &Kit, t: impl Into<String>) -> El {
-    Callout::new(Tone::Neutral).child(meta(k, t)).build(k)
+    meta(k, t)
 }
 
 pub fn section(k: &Kit, title: &str, content: El) -> El {
@@ -43,6 +82,23 @@ pub fn scroll(key: &str, content: El) -> El {
             stick_bottom: false,
         })
         .child(content.pb(20.0))
+}
+
+/// A small round mark for a state: how a machine's connection stands, or a hot thread.
+pub fn dot(color: Color) -> El {
+    el().w(7.0).h(7.0).radius(3.5).fill(color)
+}
+
+/// Settings' gear, drawn as rune-kit draws its glyphs; rune-kit has none.
+pub static GEAR: rune::Icon = rune::Icon {
+    name: "clanka-gear",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="8" r="2.2" stroke="currentColor" fill="none"/><path d="M8 2V3.5M8 12.5V14M2 8H3.5M12.5 8H14M3.75 3.75L4.8 4.8M11.2 11.2L12.25 12.25M3.75 12.25L4.8 11.2M11.2 4.8L12.25 3.75" stroke="currentColor" stroke-linecap="round"/>"#,
+};
+
+/// A rule between rows of a list.
+pub fn rule(k: &Kit) -> El {
+    rune::rule(1.0, k.c.border_weak).w_full()
 }
 
 pub fn mark(k: &Kit, label: &str, tone: Tone) -> El {
