@@ -37,6 +37,12 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         }
         _ => welcome(k),
     };
+    // A closed sidebar's toggle floats in the bottom left: the page ends above it.
+    let main = if s.sidebar.is_open() {
+        main
+    } else {
+        main.pb(parts::FILLED + 2.0 * parts::CORNER)
+    };
     dialogs::confirm(s, k, &mut layer);
     update_details(s, k, &mut layer);
     update_checked(s, k, &mut layer);
@@ -269,7 +275,9 @@ fn companion_row(s: &App, m: &Machine, listed: &Listed, k: &Kit) -> El {
         row = row.badge("doctor");
     }
     let row_key = format!("companion/{}/{id}", m.name);
-    row.on_select(move |s: &mut App, _| actions::select_companion(s, key.clone(), name.clone()))
+    // As tall as the footer's buttons.
+    row.height(parts::FILLED)
+        .on_select(move |s: &mut App, _| actions::select_companion(s, key.clone(), name.clone()))
         .build(k)
         .key(row_key)
 }
@@ -281,7 +289,8 @@ fn sidebar(s: &App, k: &Kit) -> El {
         let (word, ink) = link_word(m, k);
         let mut status = SidebarRow::new(word)
             .avatar(row().w(16.0).h(16.0).center().child(dot(ink)))
-            .title_style(k.ty.small);
+            .title_style(k.ty.small)
+            .height(parts::FILLED);
         if matches!(m.link, Link::Connecting) {
             status = status.trailing(Spinner::new().size(12.0).build(k));
         }
@@ -365,7 +374,7 @@ fn toolbar(s: &App, k: &Kit) -> Toolbar {
                 .pr(6.0)
                 .gap(8.0)
                 .center_y()
-                .radius(14.0)
+                .radius(k.radius.md)
                 .fill(k.c.layer_02)
                 .child(
                     label("Doctor")
@@ -384,7 +393,7 @@ fn toolbar(s: &App, k: &Kit) -> Toolbar {
                 ),
         );
     }
-    // Filled and round, like the Doctor pill beside it.
+    // Filled, like the Doctor pill beside it.
     bar.trailing(
         parts::filled(
             k,
@@ -396,7 +405,6 @@ fn toolbar(s: &App, k: &Kit) -> Toolbar {
         )
         .w(28.0)
         .h(28.0)
-        .radius(14.0)
         .key("refresh"),
     )
 }

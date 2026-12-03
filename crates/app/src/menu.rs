@@ -32,7 +32,7 @@ pub fn zoom_keys(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     } else if any(&["mod+minus"]) {
         crate::actions::zoom_by(s, -1);
     } else if any(&["mod+0"]) {
-        crate::actions::set_zoom(s, 1.0, true);
+        crate::actions::set_zoom(s, 1.0);
     } else {
         return false;
     }
@@ -61,7 +61,7 @@ pub fn items(app: &App, bundled: bool) -> Vec<MenuItem<App>> {
             .menu("View")
             .key_equivalent(shortcut(SIDEBAR)),
         MenuItem::new("Actual Size", |s: &mut App, _| {
-            crate::actions::set_zoom(s, 1.0, true)
+            crate::actions::set_zoom(s, 1.0)
         })
         .id("actual-size")
         .menu("View")

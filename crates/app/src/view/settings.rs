@@ -12,7 +12,8 @@ use crate::update::Checked;
 use jfalava_ui_rune::{KbdGroup, SettingsGroup, SettingsRow, Tabs, display};
 use rune::{Cx, El, SharedWindowSpec, col, row};
 use rune_kit::{
-    Badge, Button, ButtonVariant, ControlSize, Kit, SegmentedControl, Slider, Switch, glyphs,
+    Badge, Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit,
+    SegmentedControl, Switch, glyphs,
 };
 
 const SITE: &str = "https://clanka.jfa.dev";
@@ -39,8 +40,8 @@ pub fn window() -> SharedWindowSpec<App> {
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = jfalava_ui_rune::kit(s.dark(cx.system_dark()));
-    // Settings' Size, once the slider is let go: zooming mid-drag would move it under the pointer.
-    cx.zoom(s.settings_zoom);
+    // Settings' Size, as the main window has it.
+    cx.zoom(s.prefs.zoom);
     let mut layer = Vec::new();
     let labels: Vec<&str> = SettingsTab::ALL.iter().map(|t| t.label()).collect();
     let current = SettingsTab::ALL
@@ -81,29 +82,32 @@ fn general(s: &App, k: &Kit) -> El {
         .on_pick(|s: &mut App, i, _| actions::set_theme(s, Theme::ALL[i]))
         .build(k)
         .key("theme");
+    // A stepper, not a slider: a press zooms both windows at once, where zooming this one
+    // mid-drag would move a slider out from under the pointer.
     let step = crate::prefs::zoom_step(s.prefs.zoom);
-    let size = Slider::new("zoom", step as f32)
-        .range(0.0..=(ZOOMS.len() - 1) as f32)
-        .step(1.0)
-        .label("Size")
-        .hide_label()
-        .value_text(format!("{:.0}%", ZOOMS[step] * 100.0))
-        .width(200.0)
-        .on_change(|s: &mut App, v, done| {
-            let at = (v.round() as usize).min(ZOOMS.len() - 1);
-            actions::set_zoom(s, ZOOMS[at], done)
-        })
-        .build(k);
+    let button = |glyph: &'static rune::Icon, name: &str, by: isize, enabled: bool| {
+        IconButton::new(glyph)
+            .variant(IconButtonVariant::Neutral)
+            .control_size(ControlSize::Small)
+            .label(name.to_owned())
+            .help(name.to_owned())
+            .disabled(!enabled)
+            .on_press(move |s: &mut App| actions::zoom_by(s, by))
+            .build(k)
+    };
     let size = row()
-        .gap(12.0)
+        .gap(8.0)
         .center_y()
-        .child(size)
+        .child(button(&glyphs::MINUS, "Smaller", -1, step > 0).key("zoom-out"))
         .child(
             rune::text(format!("{:.0}%", ZOOMS[step] * 100.0))
                 .font(k.ty.ui.mono())
-                .color(k.c.text_muted)
-                .w(44.0),
+                .color(k.c.text_base)
+                .w(44.0)
+                .align(rune::Align::Center)
+                .key("zoom-value"),
         )
+        .child(button(&glyphs::PLUS, "Larger", 1, step + 1 < ZOOMS.len()).key("zoom-in"))
         .key("zoom-row");
     let check = Switch::new(s.prefs.check_at_launch)
         .label("Check for updates at launch")

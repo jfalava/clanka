@@ -92,9 +92,7 @@ pub fn dot(color: Color) -> El {
 /// How tall the sidebar's filled buttons are, and how wide the square ones.
 pub const FILLED: f32 = 32.0;
 
-/// Points between the window's bottom-left corner and the buttons there, and their radius:
-/// the two add up to the window's own corner so the curves nest. Rounder than the brand's
-/// radius, on purpose, for that.
+/// Points between the window's edges and the sidebar's rows and buttons.
 pub const CORNER: f32 = 12.0;
 
 /// A filled button: `icon`, then `title` and `trailing` when given, on the second layer, at
@@ -112,7 +110,7 @@ pub fn filled<S: 'static>(
         .h(FILLED)
         .gap(8.0)
         .center_y()
-        .radius(CORNER)
+        .radius(k.radius.md)
         .fill(k.c.layer_02)
         .hover_brightness(1.08)
         .press_brightness(0.96)

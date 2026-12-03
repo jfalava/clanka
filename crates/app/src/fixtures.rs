@@ -659,7 +659,7 @@ pub const SCENES: &[Scene] = &[
     // Settings' Size at 125%.
     ("zoomed", |app| {
         base(app);
-        actions::set_zoom(app, 1.25, true);
+        actions::set_zoom(app, 1.25);
     }),
     ("update-check-failed", |app| {
         base(app);

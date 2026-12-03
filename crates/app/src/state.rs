@@ -502,8 +502,6 @@ pub struct App {
     pub settings_tab: SettingsTab,
     /// The package open in Settings › Licenses, one at a time as on the docs' page.
     pub license_open: Option<String>,
-    /// The zoom the Settings window draws at: `prefs.zoom` once a change to it is done.
-    pub settings_zoom: f32,
 }
 
 /// The tabs of the Settings window.
@@ -557,7 +555,6 @@ impl App {
             settings: None,
             settings_tab: SettingsTab::General,
             license_open: None,
-            settings_zoom: 1.0,
         }
     }
 

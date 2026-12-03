@@ -30,7 +30,6 @@ pub fn start(app: &mut App) {
     if let Some(file) = &app.prefs_file {
         app.prefs = crate::prefs::load(file);
     }
-    app.settings_zoom = app.prefs.zoom;
     if let Some(handle) = &app.menu_bar {
         handle.set_color_scheme(app.prefs.theme.scheme());
     }
@@ -585,21 +584,17 @@ pub fn set_theme(app: &mut App, theme: Theme) {
     save_prefs(app);
 }
 
-/// Settings' Size and View's zoom items: both windows at `zoom`. While the slider is dragged
-/// only the main window follows; Settings and the saved setting catch up when `done`.
-pub fn set_zoom(app: &mut App, zoom: f32, done: bool) {
+/// Settings' Size and View's zoom items: both windows at `zoom`, and kept.
+pub fn set_zoom(app: &mut App, zoom: f32) {
     app.prefs.zoom = zoom;
-    if done {
-        app.settings_zoom = zoom;
-        save_prefs(app);
-    }
+    save_prefs(app);
 }
 
 /// View's Zoom In and Zoom Out: the next step of `prefs::ZOOMS` up or down, if there is one.
 pub fn zoom_by(app: &mut App, steps: isize) {
     let last = crate::prefs::ZOOMS.len() - 1;
     let at = crate::prefs::zoom_step(app.prefs.zoom).saturating_add_signed(steps);
-    set_zoom(app, crate::prefs::ZOOMS[at.min(last)], true);
+    set_zoom(app, crate::prefs::ZOOMS[at.min(last)]);
 }
 
 pub fn set_check_at_launch(app: &mut App, on: bool) {
