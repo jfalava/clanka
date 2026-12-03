@@ -327,7 +327,9 @@ enum Command {
     /// ~/.agents/skills/clanka-soul-writer if it is there, and the new clanka runs `clanka
     /// hermes refresh`, which restarts the gateway. On a Mac, the clanka app in
     /// ~/Applications (or $CLANKA_APP_DIR) is replaced too, if it is there; a running app
-    /// keeps the old version until it is reopened. Does nothing when this is the latest
+    /// keeps the old version until it is reopened. The clanka inside the app (which the
+    /// app's update banner runs) replaces its whole app, and the clanka in ~/.local/bin (or
+    /// $CLANKA_BIN_DIR) if there is one. Does nothing when this is the latest
     /// release already. A release that changes the database schema moves each companion to
     /// it the first time it opens one, and older builds refuse the companion after that,
     /// which is why the plugin goes with the CLI.

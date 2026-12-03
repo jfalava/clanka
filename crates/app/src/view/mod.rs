@@ -13,6 +13,7 @@ use crate::actions;
 use crate::machines::THIS_MAC;
 use crate::state::{App, CompanionKey, Link, Machine, Open, Repair, Selected, Tab};
 use crate::text;
+use crate::update::Update;
 use clanka_protocol::model::{Listed, Session};
 use parts::{Tone, code, heading, meta, nothing, notice, para};
 use rune::{Cx, El, col, row, text as label};
@@ -35,6 +36,15 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         },
         _ => welcome(&k),
     };
+    let main = match update_banner(s, &k) {
+        Some(banner) => col()
+            .w_full()
+            .h_full()
+            .min_h(0.0)
+            .child(row().w_full().px(20.0).pt(20.0).child(banner))
+            .child(main.grow(1.0).min_h(0.0)),
+        None => main,
+    };
     dialogs::confirm(s, &k, &mut layer);
     dialogs::add_machine(s, &k, &mut layer);
     let body = SplitView::new(main)
@@ -47,6 +57,88 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .reduced_motion(cx.is_reduced_motion())
         .build(&k);
     rune_kit::root(body, layer)
+}
+
+// THE UPDATE BANNER
+
+/// A newer release, the upgrade to it, or how that went.
+fn update_banner(s: &App, k: &Kit) -> Option<El> {
+    let update = s.update.as_ref()?;
+    let later = || {
+        Button::new("Later")
+            .variant(ButtonVariant::Ghost)
+            .control_size(ControlSize::Small)
+            .on_press(|s: &mut App| s.update = None)
+            .build(k)
+            .key("update-later")
+    };
+    let update_button = |title: &str| {
+        Button::new(title)
+            .variant(ButtonVariant::Contrast)
+            .control_size(ControlSize::Small)
+            .on_press(crate::update::start)
+            .build(k)
+            .key("update-now")
+    };
+    let (tone, body, buttons) = match update {
+        Update::Available(latest) => (
+            Tone::Plain,
+            para(
+                k,
+                format!(
+                    "clanka {latest} is out; this app is {}. Updating replaces the app and the \
+                     clanka in ~/.local/bin, and the Hermes plugin, restarting its gateway, if \
+                     you use it.",
+                    env!("CARGO_PKG_VERSION")
+                ),
+            ),
+            vec![update_button("Update"), later()],
+        ),
+        Update::Updating(latest) => (
+            Tone::Plain,
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(Spinner::new().size(12.0).build(k))
+                .child(para(k, format!("Updating to clanka {latest}…"))),
+            Vec::new(),
+        ),
+        Update::Done(latest) => (
+            Tone::Plain,
+            para(
+                k,
+                format!("Updated to clanka {latest}. Relaunch the app to use it."),
+            ),
+            vec![
+                Button::new("Relaunch")
+                    .variant(ButtonVariant::Contrast)
+                    .control_size(ControlSize::Small)
+                    .on_press_tx(crate::update::relaunch)
+                    .build(k)
+                    .key("relaunch"),
+                later(),
+            ],
+        ),
+        Update::Failed { latest, why } => (
+            Tone::Warn,
+            col()
+                .w_full()
+                .gap(8.0)
+                .child(para(k, format!("The update to clanka {latest} failed.")))
+                .child(code(k, why.clone())),
+            vec![update_button("Try again"), later()],
+        ),
+    };
+    Some(
+        parts::boxed(k, tone).key("update").child(
+            row()
+                .w_full()
+                .gap(12.0)
+                .items_start()
+                .child(body.grow(1.0).shrink())
+                .children(buttons),
+        ),
+    )
 }
 
 // THE SIDEBAR

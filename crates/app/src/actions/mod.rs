@@ -37,6 +37,7 @@ pub fn start(app: &mut App) {
     for name in names {
         connect(app, &name);
     }
+    crate::update::check(app);
 }
 
 /// Starts `clanka rpc` for a machine, on this Mac or over SSH, replacing any
@@ -117,7 +118,7 @@ pub fn mismatch(name: &str, greeting: &Greeting) -> String {
 
 /// Takes in what every connection sent. True when anything shown changed.
 pub fn poll(app: &mut App) -> bool {
-    let mut changed = false;
+    let mut changed = crate::update::poll(app);
     for i in 0..app.machines.len() {
         let Some(client) = app.machines[i].client.as_mut() else {
             continue;

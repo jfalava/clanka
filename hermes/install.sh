@@ -100,7 +100,8 @@ if [ -d "$files/Clanka.app" ]; then
   cp -R "$files/Clanka.app" "$apps/.Clanka.app.new"
   if [ -d "$apps/Clanka.app" ]; then mv "$apps/Clanka.app" "$apps/.Clanka.app.old"; fi
   mv "$apps/.Clanka.app.new" "$apps/Clanka.app"
-  rm -rf "$apps/.Clanka.app.old"
+  # The old bundle stays until nothing runs from it (deleted under a running
+  # app, it cuts it off from accessibility); the app removes it at its next start.
   echo "Installed the clanka app to $apps/Clanka.app; reopen it if it is running."
 fi
 echo "Set up a companion's profile: clanka hermes profile <profile> <soul.md>"

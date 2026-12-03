@@ -478,6 +478,9 @@ pub struct App {
     pub menu: Option<&'static str>,
     /// What a text field edits when what it belonged to has just gone.
     pub scratch: TextEdit,
+    /// The update banner: a newer release, or the upgrade to it.
+    pub update: Option<crate::update::Update>,
+    pub update_task: Option<crate::update::Task>,
 }
 
 impl App {
@@ -495,6 +498,8 @@ impl App {
             adding: None,
             menu: None,
             scratch: TextEdit::new(""),
+            update: None,
+            update_task: None,
         }
     }
 

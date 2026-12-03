@@ -401,3 +401,23 @@ fn a_clanka_without_rpc_is_said_to_be_too_old_or_missing() {
         "{why}"
     );
 }
+
+#[test]
+fn an_update_is_offered_only_to_a_bundled_app_and_later_puts_it_away() {
+    // A test binary, like a development build, is in no bundle: it never asks.
+    let mut app = App::new();
+    crate::update::check(&mut app);
+    assert!(app.update_task.is_none());
+
+    assert!(
+        crate::update::newer("0.10.0", "0.9.3"),
+        "by number, not text"
+    );
+    assert!(!crate::update::newer("0.6.1", "0.6.1"));
+    assert!(!crate::update::newer("0.6.0", "0.6.1"));
+
+    let mut rt = runtime(scene("update"));
+    assert!(says(&rt, "clanka 0.7.0 is out"));
+    press(&mut rt, "update-later");
+    assert!(!shown(&rt, "update"), "Later puts the banner away");
+}

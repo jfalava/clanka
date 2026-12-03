@@ -8,6 +8,7 @@ use crate::rpc::Ended;
 use crate::state::{
     Adding, App, Asking, CompanionKey, Data, Link, Machine, Open, Repair, Selected, Tab,
 };
+use crate::update::Update;
 use clanka_protocol::Greeting;
 use clanka_protocol::model::{
     Deletion, Detail, FactIssue, Found, Level, Listed, Memory, MemoryType, MemoryVersion, Mood,
@@ -596,6 +597,26 @@ pub const SCENES: &[Scene] = &[
     }),
     ("start", |app| {
         app.machines[0].link = Link::Connecting;
+    }),
+    ("update", |app| {
+        base(app);
+        app.update = Some(Update::Available("0.7.0".into()));
+    }),
+    ("updating", |app| {
+        base(app);
+        app.update = Some(Update::Updating("0.7.0".into()));
+    }),
+    ("updated", |app| {
+        app.update = Some(Update::Done("0.7.0".into()));
+    }),
+    ("update-failed", |app| {
+        base(app);
+        app.update = Some(Update::Failed {
+            latest: "0.7.0".into(),
+            why: "Error: replacing /Users/jfa/.local/bin/clanka\n\nCaused by:\n    \
+                  Permission denied (os error 13)"
+                .into(),
+        });
     }),
 ];
 

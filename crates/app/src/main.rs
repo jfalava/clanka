@@ -12,6 +12,7 @@ mod machines;
 mod rpc;
 mod state;
 mod text;
+mod update;
 mod view;
 
 #[cfg(test)]

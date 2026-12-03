@@ -106,12 +106,52 @@ fn install(tag: &str, target: &str, staging: &Path, exe: &Path) -> Result<bool> 
         bail!("tar could not unpack {name}");
     }
 
-    replace(&files.join("clanka"), exe).with_context(|| {
-        format!(
-            "replacing {}; if something else installed it there, upgrade it that way",
-            exe.display()
-        )
-    })?;
+    let home = || -> Result<std::path::PathBuf> {
+        Ok(directories::BaseDirs::new()
+            .context("no home directory")?
+            .home_dir()
+            .to_owned())
+    };
+    let new_app = files.join("Clanka.app");
+    let app_is_new = |app: &Path| {
+        clanka::ui::success(&format!(
+            "The clanka app in {} is new; reopen it if it is running",
+            app.display()
+        ));
+    };
+    match bundle_of(exe) {
+        // The clanka inside the app, which the app runs (its update banner
+        // too): the whole bundle is replaced, and the CLI the installer put
+        // in ~/.local/bin with it, so one upgrade leaves no older clanka.
+        Some(app) if replace_app(&new_app, &app)? => {
+            app_is_new(&app);
+            let bin = match std::env::var_os("CLANKA_BIN_DIR") {
+                Some(bin) => bin.into(),
+                None => home()?.join(".local/bin"),
+            };
+            let cli = bin.join("clanka");
+            if cli.is_file() {
+                replace(&files.join("clanka"), &cli)?;
+                clanka::ui::success(&format!("{} is new", cli.display()));
+            }
+        }
+        _ => {
+            replace(&files.join("clanka"), exe).with_context(|| {
+                format!(
+                    "replacing {}; if something else installed it there, upgrade it that way",
+                    exe.display()
+                )
+            })?;
+            let apps = match std::env::var_os("CLANKA_APP_DIR") {
+                Some(apps) => apps.into(),
+                None => home()?.join("Applications"),
+            };
+            let app = apps.join("Clanka.app");
+            if replace_app(&new_app, &app)? {
+                app_is_new(&app);
+            }
+        }
+    }
 
     let plugin = hermes::home()?.join("plugins").join("clanka");
     let has_plugin = plugin.join(hermes::EXTENSION).is_file();
@@ -123,41 +163,36 @@ fn install(tag: &str, target: &str, staging: &Path, exe: &Path) -> Result<bool> 
     }
     let skills = match std::env::var_os("AGENT_SKILLS_HOME") {
         Some(skills) => skills.into(),
-        None => directories::BaseDirs::new()
-            .context("no home directory")?
-            .home_dir()
-            .join(".agents/skills"),
+        None => home()?.join(".agents/skills"),
     };
     let skill = skills.join("clanka-soul-writer/SKILL.md");
     if skill.is_file() {
         replace(&files.join("skills/soul-writer/SKILL.md"), &skill)?;
     }
-    let apps = match std::env::var_os("CLANKA_APP_DIR") {
-        Some(apps) => apps.into(),
-        None => directories::BaseDirs::new()
-            .context("no home directory")?
-            .home_dir()
-            .join("Applications"),
-    };
-    if replace_app(&files.join("Clanka.app"), &apps)? {
-        clanka::ui::success(&format!(
-            "The clanka app in {} is new; reopen it if it is running",
-            apps.join("Clanka.app").display()
-        ));
-    }
     Ok(has_plugin)
 }
 
-/// Replaces `apps/Clanka.app` with the bundle at `new`, when the archive has
-/// one (only macOS's does) and the app is installed there: one deleted on
-/// purpose stays deleted. A running copy keeps the old bundle's files open.
-fn replace_app(new: &Path, apps: &Path) -> Result<bool> {
-    let app = apps.join("Clanka.app");
+/// The app bundle `exe` is in, when it is `<bundle>.app/Contents/MacOS/<exe>`.
+fn bundle_of(exe: &Path) -> Option<std::path::PathBuf> {
+    let macos = exe.parent()?;
+    let contents = macos.parent()?;
+    let bundle = contents.parent()?;
+    (macos.file_name()? == "MacOS"
+        && contents.file_name()? == "Contents"
+        && bundle.extension()? == "app")
+        .then(|| bundle.to_owned())
+}
+
+/// Replaces the app bundle at `app` with the one at `new`, when the archive
+/// has one (only macOS's does) and the app is installed there: one deleted
+/// on purpose stays deleted. A running copy keeps the old bundle's files open.
+fn replace_app(new: &Path, app: &Path) -> Result<bool> {
     if !new.is_dir() || !app.is_dir() {
         return Ok(false);
     }
-    let staged = apps.join(".Clanka.app.new");
-    let old = apps.join(".Clanka.app.old");
+    let name = app.file_name().context("no file name")?.to_string_lossy();
+    let staged = app.with_file_name(format!(".{name}.new"));
+    let old = app.with_file_name(format!(".{name}.old"));
     for leftover in [&staged, &old] {
         if leftover.exists() {
             std::fs::remove_dir_all(leftover)?;
@@ -173,9 +208,11 @@ fn replace_app(new: &Path, apps: &Path) -> Result<bool> {
     if !copied.success() {
         bail!("could not copy the clanka app to {}", staged.display());
     }
-    std::fs::rename(&app, &old).with_context(|| format!("moving {} aside", app.display()))?;
-    std::fs::rename(&staged, &app).with_context(|| format!("replacing {}", app.display()))?;
-    std::fs::remove_dir_all(&old)?;
+    std::fs::rename(app, &old).with_context(|| format!("moving {} aside", app.display()))?;
+    std::fs::rename(&staged, app).with_context(|| format!("replacing {}", app.display()))?;
+    // The old bundle stays until nothing runs from it: deleted under a
+    // running app, it cuts that app off from accessibility, and so from
+    // VoiceOver. The app removes it when it next starts.
     Ok(true)
 }
 
@@ -259,16 +296,17 @@ mod tests {
         let apps = dir.path().join("Applications");
         std::fs::create_dir_all(&apps).unwrap();
 
+        let app = apps.join("Clanka.app");
+
         // Not installed: stays that way.
-        assert!(!replace_app(&new, &apps).unwrap());
-        assert!(!apps.join("Clanka.app").exists());
+        assert!(!replace_app(&new, &app).unwrap());
+        assert!(!app.exists());
 
         // Installed: replaced whole, a file only the old one had gone with it.
-        let app = apps.join("Clanka.app");
         std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
         std::fs::write(app.join("Contents/MacOS/clanka"), "old").unwrap();
         std::fs::write(app.join("Contents/stale"), "").unwrap();
-        assert!(replace_app(&new, &apps).unwrap());
+        assert!(replace_app(&new, &app).unwrap());
         let read = std::fs::read_to_string(app.join("Contents/MacOS/clanka")).unwrap();
         assert_eq!(read, "new");
         assert!(!app.join("Contents/stale").exists());
@@ -277,11 +315,34 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         left.sort();
-        assert_eq!(left, ["Clanka.app"]);
+        // The old bundle waits beside it for the app to remove at its next start.
+        assert_eq!(left, [".Clanka.app.old", "Clanka.app"]);
+        let old = std::fs::read_to_string(apps.join(".Clanka.app.old/Contents/MacOS/clanka"));
+        assert_eq!(old.unwrap(), "old");
+
+        // A second upgrade clears what the first left.
+        assert!(replace_app(&new, &app).unwrap());
+        assert!(apps.join(".Clanka.app.old/Contents/MacOS/clanka").is_file());
+        assert!(!apps.join(".Clanka.app.new").exists());
 
         // An archive without the app (Linux's) changes nothing.
-        assert!(!replace_app(&dir.path().join("none/Clanka.app"), &apps).unwrap());
+        assert!(!replace_app(&dir.path().join("none/Clanka.app"), &app).unwrap());
         assert!(app.join("Contents/MacOS/clanka").is_file());
+    }
+
+    #[test]
+    fn the_clanka_inside_an_app_knows_its_bundle() {
+        let inside = Path::new("/Users/me/Applications/Clanka.app/Contents/MacOS/clanka");
+        assert_eq!(
+            bundle_of(inside),
+            Some("/Users/me/Applications/Clanka.app".into())
+        );
+        assert_eq!(bundle_of(Path::new("/Users/me/.local/bin/clanka")), None);
+        assert_eq!(bundle_of(Path::new("/x/Contents/MacOS/clanka")), None);
+        assert_eq!(
+            bundle_of(Path::new("/x.app/Contents/Resources/clanka")),
+            None
+        );
     }
 
     #[test]

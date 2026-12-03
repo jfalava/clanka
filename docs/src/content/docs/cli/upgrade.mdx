@@ -25,6 +25,10 @@ On a Mac, the [clanka app](/cli/rpc/#the-app) is replaced too, if it is in
 `~/Applications` (or `$CLANKA_APP_DIR`). An app you deleted stays deleted. A
 running app goes on with the old version until you reopen it.
 
+The app carries its own `clanka`, and its update banner runs that one. Run
+from inside the app, `clanka upgrade` replaces the whole app where it is,
+and the `clanka` in `~/.local/bin` (or `$CLANKA_BIN_DIR`) if there is one.
+
 The plugin has to change with the CLI. A release that changes the database
 schema moves each companion to it the first time it opens one, and older
 builds refuse that companion after that.
