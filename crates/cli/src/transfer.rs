@@ -15,7 +15,7 @@ const KEY_FILE: &str = "key";
 /// Every companion under the souls directory. Opens no database, so it needs
 /// neither keys nor the embedding model.
 pub fn list(paths: &Paths) -> Result<()> {
-    let souls = paths.soul_files()?;
+    let souls = crate::actions::list(paths)?;
     if souls.is_empty() {
         println!(
             "No companions in {}. Make one with `clanka init <name>`.",
@@ -23,25 +23,17 @@ pub fn list(paths: &Paths) -> Result<()> {
         );
         return Ok(());
     }
-    for path in souls {
-        let soul = match Soul::load(&path) {
-            Ok(soul) => soul,
-            Err(e) => {
-                println!("?  {}\n   does not load: {e}", path.display());
-                continue;
-            }
+    for listed in souls {
+        let (Some(name), Some(id)) = (&listed.name, listed.id) else {
+            let why = listed.error.as_deref().unwrap_or_default();
+            println!("?  {}\n   does not load: {why}", listed.soul);
+            continue;
         };
-        let db = paths.data.join(format!("{}.db", soul.traits.id));
-        let memory = match std::fs::metadata(&db) {
-            Ok(meta) => format!("{:.1} MB of memory", meta.len() as f64 / 1_048_576.0),
-            Err(_) => "never opened".into(),
+        let memory = match listed.db_bytes {
+            Some(bytes) => format!("{:.1} MB of memory", bytes as f64 / 1_048_576.0),
+            None => "never opened".into(),
         };
-        println!(
-            "{}  {}\n   {}, {memory}",
-            soul.traits.name,
-            path.display(),
-            soul.traits.id
-        );
+        println!("{name}  {}\n   {id}, {memory}", listed.soul);
     }
     Ok(())
 }

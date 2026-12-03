@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/cli", "crates/py"]
+members = ["crates/core", "crates/cli", "crates/protocol", "crates/py"]
 
 [workspace.package]
 # One version for the workspace and hermes/clanka/plugin.yaml; a release is the
@@ -18,3 +18,4 @@ sha2 = "0.11.1"
 tempfile = "3"
 toml = "1.2.0"
 uuid = { version = "1.29.0", features = ["v7"] }
+

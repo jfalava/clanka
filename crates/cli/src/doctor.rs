@@ -6,11 +6,11 @@ use anyhow::{Context, Result, bail};
 use clanka::setup::{self, Config, Paths, SharedEmbedder};
 use clanka::status;
 use clanka_core::context::date;
-use clanka_core::model::SessionEnd;
+use clanka_protocol::model::Session;
 use clap::Subcommand;
 use std::path::{Path, PathBuf};
 
-use crate::SOUL_HELP;
+use crate::{SOUL_HELP, actions};
 
 const WHEN_HELP: &str = "A time in UTC as `clanka doctor log` prints it (2026-03-09T14:30:05, \
     2026-03-09T14:30 or 2026-03-09), or how long ago: 45m, 6h, 2d";
@@ -112,8 +112,9 @@ pub enum DoctorCommand {
     ///
     /// Irreversible. Removes each memory, its history and the turns no other memory cites,
     /// so what was said is gone from the transcript too. Works on seared memories, frozen
-    /// or not. If a memory had replaced an older one, the older one is current again. IDs
-    /// are the #numbers `clanka memories` prints.
+    /// or not. If a memory had replaced an older one, the older one is current again. When
+    /// one of the IDs is not there, nothing is deleted. IDs are the #numbers `clanka
+    /// memories` prints.
     #[command(after_long_help = "Example:\n  \
         clanka doctor delete ~/.config/clanka/souls/<id>.md 12")]
     Delete {
@@ -176,42 +177,35 @@ pub fn run(paths: &Paths, command: DoctorCommand) -> Result<()> {
     let open = |soul: &Path| setup::open(paths, soul, SharedEmbedder::load(paths)?, None);
     match command {
         DoctorCommand::Freeze { soul } => {
-            open(&soul)?.set_frozen(true)?;
+            actions::freeze(&mut open(&soul)?, true)?;
             clanka::ui::success(&format!(
                 "Frozen {}. Nothing writes to its memory until you unfreeze.",
                 soul.display()
             ));
         }
         DoctorCommand::Unfreeze { soul } => {
-            open(&soul)?.set_frozen(false)?;
+            actions::freeze(&mut open(&soul)?, false)?;
             clanka::ui::success(&format!(
                 "Unfrozen {}. Writes go through again.",
                 soul.display()
             ));
         }
         DoctorCommand::EndSession { soul } => {
-            let mut companion = open(&soul)?;
-            if companion.drop_dream()?.is_some() {
-                clanka::ui::success(&format!(
+            match actions::end_session(&mut open(&soul)?)?.ended {
+                Session::Dream => clanka::ui::success(&format!(
                     "Dropped the open dream of {}; nothing of it is kept.",
                     soul.display()
-                ));
-                return Ok(());
-            }
-            match companion.session_in_progress()? {
-                Some(session) => {
-                    companion.end_session(session, SessionEnd::Doctor)?;
-                    clanka::ui::success(&format!(
-                        "Ended the open conversation of {}. The next message starts a new one.",
-                        soul.display()
-                    ));
-                }
-                None => println!("{} has no conversation open.", soul.display()),
+                )),
+                Session::Conversation => clanka::ui::success(&format!(
+                    "Ended the open conversation of {}. The next message starts a new one.",
+                    soul.display()
+                )),
+                Session::None => println!("{} has no conversation open.", soul.display()),
             }
         }
         DoctorCommand::Log { soul, since } => {
             let since = when(&since, now())?;
-            let entries = open(&soul)?.writes_since(since - 1)?;
+            let entries = actions::log(&open(&soul)?, Some(since))?;
             for e in &entries {
                 let target = match e.target_id {
                     Some(id) => format!("{} #{id}", e.target),
@@ -229,7 +223,7 @@ pub fn run(paths: &Paths, command: DoctorCommand) -> Result<()> {
         }
         DoctorCommand::Rollback { soul, to } => {
             let to = when(&to, now())?;
-            let report = open(&soul)?.rollback_to(to - 1)?;
+            let report = actions::rollback(&mut open(&soul)?, to, None)?;
             clanka::ui::success(&format!(
                 "Rolled {} back to {} UTC: {} memories removed, {} restored to their earlier \
                  text, {} threads reopened, {} mood, note and section entries dropped.",
@@ -248,7 +242,7 @@ pub fn run(paths: &Paths, command: DoctorCommand) -> Result<()> {
             }
         }
         DoctorCommand::CheckFacts { soul } => {
-            let issues = open(&soul)?.check_facts()?;
+            let issues = actions::check_facts(&open(&soul)?)?;
             for issue in &issues {
                 match &issue.fact {
                     Some((key, value)) => println!(
@@ -275,24 +269,16 @@ pub fn run(paths: &Paths, command: DoctorCommand) -> Result<()> {
                 setup::open(paths, &soul, SharedEmbedder::load(paths)?, Some(model))?;
             status::phase("Re-reading memories");
             status::session().count("model call");
-            let reflection = companion.reinterpret(&ids)?;
+            let reread = actions::reinterpret(&mut companion, &ids)?;
             status::quiet();
-            let mut failed = 0;
-            for call in &reflection.calls {
-                if !call.ok {
-                    failed += 1;
-                    println!("  {}: {}", call.name, call.result);
-                }
+            for refused in &reread.refused {
+                println!("  {refused}");
             }
-            let done = reflection
-                .calls
-                .iter()
-                .filter(|c| c.ok && c.name == "reinterpret")
-                .count();
+            let (done, failed) = (reread.rewritten, reread.refused.len());
             println!(
                 "Re-read {done} of {} memories in {} model calls.",
                 ids.len(),
-                reflection.rounds
+                reread.model_calls
             );
             status::summary(&format!("Re-read {done} of {} memories", ids.len()));
             if done < ids.len() {
@@ -304,20 +290,21 @@ pub fn run(paths: &Paths, command: DoctorCommand) -> Result<()> {
             }
         }
         DoctorCommand::Delete { soul, ids: doomed } => {
-            let mut companion = open(&soul)?;
-            for id in doomed {
-                let deleted = companion
-                    .delete_memory(id)
-                    .with_context(|| format!("deleting memory {id}"))?;
-                let restored = match deleted.restored {
-                    Some(old) => format!("; #{old}, which it had replaced, is current again"),
-                    None => String::new(),
-                };
-                clanka::ui::success(&format!(
-                    "Deleted #{id} and {} turns only it cited{restored}.",
-                    deleted.turns.len()
-                ));
-            }
+            // All of them or none: one that is not there refuses before any goes.
+            let deleted = actions::delete(&mut open(&soul)?, &doomed)?;
+            let restored = match &deleted.restored[..] {
+                [] => String::new(),
+                [one] => format!("; #{one}, which one of them had replaced, is current again"),
+                many => format!(
+                    "; {}, which they had replaced, are current again",
+                    ids(many)
+                ),
+            };
+            clanka::ui::success(&format!(
+                "Deleted {} and {} turns only they cited{restored}.",
+                ids(&doomed),
+                deleted.turns.len()
+            ));
         }
         DoctorCommand::Reembed { soul } => {
             let embedder = SharedEmbedder::load(paths)?;

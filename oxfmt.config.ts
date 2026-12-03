@@ -32,7 +32,6 @@ export default defineConfig({
     "iac/**",
     "ingest/**",
     "router/**",
-    "web/**",
     "crates/**",
     ".cargo/**",
     "Cargo.toml",

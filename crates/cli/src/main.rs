@@ -13,16 +13,17 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod actions;
 mod debug;
 mod doctor;
 mod hermes;
 mod lore;
 mod probe;
+mod rpc;
 mod soul;
 mod tidy;
 mod transfer;
 mod upgrade;
-mod web;
 
 use doctor::DoctorCommand;
 use soul::{
@@ -275,56 +276,15 @@ enum Command {
         /// The TOML file of cases.
         cases: PathBuf,
     },
-    /// Look through what your companions remember, in a browser.
+    /// Serve this machine's companions to the clanka app, on stdin and stdout.
     ///
-    /// Serves a page from this machine and opens it: the companions set up here, and for
-    /// each one its mood and soul sections, every memory with its history and the turns it
-    /// was written from, what a query brings up, the write log and the facts that were
-    /// never said. It shows what `clanka memories`, `clanka recall`, `clanka doctor log` and
-    /// `clanka doctor check-facts` print, and like them it only reads: without --doctor the
-    /// page has nothing that changes a memory. (A companion that was never opened is listed,
-    /// and is not opened.)
-    ///
-    /// With --doctor the page also repairs, as `clanka doctor` does: freeze and unfreeze, end
-    /// the open conversation, roll back to before a write in the log, and delete or
-    /// re-interpret the memories you tick. A rollback and a delete first show what they would
-    /// remove. `clanka doctor delete-all` and `reembed` stay in the terminal.
-    ///
-    /// The server listens on 127.0.0.1 only and runs until Ctrl-C. The address it prints
-    /// ends in a token made for this run, and the page's requests are refused without it,
-    /// so another site open in your browser cannot read your memories through it, or change
-    /// them. Anyone you give the address to can, for as long as this runs. For a companion
-    /// on another machine, run it there with --no-open and forward the port over SSH, or
-    /// reach it over your tailnet with --tailnet.
-    #[command(after_long_help = "Example:\n  clanka web\n\n\
-        To repair from the page:\n  clanka web --doctor\n\n\
-        On another machine:\n  \
-        ssh -L 7333:127.0.0.1:7333 other-machine clanka web --no-open\n  \
-        # then open the address it prints, here\n\n\
-        Over your tailnet, once Tailscale Serve forwards the port:\n  \
-        tailscale serve --bg --https=7333 http://127.0.0.1:7333\n  \
-        clanka web --tailnet --no-open")]
-    Web {
-        /// The port on 127.0.0.1 to listen on.
-        #[arg(long, default_value_t = web::PORT)]
-        port: u16,
-        /// Print the address without opening a browser.
-        #[arg(long)]
-        no_open: bool,
-        /// Let the page repair a memory, not only read it.
-        ///
-        /// Re-interpreting memories needs the [model] in config.toml and its API key in the
-        /// environment `clanka web` runs in.
-        #[arg(long)]
-        doctor: bool,
-        /// Answer through Tailscale Serve too, at the names it forwards to this port.
-        ///
-        /// Serve must already send HTTPS on to http://127.0.0.1:<port>, and not through
-        /// Funnel. The page still needs this run's token; the address printed for the
-        /// tailnet carries it.
-        #[arg(long)]
-        tailnet: bool,
-    },
+    /// The app starts it: as a child process for the companions on its own Mac, and as
+    /// `ssh <machine> clanka rpc` for those on another machine, so it needs nothing but SSH
+    /// and this binary there. It speaks JSON-RPC 2.0, one message per line, and runs until
+    /// stdin closes. Nothing listens on a port: whoever can run it can already run every
+    /// other clanka command as you. Not for typing at.
+    #[command(after_long_help = "Example, as the app runs it:\n  ssh oci-box clanka rpc")]
+    Rpc,
     /// Download the embedding model config.toml names, if it is not here yet.
     ///
     /// Files already here are checked against the expected checksums, and any that is
@@ -611,7 +571,7 @@ impl Command {
             Self::Recall { .. } => "recall",
             Self::Eval { .. } => "eval",
             Self::Embedding => "embedding",
-            Self::Web { .. } => "web",
+            Self::Rpc => "rpc",
             Self::Hermes { command } => match command {
                 HermesCommand::Profile { .. } => "hermes profile",
                 HermesCommand::Nightshade { .. } => "hermes nightshade",
@@ -1044,12 +1004,7 @@ fn run(command: Command) -> Result<bool> {
             Ok(())
         }
         Command::Memories { soul } => memories(&paths, &soul),
-        Command::Web {
-            port,
-            no_open,
-            doctor,
-            tailnet,
-        } => web::serve(paths, port, !no_open, doctor, tailnet),
+        Command::Rpc => rpc::serve(paths),
         Command::Tics { replies, json } => tics(&replies, json),
         Command::Hermes {
             command:
@@ -1354,33 +1309,36 @@ fn tics(replies: &[PathBuf], json: bool) -> Result<()> {
 }
 
 fn memories(paths: &Paths, soul: &Path) -> Result<()> {
-    use clanka_core::model::{MemoryType, Section};
+    use clanka_protocol::model::Status;
     let companion = setup::open(paths, soul, SharedEmbedder::load(paths)?, None)?;
-    match companion.mood()? {
+    let overview = actions::overview(&companion, None)?;
+    match &overview.mood {
         Some(m) => println!(
             "Mood: valence {:+.1}, energy {:+.1}, warmth {:+.1}. Why: {}",
             m.valence, m.energy, m.warmth, m.cause
         ),
         None => println!("Mood: not set yet."),
     }
-    if let Some((_, note)) = companion.last_turn_note()? {
+    if let Some(note) = &overview.note {
         println!("Note for the next reply: {note}");
     }
-    for section in [Section::AboutUser, Section::Relationship] {
+    for section in &overview.sections {
         println!(
             "\n{}:\n{}",
-            section.as_str(),
-            companion
-                .section(section)?
+            section.name.as_str(),
+            section
+                .versions
+                .last()
+                .map(|v| v.content.as_str())
                 .filter(|c| !c.trim().is_empty())
-                .as_deref()
                 .unwrap_or("(empty)")
         );
     }
-    let all = companion.active_memories()?;
-    let (threads, memories): (Vec<_>, Vec<_>) = all
-        .iter()
-        .partition(|m| m.kind == MemoryType::OpenThread && m.resolved_at.is_none());
+    let all: Vec<_> = actions::memories(&companion)?
+        .into_iter()
+        .filter(|m| m.status == Status::Active)
+        .collect();
+    let (threads, memories): (Vec<_>, Vec<_>) = all.iter().partition(|m| m.is_open_thread());
     println!("\nOpen threads ({}):", threads.len());
     for m in threads {
         let urgency = m.urgency.map(|u| u.as_str()).unwrap_or("?");
@@ -1482,6 +1440,100 @@ mod tests {
     use clap::Parser;
     use clap::error::ErrorKind;
 
+    /// The commands the app runs, each as the `clanka rpc` method that does
+    /// what it does.
+    const IN_THE_APP: &[(&str, &str)] = &[
+        ("list", "list"),
+        ("memories", "memories"),
+        ("recall", "recall"),
+        ("doctor log", "doctor.log"),
+        ("doctor check-facts", "doctor.check_facts"),
+        ("doctor freeze", "doctor.freeze"),
+        ("doctor unfreeze", "doctor.unfreeze"),
+        ("doctor end-session", "doctor.end_session"),
+        ("doctor rollback", "doctor.rollback"),
+        ("doctor delete", "doctor.delete"),
+        ("doctor reinterpret", "doctor.reinterpret"),
+    ];
+
+    /// The commands that stay in the terminal, with everything under them.
+    const CLI_ONLY: &[&str] = &[
+        "chat",
+        "mcp",
+        "debug",
+        "eval",
+        "diagnostics",
+        "rpc",
+        // Too easy to do by accident from a window.
+        "doctor delete-all",
+    ];
+
+    /// The commands a later release brings to the app, with that release.
+    /// Each leaves this list for `IN_THE_APP` with its rpc method.
+    const LATER: &[(&str, u8)] = &[
+        ("soul", 2),
+        ("lore", 2),
+        ("init", 3),
+        ("embedding", 3),
+        ("doctor reembed", 3),
+        ("import", 3),
+        ("export", 3),
+        ("tidy", 3),
+        ("tics", 3),
+        ("upgrade", 4),
+        ("hermes", 5),
+    ];
+
+    /// Every command that runs something, as `parent child`.
+    fn leaves(command: &clap::Command, prefix: &str, into: &mut Vec<String>) {
+        let mut children = command
+            .get_subcommands()
+            .filter(|c| c.get_name() != "help")
+            .peekable();
+        if children.peek().is_none() {
+            into.push(prefix.to_owned());
+        }
+        for child in children {
+            let name = match prefix {
+                "" => child.get_name().to_owned(),
+                _ => format!("{prefix} {}", child.get_name()),
+            };
+            leaves(child, &name, into);
+        }
+    }
+
+    #[test]
+    fn every_command_is_in_the_app_or_says_why_not() {
+        use clap::CommandFactory;
+        let mut commands = Vec::new();
+        leaves(&super::Cli::command(), "", &mut commands);
+        let under =
+            |command: &str, list: &str| command == list || command.starts_with(&format!("{list} "));
+        for command in &commands {
+            let homes = [
+                IN_THE_APP.iter().any(|(c, _)| c == command),
+                CLI_ONLY.iter().any(|c| under(command, c)),
+                LATER.iter().any(|(c, _)| under(command, c)),
+            ];
+            assert_eq!(
+                homes.iter().filter(|h| **h).count(),
+                1,
+                "`clanka {command}` needs a `clanka rpc` method in IN_THE_APP, or a place in \
+                 CLI_ONLY or LATER, and only one"
+            );
+        }
+        for (command, method) in IN_THE_APP {
+            assert!(
+                commands.contains(&command.to_string()),
+                "no `clanka {command}`"
+            );
+            assert!(
+                clanka_protocol::METHODS.contains(method),
+                "`clanka {command}` has no `clanka rpc` method {method}"
+            );
+        }
+    }
+
     #[test]
     fn a_trailing_help_explains_every_command() {
         let parse = |line: &str| {
@@ -1500,7 +1552,7 @@ mod tests {
             "clanka recall help",
             "clanka eval help",
             "clanka embedding help",
-            "clanka web help",
+            "clanka rpc help",
             "clanka upgrade help",
             "clanka diagnostics help",
             "clanka soul help",

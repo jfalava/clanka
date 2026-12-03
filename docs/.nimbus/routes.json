@@ -58,6 +58,9 @@
     "/cli/recall",
     "/cli/recall/index.md",
     "/cli/recall/index.mdx",
+    "/cli/rpc",
+    "/cli/rpc/index.md",
+    "/cli/rpc/index.mdx",
     "/cli/soul",
     "/cli/soul/index.md",
     "/cli/soul/index.mdx",
@@ -70,9 +73,6 @@
     "/cli/upgrade",
     "/cli/upgrade/index.md",
     "/cli/upgrade/index.mdx",
-    "/cli/web",
-    "/cli/web/index.md",
-    "/cli/web/index.mdx",
     "/configuration",
     "/configuration/index.md",
     "/configuration/index.mdx",
@@ -139,11 +139,11 @@
     "/og/cli/mcp.png",
     "/og/cli/memories.png",
     "/og/cli/recall.png",
+    "/og/cli/rpc.png",
     "/og/cli/soul.png",
     "/og/cli/tics.png",
     "/og/cli/tidy.png",
     "/og/cli/upgrade.png",
-    "/og/cli/web.png",
     "/og/configuration.png",
     "/og/conversations/dreams.png",
     "/og/conversations/notation.png",
@@ -189,5 +189,5 @@
     "docs": ""
   },
   "opaqueNamespaces": [],
-  "builtAt": "2026-12-02T21:41:07.249Z"
+  "builtAt": "2026-12-03T12:20:59.179Z"
 }

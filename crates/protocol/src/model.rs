@@ -1,0 +1,288 @@
+//! What the methods answer with: a companion's memory as `clanka rpc` sends
+//! it. The shapes are the core's own (`clanka-core`), which `clanka rpc`
+//! converts through JSON; a test in the CLI fails when the two drift apart.
+//! Times are milliseconds since the epoch.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use uuid::Uuid;
+
+macro_rules! words {
+    ($(#[$meta:meta])* $name:ident { $($variant:ident = $text:literal),+ $(,)? }) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        pub enum $name {
+            $(#[serde(rename = $text)] $variant),+
+        }
+
+        impl $name {
+            pub const ALL: &'static [$name] = &[$($name::$variant),+];
+
+            /// The word the core stores and sends.
+            pub fn as_str(self) -> &'static str {
+                match self {
+                    $($name::$variant => $text),+
+                }
+            }
+        }
+    };
+}
+
+words! {
+    /// How deeply a memory is burned in, weakest first.
+    Level { Faint = "faint", Normal = "normal", Vivid = "vivid", Seared = "seared" }
+}
+
+words! {
+    MemoryType {
+        UserFact = "user_fact",
+        Preference = "preference",
+        Episode = "episode",
+        Relationship = "relationship",
+        Promise = "promise",
+        Opinion = "opinion",
+        OpenThread = "open_thread",
+        PersonaNote = "persona_note",
+    }
+}
+
+words! {
+    /// How urgently an open thread wants resolving.
+    Urgency { Simmering = "simmering", Hot = "hot" }
+}
+
+words! {
+    /// Whether a memory is current or another replaced it.
+    Status { Active = "active", Superseded = "superseded" }
+}
+
+words! {
+    Speaker { User = "user", Companion = "companion" }
+}
+
+words! {
+    /// The soul.md sections a companion writes itself.
+    Section { AboutUser = "about_user", Relationship = "relationship" }
+}
+
+words! {
+    /// What is open: a dream, a conversation, or neither.
+    Session { Dream = "dream", Conversation = "conversation", None = "none" }
+}
+
+/// One soul.md on the machine, read without opening its database.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Listed {
+    /// The soul.md's path, which every CLI command takes.
+    pub soul: String,
+    /// `None` when the soul.md does not load; `error` says why.
+    pub id: Option<Uuid>,
+    pub name: Option<String>,
+    /// The size of its database, or `None` when it was never opened.
+    pub db_bytes: Option<u64>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mood {
+    pub valence: f64,
+    pub energy: f64,
+    pub warmth: f64,
+    pub cause: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SectionVersion {
+    pub id: i64,
+    pub content: String,
+    pub persona_hash: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SectionHistory {
+    pub name: Section,
+    /// Every version, oldest first; the last one is current.
+    pub versions: Vec<SectionVersion>,
+}
+
+/// A companion at a glance: its state and what it keeps besides memories.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Overview {
+    pub id: Uuid,
+    pub name: String,
+    pub soul: String,
+    pub frozen: bool,
+    pub archived: bool,
+    /// Whether the soul.md no longer holds the persona its memories were written under.
+    pub persona_changed: bool,
+    pub session: Session,
+    /// Nights that ended and still wait to be slept on.
+    pub nights_waiting: usize,
+    pub mood: Option<Mood>,
+    /// The note the companion left itself for its next reply.
+    pub note: Option<String>,
+    pub sections: Vec<SectionHistory>,
+    /// The model that re-reads its memories, or `None` without a `[model]` for it.
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Memory {
+    pub id: i64,
+    pub kind: MemoryType,
+    pub level: Level,
+    pub facts: Map<String, Value>,
+    pub interpretation: String,
+    pub status: Status,
+    pub superseded_by: Option<i64>,
+    pub occurred_at: Option<i64>,
+    pub persona_hash: String,
+    pub strength: Option<f64>,
+    pub urgency: Option<Urgency>,
+    pub resolved_at: Option<i64>,
+    pub valence: Option<f64>,
+    pub dreamt: bool,
+    pub recall_count: i64,
+    pub last_recalled_session: Option<i64>,
+    pub source_turns: Vec<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl Memory {
+    /// An open thread that was not closed.
+    pub fn is_open_thread(&self) -> bool {
+        self.kind == MemoryType::OpenThread && self.resolved_at.is_none()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryVersion {
+    pub id: i64,
+    pub interpretation: String,
+    pub level: Level,
+    pub persona_hash: String,
+    pub reason: String,
+    pub drift_magnitude: Option<f64>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceTurn {
+    pub id: i64,
+    pub session: i64,
+    pub speaker: Speaker,
+    pub content: String,
+    pub echo: bool,
+    pub created_at: i64,
+}
+
+/// One memory's history and the turns it was written from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Detail {
+    /// Oldest first; the last one is current.
+    pub versions: Vec<MemoryVersion>,
+    pub turns: Vec<SourceTurn>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Recalled {
+    pub memory: Memory,
+    pub relevance: f64,
+    pub score: f64,
+}
+
+/// What a query brings up, best first, and the limits it was found under.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Found {
+    pub found: Vec<Recalled>,
+    pub limit: usize,
+    pub min_relevance: f64,
+    pub min_score: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WriteEntry {
+    pub id: i64,
+    pub actor: String,
+    pub action: String,
+    pub target: String,
+    pub target_id: Option<i64>,
+    pub payload: Value,
+    pub created_at: i64,
+}
+
+/// A memory with a fact never said in the turns it cites, or, with `fact`
+/// `None`, one with facts and no turns to check them against.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FactIssue {
+    pub memory: i64,
+    pub fact: Option<(String, String)>,
+}
+
+/// What deleting memories removes besides them, or removed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Deletion {
+    /// Turns no other memory cites, which leave the transcript.
+    pub turns: Vec<i64>,
+    /// Memories they had replaced, current again.
+    pub restored: Vec<i64>,
+}
+
+/// What a rollback undoes, or undid.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rollback {
+    pub removed: Vec<i64>,
+    pub restored: Vec<i64>,
+    pub reopened: Vec<i64>,
+    pub kept_seared: Vec<i64>,
+    pub state_rows: usize,
+}
+
+/// What a rollback would do, and the newest write-log entry it was worked out
+/// against, which the rollback itself sends back.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RollbackPlan {
+    pub plan: Rollback,
+    pub seen: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Frozen {
+    pub frozen: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ended {
+    /// What was open and no longer is.
+    pub ended: Session,
+}
+
+/// How re-reading memories went.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reread {
+    pub rewritten: usize,
+    pub model_calls: usize,
+    /// Calls of the model that were refused, each as `name: why`.
+    pub refused: Vec<String>,
+}

@@ -15,9 +15,8 @@ fn open(paths: &Paths, soul: &Path) -> Result<Companion> {
 
 /// What one query brings up, best first, with the numbers behind the order.
 pub fn recall(paths: &Paths, soul: &Path, query: &str) -> Result<()> {
-    let companion = open(paths, soul)?;
-    let found = companion.search(query, companion.ranking())?;
-    for r in &found {
+    let found = crate::actions::recall(&open(paths, soul)?, query)?;
+    for r in &found.found {
         println!(
             "{:.2} relevance, {:.2} score  #{} [{}, {}] {}",
             r.relevance,
@@ -28,13 +27,12 @@ pub fn recall(paths: &Paths, soul: &Path, query: &str) -> Result<()> {
             r.memory.interpretation
         );
     }
-    let ranking = companion.ranking();
     println!(
         "{} of at most {} memories (min_relevance {}, min_score {}).",
-        found.len(),
-        ranking.limit,
-        ranking.min_relevance,
-        ranking.min_score
+        found.found.len(),
+        found.limit,
+        found.min_relevance,
+        found.min_score
     );
     Ok(())
 }

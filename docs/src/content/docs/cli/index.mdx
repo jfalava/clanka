@@ -35,8 +35,6 @@ clanka memories ~/.config/clanka/souls/<id>.md
 - **Lore:** [lore](/cli/lore/) writes the world's lore and strikes what
   companions added that you don't want.
 - **Inspect:** [memories](/cli/memories/) prints what a companion remembers.
-  [web](/cli/web/) shows it in a browser, with each memory's history and
-  the turns it was written from.
   [recall](/cli/recall/) shows what one query brings up.
   [eval](/cli/eval/) measures recall over a cases file.
   [tics](/cli/tics/) finds prose tics in replies.
@@ -49,6 +47,8 @@ clanka memories ~/.config/clanka/souls/<id>.md
 - **Move:** [list](/cli/list/) shows the companions on this machine.
   [export](/cli/export/) and [import](/cli/import/) move one to another
   machine.
+- **App:** [rpc](/cli/rpc/) serves this machine's companions to the clanka
+  app, here or over SSH.
 - **Test:** [debug](/cli/debug/) sends sample program status to the
   terminal and draws the progress row for it.
 
@@ -131,7 +131,6 @@ the tab and in the session picker. A terminal that doesn't know the sequence ign
 | `init`, `embedding`                          | The share of each model file downloaded.                              |
 | `upgrade`                                    | The share of the release downloaded.                                  |
 | `hermes profile`, `nightshade` and `refresh` | The `hermes` call under way. `refresh` adds the share of profiles.    |
-| `web`                                        | `idle` while it serves, with its port and whether it can repair.      |
 
 A run ends as `done` with one line of what it did, as `error` with the
 reason, or as `idle` after Ctrl-C, and gives the window title back to the

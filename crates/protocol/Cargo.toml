@@ -1,0 +1,12 @@
+[package]
+name = "clanka-protocol"
+version.workspace = true
+description = "The messages `clanka rpc` and the clanka app exchange: JSON-RPC 2.0 and what each method takes and answers."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+uuid = { workspace = true, features = ["serde"] }

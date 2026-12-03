@@ -1,0 +1,431 @@
+//! `clanka rpc`: the clanka app's way in. JSON-RPC 2.0, one message per line,
+//! on stdin and stdout; the app starts it as a child on this machine and over
+//! `ssh <machine> clanka rpc` on another, so whoever may run it may already
+//! run `clanka` itself. Nothing listens on a port.
+//!
+//! Each request runs on a thread of its own and is answered once, after any
+//! `$/progress` about it. `$/cancelRequest` stops a request that has not
+//! changed anything yet; it is then answered with `RpcError::CANCELLED`.
+//! Every method is an action of [`crate::actions`], as its command runs it.
+//! A repair is noted in the diagnostics as the `clanka doctor` command it is.
+//!
+//! Companions are opened the first time a request names one and kept open,
+//! caught up with the disk before each request. stdout carries nothing but
+//! the protocol. The server ends when stdin does.
+
+use crate::actions;
+use anyhow::Result;
+use clanka::diagnostics::error_code;
+use clanka::setup::{self, Config, Paths, SharedEmbedder};
+use clanka_core::Companion;
+use clanka_core::diagnostics::{Event, ms_since};
+use clanka_core::doctor::REINTERPRET_BATCH;
+use clanka_core::soul::Soul;
+use clanka_protocol::model::{Frozen, Reread};
+use clanka_protocol::{
+    CANCEL, Cancel, CheckFacts, Delete, DeletePlan, DoRollback, EndSession, Freeze, GetDetail,
+    GetOverview, Greeting, Hello, Id, List, Log, Memories, Message, Method, PROGRESS, PROTOCOL,
+    PlanRollback, Progress, Recall, Reinterpret, RpcError, Unfreeze,
+};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::io::{BufRead, Write};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use uuid::Uuid;
+
+#[cfg(test)]
+#[path = "../../tests/common/mod.rs"]
+mod common;
+#[cfg(test)]
+mod tests;
+
+pub type Open = Box<dyn Fn(&Path) -> Result<Companion> + Send + Sync>;
+/// The name of the model a companion re-reads its memories on, if it has one.
+pub type ModelName = Box<dyn Fn(Uuid) -> Option<String> + Send + Sync>;
+type Handles = Mutex<HashMap<Uuid, Arc<Mutex<Companion>>>>;
+
+/// The companions of this machine, as `clanka rpc` serves them.
+pub struct Machine {
+    paths: Paths,
+    /// Opens a companion without a model, for reads and the repairs that need none.
+    open: Open,
+    opened: Handles,
+    model: ModelName,
+    /// Opens a companion on its model, to re-read memories. A second handle,
+    /// so a read never waits behind a call to the model.
+    on_model: Open,
+    rereaders: Handles,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn missing(message: impl Into<String>) -> anyhow::Error {
+    RpcError::new(RpcError::NOT_FOUND, message).into()
+}
+
+/// The request being answered: where its progress goes, and whether it was
+/// cancelled.
+pub struct Request<'a> {
+    id: Id,
+    cancelled: &'a AtomicBool,
+    out: &'a Out,
+}
+
+impl Request<'_> {
+    fn progress(&self, message: impl Into<String>) {
+        let progress = Progress {
+            id: self.id.clone(),
+            message: message.into(),
+        };
+        self.out.send(&Message::Notification {
+            method: PROGRESS.into(),
+            params: serde_json::to_value(progress).expect("progress serializes"),
+        });
+    }
+
+    /// Stops the request when it was cancelled. Called before anything changes.
+    fn check(&self) -> Result<()> {
+        if self.cancelled.load(Ordering::SeqCst) {
+            return Err(RpcError::new(RpcError::CANCELLED, "cancelled").into());
+        }
+        Ok(())
+    }
+}
+
+/// stdout, one whole line at a time.
+pub struct Out(Mutex<Box<dyn Write + Send>>);
+
+impl Out {
+    fn send(&self, message: &Message) {
+        let mut out = lock(&self.0);
+        // A peer that went away ends the server through stdin.
+        let _ = writeln!(out, "{}", message.encode()).and_then(|()| out.flush());
+    }
+}
+
+impl Machine {
+    pub fn new(paths: Paths, open: Open, model: ModelName, on_model: Open) -> Self {
+        Self {
+            paths,
+            open,
+            opened: Mutex::default(),
+            model,
+            on_model,
+            rereaders: Mutex::default(),
+        }
+    }
+
+    /// The handle to a companion from `kept`, or one `open` makes and `kept`
+    /// keeps. One that was never opened has no database, and looking at it
+    /// must not make one.
+    fn handle(
+        &self,
+        id: Uuid,
+        kept: &Handles,
+        open: &Open,
+        request: &Request,
+    ) -> Result<Arc<Mutex<Companion>>> {
+        if let Some(handle) = lock(kept).get(&id) {
+            return Ok(handle.clone());
+        }
+        let (soul, name) = self
+            .paths
+            .soul_files()?
+            .into_iter()
+            .find_map(|path| {
+                let soul = Soul::load(&path).ok()?;
+                (soul.traits.id == id).then_some((path, soul.traits.name))
+            })
+            .ok_or_else(|| missing(format!("no companion {id} here")))?;
+        if !self.paths.data.join(format!("{id}.db")).exists() {
+            return Err(missing(format!(
+                "{name} has never been opened, so it has no memory yet"
+            )));
+        }
+        request.check()?;
+        request.progress(format!("Opening {name}"));
+        let companion = open(&soul)?;
+        Ok(lock(kept)
+            .entry(id)
+            .or_insert_with(|| Arc::new(Mutex::new(companion)))
+            .clone())
+    }
+
+    /// Runs `read` on a companion that has caught up with the disk.
+    fn read<T>(
+        &self,
+        id: Uuid,
+        request: &Request,
+        read: impl FnOnce(&Companion) -> Result<T>,
+    ) -> Result<T> {
+        let handle = self.handle(id, &self.opened, &self.open, request)?;
+        let companion = caught_up(id, &handle, &self.opened)?;
+        read(&companion)
+    }
+
+    /// Runs a repair on a companion that has caught up with the disk, unless
+    /// the request was cancelled first.
+    fn repair<T>(
+        &self,
+        id: Uuid,
+        request: &Request,
+        command: &'static str,
+        work: impl FnOnce(&mut Companion) -> Result<T>,
+    ) -> Result<T> {
+        let handle = self.handle(id, &self.opened, &self.open, request)?;
+        let mut companion = caught_up(id, &handle, &self.opened)?;
+        request.check()?;
+        noted(&mut companion, command, work)
+    }
+
+    /// Has the companion re-read these memories on its model.
+    fn reread(&self, id: Uuid, ids: &[i64], request: &Request) -> Result<Reread> {
+        let Some(model) = (self.model)(id) else {
+            return Err(actions::refused(format!(
+                "no companion model configured to re-read the memories; add a [model] section \
+                 to {}",
+                self.paths.config_file().display()
+            )));
+        };
+        if ids.is_empty() || ids.len() > REINTERPRET_BATCH {
+            return Err(actions::refused(format!(
+                "between 1 and {REINTERPRET_BATCH} memories are re-read at a time"
+            )));
+        }
+        let handle = self.handle(id, &self.rereaders, &self.on_model, request)?;
+        let mut companion = caught_up(id, &handle, &self.rereaders)?;
+        request.check()?;
+        request.progress(format!("Asking {model} to re-read {} memories", ids.len()));
+        noted(&mut companion, "doctor reinterpret", |c| {
+            actions::reinterpret(c, ids)
+        })
+    }
+
+    /// The answer to one request.
+    pub fn answer(&self, method: &str, params: Value, request: &Request) -> Result<Value> {
+        fn call<M: Method>(
+            params: Value,
+            work: impl FnOnce(M::Params) -> Result<M::Result>,
+        ) -> Result<Value> {
+            let params = serde_json::from_value(params)
+                .map_err(|e| RpcError::new(RpcError::INVALID_PARAMS, e.to_string()))?;
+            Ok(serde_json::to_value(work(params)?)?)
+        }
+        let r = request;
+        match method {
+            Hello::NAME => call::<Hello>(params, |_| {
+                Ok(Greeting {
+                    protocol: PROTOCOL,
+                    clanka: env!("CARGO_PKG_VERSION").into(),
+                    os: std::env::consts::OS.into(),
+                    arch: std::env::consts::ARCH.into(),
+                })
+            }),
+            List::NAME => call::<List>(params, |_| actions::list(&self.paths)),
+            GetOverview::NAME => call::<GetOverview>(params, |p| {
+                self.read(p.companion, r, |c| {
+                    actions::overview(c, (self.model)(p.companion))
+                })
+            }),
+            Memories::NAME => {
+                call::<Memories>(params, |p| self.read(p.companion, r, actions::memories))
+            }
+            GetDetail::NAME => call::<GetDetail>(params, |p| {
+                self.read(p.companion, r, |c| actions::detail(c, p.memory))
+            }),
+            Recall::NAME => call::<Recall>(params, |p| {
+                self.read(p.companion, r, |c| actions::recall(c, &p.query))
+            }),
+            Log::NAME => call::<Log>(params, |p| {
+                self.read(p.companion, r, |c| actions::log(c, p.since))
+            }),
+            CheckFacts::NAME => {
+                call::<CheckFacts>(params, |p| self.read(p.companion, r, actions::check_facts))
+            }
+            Freeze::NAME => call::<Freeze>(params, |p| {
+                self.repair(p.companion, r, "doctor freeze", |c| {
+                    actions::freeze(c, true)
+                })?;
+                Ok(Frozen { frozen: true })
+            }),
+            Unfreeze::NAME => call::<Unfreeze>(params, |p| {
+                self.repair(p.companion, r, "doctor unfreeze", |c| {
+                    actions::freeze(c, false)
+                })?;
+                Ok(Frozen { frozen: false })
+            }),
+            EndSession::NAME => call::<EndSession>(params, |p| {
+                self.repair(p.companion, r, "doctor end-session", actions::end_session)
+            }),
+            DeletePlan::NAME => call::<DeletePlan>(params, |p| {
+                self.read(p.companion, r, |c| actions::delete_plan(c, &p.ids))
+            }),
+            Delete::NAME => call::<Delete>(params, |p| {
+                self.repair(p.companion, r, "doctor delete", |c| {
+                    actions::delete(c, &p.ids)
+                })
+            }),
+            PlanRollback::NAME => call::<PlanRollback>(params, |p| {
+                self.read(p.companion, r, |c| actions::rollback_plan(c, p.to))
+            }),
+            DoRollback::NAME => call::<DoRollback>(params, |p| {
+                self.repair(p.companion, r, "doctor rollback", |c| {
+                    actions::rollback(c, p.to, Some(p.seen))
+                })
+            }),
+            Reinterpret::NAME => {
+                call::<Reinterpret>(params, |p| self.reread(p.companion, &p.ids, r))
+            }
+            _ => Err(RpcError::new(RpcError::NO_METHOD, format!("no method {method:?}")).into()),
+        }
+    }
+}
+
+/// The companion behind a handle, caught up with the disk.
+fn caught_up<'a>(
+    id: Uuid,
+    handle: &'a Mutex<Companion>,
+    kept: &Handles,
+) -> Result<MutexGuard<'a, Companion>> {
+    let mut companion = lock(handle);
+    if let Err(e) = companion.refresh() {
+        // Its database was replaced or its soul.md no longer loads: the next
+        // request opens it again from what is there.
+        lock(kept).remove(&id);
+        return Err(e.into());
+    }
+    Ok(companion)
+}
+
+/// Runs `work` and notes it as a `command` event, as a run of the command
+/// itself is noted.
+fn noted<T>(
+    companion: &mut Companion,
+    command: &'static str,
+    work: impl FnOnce(&mut Companion) -> Result<T>,
+) -> Result<T> {
+    let started = std::time::Instant::now();
+    let done = work(companion);
+    companion.diagnose(&Event::Command {
+        name: command,
+        ms: ms_since(started),
+        outcome: if done.is_ok() { "ok" } else { "error" },
+        error: done.as_ref().err().map(error_code),
+    });
+    done
+}
+
+/// An error as the app is told it.
+fn rpc_error(error: &anyhow::Error) -> RpcError {
+    if let Some(error) = error.downcast_ref::<RpcError>() {
+        return error.clone();
+    }
+    let code = match error.downcast_ref::<clanka_core::Error>() {
+        Some(clanka_core::Error::NotFound(_)) => RpcError::NOT_FOUND,
+        Some(
+            clanka_core::Error::NotFrozen
+            | clanka_core::Error::Frozen
+            | clanka_core::Error::Archived
+            | clanka_core::Error::PersonaUnresolved
+            | clanka_core::Error::SessionClosed(_)
+            | clanka_core::Error::Seared(_)
+            | clanka_core::Error::Invalid(_),
+        ) => RpcError::REFUSED,
+        _ => RpcError::INTERNAL,
+    };
+    RpcError::new(code, format!("{error:#}"))
+}
+
+/// Serves `input` until it ends, answering on `output`.
+pub fn serve_on(
+    machine: Arc<Machine>,
+    input: impl BufRead,
+    output: impl Write + Send + 'static,
+) -> Result<()> {
+    let out = Arc::new(Out(Mutex::new(Box::new(output))));
+    let running: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>> = Arc::default();
+    let mut workers: Vec<std::thread::JoinHandle<()>> = Vec::new();
+    for line in input.lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        match Message::decode(&line) {
+            Err((id, error)) => out.send(&Message::Response {
+                id: id.unwrap_or(Value::Null),
+                outcome: Err(error),
+            }),
+            Ok(Message::Notification { method, params }) if method == CANCEL => {
+                if let Ok(Cancel { id }) = serde_json::from_value(params)
+                    && let Some(flag) = lock(&running).get(&id.to_string())
+                {
+                    flag.store(true, Ordering::SeqCst);
+                }
+            }
+            // Nothing else is sent to the server unasked.
+            Ok(Message::Notification { .. } | Message::Response { .. }) => {}
+            Ok(Message::Request { id, method, params }) => {
+                let cancelled = Arc::new(AtomicBool::new(false));
+                lock(&running).insert(id.to_string(), cancelled.clone());
+                let (machine, out, running) = (machine.clone(), out.clone(), running.clone());
+                workers.push(std::thread::spawn(move || {
+                    let request = Request {
+                        id: id.clone(),
+                        cancelled: &cancelled,
+                        out: &out,
+                    };
+                    let outcome = machine
+                        .answer(&method, params, &request)
+                        .map_err(|e| rpc_error(&e));
+                    lock(&running).remove(&id.to_string());
+                    out.send(&Message::Response { id, outcome });
+                }));
+            }
+        }
+        workers.retain(|worker| !worker.is_finished());
+    }
+    // Requests already sent finish, so a repair the app asked for before it
+    // closed is not half done.
+    for worker in workers {
+        let _ = worker.join();
+    }
+    Ok(())
+}
+
+/// `clanka rpc`: serves this machine's companions on stdin and stdout.
+pub fn serve(paths: Paths) -> Result<()> {
+    // The embedding model loads with the first companion opened, and once.
+    let embedder: Arc<Mutex<Option<SharedEmbedder>>> = Arc::default();
+    let opener = |on_model: bool| -> Result<Open> {
+        let paths = Paths::get()?;
+        let embedder = embedder.clone();
+        Ok(Box::new(move |soul: &Path| {
+            let embedder = {
+                let mut loaded = lock(&embedder);
+                match &*loaded {
+                    Some(embedder) => embedder.clone(),
+                    None => loaded.insert(SharedEmbedder::load(&paths)?).clone(),
+                }
+            };
+            // config.toml is read each time, so an edit needs no restart.
+            let model = match on_model {
+                true => Config::load(&paths)?.model_of(soul)?,
+                false => None,
+            };
+            setup::open(&paths, soul, embedder, model.as_ref())
+        }))
+    };
+    let named = Paths::get()?;
+    let model: ModelName =
+        Box::new(move |id| Config::load(&named).ok()?.model_for(id).map(|m| m.model));
+    let machine = Machine::new(paths, opener(false)?, model, opener(true)?);
+    serve_on(
+        Arc::new(machine),
+        std::io::stdin().lock(),
+        std::io::stdout(),
+    )
+}

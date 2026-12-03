@@ -8,8 +8,7 @@
       "docs",
       "iac",
       "ingest",
-      "router",
-      "web"
+      "router"
     ],
     "catalogs": {
       "effect": {

@@ -1,0 +1,92 @@
+---
+title: rpc
+description: Serve this machine's companions to the clanka app on stdin and stdout, as JSON-RPC 2.0.
+---
+
+```sh
+clanka rpc
+```
+
+The way the clanka app reaches companions. You don't type at it: the app
+starts it as a child process for the companions on its own Mac, and for
+those on another machine runs
+
+```sh
+ssh -o BatchMode=yes <machine> 'PATH="$HOME/.local/bin:$PATH" exec clanka rpc'
+```
+
+so that machine needs SSH with a key the app can use without asking, and
+`clanka` in `~/.local/bin` (where the installer puts it) or on the `PATH`.
+Nothing listens on a port, and there is no token: whoever can run
+`clanka rpc` can already run every other clanka command as you. A machine
+whose clanka has no `rpc` yet shows as too old in the app; `clanka upgrade`
+there fixes it.
+
+It runs until its standard input closes. Requests already sent when it
+closes are finished first.
+
+## The app
+
+The app lists the machines you added and the companions on each, and shows
+for the one you pick what the old browser page showed: its overview (mood,
+note, soul sections, open threads, memories by type and level), every
+memory with its facts, history and the turns it was written from, what a
+query brings up, the write log, and the doctor's repairs.
+
+Repairs are off when the app starts. The doctor switch turns them on for one
+companion at a time, and nothing freezes on its own. A delete and a rollback
+show what they would remove, from the core's own plan, and ask first; a
+rollback also asks you to type the companion's name. `doctor delete-all` is
+not in the app.
+
+## The protocol
+
+[JSON-RPC 2.0](https://www.jsonrpc.org/specification), one message per
+line in UTF-8, on stdin and stdout. stdout carries nothing else; clanka's
+notes go to stderr. The `clanka-protocol` crate declares every method, its
+parameters and its answer, and both the app and `clanka rpc` are built
+from it.
+
+The first request is `hello`. It answers the protocol version, which the
+app compares with its own and refuses to go on when they differ, the clanka
+version, and the machine's OS and architecture.
+
+| Method                 | Does what                                               |
+| ---------------------- | ------------------------------------------------------- |
+| `list`                 | [`clanka list`](/cli/list/)                             |
+| `overview`             | A companion's state, mood, note and soul sections       |
+| `memories`             | [`clanka memories`](/cli/memories/), every memory       |
+| `memory`               | One memory's history and the turns it cites             |
+| `recall`               | [`clanka recall`](/cli/recall/)                         |
+| `doctor.log`           | [`clanka doctor log`](/cli/doctor/#log)                 |
+| `doctor.check_facts`   | [`clanka doctor check-facts`](/cli/doctor/#check-facts) |
+| `doctor.freeze`        | [`clanka doctor freeze`](/cli/doctor/#freeze)           |
+| `doctor.unfreeze`      | [`clanka doctor unfreeze`](/cli/doctor/#unfreeze)       |
+| `doctor.end_session`   | [`clanka doctor end-session`](/cli/doctor/#end-session) |
+| `doctor.delete_plan`   | What a delete would remove; changes nothing             |
+| `doctor.delete`        | [`clanka doctor delete`](/cli/doctor/#delete)           |
+| `doctor.rollback_plan` | What a rollback would undo; changes nothing             |
+| `doctor.rollback`      | [`clanka doctor rollback`](/cli/doctor/#rollback)       |
+| `doctor.reinterpret`   | [`clanka doctor reinterpret`](/cli/doctor/#reinterpret) |
+
+Each method runs what its command runs and answers with the data the
+command prints. A repair is written to the log, and noted in
+[diagnostics](/cli/diagnostics/), as its command is. `doctor.rollback` takes
+back the `seen` its plan answered, and is refused when the memory was
+written to after the plan.
+
+Requests run side by side. While one runs, `clanka rpc` may send
+`$/progress` notifications about it (`{ "id", "message" }`), such as
+`Opening Nova` while a companion's database opens. Send
+`$/cancelRequest` with a request's `id` to stop it: a request that has not
+changed anything yet answers with error `-32800`.
+
+| Error code          | Means                                                     |
+| ------------------- | --------------------------------------------------------- |
+| `-32001`            | No such companion or memory, or it was never opened       |
+| `-32002`            | Refused as things stand: not frozen, seared, no `[model]` |
+| `-32800`            | Cancelled                                                 |
+| `-32700` … `-32603` | JSON-RPC's own: not JSON, no such method, bad parameters  |
+
+A companion that was never opened is listed and not opened, so looking at
+it creates no database.
