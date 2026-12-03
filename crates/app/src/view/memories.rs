@@ -2,11 +2,12 @@
 //! with its facts, what was said and its history. With the doctor on, ticks
 //! for deleting and re-reading.
 
-use super::parts::{Mark, heading, level, mark, marks, meta, nothing, para, scroll, section};
+use super::parts::{level, mark, marks, nothing, para, scroll, section};
 use crate::actions;
 use crate::state::{App, Asking, Open, REREAD_BATCH};
 use crate::text;
 use clanka_protocol::model::{Level, Memory, MemoryType, Speaker, Status};
+use jfalava_ui_rune::{Tone, meta};
 use rune::{Align, El, col, row, text as label};
 use rune_kit::{
     Button, ButtonVariant, Cell, Checkbox, ControlSize, IconButton, IconButtonVariant, Kit, Select,
@@ -59,6 +60,8 @@ fn filters(s: &App, open: &Open, k: &Kit, layer: &mut Vec<El>) -> El {
     let statuses: Vec<&str> = STATUSES.iter().map(|(w, _)| *w).collect();
     let close = |s: &mut App| s.menu = None;
     let find = TextInput::new(&open.find)
+        // What people type, in the brand's serif, as jfa.dev sets inputs.
+        .text_style(jfalava_ui_rune::input(k))
         .label("Find")
         .placeholder("Words in a memory or its facts, or #12")
         .width(Some(250.0))
@@ -318,7 +321,7 @@ fn facts(open: &Open, m: &Memory, k: &Kit) -> El {
             )
             .child(para(k, text::fact(value)).grow(1.0).shrink());
         if unsaid {
-            r = r.child(mark(k, "never said", Mark::Danger));
+            r = r.child(mark(k, "never said", Tone::Danger));
         }
         c = c.child(r);
     }
@@ -434,7 +437,7 @@ fn said(open: &Open, k: &Kit) -> El {
                 .center_y()
                 .flex_wrap()
                 .child(meta(k, text::when(v.created_at)).w(130.0))
-                .child(mark(k, &v.reason, Mark::Neutral))
+                .child(mark(k, &v.reason, Tone::Neutral))
                 .child(level(k, v.level));
             if let Some(drift) = v.drift_magnitude {
                 head = head.child(meta(k, format!("drift {drift:.2}")).w(80.0));
@@ -576,5 +579,5 @@ pub fn tab(s: &App, open: &Open, k: &Kit, layer: &mut Vec<El>) -> El {
             String::new()
         }
     );
-    c.child(middle).child(heading(k, count).pb(12.0))
+    c.child(middle).child(meta(k, count).pb(12.0))
 }

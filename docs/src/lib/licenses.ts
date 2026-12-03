@@ -57,6 +57,13 @@ export const crates = [
     "excerpt": "MIT License\nCopyright (c) 2026 Jorge Fernando Álava\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
   },
   {
+    "name": "jfalava-ui-rune",
+    "version": "0.1.0",
+    "license": "MIT AND OFL-1.1",
+    "licenseUrl": "https://github.com/jfalava/ui/blob/2e8e6ddc8e04e9fbc6583d497b6231fb4bb87288/rune/LICENSE",
+    "excerpt": "MIT License\nCopyright (c) 2026 Jorge Fernando Álava\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
+  },
+  {
     "name": "keyring-core",
     "version": "1.0.1",
     "license": "MIT OR Apache-2.0",

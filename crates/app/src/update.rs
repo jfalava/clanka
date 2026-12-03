@@ -1,5 +1,5 @@
 //! The app's own updates. At launch an app running from its bundle asks
-//! GitHub for the latest release; when it is newer, a banner offers it.
+//! GitHub for the latest release; when it is newer, a badge offers it.
 //! Update runs the bundle's own `clanka upgrade`, which replaces the bundle
 //! and the CLI in ~/.local/bin (see `crates/cli/src/upgrade.rs`), and
 //! Relaunch opens the new bundle and quits this one. A development build is
@@ -16,7 +16,7 @@ const LATEST: &str = "https://api.github.com/repos/jfalava/clanka/releases/lates
 /// How many of the last lines `clanka upgrade` wrote explain a failure.
 const LINES: usize = 12;
 
-/// Where an update stands, as the banner says it.
+/// Where an update stands, as the badge says it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Update {
     /// This release is newer than the app.
@@ -29,7 +29,7 @@ pub enum Update {
     },
 }
 
-/// The work behind the banner, on a thread of its own.
+/// The work behind the badge, on a thread of its own.
 pub enum Task {
     /// The latest release, when it is newer than the app.
     Check(JoinHandle<Option<String>>),
@@ -51,7 +51,7 @@ pub fn newer(latest: &str, current: &str) -> bool {
 }
 
 /// Asks GitHub for the latest release, with the system's curl. Any failure
-/// (offline, rate limited) is no update: the banner stays away.
+/// (offline, rate limited) is no update: the badge stays away.
 fn latest_newer() -> Option<String> {
     let output = Command::new("/usr/bin/curl")
         .args(["-fsSL", "--max-time", "20", "-H"])
@@ -87,6 +87,43 @@ fn upgrade(bundle: &Path) -> Result<(), String> {
     Err(lines[lines.len().saturating_sub(LINES)..].join("\n"))
 }
 
+/// Whether `clanka upgrade` will replace the Hermes plugin and restart the
+/// gateway: the test `install()` in `crates/cli/src/upgrade.rs` makes, the
+/// plugin's `_clanka.abi3.so` (`hermes::EXTENSION`) being a file under
+/// Hermes's root. That root is `hermes::home()` in `crates/cli/src/hermes.rs`:
+/// `$HERMES_HOME` with a `profiles/<name>` suffix stripped, or `~/.hermes`.
+/// The app has no dependency on the CLI, so this repeats it; keep the two in
+/// step.
+pub fn hermes_plugin() -> bool {
+    let home = match std::env::var_os("HERMES_HOME") {
+        Some(home) => hermes_root(PathBuf::from(home)),
+        None => match std::env::var_os("HOME") {
+            Some(home) => PathBuf::from(home).join(".hermes"),
+            None => return false,
+        },
+    };
+    has_plugin(&home)
+}
+
+/// Whether Hermes at `home` has clanka's plugin installed.
+pub fn has_plugin(home: &Path) -> bool {
+    home.join("plugins/clanka/_clanka.abi3.so").is_file()
+}
+
+/// `root()` in `crates/cli/src/hermes.rs`: a profile's directory's root.
+pub fn hermes_root(home: PathBuf) -> PathBuf {
+    let mut dir = home.as_path();
+    while let Some(parent) = dir.parent() {
+        if parent.file_name() == Some(std::ffi::OsStr::new("profiles"))
+            && let Some(root) = parent.parent()
+        {
+            return root.to_owned();
+        }
+        dir = parent;
+    }
+    home
+}
+
 fn spawn<T: Send + 'static>(app: &App, work: impl FnOnce() -> T + Send + 'static) -> JoinHandle<T> {
     let wake = app.waker.clone().unwrap_or_else(|| Arc::new(|| {}));
     std::thread::spawn(move || {
@@ -98,9 +135,10 @@ fn spawn<T: Send + 'static>(app: &App, work: impl FnOnce() -> T + Send + 'static
 
 /// At launch, from a bundle only: removes the bundle an update left beside
 /// this one (`.Clanka.app.old`, kept while the old app still ran from it),
-/// then asks for the latest release.
+/// then asks for the latest release, and looks for the Hermes plugin once.
 pub fn check(app: &mut App) {
     let Some(bundle) = bundle() else { return };
+    app.hermes = hermes_plugin();
     if let Some(name) = bundle.file_name() {
         let old = bundle.with_file_name(format!(".{}.old", name.to_string_lossy()));
         if old.is_dir() {
@@ -110,7 +148,7 @@ pub fn check(app: &mut App) {
     app.update_task = Some(Task::Check(spawn(app, latest_newer)));
 }
 
-/// The banner's Update: runs `clanka upgrade` from the bundle.
+/// The badge's Update and Try again: runs `clanka upgrade` from the bundle.
 pub fn start(app: &mut App) {
     let (Some(Update::Available(latest) | Update::Failed { latest, .. }), Some(bundle)) =
         (app.update.clone(), bundle())
@@ -118,10 +156,11 @@ pub fn start(app: &mut App) {
         return;
     };
     app.update = Some(Update::Updating(latest.clone()));
+    app.update_details = false;
     app.update_task = Some(Task::Run(latest, spawn(app, move || upgrade(&bundle))));
 }
 
-/// The banner's Relaunch: opens the new bundle as a new process and quits this one.
+/// The badge's Relaunch: opens the new bundle as a new process and quits this one.
 pub fn relaunch(app: &mut App, tx: &mut rune::Tx) {
     let (Some(Update::Done(latest)), Some(bundle)) = (app.update.clone(), bundle()) else {
         return;
@@ -144,7 +183,7 @@ pub fn relaunch(app: &mut App, tx: &mut rune::Tx) {
     }
 }
 
-/// Takes in a finished check or upgrade. True when the banner changed.
+/// Takes in a finished check or upgrade. True when the badge changed.
 pub fn poll(app: &mut App) -> bool {
     let finished = match &app.update_task {
         Some(Task::Check(h)) => h.is_finished(),

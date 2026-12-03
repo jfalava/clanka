@@ -763,6 +763,7 @@ name = "clanka-app"
 version = "0.6.2"
 dependencies = [
  "clanka-protocol",
+ "jfalava-ui-rune",
  "rune",
  "rune-kit",
  "serde",
@@ -2153,6 +2154,16 @@ dependencies = [
  "clap",
  "indicatif",
  "serde",
+]
+
+[[package]]
+name = "jfalava-ui-rune"
+version = "0.1.0"
+source = "git+https://github.com/jfalava/ui?rev=2e8e6ddc8e04e9fbc6583d497b6231fb4bb87288#2e8e6ddc8e04e9fbc6583d497b6231fb4bb87288"
+dependencies = [
+ "rune",
+ "rune-kit",
+ "serde_json",
 ]
 
 [[package]]

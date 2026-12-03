@@ -15,130 +15,112 @@ use crate::state::{App, CompanionKey, Link, Machine, Open, Repair, Selected, Tab
 use crate::text;
 use crate::update::Update;
 use clanka_protocol::model::{Listed, Session};
-use parts::{Tone, code, heading, meta, nothing, notice, para};
+use jfalava_ui_rune::{Callout, Tone, UpdateBadge, UpdateState, code, meta};
+use parts::{nothing, notice, para};
 use rune::{Cx, El, col, row, text as label};
 use rune_kit::shell::{SidebarToggle, SplitView};
 use rune_kit::{
-    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, SegmentedControl,
-    Sidebar, SidebarRow, SidebarSection, Spinner, Switch, Toolbar, glyphs,
+    Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonVariant, Kit,
+    SegmentedControl, Sidebar, SidebarRow, SidebarSection, Spinner, Switch, Toolbar, glyphs,
 };
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
-    let k = Kit::neutral(cx.system_dark());
+    let k = jfalava_ui_rune::kit(cx.system_dark());
     let mut layer = Vec::new();
     let main = match &s.selected {
         Some(Selected::Companion(_)) if s.open.is_some() => {
-            companion(s, s.open.as_ref().expect("checked"), &k, &mut layer)
+            companion(s, s.open.as_ref().expect("checked"), k, &mut layer)
         }
         Some(Selected::Machine(name)) => match s.machine(name) {
-            Some(m) => machine_page(s, m, &k),
-            None => welcome(&k),
+            Some(m) => machine_page(s, m, k),
+            None => welcome(k),
         },
-        _ => welcome(&k),
+        _ => welcome(k),
     };
-    let main = match update_banner(s, &k) {
-        Some(banner) => col()
-            .w_full()
-            .h_full()
-            .min_h(0.0)
-            .child(row().w_full().px(20.0).pt(20.0).child(banner))
-            .child(main.grow(1.0).min_h(0.0)),
-        None => main,
-    };
-    dialogs::confirm(s, &k, &mut layer);
-    dialogs::add_machine(s, &k, &mut layer);
+    dialogs::confirm(s, k, &mut layer);
+    dialogs::add_machine(s, k, &mut layer);
+    update_details(s, k, &mut layer);
+    layer.extend(update_badge(s, k, cx.is_reduced_motion()));
     let body = SplitView::new(main)
-        .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar(s, &k))
-        .toolbar(toolbar(s, &k))
+        .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar(s, k))
+        .toolbar(toolbar(s, k))
         .titlebar_inset(cx.titlebar_inset())
         .frame_inset(8.0)
         .toolbar_in_panel()
         .sidebar_toggle(SidebarToggle::new().in_header())
         .reduced_motion(cx.is_reduced_motion())
-        .build(&k);
+        .build(k);
     rune_kit::root(body, layer)
 }
 
-// THE UPDATE BANNER
+// THE UPDATE BADGE
 
-/// A newer release, the upgrade to it, or how that went.
-fn update_banner(s: &App, k: &Kit) -> Option<El> {
-    let update = s.update.as_ref()?;
-    let later = || {
-        Button::new("Later")
-            .variant(ButtonVariant::Ghost)
-            .control_size(ControlSize::Small)
-            .on_press(|s: &mut App| s.update = None)
-            .build(k)
-            .key("update-later")
+/// A newer release, the upgrade to it, or how that went, as a pill in the
+/// window's bottom right.
+fn update_badge(s: &App, k: &Kit, reduced_motion: bool) -> Option<El> {
+    let state = match s.update.as_ref()? {
+        Update::Available(latest) => UpdateState::Available {
+            version: latest.clone(),
+        },
+        // `clanka upgrade` reports no progress to the app yet, so a spinner.
+        Update::Updating(_) => UpdateState::Installing,
+        Update::Done(latest) => UpdateState::Done {
+            version: latest.clone(),
+        },
+        Update::Failed { .. } => UpdateState::Failed,
     };
-    let update_button = |title: &str| {
-        Button::new(title)
-            .variant(ButtonVariant::Contrast)
-            .control_size(ControlSize::Small)
-            .on_press(crate::update::start)
-            .build(k)
-            .key("update-now")
+    let mut badge = UpdateBadge::new("update", state)
+        .app("clanka")
+        // Updating restarts the gateway only where the Hermes plugin is.
+        .help(s.hermes.then_some("This will restart Hermes' gateway"))
+        // 16 points inside the panel SplitView insets 8 from the window.
+        .inset(24.0)
+        .reduced_motion(reduced_motion)
+        .on_update(|s: &mut App, _| crate::update::start(s))
+        .on_relaunch(crate::update::relaunch)
+        .on_details(|s: &mut App, _| s.update_details = true)
+        .on_close(|s: &mut App, _| s.update = None);
+    if let Some(Update::Updating(latest)) = &s.update {
+        badge = badge.title(format!("Updating to {latest}…"));
+    }
+    Some(badge.build(k))
+}
+
+/// A failed update's Details: the last lines `clanka upgrade` wrote.
+fn update_details(s: &App, k: &Kit, layer: &mut Vec<El>) {
+    let Some(Update::Failed { latest, why }) = &s.update else {
+        return;
     };
-    let (tone, body, buttons) = match update {
-        Update::Available(latest) => (
-            Tone::Plain,
-            para(
-                k,
-                format!(
-                    "clanka {latest} is out; this app is {}. Updating replaces the app and the \
-                     clanka in ~/.local/bin, and the Hermes plugin, restarting its gateway, if \
-                     you use it.",
-                    env!("CARGO_PKG_VERSION")
-                ),
-            ),
-            vec![update_button("Update"), later()],
-        ),
-        Update::Updating(latest) => (
-            Tone::Plain,
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(Spinner::new().size(12.0).build(k))
-                .child(para(k, format!("Updating to clanka {latest}…"))),
-            Vec::new(),
-        ),
-        Update::Done(latest) => (
-            Tone::Plain,
-            para(
-                k,
-                format!("Updated to clanka {latest}. Relaunch the app to use it."),
-            ),
-            vec![
-                Button::new("Relaunch")
-                    .variant(ButtonVariant::Contrast)
-                    .control_size(ControlSize::Small)
-                    .on_press_tx(crate::update::relaunch)
-                    .build(k)
-                    .key("relaunch"),
-                later(),
-            ],
-        ),
-        Update::Failed { latest, why } => (
-            Tone::Warn,
+    if !s.update_details {
+        return;
+    }
+    let close = |s: &mut App| s.update_details = false;
+    Dialog::new("update-details", "The update failed")
+        .description(format!(
+            "clanka upgrade did not install {latest}. The last lines it wrote:"
+        ))
+        .width(560.0)
+        .fit()
+        .open(true)
+        .close_button(false)
+        .on_close(close)
+        .child(
             col()
                 .w_full()
-                .gap(8.0)
-                .child(para(k, format!("The update to clanka {latest} failed.")))
-                .child(code(k, why.clone())),
-            vec![update_button("Try again"), later()],
-        ),
-    };
-    Some(
-        parts::boxed(k, tone).key("update").child(
-            row()
-                .w_full()
+                .padding(16.0)
+                .pt(0.0)
                 .gap(12.0)
-                .items_start()
-                .child(body.grow(1.0).shrink())
-                .children(buttons),
-        ),
-    )
+                .child(code(k, why.clone()).key("update-why"))
+                .child(
+                    row().w_full().justify_end().child(
+                        Button::new("Close")
+                            .on_press(close)
+                            .build(k)
+                            .key("update-details-close"),
+                    ),
+                ),
+        )
+        .build(k, layer);
 }
 
 // THE SIDEBAR
@@ -361,16 +343,20 @@ fn machine_page(s: &App, m: &Machine, k: &Kit) -> El {
         // A failure with advice has it first, then what the process said.
         Link::Failed(why) => match why.split_once("\n\n") {
             Some((advice, said)) => c
-                .child(notice(k, Tone::Warn, advice).key("advice"))
+                .child(notice(k, Tone::Danger, advice).key("advice"))
                 .child(code(k, said).key("failure")),
             None => c
-                .child(notice(k, Tone::Warn, "This machine could not be reached."))
+                .child(notice(
+                    k,
+                    Tone::Danger,
+                    "This machine could not be reached.",
+                ))
                 .child(code(k, why.clone()).key("failure")),
         },
         Link::Mismatch(why) => c
             .child(notice(
                 k,
-                Tone::Warn,
+                Tone::Warning,
                 "The app and this machine's clanka speak different protocols.",
             ))
             .child(para(k, why.clone()).key("mismatch")),
@@ -378,7 +364,7 @@ fn machine_page(s: &App, m: &Machine, k: &Kit) -> El {
     if let Some(error) = &m.companions.error {
         c = c.child(notice(
             k,
-            Tone::Warn,
+            Tone::Warning,
             format!("The companions could not be listed: {error}"),
         ));
     }
@@ -469,9 +455,9 @@ fn notices(s: &App, open: &Open, k: &Kit) -> Vec<El> {
     let mut out = Vec::new();
     if o.frozen {
         let mut n = row().w_full().gap(12.0).center_y().child(
-            parts::notice(
+            notice(
                 k,
-                Tone::Warn,
+                Tone::Warning,
                 if s.doctor_on() {
                     "Frozen by the doctor: nothing writes to this memory until you unfreeze."
                 } else {
@@ -497,7 +483,7 @@ fn notices(s: &App, open: &Open, k: &Kit) -> Vec<El> {
     if o.persona_changed {
         out.push(notice(
             k,
-            Tone::Warn,
+            Tone::Warning,
             "The persona in its soul.md changed since these memories were written. Nothing talks \
              to it until you settle that with `clanka soul continue`, `update` or `fork`.",
         ));
@@ -505,7 +491,7 @@ fn notices(s: &App, open: &Open, k: &Kit) -> Vec<El> {
     if o.archived {
         out.push(notice(
             k,
-            Tone::Plain,
+            Tone::Neutral,
             "Archived by a fork: this memory is kept as it was and nothing writes to it.",
         ));
     }
@@ -527,7 +513,7 @@ fn repair_status(open: &Open, k: &Kit) -> Option<El> {
             .key("dismiss-repair")
     };
     let boxed = |tone, body: El, action: Option<El>| {
-        parts::boxed(k, tone).key("repair-status").child(
+        Callout::new(tone).build(k).key("repair-status").child(
             row()
                 .w_full()
                 .gap(12.0)
@@ -556,21 +542,25 @@ fn repair_status(open: &Open, k: &Kit) -> Option<El> {
                 .center_y()
                 .child(Spinner::new().size(12.0).build(k))
                 .child(para(k, format!("{what}…")));
-            Some(boxed(Tone::Plain, body, cancel))
+            Some(boxed(Tone::Neutral, body, cancel))
         }
         Repair::Done { summary, notes } => {
             let body = col()
                 .gap(4.0)
                 .child(para(k, summary.clone()))
                 .children(notes.iter().map(|n| meta(k, n.clone())));
-            Some(boxed(Tone::Plain, body, Some(dismiss())))
+            Some(boxed(Tone::Neutral, body, Some(dismiss())))
         }
         Repair::Failed(why) => {
             let body = col()
                 .gap(4.0)
-                .child(heading(k, "The repair did not go through").color(k.c.danger.fg))
+                .child(
+                    para(k, "The repair did not go through")
+                        .font(k.ty.ui_medium)
+                        .color(k.c.danger.fg),
+                )
                 .child(para(k, why.clone()));
-            Some(boxed(Tone::Warn, body, Some(dismiss())))
+            Some(boxed(Tone::Danger, body, Some(dismiss())))
         }
     }
 }
@@ -590,7 +580,7 @@ fn companion(s: &App, open: &Open, k: &Kit, layer: &mut Vec<El>) -> El {
             "tab-error",
             col().w_full().child(notice(
                 k,
-                Tone::Warn,
+                Tone::Danger,
                 format!("This companion could not be opened: {error}"),
             )),
         )

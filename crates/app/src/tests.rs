@@ -416,8 +416,77 @@ fn an_update_is_offered_only_to_a_bundled_app_and_later_puts_it_away() {
     assert!(!crate::update::newer("0.6.1", "0.6.1"));
     assert!(!crate::update::newer("0.6.0", "0.6.1"));
 
-    let mut rt = runtime(scene("update"));
-    assert!(says(&rt, "clanka 0.7.0 is out"));
-    press(&mut rt, "update-later");
-    assert!(!shown(&rt, "update"), "Later puts the banner away");
+    let mut rt = runtime(scene("update-available"));
+    assert!(says(&rt, "clanka 0.7.0 is available"));
+    press(&mut rt, "update-close");
+    assert!(!shown(&rt, "update"), "× puts the badge away");
+}
+
+fn help(rt: &Runtime<App>, key: &str) -> Option<String> {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("nothing keyed {key:?} is shown"))
+        .help
+}
+
+#[test]
+fn the_badge_warns_of_the_gateway_only_where_the_hermes_plugin_is() {
+    let gateway = Some("This will restart Hermes' gateway".to_owned());
+    assert_eq!(help(&runtime(scene("update-available")), "update"), gateway);
+    assert_eq!(help(&runtime(scene("update-no-hermes")), "update"), None);
+
+    // The test `clanka upgrade` makes: the plugin's library is a file under
+    // Hermes's root, which a profile's HERMES_HOME is inside.
+    let root = std::env::temp_dir().join(format!("clanka-app-hermes-{}", std::process::id()));
+    let plugin = root.join("plugins/clanka");
+    std::fs::create_dir_all(plugin.join("_clanka.abi3.so")).unwrap();
+    let profile = root.join("profiles/work");
+    assert_eq!(crate::update::hermes_root(profile.clone()), root);
+    assert!(
+        !crate::update::has_plugin(&root),
+        "a directory by that name is not the plugin"
+    );
+    std::fs::remove_dir(plugin.join("_clanka.abi3.so")).unwrap();
+    std::fs::write(plugin.join("_clanka.abi3.so"), b"").unwrap();
+    assert!(crate::update::has_plugin(&crate::update::hermes_root(
+        profile
+    )));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_failed_update_shows_why_in_its_details() {
+    let mut rt = runtime(scene("update-failed"));
+    assert!(
+        !says(&rt, "Permission denied"),
+        "the reason waits for Details"
+    );
+    press(&mut rt, "update-details");
+    assert!(shown(&rt, "update-why") && says(&rt, "Permission denied"));
+    press(&mut rt, "update-details-close");
+    assert!(!shown(&rt, "update-why"));
+    assert!(shown(&rt, "update"), "closing Details keeps the badge");
+}
+
+/// The app and jfalava-ui-rune each declare Rune, at the same rev. At two revs
+/// Cargo builds two copies, and the build fails with a `Kit` that is not a
+/// `Kit`; this says why first.
+#[test]
+fn cargo_lock_has_one_rune() {
+    let lock = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock"))
+        .expect("the workspace's Cargo.lock");
+    for name in ["rune", "rune-kit"] {
+        let sources: std::collections::BTreeSet<&str> = lock
+            .split("[[package]]")
+            .filter(|p| p.lines().any(|l| l == format!("name = \"{name}\"")))
+            .filter_map(|p| p.lines().find_map(|l| l.strip_prefix("source = ")))
+            .collect();
+        assert_eq!(
+            sources.len(),
+            1,
+            "Cargo.lock has {name} from {sources:?}: set the Rune rev in crates/app/Cargo.toml \
+             to the one jfalava-ui-rune uses (its Cargo.toml)"
+        );
+    }
 }

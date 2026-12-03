@@ -1,11 +1,12 @@
 //! The Recall tab (what a query brings up) and the Log tab (every write,
 //! newest first, with a rollback on each when the doctor is on).
 
-use super::parts::{heading, level, meta, nothing, para};
+use super::parts::{level, nothing, para};
 use crate::actions;
 use crate::state::{App, Open, Period, Tab};
 use crate::text;
 use clanka_protocol::model::WriteEntry;
+use jfalava_ui_rune::meta;
 use rune::{Align, El, col, row};
 use rune_kit::{
     Button, ButtonVariant, Cell, ControlSize, Kit, Select, Spinner, Table, TableColumn, TextInput,
@@ -99,6 +100,8 @@ fn found_table(k: &Kit) -> Table<App> {
 
 pub fn recall(s: &App, open: &Open, k: &Kit) -> El {
     let field = TextInput::new(&open.query)
+        // What people type, in the brand's serif, as jfa.dev sets inputs.
+        .text_style(jfalava_ui_rune::input(k))
         .label("What you would say")
         .placeholder("What you would say, such as: how was the concert")
         .width(None)
@@ -144,7 +147,7 @@ pub fn recall(s: &App, open: &Open, k: &Kit) -> El {
             } else {
                 frame("found-frame", k, found_table(k).build(s, k))
             };
-            c.child(heading(k, format!("For “{}”", open.asked)))
+            c.child(para(k, format!("For “{}”", open.asked)).font(k.ty.ui_medium))
                 .child(shown)
                 .child(
                     meta(

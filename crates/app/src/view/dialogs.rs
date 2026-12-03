@@ -1,11 +1,12 @@
 //! The question asked before a repair, with the core's own plan for a delete
 //! or a rollback, and the dialog that adds a machine.
 
-use super::parts::{Tone, boxed, meta, para};
+use super::parts::para;
 use crate::actions;
 use crate::state::{App, Asking, Data, Open};
 use crate::text;
 use clanka_protocol::model::{Level, Memory};
+use jfalava_ui_rune::{Callout, Tone, meta};
 use rune::{El, col, row, text as label};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, Spinner, TextInput};
 
@@ -48,14 +49,16 @@ fn ids_line(k: &Kit, what: &str, ids: &[i64]) -> Option<El> {
 /// The plan box: waiting for it, why it could not be worked out, or what it says.
 fn plan<T>(k: &Kit, data: &Data<T>, says: impl FnOnce(&T) -> El) -> El {
     if let Some(error) = &data.error {
-        return boxed(k, Tone::Warn).child(para(
-            k,
-            format!("What this would do could not be worked out, so it cannot run: {error}"),
-        ));
+        return Callout::new(Tone::Danger)
+            .text(
+                k,
+                format!("What this would do could not be worked out, so it cannot run: {error}"),
+            )
+            .build(k);
     }
     match &data.value {
         Some(value) if data.loading.is_none() => says(value).key("plan"),
-        _ => boxed(k, Tone::Plain).child(
+        _ => Callout::new(Tone::Neutral).build(k).child(
             row()
                 .gap(8.0)
                 .center_y()
@@ -128,7 +131,8 @@ fn question(open: &Open, k: &Kit) -> Option<Question> {
                         text::numbers(&d.turns)
                     )
                 };
-                boxed(k, Tone::Plain)
+                Callout::new(Tone::Neutral)
+                    .build(k)
                     .child(para(k, turns))
                     .children(ids_line(
                         k,
@@ -157,7 +161,7 @@ fn question(open: &Open, k: &Kit) -> Option<Question> {
             .flatten()
             .collect();
             if !skipped.is_empty() {
-                body.push(boxed(k, Tone::Plain).children(skipped));
+                body.push(Callout::new(Tone::Neutral).build(k).children(skipped));
             }
             let model = o.model.clone().unwrap_or_else(|| "The model".into());
             Question {
@@ -208,7 +212,8 @@ fn question(open: &Open, k: &Kit) -> Option<Question> {
                         .color(k.c.text_muted),
                     plan(k, p, |r| {
                         let r = &r.plan;
-                        boxed(k, Tone::Plain)
+                        Callout::new(Tone::Neutral)
+                            .build(k)
                             .child(para(k, format!("{}.", text::rollback_summary(r))))
                             .children(ids_line(k, "Removed", &r.removed))
                             .children(ids_line(k, "Restored", &r.restored))

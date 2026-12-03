@@ -478,9 +478,14 @@ pub struct App {
     pub menu: Option<&'static str>,
     /// What a text field edits when what it belonged to has just gone.
     pub scratch: TextEdit,
-    /// The update banner: a newer release, or the upgrade to it.
+    /// The update badge: a newer release, or the upgrade to it.
     pub update: Option<crate::update::Update>,
     pub update_task: Option<crate::update::Task>,
+    /// A failed update's Details are open.
+    pub update_details: bool,
+    /// The Hermes plugin is installed, so updating restarts its gateway.
+    /// Looked at once, at launch (`update::check`).
+    pub hermes: bool,
 }
 
 impl App {
@@ -500,6 +505,8 @@ impl App {
             scratch: TextEdit::new(""),
             update: None,
             update_task: None,
+            update_details: false,
+            hermes: false,
         }
     }
 

@@ -2,16 +2,18 @@
 //! frozen and how to turn repairs on; with it on, a card for each repair.
 //! Deleting everything is never a button: the card shows the command.
 
-use super::parts::{Tone, code, meta, nothing, notice, para, scroll};
+use super::parts::{nothing, notice, para, scroll};
 use crate::actions;
 use crate::machines::shell_quote;
 use crate::state::{App, Asking, Open, Tab};
 use clanka_protocol::model::Session;
+use jfalava_ui_rune::{Callout, Tone, code, meta};
 use rune::{El, col, row, text as label};
 use rune_kit::{Button, ButtonVariant, Kit};
 
 fn card(k: &Kit, key: &str, title: &str, words: El, action: Option<El>) -> El {
-    super::parts::boxed(k, Tone::Plain)
+    Callout::new(Tone::Neutral)
+        .build(k)
         .key(key.to_owned())
         .child(
             row()
@@ -54,7 +56,7 @@ pub fn tab(s: &App, open: &Open, k: &Kit) -> El {
             .gap(12.0)
             .child(notice(
                 k,
-                Tone::Plain,
+                Tone::Neutral,
                 "Repairs are off. Turn on the Doctor switch in the toolbar to freeze, end a \
                  conversation, delete, re-read or roll back this companion's memory; it stays on \
                  for this companion until you turn it off or quit. The same repairs are in \

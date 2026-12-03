@@ -598,27 +598,44 @@ pub const SCENES: &[Scene] = &[
     ("start", |app| {
         app.machines[0].link = Link::Connecting;
     }),
-    ("update", |app| {
-        base(app);
-        app.update = Some(Update::Available("0.7.0".into()));
+    ("update-available", |app| {
+        update(app, Update::Available("0.7.0".into()));
     }),
-    ("updating", |app| {
-        base(app);
-        app.update = Some(Update::Updating("0.7.0".into()));
+    // No Hermes plugin here, so the badge has no tooltip about its gateway.
+    ("update-no-hermes", |app| {
+        update(app, Update::Available("0.7.0".into()));
+        app.hermes = false;
     }),
-    ("updated", |app| {
-        app.update = Some(Update::Done("0.7.0".into()));
+    ("update-updating", |app| {
+        update(app, Update::Updating("0.7.0".into()));
+    }),
+    ("update-done", |app| {
+        update(app, Update::Done("0.7.0".into()));
     }),
     ("update-failed", |app| {
-        base(app);
-        app.update = Some(Update::Failed {
-            latest: "0.7.0".into(),
-            why: "Error: replacing /Users/jfa/.local/bin/clanka\n\nCaused by:\n    \
-                  Permission denied (os error 13)"
-                .into(),
-        });
+        update(app, failed());
+    }),
+    ("update-details", |app| {
+        update(app, failed());
+        app.update_details = true;
     }),
 ];
+
+/// Kestrel open, an update in `state`, and the Hermes plugin installed.
+fn update(app: &mut App, state: Update) {
+    base(app);
+    app.hermes = true;
+    app.update = Some(state);
+}
+
+fn failed() -> Update {
+    Update::Failed {
+        latest: "0.7.0".into(),
+        why: "Error: replacing /Users/jfa/.local/bin/clanka\n\nCaused by:\n    \
+              Permission denied (os error 13)"
+            .into(),
+    }
+}
 
 fn rollback(app: &mut App, typed: &str) {
     doctor(app, true);

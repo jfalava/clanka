@@ -2,11 +2,12 @@
 //! the companion writes itself with their earlier versions, and memories by
 //! type and level.
 
-use super::parts::{Mark, heading, mark, meta, nothing, para, scroll, section};
+use super::parts::{mark, nothing, para, scroll, section};
 use crate::actions;
 use crate::state::{App, Open, Tab};
 use crate::text;
 use clanka_protocol::model::{Level, Memory, MemoryType, Section, Status, Urgency};
+use jfalava_ui_rune::{Callout, Tone, meta};
 use rune::{El, col, row, text as label};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Spinner};
 
@@ -20,7 +21,7 @@ fn stat(k: &Kit, title: &str, value: usize, danger: bool) -> El {
         .radius(k.radius.md)
         .border(1.0, k.c.border_weak)
         .fill(k.c.layer_01)
-        .child(heading(k, title))
+        .child(jfalava_ui_rune::label(k, title))
         .child(
             label(value.to_string())
                 .font(k.ty.body_medium.mono())
@@ -60,13 +61,18 @@ fn mood(open: &Open, k: &Kit) -> El {
         return nothing(k, "Not set yet.");
     };
     let dial = |name: &str, v: f64| {
-        col().grow(1.0).gap(2.0).child(heading(k, name)).child(
-            label(text::signed(v))
-                .font(k.ty.body_medium.mono())
-                .color(k.c.text_base),
-        )
+        col()
+            .grow(1.0)
+            .gap(2.0)
+            .child(jfalava_ui_rune::label(k, name))
+            .child(
+                label(text::signed(v))
+                    .font(k.ty.body_medium.mono())
+                    .color(k.c.text_base),
+            )
     };
-    let mut c = super::parts::boxed(k, super::parts::Tone::Plain)
+    let mut c = Callout::new(Tone::Neutral)
+        .build(k)
         .child(
             row()
                 .w_full()
@@ -103,7 +109,7 @@ fn thread_row(k: &Kit, m: &Memory) -> El {
         .child(mark(
             k,
             m.urgency.map_or("open", |u| u.as_str()),
-            if hot { Mark::Danger } else { Mark::Neutral },
+            if hot { Tone::Danger } else { Tone::Neutral },
         ))
         .child(para(k, m.interpretation.clone()).grow(1.0).shrink())
 }
@@ -114,7 +120,8 @@ fn threads(memories: &[Memory], k: &Kit) -> El {
     if open.is_empty() {
         return nothing(k, "Nothing it is waiting to hear about.");
     }
-    super::parts::boxed(k, super::parts::Tone::Plain)
+    Callout::new(Tone::Neutral)
+        .build(k)
         .children(open.into_iter().map(|m| thread_row(k, m)))
 }
 
@@ -132,7 +139,8 @@ fn soul_section(open: &Open, name: Section, k: &Kit) -> El {
         .map_or(&[][..], |s| &s.versions[..]);
     let content = match versions.split_last() {
         Some((now, earlier)) if !now.content.trim().is_empty() => {
-            let mut c = super::parts::boxed(k, super::parts::Tone::Plain)
+            let mut c = Callout::new(Tone::Neutral)
+                .build(k)
                 .child(para(k, now.content.clone()))
                 .child(meta(k, format!("Written {}", text::when(now.created_at))));
             if !earlier.is_empty() {
