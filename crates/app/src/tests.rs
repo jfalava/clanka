@@ -6,7 +6,7 @@ use crate::actions;
 use crate::fixtures::{self, KESTREL, WREN};
 use crate::machines::THIS_MAC;
 use crate::rpc::Client;
-use crate::state::{App, Data, Link, Purpose, Selected, Tab};
+use crate::state::{App, Data, Link, Purpose, Tab};
 use clanka_protocol::{Message, PROGRESS, PROTOCOL, RpcError};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
@@ -259,13 +259,14 @@ fn a_protocol_mismatch_is_reported_and_nothing_else_is_asked() {
         });
         let mut app = App::new();
         actions::attach(&mut app, THIS_MAC, client);
-        app.selected = Some(Selected::Machine(THIS_MAC.into()));
         let mut rt = runtime(app);
         until(&mut rt, "the mismatch", |rt| {
             matches!(rt.state.machines[0].link, Link::Mismatch(_))
         });
         settle(&mut rt);
-        assert!(shown(&rt, "mismatch") && says(&rt, advice), "{advice}");
+        // The sidebar's tooltip and Settings › Machines both give the advice.
+        let line = crate::view::status_line(&rt.state.machines[0], jfalava_ui_rune::kit(true));
+        assert!(line.contains(advice), "{line}");
         assert!(
             rt.state.machines[0].client.is_none(),
             "the connection is closed"
@@ -507,8 +508,13 @@ fn a_failed_update_shows_why_in_its_details() {
 #[test]
 fn the_menu_items_have_their_shortcuts() {
     let items = crate::menu::items(&App::new(), true);
-    assert_eq!(items.len(), 3, "update, Settings… and Toggle Sidebar");
-    for s in [crate::menu::SETTINGS, crate::menu::SIDEBAR] {
+    assert_eq!(
+        items.len(),
+        6,
+        "update, Settings…, Toggle Sidebar and the three zooms"
+    );
+    use crate::menu::{ACTUAL_SIZE, SETTINGS, SIDEBAR, ZOOM_IN, ZOOM_OUT};
+    for s in [SETTINGS, SIDEBAR, ACTUAL_SIZE, ZOOM_IN, ZOOM_OUT] {
         assert!(s.parse::<rune::Shortcut>().is_ok(), "{s} parses");
     }
 }
@@ -521,6 +527,7 @@ fn settings_are_kept_and_a_missing_or_broken_file_keeps_the_defaults() {
     assert_eq!(prefs::load(&file), Prefs::default());
     let kept = Prefs {
         theme: Theme::Light,
+        zoom: 1.25,
         check_at_launch: false,
     };
     prefs::save(&file, &kept).unwrap();
@@ -532,6 +539,67 @@ fn settings_are_kept_and_a_missing_or_broken_file_keeps_the_defaults() {
     assert_eq!(prefs::load(&file).theme, Theme::Dark);
     assert!(prefs::load(&file).check_at_launch);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_footer_hides_the_sidebar_and_the_bottom_left_brings_it_back() {
+    let mut rt = runtime(scene("overview"));
+    assert!(!shown(&rt, "sidebar-toggle"), "no titlebar toggle at all");
+    assert!(
+        !shown(&rt, "show-sidebar"),
+        "nothing to show while it is open"
+    );
+    let footer = rt.presented("open-settings").expect("Settings").0;
+    let toggle = rt.presented("hide-sidebar").expect("the toggle").0;
+    assert_eq!(
+        footer[3], toggle[3],
+        "Settings and the toggle are one height"
+    );
+    assert_eq!(toggle[2], toggle[3], "the toggle is square");
+    press(&mut rt, "hide-sidebar");
+    assert!(!rt.state.sidebar.is_open());
+    assert!(!shown(&rt, "sidebar-toggle"));
+    let (x, y) = rt
+        .find("show-sidebar")
+        .expect("the toggle in the bottom left");
+    assert!(x < 60.0 && y > 720.0 - 60.0, "bottom left: {x}, {y}");
+    press(&mut rt, "show-sidebar");
+    assert!(rt.state.sidebar.is_open());
+}
+
+#[test]
+fn zoom_steps_through_the_sizes_and_stops_at_either_end() {
+    let mut app = App::new();
+    actions::zoom_by(&mut app, 1);
+    assert_eq!(app.prefs.zoom, 1.1);
+    for _ in 0..10 {
+        actions::zoom_by(&mut app, 1);
+    }
+    assert_eq!(app.prefs.zoom, 1.5, "the largest size holds");
+    for _ in 0..10 {
+        actions::zoom_by(&mut app, -1);
+    }
+    assert_eq!(app.prefs.zoom, 0.9, "the smallest size holds");
+    // A size edited by hand steps from the nearest one.
+    app.prefs.zoom = 1.2;
+    actions::zoom_by(&mut app, 1);
+    assert_eq!(app.prefs.zoom, 1.4);
+}
+
+#[test]
+fn a_check_from_settings_answers_there_and_not_over_the_main_window() {
+    let rt = runtime(scene("settings-checked"));
+    assert!(
+        !shown(&rt, "update-checked-close"),
+        "no dialog in the main window"
+    );
+    let mut app = scene("settings-checked");
+    app.checked_in_settings = false;
+    let rt = runtime(app);
+    assert!(
+        shown(&rt, "update-checked-close"),
+        "a check from the menu still asks there"
+    );
 }
 
 #[test]

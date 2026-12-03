@@ -11,15 +11,16 @@ pub mod parts;
 pub mod settings;
 
 use crate::actions;
-use crate::machines::THIS_MAC;
-use crate::state::{App, CompanionKey, Link, Machine, Open, Repair, Selected, Tab};
+use crate::state::{App, CompanionKey, Link, Machine, Open, Repair, Selected, SettingsTab, Tab};
 use crate::text;
 use crate::update::{Checked, Update};
 use clanka_protocol::model::{Listed, Session};
-use jfalava_ui_rune::{Callout, SERIF, Tabs, Tone, UpdateBadge, UpdateState, code, display};
+use jfalava_ui_rune::{
+    Callout, KbdGroup, KbdSize, SERIF, Tabs, Tone, UpdateBadge, UpdateState, code, display,
+};
 use parts::{dot, meta, nothing, notice, para};
 use rune::{Color, Cx, El, TextStyle, col, row, text as label};
-use rune_kit::shell::{SidebarToggle, SplitView};
+use rune_kit::shell::SplitView;
 use rune_kit::{
     Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Sidebar,
     SidebarRow, SidebarSection, Spinner, Switch, Toolbar, glyphs,
@@ -27,15 +28,13 @@ use rune_kit::{
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = jfalava_ui_rune::kit(s.dark(cx.system_dark()));
+    // Settings' Size, on every run, as Rune asks.
+    cx.zoom(s.prefs.zoom);
     let mut layer = Vec::new();
     let main = match &s.selected {
         Some(Selected::Companion(_)) if s.open.is_some() => {
             companion(s, s.open.as_ref().expect("checked"), k, &mut layer)
         }
-        Some(Selected::Machine(name)) => match s.machine(name) {
-            Some(m) => machine_page(s, m, k),
-            None => welcome(k),
-        },
         _ => welcome(k),
     };
     dialogs::confirm(s, k, &mut layer);
@@ -43,13 +42,35 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     update_details(s, k, &mut layer);
     update_checked(s, k, &mut layer);
     layer.extend(update_badge(s, k, cx.is_reduced_motion()));
+    // A closed sidebar's toggle, in the bottom left where the open one's footer has it.
+    if !s.sidebar.is_open() {
+        layer.push(
+            parts::filled(
+                k,
+                &rune_kit::shell::SIDEBAR,
+                None,
+                "Show sidebar (⌘B)",
+                None,
+                |s: &mut App, _| s.sidebar.toggle(),
+            )
+            .key("show-sidebar")
+            // parts::CORNER inside the panel, which SplitView insets 8 from the window.
+            .pin(
+                Some(8.0 + parts::CORNER),
+                None,
+                None,
+                Some(8.0 + parts::CORNER),
+            ),
+        );
+    }
     let body = SplitView::new(main)
         .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar(s, k))
         .toolbar(toolbar(s, k))
         .titlebar_inset(cx.titlebar_inset())
         .frame_inset(8.0)
         .toolbar_in_panel()
-        .sidebar_toggle(SidebarToggle::new().in_header())
+        // The toggle is the app's own: in the sidebar's footer, or in the bottom left.
+        .hide_sidebar_toggle()
         .reduced_motion(cx.is_reduced_motion())
         .build(k);
     rune_kit::root(body, layer)
@@ -90,6 +111,10 @@ fn update_badge(s: &App, k: &Kit, reduced_motion: bool) -> Option<El> {
 
 /// What Check for Updates… found when there was nothing to offer.
 fn update_checked(s: &App, k: &Kit, layer: &mut Vec<El>) {
+    // A check from Settings answers in Settings.
+    if s.checked_in_settings {
+        return;
+    }
     let (title, description) = match &s.checked {
         None => return,
         Some(Checked::Latest) => (
@@ -156,8 +181,8 @@ fn update_details(s: &App, k: &Kit, layer: &mut Vec<El>) {
 
 // THE SIDEBAR
 
-/// A machine's state in a word or two, and the colour of its dot. What went wrong in full is
-/// on the machine's page and in Settings' Machines.
+/// A machine's state in a word or two, and the colour of its dot. [`status_line`] says it in a
+/// line, and Settings' Machines adds what the process said.
 pub(super) fn link_word(m: &Machine, k: &Kit) -> (String, Color) {
     match &m.link {
         Link::Idle => ("not connected".into(), k.c.text_faint),
@@ -171,6 +196,35 @@ pub(super) fn link_word(m: &Machine, k: &Kit) -> (String, Color) {
         }
         Link::Failed(_) => ("can't reach".into(), k.c.danger.fg),
         Link::Mismatch(_) => ("other protocol".into(), k.c.warning.fg),
+    }
+}
+
+/// What a machine's connection is, in one line: the sidebar's tooltip and its row in Settings.
+/// A failure gives its advice, without what the process said; Settings shows that below.
+pub(crate) fn status_line(m: &Machine, k: &Kit) -> String {
+    match &m.link {
+        Link::Connected(g) => format!(
+            "clanka {} on {} {} · {}",
+            g.clanka,
+            g.os,
+            g.arch,
+            crate::text::plural(
+                m.companions.value.as_ref().map_or(0, Vec::len),
+                "companion",
+                "companions"
+            )
+        ),
+        Link::Failed(why) | Link::Mismatch(why) => why
+            .split_once("\n\n")
+            .map_or(why.lines().next().unwrap_or_default(), |(advice, _)| advice)
+            .replace('`', ""),
+        _ => {
+            let mut w = link_word(m, k).0;
+            if let Some(first) = w.get_mut(..1) {
+                first.make_ascii_uppercase();
+            }
+            w
+        }
     }
 }
 
@@ -225,18 +279,17 @@ fn sidebar(s: &App, k: &Kit) -> El {
     let mut sb = Sidebar::new().label("Machines");
     for m in &s.machines {
         let (word, ink) = link_word(m, k);
-        let name = m.name.clone();
-        let selected = matches!(&s.selected, Some(Selected::Machine(n)) if *n == m.name);
         let mut status = SidebarRow::new(word)
             .avatar(row().w(16.0).h(16.0).center().child(dot(ink)))
-            .selected(selected)
             .title_style(k.ty.small);
         if matches!(m.link, Link::Connecting) {
             status = status.trailing(Spinner::new().size(12.0).build(k));
         }
         let status = status
-            .on_select(move |s: &mut App, _| actions::select_machine(s, &name))
+            // The machine's details are in Settings › Machines; the row says them on hover.
+            .on_select(|s: &mut App, tx| actions::open_settings(s, tx, Some(SettingsTab::Machines)))
             .build(k)
+            .help(status_line(m, k))
             .key(format!("machine-status/{}", m.name));
         let companions = m
             .companions
@@ -273,12 +326,38 @@ fn sidebar(s: &App, k: &Kit) -> El {
                     .key("add-machine"),
             )
             .child(
-                SidebarRow::new("Settings")
-                    .icon(&parts::GEAR)
-                    .detail("⌘,")
-                    .on_select(|s: &mut App, tx| actions::open_settings(s, tx, None))
-                    .build(k)
-                    .key("open-settings"),
+                // The sidebar's own inset is 8; 4 more puts the buttons parts::CORNER from the
+                // window's edges.
+                row()
+                    .w_full()
+                    .gap(4.0)
+                    .pl(parts::CORNER - 8.0)
+                    .pb(parts::CORNER - 8.0)
+                    .center_y()
+                    .child(
+                        parts::filled(
+                            k,
+                            &parts::GEAR,
+                            Some("Settings"),
+                            "Settings",
+                            Some(KbdGroup::new(["⌘", ","]).size(KbdSize::Small).build(k)),
+                            |s: &mut App, tx| actions::open_settings(s, tx, None),
+                        )
+                        .key("open-settings")
+                        .grow(1.0)
+                        .shrink(),
+                    )
+                    .child(
+                        parts::filled(
+                            k,
+                            &rune_kit::shell::SIDEBAR,
+                            None,
+                            "Hide sidebar (⌘B)",
+                            None,
+                            |s: &mut App, _| s.sidebar.toggle(),
+                        )
+                        .key("hide-sidebar"),
+                    ),
             ),
     )
     .build(k)
@@ -317,12 +396,20 @@ fn toolbar(s: &App, k: &Kit) -> Toolbar {
                 ),
         );
     }
+    // Filled and round, like the Doctor pill beside it.
     bar.trailing(
-        Button::new("Refresh")
-            .variant(ButtonVariant::Ghost)
-            .on_press(actions::refresh)
-            .build(k)
-            .key("refresh"),
+        parts::filled(
+            k,
+            &parts::REFRESH,
+            None,
+            "Refresh",
+            None,
+            |s: &mut App, _| actions::refresh(s),
+        )
+        .w(28.0)
+        .h(28.0)
+        .radius(14.0)
+        .key("refresh"),
     )
 }
 
@@ -345,104 +432,6 @@ fn welcome(k: &Kit) -> El {
         "Choose a companion in the sidebar. This Mac's are listed first; add another machine \
          to reach its companions over SSH.",
     ))
-}
-
-fn machine_page(s: &App, m: &Machine, k: &Kit) -> El {
-    let mut c = col()
-        .w_full()
-        .gap(12.0)
-        .child(
-            col()
-                .gap(2.0)
-                .child(jfalava_ui_rune::label(
-                    k,
-                    if m.remote { "Machine" } else { "This Mac" },
-                ))
-                .child(display(k, m.name.clone()).key("machine-name")),
-        )
-        .child(meta(
-            k,
-            if m.remote {
-                format!("Reached over `ssh {}`.", m.name)
-            } else {
-                "This Mac's own companions, from the clanka the app found here.".into()
-            },
-        ));
-    c = match &m.link {
-        Link::Idle => c.child(nothing(k, "Not connected.")),
-        Link::Connecting => c.child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(Spinner::new().build(k))
-                .child(para(k, "Connecting: waiting for clanka rpc to say hello.")),
-        ),
-        Link::Connected(g) => c.child(para(
-            k,
-            format!(
-                "Connected to clanka {} on {} {}. {} companions.",
-                g.clanka,
-                g.os,
-                g.arch,
-                m.companions.value.as_ref().map_or(0, Vec::len)
-            ),
-        )),
-        // A failure with advice has it first, then what the process said.
-        Link::Failed(why) => match why.split_once("\n\n") {
-            Some((advice, said)) => c
-                .child(notice(k, Tone::Danger, advice).key("advice"))
-                .child(code(k, said).key("failure")),
-            None => c
-                .child(notice(
-                    k,
-                    Tone::Danger,
-                    "This machine could not be reached.",
-                ))
-                .child(code(k, why.clone()).key("failure")),
-        },
-        Link::Mismatch(why) => c
-            .child(notice(
-                k,
-                Tone::Warning,
-                "The app and this machine's clanka speak different protocols.",
-            ))
-            .child(para(k, why.clone()).key("mismatch")),
-    };
-    if let Some(error) = &m.companions.error {
-        c = c.child(notice(
-            k,
-            Tone::Warning,
-            format!("The companions could not be listed: {error}"),
-        ));
-    }
-    let mut actions_row = row().gap(8.0);
-    if s.live && !matches!(m.link, Link::Connected(_) | Link::Connecting) {
-        let name = m.name.clone();
-        actions_row = actions_row.child(
-            Button::new("Connect again")
-                .on_press(move |s: &mut App| actions::connect(s, &name))
-                .build(k)
-                .key("reconnect"),
-        );
-    }
-    if m.remote {
-        let name = m.name.clone();
-        actions_row = actions_row.child(
-            Button::new(format!("Remove {}", m.name))
-                .variant(ButtonVariant::Outline)
-                .on_press(move |s: &mut App| actions::remove_machine(s, &name))
-                .build(k)
-                .key("remove-machine"),
-        );
-    }
-    if m.name == THIS_MAC {
-        c = c.child(meta(
-            k,
-            "The app runs $CLANKA_BIN, a clanka beside the app, ~/.local/bin/clanka or the \
-             first on the PATH, in that order.",
-        ));
-    }
-    page(c.child(actions_row))
 }
 
 // THE COMPANION

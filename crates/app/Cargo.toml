@@ -15,7 +15,7 @@ path = "src/main.rs"
 clanka-protocol = { path = "../protocol" }
 # jfa.dev's brand (jfalava/ui's rune/). It needs Rune at the rev below, the
 # same on both sides: a test fails when Cargo.lock has two Rune sources.
-jfalava-ui-rune = { git = "https://github.com/jfalava/ui", rev = "c8864b00faa2a4cc7995f96f2a3ae4907e2f2eef" }
+jfalava-ui-rune = { git = "https://github.com/jfalava/ui", rev = "71af10737bf59802d5859f39839e76379f3e7bb2" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "8011712f6cda04c94f62134b30dba14c8e2b761f" }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "8011712f6cda04c94f62134b30dba14c8e2b761f" }
 serde.workspace = true

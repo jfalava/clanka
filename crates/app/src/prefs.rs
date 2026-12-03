@@ -1,4 +1,4 @@
-//! What Settings keeps: the theme and whether to look for an update at launch, as JSON in
+//! What Settings keeps: the theme, the zoom and whether to look for an update at launch, as JSON in
 //! `settings.json` beside `machines.json`. A file that is not there or does not read keeps
 //! the defaults.
 
@@ -48,13 +48,26 @@ impl Theme {
 #[serde(default)]
 pub struct Prefs {
     pub theme: Theme,
+    /// How large the windows draw everything, 1 as designed: one of [`ZOOMS`].
+    pub zoom: f32,
     pub check_at_launch: bool,
+}
+
+/// The zooms Settings' Size slider and View's Zoom In and Zoom Out step through.
+pub const ZOOMS: [f32; 6] = [0.9, 1.0, 1.1, 1.25, 1.4, 1.5];
+
+/// The step of [`ZOOMS`] nearest `zoom`, so a value edited by hand still has a place.
+pub fn zoom_step(zoom: f32) -> usize {
+    (0..ZOOMS.len())
+        .min_by(|&a, &b| (ZOOMS[a] - zoom).abs().total_cmp(&(ZOOMS[b] - zoom).abs()))
+        .expect("ZOOMS is not empty")
 }
 
 impl Default for Prefs {
     fn default() -> Self {
         Self {
             theme: Theme::System,
+            zoom: 1.0,
             check_at_launch: true,
         }
     }

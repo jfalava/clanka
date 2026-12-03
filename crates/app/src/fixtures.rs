@@ -587,15 +587,15 @@ pub const SCENES: &[Scene] = &[
     }),
     ("failed-machine", |app| {
         machines(app);
-        app.selected = Some(Selected::Machine("nas".into()));
+        app.settings_tab = SettingsTab::Machines;
     }),
     ("too-old", |app| {
         machines(app);
-        app.selected = Some(Selected::Machine("oci-box".into()));
+        app.settings_tab = SettingsTab::Machines;
     }),
     ("mismatch", |app| {
         machines(app);
-        app.selected = Some(Selected::Machine("pi".into()));
+        app.settings_tab = SettingsTab::Machines;
     }),
     ("start", |app| {
         app.machines[0].link = Link::Connecting;
@@ -638,6 +638,23 @@ pub const SCENES: &[Scene] = &[
     ("settings-about", |app| {
         base(app);
         app.settings_tab = SettingsTab::About;
+    }),
+    // Check for Updates… from Settings' About: the answer stays in Settings.
+    ("settings-checked", |app| {
+        base(app);
+        app.settings_tab = SettingsTab::About;
+        app.checked = Some(Checked::Latest);
+        app.checked_in_settings = true;
+    }),
+    // The sidebar hidden: its toggle is in the bottom left.
+    ("sidebar-closed", |app| {
+        base(app);
+        app.sidebar.set_open(false);
+    }),
+    // Settings' Size at 125%.
+    ("zoomed", |app| {
+        base(app);
+        actions::set_zoom(app, 1.25, true);
     }),
     ("update-check-failed", |app| {
         base(app);

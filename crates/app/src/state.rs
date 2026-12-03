@@ -456,7 +456,6 @@ pub struct Adding {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Selected {
-    Machine(String),
     Companion(CompanionKey),
 }
 
@@ -491,6 +490,8 @@ pub struct App {
     /// What a check from the menu found when there was no update, shown
     /// until closed.
     pub checked: Option<crate::update::Checked>,
+    /// Whether that check was asked for from Settings' About, which then shows the answer.
+    pub checked_in_settings: bool,
     /// Sets the app menu's update item; None until the window is up.
     pub menu_bar: Option<rune::AppHandle<App>>,
     /// What that item last said, and whether it could be picked.
@@ -501,6 +502,8 @@ pub struct App {
     /// The Settings window while it is open, and the tab it shows.
     pub settings: Option<rune::WindowHandle>,
     pub settings_tab: SettingsTab,
+    /// The zoom the Settings window draws at: `prefs.zoom` once a change to it is done.
+    pub settings_zoom: f32,
 }
 
 /// The tabs of the Settings window.
@@ -544,12 +547,14 @@ impl App {
             update_details: false,
             hermes: false,
             checked: None,
+            checked_in_settings: false,
             menu_bar: None,
             menu_shown: None,
             prefs: crate::prefs::Prefs::default(),
             prefs_file: None,
             settings: None,
             settings_tab: SettingsTab::General,
+            settings_zoom: 1.0,
         }
     }
 

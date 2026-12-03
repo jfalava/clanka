@@ -6,7 +6,7 @@
 
 use clanka_protocol::model::{Level, Memory};
 use jfalava_ui_rune::{Callout, Mark, Tone, label};
-use rune::{Color, El, ScrollSpec, Span, TextStyle, col, el, rich, row};
+use rune::{Color, El, ScrollSpec, Span, TextStyle, Tx, col, el, rich, row};
 use rune_kit::Kit;
 
 /// `t` in `style` and `ink`, wrapping, with each `` `span` `` drawn as inline code.
@@ -89,11 +89,64 @@ pub fn dot(color: Color) -> El {
     el().w(7.0).h(7.0).radius(3.5).fill(color)
 }
 
+/// How tall the sidebar's filled buttons are, and how wide the square ones.
+pub const FILLED: f32 = 32.0;
+
+/// Points between the window's bottom-left corner and the buttons there, and their radius:
+/// the two add up to the window's own corner so the curves nest. Rounder than the brand's
+/// radius, on purpose, for that.
+pub const CORNER: f32 = 12.0;
+
+/// A filled button: `icon`, then `title` and `trailing` when given, on the second layer, at
+/// [`FILLED`] points tall. With no title it is square. The sidebar's Settings and its toggle.
+pub fn filled<S: 'static>(
+    k: &Kit,
+    icon: &'static rune::Icon,
+    title: Option<&str>,
+    name: &str,
+    trailing: Option<El>,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let glyph = rune::icon(icon, 16.0).color(k.c.text_muted);
+    let mut b = row()
+        .h(FILLED)
+        .gap(8.0)
+        .center_y()
+        .radius(CORNER)
+        .fill(k.c.layer_02)
+        .hover_brightness(1.08)
+        .press_brightness(0.96)
+        .role("button")
+        .label(name.to_owned())
+        .help(name.to_owned())
+        .focusable(true)
+        .press_on_return()
+        .on_press_tx(press);
+    b = match title {
+        Some(t) => b.px(10.0).child(glyph).child(
+            rune::text(t.to_owned())
+                .font(k.ty.ui)
+                .color(k.c.text_base)
+                .grow(1.0)
+                .a11y_hidden(),
+        ),
+        None => b.w(FILLED).justify_center().child(glyph),
+    };
+    b.children(trailing)
+}
+
 /// Settings' gear, drawn as rune-kit draws its glyphs; rune-kit has none.
 pub static GEAR: rune::Icon = rune::Icon {
     name: "clanka-gear",
     view: 16.0,
     body: r#"<circle cx="8" cy="8" r="2.2" stroke="currentColor" fill="none"/><path d="M8 2V3.5M8 12.5V14M2 8H3.5M12.5 8H14M3.75 3.75L4.8 4.8M11.2 11.2L12.25 12.25M3.75 12.25L4.8 11.2M11.2 4.8L12.25 3.75" stroke="currentColor" stroke-linecap="round"/>"#,
+};
+
+/// Refresh's circling arrow, in the same stroke as [`GEAR`].
+pub static REFRESH: rune::Icon = rune::Icon {
+    name: "clanka-refresh",
+    view: 16.0,
+    body: r#"<path d="M13 8A5 5 0 1 1 11.5 4.5M13 2.5V5H10.5" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
 /// A rule between rows of a list.

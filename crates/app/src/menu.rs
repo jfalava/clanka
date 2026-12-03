@@ -1,5 +1,6 @@
 //! The app's own items in the menu bar: in the Clanka menu after About, the update item
-//! (`update::menu_entry`) and Settings… (⌘,); in View, Toggle Sidebar (⌃⌘S). Rune's
+//! (`update::menu_entry`) and Settings… (⌘,); in View, Toggle Sidebar (⌘B), Actual Size (⌘0),
+//! Zoom In (⌘+) and Zoom Out (⌘−). Rune's
 //! `set_menu` replaces them all at once, so [`sync`] sets them together, and only when the
 //! update item says something new.
 
@@ -8,8 +9,12 @@ use rune::{MenuItem, Shortcut, Tx};
 
 /// ⌘, opens Settings, as it does in every Mac app.
 pub const SETTINGS: &str = "super+comma";
-/// ⌃⌘S shows and hides the sidebar, as in Finder and Mail.
-pub const SIDEBAR: &str = "ctrl+super+s";
+/// ⌘B shows and hides the sidebar, as in VS Code; the app has no text to make bold.
+pub const SIDEBAR: &str = "super+b";
+/// The zoom keys every Mac app with a page zoom takes.
+pub const ACTUAL_SIZE: &str = "super+0";
+pub const ZOOM_IN: &str = "super+equal";
+pub const ZOOM_OUT: &str = "super+minus";
 
 fn shortcut(s: &str) -> Shortcut {
     s.parse().expect("a shortcut Rune knows")
@@ -32,6 +37,23 @@ pub fn items(app: &App, bundled: bool) -> Vec<MenuItem<App>> {
             .id("toggle-sidebar")
             .menu("View")
             .key_equivalent(shortcut(SIDEBAR)),
+        MenuItem::new("Actual Size", |s: &mut App, _| {
+            crate::actions::set_zoom(s, 1.0, true)
+        })
+        .id("actual-size")
+        .menu("View")
+        .after("toggle-sidebar")
+        .key_equivalent(shortcut(ACTUAL_SIZE)),
+        MenuItem::new("Zoom In", |s: &mut App, _| crate::actions::zoom_by(s, 1))
+            .id("zoom-in")
+            .menu("View")
+            .after("actual-size")
+            .key_equivalent(shortcut(ZOOM_IN)),
+        MenuItem::new("Zoom Out", |s: &mut App, _| crate::actions::zoom_by(s, -1))
+            .id("zoom-out")
+            .menu("View")
+            .after("zoom-in")
+            .key_equivalent(shortcut(ZOOM_OUT)),
     ]
 }
 

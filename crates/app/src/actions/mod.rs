@@ -30,6 +30,7 @@ pub fn start(app: &mut App) {
     if let Some(file) = &app.prefs_file {
         app.prefs = crate::prefs::load(file);
     }
+    app.settings_zoom = app.prefs.zoom;
     if let Some(handle) = &app.menu_bar {
         handle.set_color_scheme(app.prefs.theme.scheme());
     }
@@ -434,11 +435,6 @@ pub fn select_companion(app: &mut App, key: CompanionKey, name: String) {
     load_companion(app);
 }
 
-pub fn select_machine(app: &mut App, name: &str) {
-    app.menu = None;
-    app.selected = Some(Selected::Machine(name.to_owned()));
-}
-
 pub fn show_tab(app: &mut App, tab: Tab) {
     app.tab = tab;
     app.menu = None;
@@ -541,7 +537,6 @@ pub fn add_machine(app: &mut App) {
     }
     app.adding = None;
     app.machines.push(Machine::new(target.clone(), true));
-    app.selected = Some(Selected::Machine(target.clone()));
     save_machines(app);
     if app.live {
         connect(app, &target);
@@ -559,7 +554,6 @@ pub fn remove_machine(app: &mut App, name: &str) {
         app.open = None;
     }
     let gone = match &app.selected {
-        Some(Selected::Machine(m)) => m == name,
         Some(Selected::Companion(key)) => key.machine == name,
         None => false,
     };
@@ -590,6 +584,23 @@ pub fn set_theme(app: &mut App, theme: Theme) {
         handle.set_color_scheme(theme.scheme());
     }
     save_prefs(app);
+}
+
+/// Settings' Size and View's zoom items: both windows at `zoom`. While the slider is dragged
+/// only the main window follows; Settings and the saved setting catch up when `done`.
+pub fn set_zoom(app: &mut App, zoom: f32, done: bool) {
+    app.prefs.zoom = zoom;
+    if done {
+        app.settings_zoom = zoom;
+        save_prefs(app);
+    }
+}
+
+/// View's Zoom In and Zoom Out: the next step of `prefs::ZOOMS` up or down, if there is one.
+pub fn zoom_by(app: &mut App, steps: isize) {
+    let last = crate::prefs::ZOOMS.len() - 1;
+    let at = crate::prefs::zoom_step(app.prefs.zoom).saturating_add_signed(steps);
+    set_zoom(app, crate::prefs::ZOOMS[at.min(last)], true);
 }
 
 pub fn set_check_at_launch(app: &mut App, on: bool) {

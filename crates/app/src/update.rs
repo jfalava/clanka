@@ -200,7 +200,10 @@ pub fn menu_entry(app: &App, bundled: bool) -> (String, Option<fn(&mut App, &mut
         }
         None => (
             "Check for Updates…".into(),
-            bundled.then_some(|s: &mut App, _: &mut rune::Tx| check_now(s)),
+            bundled.then_some(|s: &mut App, _: &mut rune::Tx| {
+                s.checked_in_settings = false;
+                check_now(s)
+            }),
         ),
     }
 }
@@ -256,6 +259,8 @@ pub fn poll(app: &mut App) -> bool {
                 .join()
                 .unwrap_or_else(|_| Err("The check stopped unexpectedly.".into()));
             if asked {
+                // Settings closed while it asked: the main window answers.
+                app.checked_in_settings &= app.settings.is_some();
                 app.checked = match &found {
                     Ok(Some(_)) => None,
                     Ok(None) => Some(Checked::Latest),

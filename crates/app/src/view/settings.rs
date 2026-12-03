@@ -3,13 +3,15 @@
 //! second window on the app's own state, so what it changes shows in the main one at once.
 
 use super::parts::{self, dot, meta};
-use super::{dialogs, link_word};
+use super::{dialogs, link_word, status_line};
 use crate::actions;
 use crate::prefs::Theme;
+use crate::prefs::ZOOMS;
 use crate::state::{App, Link, Machine, SettingsTab};
-use jfalava_ui_rune::{SettingsGroup, SettingsRow, Tabs, display};
+use crate::update::Checked;
+use jfalava_ui_rune::{KbdGroup, SettingsGroup, SettingsRow, Tabs, display};
 use rune::{Cx, El, SharedWindowSpec, col, row};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SegmentedControl, Switch};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SegmentedControl, Slider, Switch};
 
 const SITE: &str = "https://clanka.jfa.dev";
 const SOURCE: &str = "https://github.com/jfalava/clanka";
@@ -24,11 +26,19 @@ pub fn window() -> SharedWindowSpec<App> {
             traffic_lights: None,
             drag_regions: false,
         })
-        .on_close(|s: &mut App, _| s.settings = None)
+        .on_close(|s: &mut App, _| {
+            s.settings = None;
+            // An answer Settings showed goes with it.
+            if std::mem::take(&mut s.checked_in_settings) {
+                s.checked = None;
+            }
+        })
 }
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = jfalava_ui_rune::kit(s.dark(cx.system_dark()));
+    // Settings' Size, once the slider is let go: zooming mid-drag would move it under the pointer.
+    cx.zoom(s.settings_zoom);
     let mut layer = Vec::new();
     let labels: Vec<&str> = SettingsTab::ALL.iter().map(|t| t.label()).collect();
     let current = SettingsTab::ALL
@@ -68,6 +78,30 @@ fn general(s: &App, k: &Kit) -> El {
         .on_pick(|s: &mut App, i, _| actions::set_theme(s, Theme::ALL[i]))
         .build(k)
         .key("theme");
+    let step = crate::prefs::zoom_step(s.prefs.zoom);
+    let size = Slider::new("zoom", step as f32)
+        .range(0.0..=(ZOOMS.len() - 1) as f32)
+        .step(1.0)
+        .label("Size")
+        .hide_label()
+        .value_text(format!("{:.0}%", ZOOMS[step] * 100.0))
+        .width(200.0)
+        .on_change(|s: &mut App, v, done| {
+            let at = (v.round() as usize).min(ZOOMS.len() - 1);
+            actions::set_zoom(s, ZOOMS[at], done)
+        })
+        .build(k);
+    let size = row()
+        .gap(12.0)
+        .center_y()
+        .child(size)
+        .child(
+            rune::text(format!("{:.0}%", ZOOMS[step] * 100.0))
+                .font(k.ty.ui.mono())
+                .color(k.c.text_muted)
+                .w(44.0),
+        )
+        .key("zoom-row");
     let check = Switch::new(s.prefs.check_at_launch)
         .label("Check for updates at launch")
         .hide_label()
@@ -88,8 +122,17 @@ fn general(s: &App, k: &Kit) -> El {
                         .description("Follow macOS, or keep Clanka light or dark.")
                         .control(theme),
                 )
+                .row(
+                    SettingsRow::new("Size")
+                        .description(
+                            "Everything in both windows, larger or smaller. View › Zoom In and \
+                             Zoom Out step through the same sizes.",
+                        )
+                        .control(size),
+                )
                 .build(k),
         )
+        .child(keyboard(k))
         .child(
             SettingsGroup::titled("Updates")
                 .row(
@@ -105,14 +148,70 @@ fn general(s: &App, k: &Kit) -> El {
         .key("general")
 }
 
+/// The app's shortcuts, as the menu bar binds them (`menu.rs`).
+fn keyboard(k: &Kit) -> El {
+    let keys = |keys: &[&str]| KbdGroup::new(keys.iter().copied()).build(k);
+    let shortcut = |title: &str, description: &str, control: El| {
+        SettingsRow::new(title)
+            .description(description)
+            .control(control)
+    };
+    SettingsGroup::titled("Keyboard")
+        .row(shortcut(
+            "Settings",
+            "Opens this window.",
+            keys(&["⌘", ","]),
+        ))
+        .row(shortcut(
+            "Toggle sidebar",
+            "Shows or hides the machines and companions.",
+            keys(&["⌘", "B"]),
+        ))
+        .row(shortcut(
+            "Zoom",
+            "Larger, smaller and actual size, as Size above.",
+            row()
+                .gap(8.0)
+                .child(keys(&["⌘", "+"]))
+                .child(keys(&["⌘", "−"]))
+                .child(keys(&["⌘", "0"])),
+        ))
+        .build(k)
+        .key("keyboard")
+}
+
 fn machines(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let rows = s.machines.iter().map(|m| machine_row(s, m, k));
-    let c = col().w_full().gap(16.0).child(
-        SettingsGroup::titled("Machines")
-            .rows(rows)
-            .build(k)
-            .key("machine-list"),
-    );
+    let mut c = col()
+        .w_full()
+        .gap(16.0)
+        .child(
+            SettingsGroup::titled("Machines")
+                .rows(rows)
+                .build(k)
+                .key("machine-list"),
+        )
+        .child(meta(
+            k,
+            "This Mac runs $CLANKA_BIN, a clanka beside the app, ~/.local/bin/clanka or the \
+             first on the PATH, in that order. Other machines are reached over `ssh`.",
+        ));
+    // What a failed connection's process said, under the advice its row gives.
+    for m in &s.machines {
+        if let Link::Failed(why) = &m.link {
+            let said = why
+                .split_once("\n\n")
+                .map_or(why.as_str(), |(_, said)| said);
+            c = c.child(
+                col()
+                    .w_full()
+                    .gap(6.0)
+                    .child(meta(k, format!("What {} said:", m.name)))
+                    .child(jfalava_ui_rune::code(k, said))
+                    .key(format!("failure/{}", m.name)),
+            );
+        }
+    }
     dialogs::add_machine(s, k, layer, true);
     c.child(
         row().w_full().justify_end().child(
@@ -126,32 +225,7 @@ fn machines(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
 }
 
 fn machine_row(s: &App, m: &Machine, k: &Kit) -> SettingsRow {
-    let (word, ink) = link_word(m, k);
-    let description = match &m.link {
-        Link::Connected(g) => format!(
-            "clanka {} on {} {} · {}",
-            g.clanka,
-            g.os,
-            g.arch,
-            crate::text::plural(
-                m.companions.value.as_ref().map_or(0, Vec::len),
-                "companion",
-                "companions"
-            )
-        ),
-        // What to do about it, without what the process said: that is on the machine's page.
-        Link::Failed(why) | Link::Mismatch(why) => why
-            .split_once("\n\n")
-            .map_or(why.lines().next().unwrap_or_default(), |(advice, _)| advice)
-            .replace('`', ""),
-        _ => {
-            let mut w = word;
-            if let Some(first) = w.get_mut(..1) {
-                first.make_ascii_uppercase();
-            }
-            w
-        }
-    };
+    let (_, ink) = link_word(m, k);
     let mut controls = row().gap(6.0).center_y();
     if s.live && !matches!(m.link, Link::Connected(_) | Link::Connecting) {
         let name = m.name.clone();
@@ -176,7 +250,7 @@ fn machine_row(s: &App, m: &Machine, k: &Kit) -> SettingsRow {
         );
     }
     SettingsRow::new(m.name.clone())
-        .description(description)
+        .description(status_line(m, k))
         .leading(dot(ink))
         .control(controls)
         .key(format!("machine-row/{}", m.name))
@@ -190,11 +264,35 @@ fn about(s: &App, k: &Kit) -> El {
         .disabled(action.is_none())
         .on_press_tx(move |s: &mut App, tx| {
             if let Some(act) = action {
-                act(s, tx)
+                act(s, tx);
+                s.checked_in_settings = true;
             }
         })
         .build(k)
         .key("about-update");
+    // What a check from here found, beside the button rather than over the main window.
+    let found = s
+        .checked
+        .as_ref()
+        .filter(|_| s.checked_in_settings)
+        .map(|c| {
+            match c {
+                Checked::Latest => meta(
+                    k,
+                    format!(
+                        "clanka is up to date: {} is the latest release.",
+                        env!("CARGO_PKG_VERSION")
+                    ),
+                ),
+                Checked::Failed(why) => parts::words(
+                    k,
+                    format!("Could not check for updates: {why}"),
+                    k.ty.caption(),
+                    k.c.danger.fg,
+                ),
+            }
+            .key("about-checked")
+        });
     let link = |name: &'static str, url: &'static str, key: &str| {
         Button::new(name)
             .variant(ButtonVariant::Ghost)
@@ -218,13 +316,22 @@ fn about(s: &App, k: &Kit) -> El {
                         .font(k.ty.ui)
                         .color(k.c.text_base),
                 )
+                .child(
+                    meta(k, format!("Built with Rune {}", env!("CLANKA_RUNE"))).key("about-rune"),
+                )
                 .child(meta(
                     k,
                     "Companions that remember, on this Mac and over SSH. The app reads and \
                      repairs them through `clanka rpc`.",
                 )),
         )
-        .child(row().gap(8.0).child(update))
+        .child(
+            col()
+                .w_full()
+                .gap(8.0)
+                .child(row().gap(8.0).child(update))
+                .children(found),
+        )
         .child(
             SettingsGroup::new()
                 .row(
