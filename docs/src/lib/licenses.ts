@@ -60,7 +60,7 @@ export const crates = [
     "name": "jfalava-ui-rune",
     "version": "0.1.0",
     "license": "MIT AND OFL-1.1",
-    "licenseUrl": "https://github.com/jfalava/ui/blob/ed1fcaa2d8bc5afcc2d0cb269afb6c4450f0cd0c/rune/LICENSE",
+    "licenseUrl": "https://github.com/jfalava/ui/blob/c8864b00faa2a4cc7995f96f2a3ae4907e2f2eef/rune/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2026 Jorge Fernando Álava\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
   },
   {
