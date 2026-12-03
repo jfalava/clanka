@@ -8,7 +8,7 @@ use crate::rpc::Ended;
 use crate::state::{
     Adding, App, Asking, CompanionKey, Data, Link, Machine, Open, Repair, Selected, Tab,
 };
-use crate::update::Update;
+use crate::update::{Checked, Update};
 use clanka_protocol::Greeting;
 use clanka_protocol::model::{
     Deletion, Detail, FactIssue, Found, Level, Listed, Memory, MemoryType, MemoryVersion, Mood,
@@ -618,6 +618,17 @@ pub const SCENES: &[Scene] = &[
     ("update-details", |app| {
         update(app, failed());
         app.update_details = true;
+    }),
+    // What the app menu's Check for Updates… says when there is nothing newer.
+    ("update-latest", |app| {
+        base(app);
+        app.checked = Some(Checked::Latest);
+    }),
+    ("update-check-failed", |app| {
+        base(app);
+        app.checked = Some(Checked::Failed(
+            "curl: (6) Could not resolve host: api.github.com".into(),
+        ));
     }),
 ];
 

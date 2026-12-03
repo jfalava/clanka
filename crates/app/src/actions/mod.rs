@@ -119,6 +119,7 @@ pub fn mismatch(name: &str, greeting: &Greeting) -> String {
 /// Takes in what every connection sent. True when anything shown changed.
 pub fn poll(app: &mut App) -> bool {
     let mut changed = crate::update::poll(app);
+    crate::update::sync_menu(app);
     for i in 0..app.machines.len() {
         let Some(client) = app.machines[i].client.as_mut() else {
             continue;

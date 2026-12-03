@@ -4,6 +4,11 @@
 //! and the CLI in ~/.local/bin (see `crates/cli/src/upgrade.rs`), and
 //! Relaunch opens the new bundle and quits this one. A development build is
 //! not in a bundle and never asks.
+//!
+//! The app menu holds the same steps, after About, as Amp's does: Check for
+//! Updates…, then Update to <version>, Update Ready: Relaunch or Try Again.
+//! A check asked for there says when there is nothing newer, or why it could
+//! not ask; the one at launch stays quiet.
 
 use crate::state::App;
 use std::path::{Path, PathBuf};
@@ -29,10 +34,18 @@ pub enum Update {
     },
 }
 
+/// What a check asked for from the menu found, when there is no update to offer.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Checked {
+    Latest,
+    Failed(String),
+}
+
 /// The work behind the badge, on a thread of its own.
 pub enum Task {
-    /// The latest release, when it is newer than the app.
-    Check(JoinHandle<Option<String>>),
+    /// The latest release, when it is newer than the app; true when the
+    /// menu asked, so the answer is shown even when there is nothing newer.
+    Check(bool, JoinHandle<Result<Option<String>, String>>),
     Run(String, JoinHandle<Result<(), String>>),
 }
 
@@ -50,20 +63,30 @@ pub fn newer(latest: &str, current: &str) -> bool {
     matches!((parse(latest), parse(current)), (Some(l), Some(c)) if l > c)
 }
 
-/// Asks GitHub for the latest release, with the system's curl. Any failure
-/// (offline, rate limited) is no update: the badge stays away.
-fn latest_newer() -> Option<String> {
+/// Asks GitHub for the latest release, with the system's curl: the release
+/// when it is newer than the app, or why it could not ask (offline, rate
+/// limited), which only a check from the menu shows.
+fn latest_newer() -> Result<Option<String>, String> {
     let output = Command::new("/usr/bin/curl")
         .args(["-fsSL", "--max-time", "20", "-H"])
         .arg("Accept: application/vnd.github+json")
         .arg(LATEST)
         .stdin(Stdio::null())
         .output()
-        .ok()?;
-    let release: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
-    let tag = release["tag_name"].as_str()?;
-    let latest = tag.strip_prefix('v').unwrap_or(tag);
-    newer(latest, env!("CARGO_PKG_VERSION")).then(|| latest.to_owned())
+        .map_err(|e| format!("Could not run curl: {e}"))?;
+    if !output.status.success() {
+        let said = String::from_utf8_lossy(&output.stderr);
+        return Err(match said.trim() {
+            "" => "GitHub did not answer.".to_owned(),
+            said => said.to_owned(),
+        });
+    }
+    let tag = serde_json::from_slice::<serde_json::Value>(&output.stdout)
+        .ok()
+        .and_then(|release| release["tag_name"].as_str().map(str::to_owned))
+        .ok_or("GitHub's answer named no release.")?;
+    let latest = tag.strip_prefix('v').unwrap_or(&tag);
+    Ok(newer(latest, env!("CARGO_PKG_VERSION")).then(|| latest.to_owned()))
 }
 
 /// Runs the bundle's `clanka upgrade`. Its last lines say why it failed.
@@ -145,7 +168,54 @@ pub fn check(app: &mut App) {
             let _ = std::fs::remove_dir_all(old);
         }
     }
-    app.update_task = Some(Task::Check(spawn(app, latest_newer)));
+    app.update_task = Some(Task::Check(false, spawn(app, latest_newer)));
+}
+
+/// The menu's Check for Updates…: asks now, and says what it found.
+pub fn check_now(app: &mut App) {
+    if app.update.is_some() || app.update_task.is_some() || bundle().is_none() {
+        return;
+    }
+    app.update_task = Some(Task::Check(true, spawn(app, latest_newer)));
+}
+
+/// The app menu's update item: what it says, and what picking it does, or
+/// None while it is greyed out. `bundled` is whether the app runs from its
+/// bundle; a development build can check for nothing.
+#[allow(clippy::type_complexity)]
+pub fn menu_entry(app: &App, bundled: bool) -> (String, Option<fn(&mut App, &mut rune::Tx)>) {
+    match &app.update {
+        Some(Update::Available(latest)) => {
+            (format!("Update to clanka {latest}"), Some(|s, _| start(s)))
+        }
+        Some(Update::Updating(latest)) => (format!("Updating to clanka {latest}…"), None),
+        Some(Update::Done(_)) => ("Update Ready: Relaunch".into(), Some(relaunch)),
+        Some(Update::Failed { .. }) => ("Update Failed: Try Again".into(), Some(|s, _| start(s))),
+        None if matches!(app.update_task, Some(Task::Check(..))) => {
+            ("Checking for Updates…".into(), None)
+        }
+        None => (
+            "Check for Updates…".into(),
+            bundled.then_some(|s: &mut App, _: &mut rune::Tx| check_now(s)),
+        ),
+    }
+}
+
+/// Puts the update item in the app menu, after About, when it says something
+/// new. Before the window is up, and in headless runs, there is no menu bar.
+pub fn sync_menu(app: &mut App) {
+    let Some(handle) = &app.menu_bar else { return };
+    let (title, action) = menu_entry(app, bundle().is_some());
+    let shown = (title.clone(), action.is_some());
+    if app.menu_shown.as_ref() == Some(&shown) {
+        return;
+    }
+    let item = rune::MenuItem::new(title, action.unwrap_or(|_, _| {}))
+        .id("update")
+        .enabled(action.is_some());
+    if handle.set_menu([item]).is_ok() {
+        app.menu_shown = Some(shown);
+    }
 }
 
 /// The badge's Update and Try again: runs `clanka upgrade` from the bundle.
@@ -186,7 +256,7 @@ pub fn relaunch(app: &mut App, tx: &mut rune::Tx) {
 /// Takes in a finished check or upgrade. True when the badge changed.
 pub fn poll(app: &mut App) -> bool {
     let finished = match &app.update_task {
-        Some(Task::Check(h)) => h.is_finished(),
+        Some(Task::Check(_, h)) => h.is_finished(),
         Some(Task::Run(_, h)) => h.is_finished(),
         None => false,
     };
@@ -194,7 +264,19 @@ pub fn poll(app: &mut App) -> bool {
         return false;
     }
     app.update = match app.update_task.take().expect("finished") {
-        Task::Check(h) => h.join().ok().flatten().map(Update::Available),
+        Task::Check(asked, h) => {
+            let found = h
+                .join()
+                .unwrap_or_else(|_| Err("The check stopped unexpectedly.".into()));
+            if asked {
+                app.checked = match &found {
+                    Ok(Some(_)) => None,
+                    Ok(None) => Some(Checked::Latest),
+                    Err(why) => Some(Checked::Failed(why.clone())),
+                };
+            }
+            found.ok().flatten().map(Update::Available)
+        }
         Task::Run(latest, h) => Some(match h.join() {
             Ok(Ok(())) => Update::Done(latest),
             Ok(Err(why)) => Update::Failed { latest, why },

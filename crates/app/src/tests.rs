@@ -422,6 +422,37 @@ fn an_update_is_offered_only_to_a_bundled_app_and_later_puts_it_away() {
     assert!(!shown(&rt, "update"), "× puts the badge away");
 }
 
+#[test]
+fn the_app_menu_follows_the_update_and_a_check_from_it_answers() {
+    let item = |app: &App, bundled| {
+        let (title, action) = crate::update::menu_entry(app, bundled);
+        (title, action.is_some())
+    };
+    assert_eq!(item(&App::new(), true), ("Check for Updates…".into(), true));
+    assert_eq!(
+        item(&App::new(), false),
+        ("Check for Updates…".into(), false),
+        "a development build checks for nothing"
+    );
+    for (name, title, enabled) in [
+        ("update-available", "Update to clanka 0.7.0", true),
+        ("update-updating", "Updating to clanka 0.7.0…", false),
+        ("update-done", "Update Ready: Relaunch", true),
+        ("update-failed", "Update Failed: Try Again", true),
+    ] {
+        assert_eq!(item(&scene(name), true), (title.into(), enabled), "{name}");
+    }
+
+    let mut rt = runtime(scene("update-latest"));
+    assert!(says(&rt, "clanka is up to date"));
+    press(&mut rt, "update-checked-close");
+    assert!(!shown(&rt, "update-checked-close"));
+    assert!(says(
+        &runtime(scene("update-check-failed")),
+        "Could not resolve host"
+    ));
+}
+
 fn help(rt: &Runtime<App>, key: &str) -> Option<String> {
     rt.elements()
         .into_iter()

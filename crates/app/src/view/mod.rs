@@ -13,7 +13,7 @@ use crate::actions;
 use crate::machines::THIS_MAC;
 use crate::state::{App, CompanionKey, Link, Machine, Open, Repair, Selected, Tab};
 use crate::text;
-use crate::update::Update;
+use crate::update::{Checked, Update};
 use clanka_protocol::model::{Listed, Session};
 use jfalava_ui_rune::{Callout, Tone, UpdateBadge, UpdateState, code, meta};
 use parts::{nothing, notice, para};
@@ -40,6 +40,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     dialogs::confirm(s, k, &mut layer);
     dialogs::add_machine(s, k, &mut layer);
     update_details(s, k, &mut layer);
+    update_checked(s, k, &mut layer);
     layer.extend(update_badge(s, k, cx.is_reduced_motion()));
     let body = SplitView::new(main)
         .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar(s, k))
@@ -84,6 +85,35 @@ fn update_badge(s: &App, k: &Kit, reduced_motion: bool) -> Option<El> {
         badge = badge.title(format!("Updating to {latest}…"));
     }
     Some(badge.build(k))
+}
+
+/// What Check for Updates… found when there was nothing to offer.
+fn update_checked(s: &App, k: &Kit, layer: &mut Vec<El>) {
+    let (title, description) = match &s.checked {
+        None => return,
+        Some(Checked::Latest) => (
+            "clanka is up to date".to_owned(),
+            format!("{} is the latest release.", env!("CARGO_PKG_VERSION")),
+        ),
+        Some(Checked::Failed(why)) => ("Could not check for updates".to_owned(), why.clone()),
+    };
+    let close = |s: &mut App| s.checked = None;
+    Dialog::new("update-checked", title)
+        .description(description)
+        .width(420.0)
+        .fit()
+        .open(true)
+        .close_button(false)
+        .on_close(close)
+        .child(
+            row().w_full().padding(16.0).pt(0.0).justify_end().child(
+                Button::new("OK")
+                    .on_press(close)
+                    .build(k)
+                    .key("update-checked-close"),
+            ),
+        )
+        .build(k, layer);
 }
 
 /// A failed update's Details: the last lines `clanka upgrade` wrote.

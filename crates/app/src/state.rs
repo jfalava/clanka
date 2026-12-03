@@ -486,6 +486,13 @@ pub struct App {
     /// The Hermes plugin is installed, so updating restarts its gateway.
     /// Looked at once, at launch (`update::check`).
     pub hermes: bool,
+    /// What a check from the menu found when there was no update, shown
+    /// until closed.
+    pub checked: Option<crate::update::Checked>,
+    /// Sets the app menu's update item; None until the window is up.
+    pub menu_bar: Option<rune::AppHandle<App>>,
+    /// What that item last said, and whether it could be picked.
+    pub menu_shown: Option<(String, bool)>,
 }
 
 impl App {
@@ -507,6 +514,9 @@ impl App {
             update_task: None,
             update_details: false,
             hermes: false,
+            checked: None,
+            menu_bar: None,
+            menu_shown: None,
         }
     }
 

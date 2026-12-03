@@ -44,9 +44,12 @@ fn main() {
     // Connections start once the window is up; a headless run skips this, so
     // scenes and tests start no process.
     app.on_ready(move |_| {
-        handle.update(|s, tx| {
+        let menu_bar = handle.clone();
+        handle.update(move |s, tx| {
             tx.instant();
+            s.menu_bar = Some(menu_bar);
             actions::start(s);
+            update::sync_menu(s);
         })
     })
     .run();
