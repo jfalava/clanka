@@ -1,0 +1,574 @@
+//! What the app asks `clanka rpc` and what it does with the answers. Every
+//! request goes out from here, and `poll` hands every answer back here.
+
+use crate::machines::{self, INSTALL, THIS_MAC};
+use crate::rpc::{Client, Ended, Event};
+use crate::state::{
+    Adding, App, Asking, CompanionKey, Data, Link, Machine, Open, Period, Purpose, Repair,
+    RepairKind, Selected, Tab,
+};
+use crate::text;
+use clanka_protocol::{
+    CheckFacts, Companion, Empty, GetDetail, GetOverview, Greeting, Hello, List, Log, Memories,
+    MemoryOf, Method, PROTOCOL, Query, Recall, RpcError, Since,
+};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use std::sync::Arc;
+
+mod doctor;
+use doctor::repaired;
+pub use doctor::*;
+
+// CONNECTIONS
+
+/// The window is ready: reads the machines kept and connects to every one.
+pub fn start(app: &mut App) {
+    app.live = true;
+    app.machines_file = machines::machines_file();
+    if let Some(file) = &app.machines_file {
+        for target in machines::load(file) {
+            if app.machine(&target).is_none() {
+                app.machines.push(Machine::new(target, true));
+            }
+        }
+    }
+    let names: Vec<String> = app.machines.iter().map(|m| m.name.clone()).collect();
+    for name in names {
+        connect(app, &name);
+    }
+}
+
+/// Starts `clanka rpc` for a machine, on this Mac or over SSH, replacing any
+/// connection it had.
+pub fn connect(app: &mut App, name: &str) {
+    let waker = app.waker.clone().unwrap_or_else(|| Arc::new(|| {}));
+    let Some(machine) = app.machine_mut(name) else {
+        return;
+    };
+    let command = if machine.remote {
+        Ok(machines::remote_command(name))
+    } else {
+        machines::local_command()
+    };
+    match command.and_then(|command| Client::spawn(command, waker)) {
+        Ok(client) => attach(app, name, client),
+        Err(why) => {
+            machine.client = None;
+            machine.link = Link::Failed(why);
+        }
+    }
+}
+
+/// Puts a client on a machine and greets the other end.
+pub fn attach(app: &mut App, name: &str, mut client: Client<crate::state::Purpose>) {
+    let Some(machine) = app.machine_mut(name) else {
+        return;
+    };
+    client.send::<Hello>(&Empty {}, Purpose::Hello);
+    machine.client = Some(client);
+    machine.link = Link::Connecting;
+    machine.companions.loading = None;
+}
+
+/// Why a machine's `clanka rpc` ended before or after it greeted the app.
+pub fn failure(name: &str, ended: &Ended, greeted: bool) -> String {
+    let mut why = String::new();
+    if !greeted && name != THIS_MAC && ended.status == Some(255) {
+        // 255 is ssh's own failure: it never reached the machine's clanka.
+        why.push_str(&format!(
+            "SSH could not reach {name} without asking for anything. Check that `ssh {name}` \
+             works in a terminal without a password or a question about the host key.\n\n"
+        ));
+    } else if !greeted && ended.without_rpc() {
+        let there = if name == THIS_MAC {
+            "on this Mac"
+        } else {
+            "there"
+        };
+        why.push_str(&format!(
+            "The clanka on {name} is too old for the app or not installed: it has no \
+             `clanka rpc`. Run `clanka upgrade` {there}, or install it with `{INSTALL}`.\n\n"
+        ));
+    } else if greeted {
+        why.push_str("The connection to clanka rpc closed.\n");
+    }
+    why.push_str(&ended.describe());
+    why
+}
+
+/// What to say when the two ends speak different protocols, and which one to upgrade.
+pub fn mismatch(name: &str, greeting: &Greeting) -> String {
+    let theirs = greeting.protocol;
+    if theirs < PROTOCOL {
+        format!(
+            "{name} runs clanka {} (protocol {theirs}); this app speaks protocol {PROTOCOL}. \
+             Run `clanka upgrade` on {name}.",
+            greeting.clanka
+        )
+    } else {
+        format!(
+            "{name} runs clanka {} (protocol {theirs}), newer than this app (protocol \
+             {PROTOCOL}). Get a newer clanka app.",
+            greeting.clanka
+        )
+    }
+}
+
+/// Takes in what every connection sent. True when anything shown changed.
+pub fn poll(app: &mut App) -> bool {
+    let mut changed = false;
+    for i in 0..app.machines.len() {
+        let Some(client) = app.machines[i].client.as_mut() else {
+            continue;
+        };
+        let (moved, events) = client.drain();
+        changed |= moved;
+        let name = app.machines[i].name.clone();
+        for event in events {
+            answer(app, &name, event);
+        }
+    }
+    changed
+}
+
+fn parse<T: DeserializeOwned>(outcome: Result<Value, RpcError>) -> Result<T, String> {
+    match outcome {
+        Ok(value) => serde_json::from_value(value)
+            .map_err(|e| format!("clanka rpc answered something this app does not read: {e}")),
+        Err(error) if error.code == RpcError::CANCELLED => {
+            Err("Cancelled before anything changed.".into())
+        }
+        Err(error) => Err(error.message),
+    }
+}
+
+/// The companion being looked at, when it is `companion` on `machine`.
+fn open_on<'a>(app: &'a mut App, machine: &str, companion: uuid::Uuid) -> Option<&'a mut Open> {
+    app.open
+        .as_mut()
+        .filter(|o| o.key.machine == machine && o.key.companion == companion)
+}
+
+/// Stores an answer in `data` when it is the one `data` waits for.
+fn take<T: DeserializeOwned>(data: &mut Data<T>, id: u64, outcome: Result<Value, RpcError>) {
+    if data.loading == Some(id) {
+        data.got(parse(outcome));
+    }
+}
+
+fn answer(app: &mut App, name: &str, event: Event<Purpose>) {
+    let (id, purpose, outcome) = match event {
+        Event::Closed(ended) => {
+            let Some(machine) = app.machine_mut(name) else {
+                return;
+            };
+            machine.client = None;
+            machine.link = match &machine.link {
+                Link::Mismatch(why) => Link::Mismatch(why.clone()),
+                Link::Connected(_) => Link::Failed(failure(name, &ended, true)),
+                _ => Link::Failed(failure(name, &ended, false)),
+            };
+            return;
+        }
+        Event::Answer {
+            id,
+            purpose,
+            outcome,
+        } => (id, purpose, outcome),
+    };
+    match purpose {
+        Purpose::Hello => {
+            let Some(machine) = app.machine_mut(name) else {
+                return;
+            };
+            match parse::<Greeting>(outcome) {
+                Ok(greeting) if greeting.protocol != PROTOCOL => {
+                    machine.link = Link::Mismatch(mismatch(name, &greeting));
+                    // Closing its stdin ends `clanka rpc`; nothing more is asked.
+                    machine.client = None;
+                }
+                Ok(greeting) => {
+                    machine.link = Link::Connected(greeting);
+                    let sent = send::<List>(app, name, &Empty {}, Purpose::List);
+                    if let Some(machine) = app.machine_mut(name) {
+                        machine.companions.asked(sent);
+                    }
+                }
+                Err(why) => {
+                    machine.link = Link::Failed(why);
+                    machine.client = None;
+                }
+            }
+        }
+        Purpose::List => {
+            if let Some(machine) = app.machine_mut(name) {
+                take(&mut machine.companions, id, outcome);
+            }
+        }
+        Purpose::Overview(c) => {
+            if let Some(open) = open_on(app, name, c) {
+                take(&mut open.overview, id, outcome);
+                if let Some(overview) = &open.overview.value {
+                    open.name = overview.name.clone();
+                }
+            }
+        }
+        Purpose::Memories(c) => {
+            if let Some(open) = open_on(app, name, c) {
+                take(&mut open.memories, id, outcome);
+                open.refilter();
+            }
+        }
+        Purpose::Facts(c) => {
+            if let Some(open) = open_on(app, name, c) {
+                take(&mut open.issues, id, outcome);
+                open.refilter();
+            }
+        }
+        Purpose::Detail(c, memory) => {
+            if let Some(open) = open_on(app, name, c).filter(|o| o.opened == Some(memory)) {
+                take(&mut open.detail, id, outcome);
+            }
+        }
+        Purpose::Recall(c) => {
+            if let Some(open) = open_on(app, name, c) {
+                take(&mut open.found, id, outcome);
+            }
+        }
+        Purpose::Log(c) => {
+            if let Some(open) = open_on(app, name, c) {
+                take(&mut open.log, id, outcome);
+            }
+        }
+        Purpose::DeletePlan(c) => {
+            if let Some(Open {
+                asking: Some(Asking::Delete { plan, .. }),
+                ..
+            }) = open_on(app, name, c)
+            {
+                take(plan, id, outcome);
+            }
+        }
+        Purpose::RollbackPlan(c) => {
+            if let Some(Open {
+                asking: Some(Asking::Rollback { plan, .. }),
+                ..
+            }) = open_on(app, name, c)
+            {
+                take(plan, id, outcome);
+            }
+        }
+        Purpose::Repair(c, kind) => {
+            let Some(open) = open_on(app, name, c) else {
+                return;
+            };
+            if !matches!(open.repair, Repair::Running { id: running, .. } if running == id) {
+                return;
+            }
+            open.repair = repaired(&kind, outcome);
+            if let (RepairKind::Delete(ids), Repair::Done { .. }) = (&kind, &open.repair) {
+                if open.opened.is_some_and(|m| ids.contains(&m)) {
+                    open.opened = None;
+                }
+                open.ticked.clear();
+            }
+            if matches!(kind, RepairKind::Reread(_) | RepairKind::Rollback(_)) {
+                open.ticked.clear();
+            }
+            // What a repair changed is read again, as Refresh does.
+            load_companion(app);
+        }
+    }
+}
+
+// REQUESTS
+
+/// Sends a request to a machine that greeted the app.
+pub fn send<M: Method>(
+    app: &mut App,
+    machine: &str,
+    params: &M::Params,
+    purpose: Purpose,
+) -> Result<u64, String> {
+    let m = app
+        .machine_mut(machine)
+        .ok_or_else(|| format!("{machine} is no longer in the list."))?;
+    if !matches!(m.link, Link::Connected(_)) {
+        return Err(format!("{machine} is not connected."));
+    }
+    let client = m
+        .client
+        .as_mut()
+        .ok_or_else(|| format!("{machine} is not connected."))?;
+    Ok(client.send::<M>(params, purpose))
+}
+
+fn client_of<'a>(app: &'a mut App, machine: &str) -> Option<&'a mut Client<Purpose>> {
+    app.machine_mut(machine)?.client.as_mut()
+}
+
+/// Asks for something about the open companion, into the `Data` `pick`
+/// chooses. A request for it still out is cancelled: the newer one replaces it.
+fn load<M: Method, T>(
+    app: &mut App,
+    params: M::Params,
+    purpose: Purpose,
+    pick: fn(&mut Open) -> &mut Data<T>,
+) {
+    let Some(open) = app.open.as_mut() else {
+        return;
+    };
+    let machine = open.key.machine.clone();
+    let old = pick(open).loading.take();
+    if let (Some(old), Some(client)) = (old, client_of(app, &machine)) {
+        client.abandon(old);
+    }
+    let sent = send::<M>(app, &machine, &params, purpose);
+    if let Some(open) = app.open.as_mut() {
+        pick(open).asked(sent);
+    }
+}
+
+/// Reads the open companion again: its overview, memories and facts never
+/// said, and the memory and log when they are shown.
+pub fn load_companion(app: &mut App) {
+    let Some(open) = &app.open else {
+        return;
+    };
+    let companion = open.key.companion;
+    let (opened, log) = (open.opened, open.log.value.is_some());
+    let c = Companion { companion };
+    load::<GetOverview, _>(app, c.clone(), Purpose::Overview(companion), |o| {
+        &mut o.overview
+    });
+    load::<Memories, _>(app, c.clone(), Purpose::Memories(companion), |o| {
+        &mut o.memories
+    });
+    load::<CheckFacts, _>(app, c, Purpose::Facts(companion), |o| &mut o.issues);
+    if let Some(memory) = opened {
+        load_detail(app, memory);
+    }
+    if log || app.tab == Tab::Log {
+        load_log(app);
+    }
+}
+
+fn load_detail(app: &mut App, memory: i64) {
+    let Some(open) = &app.open else {
+        return;
+    };
+    let companion = open.key.companion;
+    load::<GetDetail, _>(
+        app,
+        MemoryOf { companion, memory },
+        Purpose::Detail(companion, memory),
+        |o| &mut o.detail,
+    );
+}
+
+pub fn load_log(app: &mut App) {
+    let Some(open) = &app.open else {
+        return;
+    };
+    let companion = open.key.companion;
+    let since = open.period.since(text::now_ms());
+    load::<Log, _>(
+        app,
+        Since { companion, since },
+        Purpose::Log(companion),
+        |o| &mut o.log,
+    );
+}
+
+/// Refresh: the list of companions on every connected machine, and the open
+/// companion. A machine that failed is connected again.
+pub fn refresh(app: &mut App) {
+    let names: Vec<(String, bool)> = app
+        .machines
+        .iter()
+        .map(|m| (m.name.clone(), matches!(m.link, Link::Connected(_))))
+        .collect();
+    for (name, connected) in names {
+        if connected {
+            let old = app
+                .machine_mut(&name)
+                .and_then(|m| m.companions.loading.take());
+            if let (Some(old), Some(client)) = (old, client_of(app, &name)) {
+                client.abandon(old);
+            }
+            let sent = send::<List>(app, &name, &Empty {}, Purpose::List);
+            if let Some(m) = app.machine_mut(&name) {
+                m.companions.asked(sent);
+            }
+        } else if app.live
+            && app
+                .machine(&name)
+                .is_some_and(|m| matches!(m.link, Link::Failed(_)))
+        {
+            connect(app, &name);
+        }
+    }
+    load_companion(app);
+}
+
+// CHOOSING
+
+pub fn select_companion(app: &mut App, key: CompanionKey, name: String) {
+    app.menu = None;
+    app.selected = Some(Selected::Companion(key.clone()));
+    if app.open.as_ref().is_some_and(|o| o.key == key) {
+        return;
+    }
+    app.open = Some(Open::new(key, name));
+    load_companion(app);
+}
+
+pub fn select_machine(app: &mut App, name: &str) {
+    app.menu = None;
+    app.selected = Some(Selected::Machine(name.to_owned()));
+}
+
+pub fn show_tab(app: &mut App, tab: Tab) {
+    app.tab = tab;
+    app.menu = None;
+    if tab == Tab::Log
+        && app
+            .open
+            .as_ref()
+            .is_some_and(|o| o.log.value.is_none() && o.log.loading.is_none())
+    {
+        load_log(app);
+    }
+}
+
+pub fn set_period(app: &mut App, period: Period) {
+    if let Some(open) = app.open.as_mut() {
+        open.period = period;
+    }
+    app.menu = None;
+    load_log(app);
+}
+
+pub fn open_memory(app: &mut App, memory: i64) {
+    let Some(open) = app.open.as_mut() else {
+        return;
+    };
+    if open.opened == Some(memory) {
+        return;
+    }
+    open.opened = Some(memory);
+    open.detail = Data::default();
+    load_detail(app, memory);
+}
+
+pub fn close_memory(app: &mut App) {
+    let Some(open) = app.open.as_mut() else {
+        return;
+    };
+    open.opened = None;
+    let old = open.detail.loading.take();
+    let machine = open.key.machine.clone();
+    if let (Some(old), Some(client)) = (old, client_of(app, &machine)) {
+        client.abandon(old);
+    }
+}
+
+/// Runs the query in the Recall field. One still running is cancelled.
+pub fn recall(app: &mut App) {
+    let Some(open) = app.open.as_mut() else {
+        return;
+    };
+    let query = open.query.text.trim().to_owned();
+    if query.is_empty() {
+        return;
+    }
+    open.asked = query.clone();
+    let companion = open.key.companion;
+    load::<Recall, _>(
+        app,
+        Query { companion, query },
+        Purpose::Recall(companion),
+        |o| &mut o.found,
+    );
+}
+
+// MACHINES
+
+pub fn begin_adding(app: &mut App) {
+    let suggestions = if app.live {
+        machines::read_ssh_hosts()
+    } else {
+        Vec::new()
+    };
+    app.adding = Some(Adding {
+        target: rune::TextEdit::new(""),
+        suggestions,
+        error: None,
+    });
+}
+
+/// Adds the SSH target typed in the dialog, keeps it and connects to it.
+pub fn add_machine(app: &mut App) {
+    let Some(adding) = &app.adding else {
+        return;
+    };
+    let target = adding.target.text.trim().to_owned();
+    let error = machines::check_target(&target)
+        .err()
+        .map(str::to_owned)
+        .or_else(|| {
+            app.machine(&target)
+                .map(|_| format!("{target} is already in the list."))
+        });
+    if let Some(error) = error {
+        if let Some(adding) = app.adding.as_mut() {
+            adding.error = Some(error);
+        }
+        return;
+    }
+    app.adding = None;
+    app.machines.push(Machine::new(target.clone(), true));
+    app.selected = Some(Selected::Machine(target.clone()));
+    save_machines(app);
+    if app.live {
+        connect(app, &target);
+    }
+}
+
+/// Removes an SSH target. Dropping its client closes `ssh`.
+pub fn remove_machine(app: &mut App, name: &str) {
+    if !app.machine(name).is_some_and(|m| m.remote) {
+        return;
+    }
+    app.machines.retain(|m| m.name != name);
+    app.doctor.retain(|key| key.machine != name);
+    if app.open.as_ref().is_some_and(|o| o.key.machine == name) {
+        app.open = None;
+    }
+    let gone = match &app.selected {
+        Some(Selected::Machine(m)) => m == name,
+        Some(Selected::Companion(key)) => key.machine == name,
+        None => false,
+    };
+    if gone {
+        app.selected = None;
+    }
+    save_machines(app);
+}
+
+fn save_machines(app: &mut App) {
+    let (Some(file), true) = (&app.machines_file, app.live) else {
+        return;
+    };
+    let targets: Vec<String> = app
+        .machines
+        .iter()
+        .filter(|m| m.remote)
+        .map(|m| m.name.clone())
+        .collect();
+    // The list still holds the change; only the next launch would miss it.
+    if let Err(why) = machines::save(file, &targets) {
+        eprintln!("clanka-app: {why}");
+    }
+}

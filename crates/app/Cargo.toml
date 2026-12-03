@@ -1,0 +1,20 @@
+[package]
+name = "clanka-app"
+version.workspace = true
+description = "The clanka app: companions on this Mac and on other machines over SSH, on Rune."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "clanka-app"
+path = "src/main.rs"
+
+[dependencies]
+clanka-protocol = { path = "../protocol" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "8011712f6cda04c94f62134b30dba14c8e2b761f" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "8011712f6cda04c94f62134b30dba14c8e2b761f" }
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true

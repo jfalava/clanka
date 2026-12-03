@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/cli", "crates/protocol", "crates/py"]
+members = ["crates/core", "crates/cli", "crates/protocol", "crates/py", "crates/app"]
 
 [workspace.package]
 # One version for the workspace and hermes/clanka/plugin.yaml; a release is the
@@ -19,3 +19,17 @@ tempfile = "3"
 toml = "1.2.0"
 uuid = { version = "1.29.0", features = ["v7"] }
 
+# The app (crates/app) is built on Rune, pinned to a rev of its `dev` branch,
+# which is never rewritten. Cargo takes no `[patch]` from a dependency, so
+# Rune's own list is repeated here at the same rev; when bumping the rev, copy
+# the list from that rev's Cargo.toml. Only the app builds these crates.
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "8011712f6cda04c94f62134b30dba14c8e2b761f" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "8011712f6cda04c94f62134b30dba14c8e2b761f" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "8011712f6cda04c94f62134b30dba14c8e2b761f" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "8011712f6cda04c94f62134b30dba14c8e2b761f" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "8011712f6cda04c94f62134b30dba14c8e2b761f" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "8011712f6cda04c94f62134b30dba14c8e2b761f" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "8011712f6cda04c94f62134b30dba14c8e2b761f" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "8011712f6cda04c94f62134b30dba14c8e2b761f" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "8011712f6cda04c94f62134b30dba14c8e2b761f" }

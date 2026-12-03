@@ -13,7 +13,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile, readdir, realpath, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "../..");
 const destination = join(root, "docs/src/lib/licenses.ts");
@@ -133,6 +133,7 @@ async function crates(): Promise<License[]> {
       version: string;
       license?: string;
       repository?: string;
+      source?: string | null;
       manifest_path: string;
     }[];
     workspace_members: string[];
@@ -156,6 +157,30 @@ async function crates(): Promise<License[]> {
         throw new Error(`${pkg.name}@${pkg.version} declares no license; review it.`);
       }
       const directory = dirname(pkg.manifest_path);
+      // A git dependency (Rune) is a crate inside a checkout of its repository at the
+      // locked commit, with the license at the checkout's root: no docs.rs page and
+      // no branch to guess.
+      const git = /^git\+(https:\/\/[^?#]+)[^#]*#([0-9a-f]+)$/.exec(pkg.source ?? "");
+      if (git !== null) {
+        let checkout = directory;
+        while (!existsSync(join(checkout, ".cargo-ok")) && checkout !== dirname(checkout)) {
+          checkout = dirname(checkout);
+        }
+        for (const at of [directory, checkout]) {
+          const { file, excerpt } = await licenseFile(at);
+          if (file !== undefined) {
+            const path = relative(checkout, join(at, file));
+            const licenseUrl = `${githubUrl(git[1])}/blob/${git[2]}/${path}`;
+            return {
+              name: pkg.name,
+              version: pkg.version,
+              license: pkg.license,
+              licenseUrl,
+              excerpt,
+            };
+          }
+        }
+      }
       const { file, excerpt } = await licenseFile(directory);
       const vcs = join(directory, ".cargo_vcs_info.json");
       const inRepo = existsSync(vcs) ? text((await readJson(vcs)).path_in_vcs) : undefined;

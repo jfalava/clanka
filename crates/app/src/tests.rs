@@ -1,0 +1,403 @@
+//! Headless tests of the app's contracts, through the window where they can
+//! be: keys found and pressed, text typed. `clanka rpc` is played by a fake
+//! server on in-process pipes, which records what the app asked.
+
+use crate::actions;
+use crate::fixtures::{self, KESTREL, WREN};
+use crate::machines::THIS_MAC;
+use crate::rpc::Client;
+use crate::state::{App, Data, Link, Purpose, Selected, Tab};
+use clanka_protocol::{Message, PROGRESS, PROTOCOL, RpcError};
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
+use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Write};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
+use std::time::Duration;
+
+/// A fake `clanka rpc`: `answer` is given each message the app sends and a
+/// way to write back. Every message is also passed on to the receiver, so a
+/// test sees what was asked and in what order. The server ends when the app
+/// drops its client.
+fn fake(
+    mut answer: impl FnMut(&Message, &mut dyn FnMut(Message)) + Send + 'static,
+) -> (Client<Purpose>, Receiver<Message>) {
+    let (app_reads, mut server_writes) = std::io::pipe().unwrap();
+    let (server_reads, app_writes) = std::io::pipe().unwrap();
+    let (seen, asked) = channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(server_reads).lines() {
+            let Ok(line) = line else { break };
+            let message = Message::decode(&line).expect("the app sends JSON-RPC");
+            let _ = seen.send(message.clone());
+            answer(&message, &mut |reply: Message| {
+                let _ = writeln!(server_writes, "{}", reply.encode());
+            });
+        }
+    });
+    (Client::over(app_reads, app_writes, Arc::new(|| {})), asked)
+}
+
+fn reply(id: &Value, result: Value) -> Message {
+    Message::Response {
+        id: id.clone(),
+        outcome: Ok(result),
+    }
+}
+
+fn hello(id: &Value, protocol: u32) -> Message {
+    reply(
+        id,
+        serde_json::to_value(fixtures::greeting(protocol, "0.6.0")).unwrap(),
+    )
+}
+
+fn runtime(state: App) -> Runtime<App> {
+    let mut rt = rune::App::new(crate::spec())
+        .init(move || state)
+        .headless_runtime((1100.0, 720.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    rt
+}
+
+/// Frames until `done`, giving the reader thread time between them.
+fn until(rt: &mut Runtime<App>, what: &str, done: impl Fn(&Runtime<App>) -> bool) {
+    for _ in 0..400 {
+        rt.frame(1.0 / 60.0);
+        if done(rt) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+fn settle(rt: &mut Runtime<App>) {
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+fn press(rt: &mut Runtime<App>, key: &str) {
+    let (x, y) = rt
+        .find(key)
+        .unwrap_or_else(|| panic!("nothing keyed {key:?} is shown"));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+fn shown(rt: &Runtime<App>, key: &str) -> bool {
+    rt.find(key).is_some()
+}
+
+fn says(rt: &Runtime<App>, words: &str) -> bool {
+    rt.elements()
+        .iter()
+        .any(|e| e.text.as_deref().is_some_and(|t| t.contains(words)))
+}
+
+fn type_text(rt: &mut Runtime<App>, text: &str) {
+    for c in text.chars() {
+        rt.key(KeyEvent {
+            key: Key::Text(c.to_string()),
+            mods: Mods::default(),
+        });
+        rt.frame(1.0 / 60.0);
+    }
+    settle(rt);
+}
+
+fn scene(name: &str) -> App {
+    let mut app = App::new();
+    let (_, apply) = fixtures::SCENES
+        .iter()
+        .find(|(n, _)| *n == name)
+        .expect("a scene of that name");
+    apply(&mut app);
+    app
+}
+
+fn methods(asked: &Receiver<Message>) -> Vec<String> {
+    asked
+        .try_iter()
+        .filter_map(|m| match m {
+            Message::Request { method, .. } | Message::Notification { method, .. } => Some(method),
+            Message::Response { .. } => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_doctor_is_off_at_launch_and_on_for_one_companion_at_a_time() {
+    assert!(
+        App::new().doctor.is_empty(),
+        "nothing is repaired at launch"
+    );
+    let mut app = scene("overview");
+    app.tab = Tab::Doctor;
+    let mut rt = runtime(app);
+    let repair_keys = [
+        "freeze",
+        "unfreeze",
+        "ask-end-session",
+        "delete-all-command",
+    ];
+
+    // Off: the Doctor tab says so, and no tab offers a repair.
+    assert!(shown(&rt, "doctor-off") && shown(&rt, "frozen-line"));
+    for key in repair_keys {
+        assert!(!shown(&rt, key), "{key} is shown with the doctor off");
+    }
+    press(&mut rt, "tabs/segment1");
+    assert_eq!(rt.state.tab, Tab::Memories);
+    assert!(!shown(&rt, "tick/7") && !shown(&rt, "ticked"));
+    press(&mut rt, "tabs/segment3");
+    assert_eq!(rt.state.tab, Tab::Log);
+    assert!(!shown(&rt, "rollback/103"));
+    // Nor does asking for one by any other way get a question asked.
+    rt.update(|s, _| actions::ask_delete(s, vec![7]));
+    assert!(rt.state.open.as_ref().unwrap().asking.is_none());
+
+    // On for Kestrel: the controls are there.
+    press(&mut rt, "doctor-switch");
+    assert!(shown(&rt, "rollback/103"));
+    press(&mut rt, "tabs/segment4");
+    assert!(shown(&rt, "freeze") && shown(&rt, "delete-all-command"));
+    assert!(!shown(&rt, "doctor-off"));
+
+    // Wren, on the same machine, is still off.
+    press(&mut rt, &format!("companion/{THIS_MAC}/{WREN}"));
+    rt.update(|s, _| {
+        let mut wren = fixtures::overview();
+        (wren.id, wren.name) = (WREN, "Wren".into());
+        s.open.as_mut().unwrap().overview = Data::ready(wren);
+    });
+    settle(&mut rt);
+    assert!(!rt.state.doctor_on());
+    assert!(shown(&rt, "doctor-off"));
+    for key in repair_keys {
+        assert!(
+            !shown(&rt, key),
+            "{key} is shown for Wren, whose doctor is off"
+        );
+    }
+
+    // Back on Kestrel, its switch is as it was left.
+    press(&mut rt, &format!("companion/{THIS_MAC}/{KESTREL}"));
+    assert!(rt.state.doctor_on());
+}
+
+#[test]
+fn a_rollback_runs_only_with_the_name_typed_exactly() {
+    let (client, asked) = fake(|_, _| {});
+    let mut app = scene("rollback");
+    app.machines[0].client = Some(client);
+    let mut rt = runtime(app);
+    let rolled_back = |asked: &Receiver<Message>| {
+        std::thread::sleep(Duration::from_millis(50));
+        methods(asked).iter().any(|m| m == "doctor.rollback")
+    };
+
+    // Nothing typed, then near misses: the button does nothing.
+    press(&mut rt, "confirm");
+    assert!(!rolled_back(&asked), "rolled back with no name typed");
+    press(&mut rt, "typed-name");
+    for typed in ["kestrel", "Kestre", "Kestrel!"] {
+        rt.update(|s, _| {
+            if let Some(crate::state::Asking::Rollback { typed, .. }) =
+                s.open.as_mut().unwrap().asking.as_mut()
+            {
+                *typed = rune::TextEdit::new("");
+            }
+        });
+        settle(&mut rt);
+        type_text(&mut rt, typed);
+        press(&mut rt, "confirm");
+        assert!(!rolled_back(&asked), "rolled back with {typed:?} typed");
+        assert!(rt.state.open.as_ref().unwrap().asking.is_some());
+    }
+
+    // The name itself: the rollback goes, with the plan's `seen`.
+    rt.update(|s, _| {
+        if let Some(crate::state::Asking::Rollback { typed, .. }) =
+            s.open.as_mut().unwrap().asking.as_mut()
+        {
+            *typed = rune::TextEdit::new("");
+        }
+    });
+    settle(&mut rt);
+    press(&mut rt, "typed-name");
+    type_text(&mut rt, "Kestrel");
+    press(&mut rt, "confirm");
+    std::thread::sleep(Duration::from_millis(50));
+    let order = asked
+        .try_iter()
+        .find_map(|m| match m {
+            Message::Request { method, params, .. } if method == "doctor.rollback" => Some(params),
+            _ => None,
+        })
+        .expect("the rollback was sent");
+    let entry = fixtures::log().into_iter().find(|e| e.id == 103).unwrap();
+    assert_eq!(
+        order,
+        json!({ "companion": KESTREL, "to": entry.created_at, "seen": 105 })
+    );
+}
+
+#[test]
+fn a_protocol_mismatch_is_reported_and_nothing_else_is_asked() {
+    for (theirs, advice) in [
+        (PROTOCOL + 1, "Get a newer clanka app"),
+        (PROTOCOL - 1, "Run `clanka upgrade` on This Mac"),
+    ] {
+        let (client, asked) = fake(move |m, send| {
+            if let Message::Request { id, .. } = m {
+                send(hello(id, theirs));
+            }
+        });
+        let mut app = App::new();
+        actions::attach(&mut app, THIS_MAC, client);
+        app.selected = Some(Selected::Machine(THIS_MAC.into()));
+        let mut rt = runtime(app);
+        until(&mut rt, "the mismatch", |rt| {
+            matches!(rt.state.machines[0].link, Link::Mismatch(_))
+        });
+        settle(&mut rt);
+        assert!(shown(&rt, "mismatch") && says(&rt, advice), "{advice}");
+        assert!(
+            rt.state.machines[0].client.is_none(),
+            "the connection is closed"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(methods(&asked), ["hello"]);
+        assert!(rt.state.machines[0].companions.value.is_none());
+    }
+}
+
+#[test]
+fn answers_progress_and_errors_come_through_to_the_window() {
+    let (release, released) = channel::<()>();
+    let (client, asked) = fake(move |m, send| {
+        let Message::Request { id, method, .. } = m else {
+            return;
+        };
+        let progress = |message: &str| Message::Notification {
+            method: PROGRESS.into(),
+            params: json!({ "id": id, "message": message }),
+        };
+        match method.as_str() {
+            "hello" => send(hello(id, PROTOCOL)),
+            "list" => send(reply(id, serde_json::to_value(fixtures::listed()).unwrap())),
+            "overview" => {
+                send(progress("Opening Kestrel"));
+                // Held until the test has seen the progress.
+                let _ = released.recv();
+                send(Message::Response {
+                    id: id.clone(),
+                    outcome: Err(RpcError::new(RpcError::NOT_FOUND, "no companion here")),
+                });
+            }
+            "memories" => send(reply(
+                id,
+                serde_json::to_value(fixtures::memories()).unwrap(),
+            )),
+            _ => send(reply(id, json!([]))),
+        }
+    });
+    let mut app = App::new();
+    actions::attach(&mut app, THIS_MAC, client);
+    let mut rt = runtime(app);
+    let kestrel = format!("companion/{THIS_MAC}/{KESTREL}");
+    until(&mut rt, "the companions listed", |rt| shown(rt, &kestrel));
+    assert!(matches!(&rt.state.machines[0].link, Link::Connected(g) if g.clanka == "0.6.0"));
+    assert!(says(&rt, "clanka 0.6.0"));
+
+    press(&mut rt, &kestrel);
+    until(&mut rt, "the progress", |rt| says(rt, "Opening Kestrel"));
+    assert!(shown(&rt, "progress"));
+    release.send(()).unwrap();
+    until(&mut rt, "the error", |rt| {
+        says(rt, "This companion could not be opened: no companion here")
+    });
+    assert!(!shown(&rt, "progress"), "progress stays after the answer");
+    assert_eq!(
+        methods(&asked),
+        [
+            "hello",
+            "list",
+            "overview",
+            "memories",
+            "doctor.check_facts"
+        ]
+    );
+}
+
+#[test]
+fn a_recall_replaced_by_a_newer_one_is_cancelled() {
+    let (client, asked) = fake(|_, _| {});
+    let mut app = scene("recall");
+    app.machines[0].client = Some(client);
+    app.open.as_mut().unwrap().found = Data::default();
+    let mut rt = runtime(app);
+    press(&mut rt, "recall");
+    press(&mut rt, "recall");
+    std::thread::sleep(Duration::from_millis(50));
+    let sent: Vec<Message> = asked.try_iter().collect();
+    let first = match &sent[0] {
+        Message::Request { id, method, .. } if method == "recall" => id.clone(),
+        other => panic!("the first message is a recall, not {other:?}"),
+    };
+    assert!(
+        matches!(&sent[1], Message::Notification { method, params }
+            if method == "$/cancelRequest" && params["id"] == first),
+        "the first recall is cancelled: {sent:?}"
+    );
+    assert!(matches!(&sent[2], Message::Request { method, .. } if method == "recall"));
+    assert_eq!(sent.len(), 3);
+}
+
+/// A real child that exits at once, as a released clanka without `rpc` does.
+fn ended_by(script: &str) -> String {
+    let mut command = std::process::Command::new("sh");
+    command.args(["-c", script]);
+    let mut app = App::new();
+    app.machines
+        .push(crate::state::Machine::new("oci-box", true));
+    let client = Client::spawn(command, Arc::new(|| {})).unwrap();
+    actions::attach(&mut app, "oci-box", client);
+    for _ in 0..400 {
+        actions::poll(&mut app);
+        if let Link::Failed(why) = &app.machines[1].link {
+            return why.clone();
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("the machine never failed");
+}
+
+#[test]
+fn a_clanka_without_rpc_is_said_to_be_too_old_or_missing() {
+    let why = ended_by("echo \"error: unrecognized subcommand 'rpc'\" >&2; exit 2");
+    assert!(
+        why.contains("too old for the app or not installed"),
+        "{why}"
+    );
+    assert!(why.contains("`clanka upgrade` there"), "{why}");
+    assert!(
+        why.contains("unrecognized subcommand 'rpc'"),
+        "stderr is kept: {why}"
+    );
+    let why = ended_by("exit 127");
+    assert!(
+        why.contains("too old for the app or not installed"),
+        "{why}"
+    );
+    // Something else that ends it early is not blamed on the version.
+    let why = ended_by("echo 'out of memory' >&2; exit 1");
+    assert!(!why.contains("too old"), "{why}");
+    assert!(
+        why.contains("exit status 1") && why.contains("out of memory"),
+        "{why}"
+    );
+}

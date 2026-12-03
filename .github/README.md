@@ -15,6 +15,8 @@ Documentation: <https://clanka.jfa.dev>
 | -------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `crates/core`        | The memory engine: storage (SQLCipher, sqlite-vec), souls, recall, reflection, sleep and the doctor. No transport. |
 | `crates/cli`         | The `clanka` command: set up companions, chat, serve one over MCP, move and repair them.                           |
+| `crates/protocol`    | The messages `clanka rpc` and the app exchange: JSON-RPC 2.0 over stdio.                                           |
+| `crates/app`         | The macOS app, on [Rune](https://github.com/anomalyco/rune): companions here and on other machines over SSH.       |
 | `crates/py`          | Python bindings (`_clanka`) for host plugins.                                                                      |
 | `hermes/`            | The Hermes Agent plugin, its installer and the Nightshade persona.                                                 |
 | `skills/soul-writer` | An agent skill for writing a soul.md.                                                                              |
@@ -116,12 +118,25 @@ gives every profile clanka made the new plugin and restarts the gateway;
 
 ```sh
 cargo fmt --all
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --workspace --exclude clanka-app --all-targets -- -D warnings
+cargo test --workspace --exclude clanka-app
 ```
 
 The tests need no model provider, keyring, Hermes or network. CI's `rust` job
-runs the same three commands.
+runs the same three commands on Linux.
+
+The app is macOS only. Build `clanka` beside it, which it runs as `clanka rpc`
+for the companions on this Mac:
+
+```sh
+cargo build -p clanka -p clanka-app
+target/debug/clanka-app
+cargo clippy -p clanka-app --all-targets -- -D warnings
+cargo test -p clanka-app            # headless: no window, no clanka rpc
+target/debug/clanka-app --snap app.png --scene overview --size 1100x720
+```
+
+CI's `app` job builds, lints and tests it on a macOS runner.
 
 ## License
 
