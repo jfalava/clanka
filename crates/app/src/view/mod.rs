@@ -358,6 +358,8 @@ fn sidebar(s: &App, k: &Kit) -> El {
             ),
     )
     .build(k)
+    // Below the rows and around the footer's buttons, the sidebar moves the window.
+    .window_drag()
 }
 
 // THE TOOLBAR
@@ -423,11 +425,13 @@ fn page(content: El) -> El {
 }
 
 fn welcome(k: &Kit) -> El {
+    // Nothing on it takes a press, so all of it moves the window.
     page(nothing(
         k,
         "Choose a companion in the sidebar. This Mac's are listed first; add another machine \
          in Settings › Machines to reach its companions over SSH.",
     ))
+    .window_drag()
 }
 
 // THE COMPANION
@@ -449,9 +453,14 @@ fn progress(s: &App, open: &Open) -> Option<String> {
 }
 
 fn header(s: &App, open: &Open, k: &Kit) -> El {
+    // The page's top padding is the header's, so the window moves from the toolbar down to
+    // the tabs.
     let mut c = col()
+        .key("companion-head")
         .w_full()
+        .pt(20.0)
         .gap(2.0)
+        .window_drag()
         .child(jfalava_ui_rune::label(k, open.key.machine.clone()))
         .child(display(k, open.name.clone()).key("companion-name"));
     if let Some(o) = &open.overview.value {
@@ -641,6 +650,7 @@ fn companion(s: &App, open: &Open, k: &Kit, layer: &mut Vec<El>) -> El {
         .h_full()
         .min_h(0.0)
         .padding(20.0)
+        .pt(0.0)
         .pb(0.0)
         .gap(12.0)
         .child(header(s, open, k))
