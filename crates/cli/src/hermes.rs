@@ -61,6 +61,22 @@ pub fn home() -> Result<PathBuf> {
     }
 }
 
+/// The `hermes` to run: the one on PATH, else `~/.local/bin/hermes`, where
+/// Hermes's installer puts it. An app opened from the Finder has a PATH
+/// without `~/.local/bin`, and Clanka.app's Update runs `clanka upgrade`
+/// with it.
+fn program() -> PathBuf {
+    let on_path = std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join("hermes").is_file()));
+    let installed = directories::BaseDirs::new()
+        .map(|dirs| dirs.home_dir().join(".local/bin/hermes"))
+        .filter(|hermes| hermes.is_file());
+    match installed {
+        Some(hermes) if !on_path => hermes,
+        _ => PathBuf::from("hermes"),
+    }
+}
+
 fn root(home: PathBuf) -> PathBuf {
     let mut dir = home.as_path();
     while let Some(parent) = dir.parent() {
@@ -78,7 +94,7 @@ fn root(home: PathBuf) -> PathBuf {
 /// only when it fails.
 fn hermes(home: &Path, profile: Option<&str>, args: &[&str]) -> Result<()> {
     status::detail(&step(profile, args));
-    let mut command = Command::new("hermes");
+    let mut command = Command::new(program());
     if let Some(profile) = profile {
         command.args(["-p", profile]);
     }
@@ -115,7 +131,7 @@ fn step(profile: Option<&str>, args: &[&str]) -> String {
 /// `hermes [-p profile] config get key --json --raw`: None when the key is not
 /// set.
 fn config_get(home: &Path, profile: Option<&str>, key: &str) -> Result<Option<serde_json::Value>> {
-    let mut command = Command::new("hermes");
+    let mut command = Command::new(program());
     if let Some(profile) = profile {
         command.args(["-p", profile]);
     }
@@ -731,7 +747,7 @@ fn restart_gateway(home: &Path) -> Result<()> {
     status::quiet();
     let mut command = if units.is_empty() {
         println!("Restarting the gateway: hermes gateway restart");
-        let mut command = Command::new("hermes");
+        let mut command = Command::new(program());
         command
             .args(["gateway", "restart"])
             .env("HERMES_HOME", home);
