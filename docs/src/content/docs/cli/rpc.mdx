@@ -27,6 +27,13 @@ closes are finished first.
 
 ## The app
 
+The app is for macOS on Apple Silicon. The installer puts it in
+`~/Applications/Clanka.app`, and [`clanka upgrade`](/cli/upgrade/) keeps it
+up to date. It carries its own `clanka` and runs that one for the companions
+on its Mac, so the two always speak the same protocol. It has no Apple
+signature: open it from where the installer put it, not from a copy
+downloaded with a browser, which macOS refuses to open.
+
 The app lists the machines you added and the companions on each, and shows
 for the one you pick what the old browser page showed: its overview (mood,
 note, soul sections, open threads, memories by type and level), every

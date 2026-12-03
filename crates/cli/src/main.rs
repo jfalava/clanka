@@ -325,7 +325,9 @@ enum Command {
     /// not match. Then replaces this binary where it is. If the Hermes plugin is installed
     /// under ~/.hermes/plugins/clanka it is replaced too, as is the soul-writer skill under
     /// ~/.agents/skills/clanka-soul-writer if it is there, and the new clanka runs `clanka
-    /// hermes refresh`, which restarts the gateway. Does nothing when this is the latest
+    /// hermes refresh`, which restarts the gateway. On a Mac, the clanka app in
+    /// ~/Applications (or $CLANKA_APP_DIR) is replaced too, if it is there; a running app
+    /// keeps the old version until it is reopened. Does nothing when this is the latest
     /// release already. A release that changes the database schema moves each companion to
     /// it the first time it opens one, and older builds refuse the companion after that,
     /// which is why the plugin goes with the CLI.

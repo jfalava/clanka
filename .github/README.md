@@ -34,7 +34,8 @@ clanka upgrade                      # later: the latest release
 
 The installer and `clanka upgrade` check the archive against the release's
 `SHA256SUMS` before installing anything. The installer puts `clanka` in
-`~/.local/bin` and the Hermes plugin in `~/.hermes/plugins/clanka`.
+`~/.local/bin`, the Hermes plugin in `~/.hermes/plugins/clanka` and, on a Mac,
+the app in `~/Applications/Clanka.app`.
 
 ## Build
 
@@ -137,6 +138,9 @@ target/debug/clanka-app --snap app.png --scene overview --size 1100x720
 ```
 
 CI's `app` job builds, lints and tests it on a macOS runner.
+`crates/app/bundle.sh target/release <dir>` makes `<dir>/Clanka.app` from a
+release build, as the release workflow does; `hermes/install.sh --source`
+installs one from the checkout.
 
 ## License
 

@@ -1,6 +1,6 @@
-//! `clanka upgrade`: this binary, and the Hermes plugin when it is installed,
-//! replaced by the latest GitHub release once its archive matches the
-//! release's SHA256SUMS.
+//! `clanka upgrade`: this binary, and the Hermes plugin and the clanka app
+//! when they are installed, replaced by the latest GitHub release once its
+//! archive matches the release's SHA256SUMS.
 
 use crate::hermes;
 use anyhow::{Context, Result, bail};
@@ -132,7 +132,51 @@ fn install(tag: &str, target: &str, staging: &Path, exe: &Path) -> Result<bool> 
     if skill.is_file() {
         replace(&files.join("skills/soul-writer/SKILL.md"), &skill)?;
     }
+    let apps = match std::env::var_os("CLANKA_APP_DIR") {
+        Some(apps) => apps.into(),
+        None => directories::BaseDirs::new()
+            .context("no home directory")?
+            .home_dir()
+            .join("Applications"),
+    };
+    if replace_app(&files.join("Clanka.app"), &apps)? {
+        clanka::ui::success(&format!(
+            "The clanka app in {} is new; reopen it if it is running",
+            apps.join("Clanka.app").display()
+        ));
+    }
     Ok(has_plugin)
+}
+
+/// Replaces `apps/Clanka.app` with the bundle at `new`, when the archive has
+/// one (only macOS's does) and the app is installed there: one deleted on
+/// purpose stays deleted. A running copy keeps the old bundle's files open.
+fn replace_app(new: &Path, apps: &Path) -> Result<bool> {
+    let app = apps.join("Clanka.app");
+    if !new.is_dir() || !app.is_dir() {
+        return Ok(false);
+    }
+    let staged = apps.join(".Clanka.app.new");
+    let old = apps.join(".Clanka.app.old");
+    for leftover in [&staged, &old] {
+        if leftover.exists() {
+            std::fs::remove_dir_all(leftover)?;
+        }
+    }
+    // `cp -R` keeps the bundle as it is, signature included.
+    let copied = Command::new("cp")
+        .arg("-R")
+        .arg(new)
+        .arg(&staged)
+        .status()
+        .context("running cp")?;
+    if !copied.success() {
+        bail!("could not copy the clanka app to {}", staged.display());
+    }
+    std::fs::rename(&app, &old).with_context(|| format!("moving {} aside", app.display()))?;
+    std::fs::rename(&staged, &app).with_context(|| format!("replacing {}", app.display()))?;
+    std::fs::remove_dir_all(&old)?;
+    Ok(true)
 }
 
 /// Puts a copy of `new` at `path` by renaming it over the old file. Whatever
@@ -204,6 +248,40 @@ mod tests {
         assert!(!newer("0.1.0", "0.2.0").unwrap());
         assert!(newer("0.2", "0.1.9").is_ok());
         assert!(newer("v0.2.0", "0.1.0").is_err());
+    }
+
+    #[test]
+    fn the_app_is_replaced_only_where_it_is_installed() {
+        let dir = tempfile::tempdir().unwrap();
+        let new = dir.path().join("release/Clanka.app");
+        std::fs::create_dir_all(new.join("Contents/MacOS")).unwrap();
+        std::fs::write(new.join("Contents/MacOS/clanka"), "new").unwrap();
+        let apps = dir.path().join("Applications");
+        std::fs::create_dir_all(&apps).unwrap();
+
+        // Not installed: stays that way.
+        assert!(!replace_app(&new, &apps).unwrap());
+        assert!(!apps.join("Clanka.app").exists());
+
+        // Installed: replaced whole, a file only the old one had gone with it.
+        let app = apps.join("Clanka.app");
+        std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+        std::fs::write(app.join("Contents/MacOS/clanka"), "old").unwrap();
+        std::fs::write(app.join("Contents/stale"), "").unwrap();
+        assert!(replace_app(&new, &apps).unwrap());
+        let read = std::fs::read_to_string(app.join("Contents/MacOS/clanka")).unwrap();
+        assert_eq!(read, "new");
+        assert!(!app.join("Contents/stale").exists());
+        let mut left: Vec<_> = std::fs::read_dir(&apps)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["Clanka.app"]);
+
+        // An archive without the app (Linux's) changes nothing.
+        assert!(!replace_app(&dir.path().join("none/Clanka.app"), &apps).unwrap());
+        assert!(app.join("Contents/MacOS/clanka").is_file());
     }
 
     #[test]

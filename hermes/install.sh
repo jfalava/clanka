@@ -3,7 +3,9 @@
 # $CLANKA_BIN_DIR (default ~/.local/bin), the Hermes plugin into
 # $HERMES_HOME/plugins/clanka (default ~/.hermes), and the soul-writer skill
 # into ~/.agents/skills so any agent on this machine (Hermes, Amp, Claude
-# Code…) can write a soul the same way `clanka soul guide` describes. The
+# Code…) can write a soul the same way `clanka soul guide` describes. On a
+# Mac it also installs the app, Clanka.app, into $CLANKA_APP_DIR (default
+# ~/Applications). The
 # release archive is checked against the release's SHA256SUMS before anything
 # is installed. Releases are for Linux on x86_64 or arm64 and macOS on Apple
 # Silicon. Then `clanka hermes refresh` gives every profile clanka made the new
@@ -39,6 +41,10 @@ if [ "${1-}" = --source ]; then
   cp "$root/target/release/$lib" "$files/hermes/clanka/_clanka.abi3.so"
   cp "$root/hermes/clanka/plugin.yaml" "$root/hermes/clanka/__init__.py" "$files/hermes/clanka/"
   cp "$root/skills/soul-writer/SKILL.md" "$files/skills/soul-writer/"
+  if [ "$(uname -s)" = Darwin ]; then
+    cargo build --release -p clanka-app --manifest-path "$root/Cargo.toml"
+    "$root/crates/app/bundle.sh" "$root/target/release" "$files"
+  fi
 else
   case $(uname -s)-$(uname -m) in
     Linux-x86_64) target=x86_64-unknown-linux-gnu ;;
@@ -84,5 +90,18 @@ mkdir -p "$skills"
 cp "$files/skills/soul-writer/SKILL.md" "$skills/SKILL.md"
 echo "Installed $("$bin/clanka" --version) to $bin, the plugin to $dest, the soul-writer skill to $skills"
 case :$PATH: in *:"$bin":*) ;; *) echo "$bin is not on your PATH; add it to run clanka." ;; esac
+# The macOS archive has the app too. Downloaded with curl, it carries no
+# quarantine, so the ad hoc signature is enough to open it. A running copy
+# keeps the old bundle's files open and goes on until it is quit.
+if [ -d "$files/Clanka.app" ]; then
+  apps=${CLANKA_APP_DIR:-$HOME/Applications}
+  mkdir -p "$apps"
+  rm -rf "$apps/.Clanka.app.new" "$apps/.Clanka.app.old"
+  cp -R "$files/Clanka.app" "$apps/.Clanka.app.new"
+  if [ -d "$apps/Clanka.app" ]; then mv "$apps/Clanka.app" "$apps/.Clanka.app.old"; fi
+  mv "$apps/.Clanka.app.new" "$apps/Clanka.app"
+  rm -rf "$apps/.Clanka.app.old"
+  echo "Installed the clanka app to $apps/Clanka.app; reopen it if it is running."
+fi
 echo "Set up a companion's profile: clanka hermes profile <profile> <soul.md>"
 HERMES_HOME=$home "$bin/clanka" hermes refresh "$@"
