@@ -280,6 +280,10 @@ impl Companion {
         }
         let accepted = meta(&self.conn, "persona_hash")?;
         if accepted.as_deref() == Some(self.soul.hash.as_str()) {
+            // Another handle settled the edit this one opened on.
+            if matches!(self.persona, PersonaStatus::Changed { .. }) {
+                self.persona = PersonaStatus::Unchanged;
+            }
             // The same persona with other settings, such as its lore grants:
             // taken up at once. A file caught mid-edit is read next time.
             if let Ok(soul) = Soul::load(&self.soul_path)
