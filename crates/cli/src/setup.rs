@@ -207,6 +207,30 @@ pub struct Config {
     pub session: SessionConfig,
     #[serde(default)]
     pub lore: LoreConfig,
+    #[serde(default)]
+    pub snapshots: SnapshotsConfig,
+}
+
+/// How many of the snapshots taken without being asked (by tidy, a restore,
+/// a deleted export) each companion keeps. Ones taken by hand stay.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SnapshotsConfig {
+    /// The newest this many; 0 takes none.
+    #[serde(default = "snapshots_kept")]
+    pub keep: usize,
+}
+
+impl Default for SnapshotsConfig {
+    fn default() -> Self {
+        Self {
+            keep: snapshots_kept(),
+        }
+    }
+}
+
+fn snapshots_kept() -> usize {
+    3
 }
 
 /// Where the lore lives and how much of it a turn shows, for every companion
@@ -971,6 +995,9 @@ mod tests {
 
         let empty: Config = toml::from_str("").unwrap();
         assert_eq!(empty.embedding.model, Embedding::English);
+        assert_eq!(empty.snapshots.keep, 3);
+        let none: Config = toml::from_str("[snapshots]\nkeep = 0\n").unwrap();
+        assert_eq!(none.snapshots.keep, 0);
         assert_eq!(empty.keys.store, KeyStore::SecretService);
         assert_eq!(empty.ui.glyphs, crate::ui::GlyphSetting::Auto);
         assert!(toml::from_str::<Config>("[ui]\nglyphs = \"emoji\"\n").is_err());

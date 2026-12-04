@@ -1,6 +1,7 @@
 use crate::deps::Embedder;
 use crate::memory::DUPLICATE_SIMILARITY;
 use crate::recall::Ranking;
+use crate::snapshot::{self, Reason, Snapshot};
 use crate::soul::Soul;
 use crate::{Deps, Error, Result, db};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -8,6 +9,24 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
+
+/// What a restore would do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestorePlan {
+    pub snapshot: Snapshot,
+    /// Memories and turns written since the snapshot was taken, which go.
+    pub memories: usize,
+    pub turns: usize,
+    /// Write-log entries since: every change, edits and repairs included.
+    pub writes: usize,
+}
+
+/// What a restore did: the snapshot restored, and the one taken of what it replaced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Restored {
+    pub from: Snapshot,
+    pub kept: Snapshot,
+}
 
 /// The conversation's default allowance, in estimated tokens: about 48,000
 /// real tokens of English, which fits a model with a 128,000-token window.
@@ -234,6 +253,105 @@ impl Companion {
 
     pub fn deps(&self) -> &Deps {
         &self.deps
+    }
+
+    fn data_dir(&self) -> &Path {
+        self.db_path.parent().expect("a database in a directory")
+    }
+
+    /// Takes a snapshot of this companion's database now.
+    pub fn snapshot(&self, reason: Reason, keep: usize) -> Result<Option<Snapshot>> {
+        let key = self.deps.keys.key(self.id())?;
+        snapshot::take(
+            self.data_dir(),
+            self.id(),
+            &key,
+            reason,
+            self.deps.clock.now_ms(),
+            keep,
+        )
+    }
+
+    /// What [`Companion::restore`] would do: the snapshot, and how many
+    /// memories and turns were written since it was taken, and how many
+    /// changes of any kind (edits, deletions, repairs) the write log holds
+    /// since. All of them go. A read.
+    pub fn restore_plan(&self, name: &str) -> Result<RestorePlan> {
+        let snapshot = snapshot::find(self.data_dir(), self.id(), name)?;
+        let since = |table: &str| -> Result<usize> {
+            let n: i64 = self.conn.query_row(
+                &format!("SELECT count(*) FROM {table} WHERE created_at > ?1"),
+                [snapshot.taken_at],
+                |r| r.get(0),
+            )?;
+            Ok(n as usize)
+        };
+        Ok(RestorePlan {
+            memories: since("memories")?,
+            turns: since("turns")?,
+            writes: since("write_log")?,
+            snapshot,
+        })
+    }
+
+    /// Puts the database back as snapshot `name` holds it. Needs the freeze.
+    ///
+    /// The copy is checked first, as the companion would open it (the key,
+    /// the ID, the schema, migrated when older), and marked frozen, with its
+    /// log written into it and synced: a copy that fails any of it changes
+    /// nothing. Then a snapshot of the present is taken, even with `keep` 0,
+    /// so a restore can always be undone, and the copy replaces the file.
+    /// Pruning waits until the swap is done. The restored companion stays
+    /// frozen.
+    ///
+    /// The file is replaced, not written into: every handle on it, this one
+    /// included, is refused with [`Error::DatabaseGone`] at its next
+    /// [`Companion::refresh`] and must be opened again. A process still open
+    /// on the old file closing later does not touch the new file's `-wal`
+    /// and `-shm`: SQLite neither checkpoints nor deletes them when
+    /// `databaseIsUnmoved` fails, as it does once the path names another file.
+    ///
+    /// Not closed: a process that opens the database between the removal of
+    /// the old `-wal` and the rename, and then writes without a `refresh`,
+    /// writes into a log beside the new file. No ordering of file operations
+    /// closes that; the snapshot restored from and the one of the present
+    /// both survive it.
+    pub fn restore(&mut self, name: &str, keep: usize) -> Result<Restored> {
+        ensure_doctor(&self.conn)?;
+        let id = self.id();
+        let data_dir = self.data_dir().to_owned();
+        let from = snapshot::find(&data_dir, id, name)?;
+        let key = self.deps.keys.key(id)?;
+        let part = self.db_path.with_extension("db.restoring");
+        snapshot::remove_with_sidecars(&part);
+        std::fs::copy(&from.path, &part).map_err(|source| Error::Io {
+            path: from.path.clone(),
+            source,
+        })?;
+        let now = self.deps.clock.now_ms();
+        let prepared = prepare(&part, &key, id, &from.name, now)
+            .and_then(|()| snapshot::take_unpruned(&data_dir, id, &key, Reason::Restore, now));
+        let kept = match prepared {
+            Ok(kept) => kept,
+            Err(e) => {
+                snapshot::remove_with_sidecars(&part);
+                return Err(e);
+            }
+        };
+        // This handle's connection goes first, so its close checkpoints and
+        // removes its own -wal and -shm before the new file takes the name.
+        self.conn = Connection::open_in_memory()?;
+        if let Err(e) = swap(&part, &self.db_path) {
+            snapshot::remove_with_sidecars(&part);
+            // Never a handle that passes `refresh` on an empty database.
+            if let Ok(conn) = db::open(&self.db_path, &key) {
+                self.conn = conn;
+            }
+            return Err(e);
+        }
+        // The swap is done: a failed prune only leaves one more snapshot.
+        let _ = snapshot::prune(&data_dir, id, keep.max(1));
+        Ok(Restored { from, kept })
     }
 
     /// Notes something this handle did, for diagnostics.
@@ -557,6 +675,78 @@ pub(crate) fn ensure_writable(conn: &Connection, soul_hash: &str) -> Result<()> 
     }
     if meta(conn, "persona_hash")?.as_deref() != Some(soul_hash) {
         return Err(Error::PersonaUnresolved);
+    }
+    Ok(())
+}
+
+/// The copy a restore puts in place, made ready beside the database: opened
+/// as the companion would be, frozen, its restore logged, and all of that
+/// written into the file itself and synced, so the -wal it leaves is empty.
+fn prepare(part: &Path, key: &str, id: Uuid, from: &str, now: i64) -> Result<()> {
+    let conn = db::open(part, key)?;
+    match meta(&conn, "companion_id")? {
+        Some(stored) if stored == id.to_string() => {}
+        stored => {
+            let stored = stored.and_then(|s| s.parse().ok()).unwrap_or(Uuid::nil());
+            return Err(Error::CompanionMismatch { stored, soul: id });
+        }
+    }
+    set_meta(&conn, "frozen", "1")?;
+    log(
+        &conn,
+        "doctor",
+        "restore",
+        "companion",
+        None,
+        &json!({ "snapshot": from }),
+        now,
+    )?;
+    let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+    conn.close().map_err(|(_, e)| e)?;
+    let wal = snapshot::sidecar(part, "-wal");
+    let left = std::fs::metadata(&wal).map_or(0, |m| m.len());
+    if busy != 0 || left > 0 {
+        return Err(Error::Invalid(format!(
+            "the copy's log was not written into {}; nothing was restored",
+            part.display()
+        )));
+    }
+    let io = |source| Error::Io {
+        path: part.to_owned(),
+        source,
+    };
+    std::fs::File::open(part)
+        .and_then(|f| f.sync_all())
+        .map_err(io)
+}
+
+/// Puts `part` in the database's place: the old `-wal` and `-shm` go first,
+/// so they never meet the new file, then the rename, then the directory is
+/// synced so the rename lasts.
+fn swap(part: &Path, db_path: &Path) -> Result<()> {
+    for suffix in ["-wal", "-shm"] {
+        let side = snapshot::sidecar(db_path, suffix);
+        match std::fs::remove_file(&side) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(Error::Io {
+                    path: side,
+                    source: e,
+                });
+            }
+            _ => {}
+        }
+    }
+    let io = |path: &Path| {
+        let path = path.to_owned();
+        move |source| Error::Io { path, source }
+    };
+    std::fs::rename(part, db_path).map_err(io(db_path))?;
+    #[cfg(unix)]
+    {
+        let dir = db_path.parent().expect("a database in a directory");
+        std::fs::File::open(dir)
+            .and_then(|d| d.sync_all())
+            .map_err(io(dir))?;
     }
     Ok(())
 }

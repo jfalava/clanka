@@ -18,12 +18,13 @@ pub mod memory;
 pub mod model;
 pub mod recall;
 pub mod sleep;
+pub mod snapshot;
 pub mod soul;
 pub mod state;
 pub mod tics;
 pub mod writer;
 
-pub use companion::{Companion, PersonaStatus, SESSION_TOKENS, Storage};
+pub use companion::{Companion, PersonaStatus, RestorePlan, Restored, SESSION_TOKENS, Storage};
 pub use context::{Context, Fatigue, TimeAway, Turn};
 pub use deps::Deps;
 pub use doctor::{DeleteAll, Rollback};
