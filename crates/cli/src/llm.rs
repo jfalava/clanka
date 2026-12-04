@@ -543,7 +543,7 @@ mod tests {
         let busy = http("500 Internal Server Error", "", "down");
         let url = provider(vec![busy; ATTEMPTS as usize]);
         let error = model(url).complete(&hello()).unwrap_err().to_string();
-        assert!(error.contains("500"), "{error}");
+        assert!(error.contains("HTTP 500"), "{error}");
     }
 
     #[test]
@@ -641,7 +641,8 @@ mod tests {
         let url = provider(vec![later]);
         let started = std::time::Instant::now();
         let error = model(url).complete(&hello()).unwrap_err().to_string();
-        assert!(error.contains("429"), "{error}");
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(error.contains("HTTP 429"), "{error}");
+        // Any wait would be at least this long; a slow first connection is not.
+        assert!(started.elapsed() < MAX_RETRY_AFTER);
     }
 }

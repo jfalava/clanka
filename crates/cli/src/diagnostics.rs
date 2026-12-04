@@ -692,13 +692,19 @@ pub fn send(file: &Path, upload: &Upload, within: Option<Duration>) -> Result<Se
 /// to be sent: nothing without `[diagnostics.upload]`, or with the log off.
 /// [`QUIET_SEND`] covers the wait for the token too.
 pub fn send_after_conversation(paths: &Paths, config: &Config) -> Result<Sent> {
+    send_within(paths, config, QUIET_SEND)
+}
+
+/// [`send_after_conversation`] with its limit named, so a test can give a
+/// slow machine longer.
+fn send_within(paths: &Paths, config: &Config, within: Duration) -> Result<Sent> {
     if !config.diagnostics.enabled {
         return Ok(Sent::default());
     }
     let started = std::time::Instant::now();
-    match Upload::load_within(paths, config, QUIET_SEND)? {
+    match Upload::load_within(paths, config, within)? {
         Some(upload) => {
-            let left = QUIET_SEND.saturating_sub(started.elapsed());
+            let left = within.saturating_sub(started.elapsed());
             send(&Log::file(paths), &upload, Some(left))
         }
         None => Ok(Sent::default()),
@@ -1044,7 +1050,10 @@ mod tests {
             "[keys]\nstore = \"file\"\n[diagnostics.upload]\nurl = \"{url}\"\n"
         ))
         .unwrap();
-        assert_eq!(send_after_conversation(&paths, &asked).unwrap().events, 1);
+        // Longer than `QUIET_SEND`: a network filter on a Mac can hold a test
+        // binary's connection to localhost for seconds while it vets it.
+        let slow = Duration::from_secs(60);
+        assert_eq!(send_within(&paths, &asked, slow).unwrap().events, 1);
         // No token put away, no header.
         assert_eq!(requests.recv().unwrap().0, "");
 
@@ -1053,7 +1062,7 @@ mod tests {
             .store_upload_token("s3cret")
             .unwrap();
         Log::open(&paths, &asked).record(None, &blocked());
-        assert_eq!(send_after_conversation(&paths, &asked).unwrap().events, 1);
+        assert_eq!(send_within(&paths, &asked, slow).unwrap().events, 1);
         assert_eq!(requests.recv().unwrap().0, "Bearer s3cret");
     }
 
