@@ -1320,9 +1320,12 @@ fn a_companion_moves_through_an_export() {
     .unwrap();
     let blank = out.path().join("never");
     ok(&fresh, "export", json!({ "companion": id, "dir": blank }));
-    let (_, landing) = root("dummy");
+    let (landing_dir, landing) = root("dummy");
     let imported = ok(&landing, "import", json!({ "dir": blank }));
     assert_eq!(imported["check"], json!({ "state": "opened" }));
+    // Into the root's key files, as its config.toml says, never the OS keyring.
+    let landed = format!("keys/{}.key", id.as_str().unwrap());
+    assert!(landing_dir.path().join(landed).is_file());
 
     let (_b, there) = root("dummy");
     let import = json!({ "dir": to });
