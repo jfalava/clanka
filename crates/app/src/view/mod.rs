@@ -13,7 +13,7 @@ pub mod settings;
 mod soul;
 
 use crate::actions;
-use crate::state::{App, CompanionKey, Link, Machine, Open, Repair, Selected, SettingsTab, Tab};
+use crate::state::{App, CompanionKey, Link, Machine, Open, Repair, Selected, Tab};
 use crate::text;
 use crate::update::{Checked, Update};
 use clanka_protocol::model::{Listed, Session};
@@ -25,7 +25,7 @@ use rune::{Color, Cx, El, TextStyle, col, row, text as label};
 use rune_kit::shell::SplitView;
 use rune_kit::{
     Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Sidebar,
-    SidebarRow, SidebarSection, Spinner, Switch, Toolbar, glyphs,
+    SidebarRow, Spinner, Switch, Toolbar, glyphs,
 };
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
@@ -297,49 +297,59 @@ fn companion_row(s: &App, m: &Machine, listed: &Listed, k: &Kit) -> El {
         .key(row_key)
 }
 
+/// A machine's section header: its status dot and name, which collapse its
+/// rows when pressed and say its status on hover, then its actions.
+fn machine_header(m: &Machine, k: &Kit, collapsed: bool, actions: Vec<El>) -> El {
+    let (_, ink) = link_word(m, k);
+    let mut title = row()
+        .gap(6.0)
+        .center_y()
+        .shrink()
+        .child(row().w(12.0).h(12.0).center().child(dot(ink)))
+        .child(
+            label(m.name.clone())
+                .font(k.ty.text_xsmall_medium)
+                .color(k.c.text_muted)
+                .truncate()
+                .shrink(),
+        );
+    if matches!(m.link, Link::Connecting) {
+        title = title.child(Spinner::new().size(10.0).build(k));
+    }
+    let glyph = if collapsed {
+        k.glyph.triangle_right
+    } else {
+        k.glyph.triangle_down
+    };
+    title = title.child(rune::icon(glyph, 12.0).color(k.c.icon_faint));
+    let name = m.name.clone();
+    let header = row()
+        .key(format!("machine-head/{}", m.name))
+        .label(m.name.clone())
+        .description(status_line(m, k))
+        .w_full()
+        .h(28.0)
+        .pt(4.0)
+        .px(8.0)
+        .center_y()
+        .radius(k.radius.md)
+        .child(title.a11y_hidden())
+        .child(rune::el().grow(1.0).a11y_hidden())
+        .children(actions)
+        .on_press(move |s: &mut App| actions::toggle_machine(s, &name));
+    // Pointer only, as Rune's own section headers: in the list's focus group the
+    // arrows step through rows.
+    k.interactive(header)
+        .role("button")
+        .expanded(!collapsed)
+        .focusable(false)
+        .help(status_line(m, k))
+}
+
 fn sidebar(s: &App, k: &Kit) -> El {
     // One edge for the rows and the footer: parts::CORNER from the window's.
     let mut sb = Sidebar::new().label("Machines").inset(parts::CORNER);
     for m in &s.machines {
-        let (word, ink) = link_word(m, k);
-        let mut status = SidebarRow::new(word)
-            .avatar(row().w(16.0).h(16.0).center().child(dot(ink)))
-            .title_style(k.ty.small)
-            .height(parts::FILLED);
-        if matches!(m.link, Link::Connecting) {
-            status = status.trailing(Spinner::new().size(12.0).build(k));
-        }
-        let status = status
-            // The machine's details are in Settings › Machines; the row says them on hover.
-            .on_select(|s: &mut App, tx| actions::open_settings(s, tx, Some(SettingsTab::Machines)))
-            .build(k)
-            .help(status_line(m, k))
-            .key(format!("machine-status/{}", m.name));
-        let companions = m
-            .companions
-            .value
-            .iter()
-            .flatten()
-            .map(|l| companion_row(s, m, l, k));
-        let mut section = SidebarSection::new(m.name.clone())
-            .key(format!("machine/{}", m.name))
-            .row(status);
-        // The world's lore on the machine, which its companions share.
-        if matches!(m.link, Link::Connected(_)) {
-            let name = m.name.clone();
-            let selected = matches!(&s.selected, Some(Selected::Lore(l)) if *l == m.name);
-            section = section.row(
-                SidebarRow::new("Lore")
-                    .title_style(k.ty.ui_medium)
-                    .detail("the world")
-                    .selected(selected)
-                    .height(parts::FILLED)
-                    .on_select(move |s: &mut App, _| actions::select_lore(s, name.clone()))
-                    .build(k)
-                    .key(format!("lore/{}", m.name)),
-            );
-        }
-        section = section.rows(companions);
         // + drafts a companion on a machine that answers; − removes an SSH target.
         let mut buttons = Vec::new();
         if matches!(m.link, Link::Connected(_)) {
@@ -366,10 +376,40 @@ fn sidebar(s: &App, k: &Kit) -> El {
                     .key(format!("remove/{}", m.name)),
             );
         }
-        if !buttons.is_empty() {
-            section = section.action(row().gap(2.0).center_y().children(buttons));
+        let collapsed = s.prefs.collapsed.contains(&m.name);
+        let mut section = col()
+            .key(format!("machine/{}", m.name))
+            .role("group")
+            .label(m.name.clone())
+            .w_full()
+            .gap(2.0)
+            .motion(k.motion.disclosure)
+            .child(machine_header(m, k, collapsed, buttons));
+        if !collapsed {
+            // The world's lore on the machine, which its companions share.
+            if matches!(m.link, Link::Connected(_)) {
+                let name = m.name.clone();
+                let selected = matches!(&s.selected, Some(Selected::Lore(l)) if *l == m.name);
+                section = section.child(
+                    SidebarRow::new("Lore")
+                        .title_style(k.ty.ui_medium)
+                        .detail("the world")
+                        .selected(selected)
+                        .height(parts::FILLED)
+                        .on_select(move |s: &mut App, _| actions::select_lore(s, name.clone()))
+                        .build(k)
+                        .key(format!("lore/{}", m.name)),
+                );
+            }
+            section = section.children(
+                m.companions
+                    .value
+                    .iter()
+                    .flatten()
+                    .map(|l| companion_row(s, m, l, k)),
+            );
         }
-        sb = sb.section(section);
+        sb = sb.child(section);
     }
     sb.footer(
         // The footer's own padding below is 8; 4 more puts the buttons parts::CORNER from the

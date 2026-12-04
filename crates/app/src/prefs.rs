@@ -1,4 +1,5 @@
-//! What Settings keeps: the theme, the zoom and whether to look for an update at launch, as JSON in
+//! What Settings keeps: the theme, the zoom, whether to look for an update at launch, the
+//! editor and the machines folded in the sidebar, as JSON in
 //! `settings.json` beside `machines.json`. A file that is not there or does not read keeps
 //! the defaults.
 
@@ -54,6 +55,8 @@ pub struct Prefs {
     /// The command a soul.md or lore entry opens in, as a shell runs it with the file after
     /// it; unset, the login shell's VISUAL, then EDITOR in Terminal.
     pub editor: Option<String>,
+    /// The machines whose companions are folded away in the sidebar, by name.
+    pub collapsed: std::collections::BTreeSet<String>,
 }
 
 /// The zooms Settings' Size slider and View's Zoom In and Zoom Out step through.
@@ -73,6 +76,7 @@ impl Default for Prefs {
             zoom: 1.0,
             check_at_launch: true,
             editor: None,
+            collapsed: Default::default(),
         }
     }
 }

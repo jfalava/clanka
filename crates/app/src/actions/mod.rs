@@ -727,6 +727,9 @@ pub fn remove_machine(app: &mut App, name: &str) {
         app.selected = None;
     }
     save_machines(app);
+    if app.prefs.collapsed.remove(name) {
+        save_prefs(app);
+    }
 }
 
 // SETTINGS
@@ -769,6 +772,15 @@ pub fn zoom_by(app: &mut App, steps: isize) {
 pub fn set_editor(app: &mut App) {
     let typed = app.editor_field.text.trim().to_owned();
     app.prefs.editor = (!typed.is_empty()).then_some(typed);
+    save_prefs(app);
+}
+
+/// A machine's name in the sidebar: folds its companions away, or brings them
+/// back, and is kept.
+pub fn toggle_machine(app: &mut App, name: &str) {
+    if !app.prefs.collapsed.remove(name) {
+        app.prefs.collapsed.insert(name.to_owned());
+    }
     save_prefs(app);
 }
 

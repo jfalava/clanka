@@ -866,6 +866,11 @@ pub const SCENES: &[Scene] = &[
         app.checked = Some(Checked::Latest);
         app.checked_in_settings = true;
     }),
+    // oci-box and nas collapsed in the sidebar.
+    ("collapsed", |app| {
+        base(app);
+        app.prefs.collapsed.extend(["oci-box".into(), "nas".into()]);
+    }),
     // The sidebar hidden: its toggle is in the bottom left.
     ("sidebar-closed", |app| {
         base(app);

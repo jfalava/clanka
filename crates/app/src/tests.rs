@@ -313,7 +313,8 @@ fn answers_progress_and_errors_come_through_to_the_window() {
     let kestrel = format!("companion/{THIS_MAC}/{KESTREL}");
     until(&mut rt, "the companions listed", |rt| shown(rt, &kestrel));
     assert!(matches!(&rt.state.machines[0].link, Link::Connected(g) if g.clanka == "0.6.0"));
-    assert!(says(&rt, "clanka 0.6.0"));
+    let head = format!("machine-head/{THIS_MAC}");
+    assert!(help(&rt, &head).is_some_and(|h| h.starts_with("clanka 0.6.0")));
 
     press(&mut rt, &kestrel);
     until(&mut rt, "the progress", |rt| says(rt, "Opening Kestrel"));
@@ -530,6 +531,7 @@ fn settings_are_kept_and_a_missing_or_broken_file_keeps_the_defaults() {
         zoom: 1.25,
         check_at_launch: false,
         editor: Some("zed --wait".into()),
+        collapsed: ["oci-box".to_owned()].into(),
     };
     prefs::save(&file, &kept).unwrap();
     assert_eq!(prefs::load(&file), kept);
@@ -540,6 +542,7 @@ fn settings_are_kept_and_a_missing_or_broken_file_keeps_the_defaults() {
     assert_eq!(prefs::load(&file).theme, Theme::Dark);
     assert!(prefs::load(&file).check_at_launch);
     assert_eq!(prefs::load(&file).editor, None);
+    assert!(prefs::load(&file).collapsed.is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -1447,4 +1450,48 @@ fn dismissing_an_edit_that_could_not_start_takes_its_copy_away() {
         !file.exists(),
         "a copy with nothing new would push later names to -2"
     );
+}
+
+#[test]
+fn a_machines_name_collapses_its_rows_and_says_its_status_on_hover() {
+    let mut rt = runtime(scene("overview"));
+    let kestrel = format!("companion/{THIS_MAC}/{KESTREL}");
+    let head = format!("machine-head/{THIS_MAC}");
+    assert!(shown(&rt, &kestrel) && shown(&rt, &format!("lore/{THIS_MAC}")));
+    assert_eq!(
+        help(&rt, &head).as_deref(),
+        Some("clanka 0.6.0 on macos aarch64 · 4 companions")
+    );
+    press(&mut rt, &head);
+    assert!(!shown(&rt, &kestrel) && !shown(&rt, &format!("lore/{THIS_MAC}")));
+    assert!(
+        shown(&rt, &format!("draft/{THIS_MAC}")),
+        "the + stays on the header"
+    );
+    // The other machines are not collapsed with it.
+    assert!(rt.state.prefs.collapsed.len() == 1);
+    // The + is the header's own button, not a toggle.
+    press(&mut rt, &format!("draft/{THIS_MAC}"));
+    assert!(rt.state.drafting.is_some() && rt.state.prefs.collapsed.len() == 1);
+    rt.update(|s, _| s.drafting = None);
+    settle(&mut rt);
+    press(&mut rt, &head);
+    assert!(shown(&rt, &kestrel));
+}
+
+#[test]
+fn a_folded_machine_is_kept_and_forgotten_with_the_machine() {
+    let dir = std::env::temp_dir().join(format!("clanka-folded-{}", std::process::id()));
+    let file = dir.join("settings.json");
+    let mut app = App::new();
+    app.machines
+        .push(crate::state::Machine::new("oci-box", true));
+    // Saving is for a live app; the test stands in for one with a file of its own.
+    app.live = true;
+    app.prefs_file = Some(file.clone());
+    actions::toggle_machine(&mut app, "oci-box");
+    assert!(crate::prefs::load(&file).collapsed.contains("oci-box"));
+    actions::remove_machine(&mut app, "oci-box");
+    assert!(crate::prefs::load(&file).collapsed.is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
 }
