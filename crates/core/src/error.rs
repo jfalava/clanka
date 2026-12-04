@@ -86,4 +86,7 @@ pub enum Error {
     Embedder(String),
     #[error("llm: {0}")]
     Llm(String),
+    /// Stopped by its caller before it changed anything.
+    #[error("cancelled")]
+    Cancelled,
 }

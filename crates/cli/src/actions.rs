@@ -15,10 +15,11 @@ use clanka_core::soul::Soul;
 use clanka_core::{Companion, Lore, PersonaStatus};
 use clanka_protocol::RpcError;
 use clanka_protocol::model::{
-    Anchored, Deletion, Detail, Drafted, Ended, FactIssue, FileText, Forked, Found, Lint, Listed,
-    LoreCreated, LoreEntry, LoreIndex, LoreLine, LoreLint, LoreListed, LoreNote, LoreWritten,
-    Memory, Mood, Overview, Redigested, Reread, Rollback, RollbackPlan, SectionHistory, Session,
-    Settled, SoulWritten, Struck, StruckBy, Updated, WriteEntry,
+    Anchored, Check, Created, Deletion, Detail, Drafted, Ended, ExportRemoved, Exported, FactIssue,
+    FileText, Forked, Found, Imported, Lint, Listed, LoreCreated, LoreEntry, LoreIndex, LoreLine,
+    LoreLint, LoreListed, LoreNote, LoreWritten, Memory, ModelFetched, ModelState, Mood, Overview,
+    Redigested, Reembedded, Reread, Rollback, RollbackPlan, SectionHistory, Session, Settled,
+    SoulWritten, Struck, StruckBy, Updated, WriteEntry,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -386,6 +387,7 @@ pub fn draft(
     brief: &str,
     rounds: usize,
     writer: Option<&str>,
+    model: &mut dyn FnMut() -> Result<()>,
     progress: &mut dyn FnMut(Round) -> Result<()>,
 ) -> Result<Drafted> {
     use clanka_core::deps::Llm;
@@ -408,8 +410,11 @@ pub fn draft(
         (None, Some(llm)) => Ok(llm.complete(request)?.text),
         (None, None) => unreachable!("a writer or a model was chosen above"),
     };
+    // Before the first round: a paid draft is never lost to a failed download.
+    model()?;
     let (body, lint, used) = draft_body(&mut write, name, brief, rounds, progress)?;
-    let (soul, id) = crate::soul::create(paths, name, &body)?;
+    let (id, text) = crate::soul::new_soul(name, &body)?;
+    let soul = crate::soul::create(paths, id, &text)?;
     Ok(Drafted {
         soul: soul.display().to_string(),
         id,
@@ -732,9 +737,353 @@ pub fn lore_redigest(c: &mut Companion, id: &str) -> Result<Redigested> {
     })
 }
 
+/// Fetches one file of a model: `url` to `path`, kept only when its SHA-256
+/// is `sha256`. Its progress hears the bytes read of the size (0 when the
+/// server does not say) and stops it by answering false. [`fetch`] is the
+/// real one; tests pass their own.
+pub type Fetch =
+    dyn Fn(&str, &Path, &str, &mut dyn FnMut(usize, usize) -> bool) -> Result<()> + Send + Sync;
+
+/// `clanka embedding` at rest: the model config.toml names and which of its
+/// files are not here. Only whether each exists is checked: a damaged one
+/// shows as here until a download checks it.
+pub fn embedding_state(paths: &Paths) -> Result<ModelState> {
+    let embedding = Config::load(paths)?.embedding.model;
+    let dir = embedding.dir(paths);
+    Ok(ModelState {
+        setting: embedding.setting().into(),
+        model: embedding.id().into(),
+        dir: dir.display().to_string(),
+        missing: embedding
+            .files()
+            .iter()
+            .filter(|(local, ..)| !dir.join(local).exists())
+            .map(|(local, ..)| (*local).to_owned())
+            .collect(),
+    })
+}
+
+/// `clanka embedding`: fetches each file of the model config.toml names that
+/// is missing or not the expected one (a download cut off by hand, a damaged
+/// disk). `progress` hears each file's bytes and stops the download by
+/// answering false; the files already whole stay.
+pub fn embedding_download(
+    paths: &Paths,
+    fetch: &Fetch,
+    progress: &mut dyn FnMut(&str, usize, usize) -> bool,
+) -> Result<ModelFetched> {
+    let embedding = Config::load(paths)?.embedding.model;
+    let dir = embedding.dir(paths);
+    std::fs::create_dir_all(&dir)?;
+    let mut fetched = Vec::new();
+    for (local, remote, sha256) in embedding.files() {
+        let path = dir.join(local);
+        if path.exists() && setup::sha256_file(&path)? == sha256 {
+            continue;
+        }
+        let url = format!("{}/{remote}", embedding.repo());
+        fetch(&url, &path, sha256, &mut |done, total| {
+            progress(local, done, total)
+        })?;
+        fetched.push(local.to_owned());
+    }
+    Ok(ModelFetched {
+        model: embedding.id().into(),
+        dir: dir.display().to_string(),
+        fetched,
+    })
+}
+
+/// The real [`Fetch`]: downloads `url` over HTTPS.
+pub fn fetch(
+    url: &str,
+    path: &Path,
+    sha256: &str,
+    progress: &mut dyn FnMut(usize, usize) -> bool,
+) -> Result<()> {
+    use std::io::{Read, Write};
+    let mut response = ureq::get(url).call().with_context(|| url.to_owned())?;
+    // 0 when the server doesn't say: then there is no percentage.
+    let size = response
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let mut body = response
+        .body_mut()
+        .with_config()
+        .limit(1024 * 1024 * 1024)
+        .reader();
+    // Written whole, checked and renamed, so a download that was
+    // interrupted or answered with something else never looks complete.
+    let partial = path.with_extension("part");
+    let mut file = std::fs::File::create(&partial)?;
+    let (mut chunk, mut read) = (vec![0; 64 * 1024], 0);
+    loop {
+        if !progress(read, size) {
+            drop(file);
+            std::fs::remove_file(&partial)?;
+            return Err(clanka_core::Error::Cancelled.into());
+        }
+        let n = body.read(&mut chunk).with_context(|| url.to_owned())?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&chunk[..n])?;
+        read += n;
+    }
+    drop(file);
+    let found = setup::sha256_file(&partial)?;
+    if found != sha256 {
+        std::fs::remove_file(&partial)?;
+        anyhow::bail!("{url} is not the expected file: its SHA-256 is {found}, not {sha256}");
+    }
+    std::fs::rename(&partial, path)?;
+    Ok(())
+}
+
+/// `clanka doctor reembed`: `rebuild` re-embeds the companion on the model
+/// config.toml names (`Companion::reembed`). `progress` hears the memories
+/// embedded of all of them and stops the rebuild by answering false, before
+/// anything is swapped.
+pub fn reembed(
+    rebuild: impl FnOnce(&mut dyn FnMut(usize, usize) -> bool) -> Result<Companion>,
+    progress: &mut dyn FnMut(usize, usize) -> bool,
+) -> Result<Reembedded> {
+    // A companion with no memories hears no progress: it rebuilt none.
+    let mut memories = 0;
+    let companion = rebuild(&mut |done, total| {
+        memories = total;
+        progress(done, total)
+    })?;
+    Ok(Reembedded {
+        model: companion.deps().embedder.model_id().to_owned(),
+        memories,
+    })
+}
+
+/// `clanka init`: a companion from a persona body, the template's when there
+/// is none. A body that makes no soul.md is refused before `model` makes sure
+/// of the embedding model, and nothing is made until it has.
+pub fn init(
+    paths: &Paths,
+    name: &str,
+    body: Option<&str>,
+    model: &mut dyn FnMut() -> Result<()>,
+) -> Result<Created> {
+    let body = body.map_or_else(|| crate::soul::template_body(name), str::to_owned);
+    let (id, text) = crate::soul::new_soul(name, &body)?;
+    model()?;
+    let soul = crate::soul::create(paths, id, &text)?;
+    Ok(Created {
+        soul: soul.display().to_string(),
+        id,
+    })
+}
+
+/// The files of an export directory.
+const SOUL_FILE: &str = "soul.md";
+const DB_FILE: &str = "companion.db";
+const KEY_FILE: &str = "key";
+
+/// `clanka export`: writes the companion to a new directory, its soul.md, a
+/// snapshot of its database and the database key. A failed export removes
+/// the directory again.
+pub fn export(paths: &Paths, soul_path: &Path, dir: &Path) -> Result<Exported> {
+    use clanka_core::deps::KeySource;
+    if dir.exists() {
+        return Err(refused(format!(
+            "{} already exists; export to a new directory",
+            dir.display()
+        )));
+    }
+    let soul = Soul::load(soul_path)?;
+    let id = soul.traits.id;
+    let config = Config::load(paths)?;
+    let key = Keys::new(paths, &config).key(id)?;
+
+    let written = (|| -> Result<()> {
+        // The key first: it makes the directory, which only you can enter.
+        setup::write_private(dir, &dir.join(KEY_FILE), &key)
+            .with_context(|| format!("writing {}", dir.join(KEY_FILE).display()))?;
+        Companion::export(&paths.data, &soul, &key, &dir.join(DB_FILE))?;
+        std::fs::copy(soul_path, dir.join(SOUL_FILE))
+            .with_context(|| format!("copying {}", soul_path.display()))?;
+        Ok(())
+    })();
+    // Half an export is no use, and it would leave the key lying in plain text.
+    if let Err(e) = written {
+        let _ = std::fs::remove_dir_all(dir);
+        return Err(e.context(format!(
+            "the export failed and {} was removed again",
+            dir.display()
+        )));
+    }
+    Ok(Exported {
+        dir: dir.display().to_string(),
+        name: soul.traits.name,
+        id,
+        lore: soul.traits.lore,
+        lore_dir: config.lore(paths).dir.display().to_string(),
+    })
+}
+
+/// `clanka import`: sets up the companion an export directory holds, its
+/// key, its database and, last, its soul.md, so a failure never leaves a soul
+/// without memory. `open` is the check that the key fits and the copy is
+/// whole: a companion that does not open for a reason of its own is removed
+/// again, while one that cannot be opened here (no embedding model, a setting
+/// in config.toml) stays, unchecked. `progress` hears each phase.
+pub fn import(
+    paths: &Paths,
+    dir: &Path,
+    open: impl FnOnce(&Path) -> Result<Companion>,
+    progress: &mut dyn FnMut(&str),
+) -> Result<Imported> {
+    let read = |name: &str| {
+        let path = dir.join(name);
+        std::fs::read_to_string(&path).with_context(|| {
+            format!(
+                "reading {}; is this a `clanka export` directory?",
+                path.display()
+            )
+        })
+    };
+    let text = read(SOUL_FILE)?;
+    let key = read(KEY_FILE)?;
+    let soul = Soul::parse(&text).with_context(|| format!("{}/{SOUL_FILE}", dir.display()))?;
+    let id = soul.traits.id;
+    let source_db = dir.join(DB_FILE);
+    if !source_db.is_file() {
+        return Err(refused(format!(
+            "no {DB_FILE} in {}; is this a `clanka export` directory?",
+            dir.display()
+        )));
+    }
+
+    let soul_path = paths.souls.join(format!("{id}.md"));
+    let db = paths.data.join(format!("{id}.db"));
+    // The write-ahead log counts: SQLite would replay one left behind by a
+    // killed process into the imported database.
+    let files = [
+        soul_path.clone(),
+        db.clone(),
+        db.with_extension("db-wal"),
+        db.with_extension("db-shm"),
+    ];
+    if let Some(path) = files.iter().find(|path| path.exists()) {
+        return Err(refused(format!(
+            "{} ({id}) is already here: {} exists. An import never overwrites. To replace the \
+             companion, stop everything that has it open (clanka chat, clanka mcp, the Hermes \
+             gateway), export it somewhere, then remove {}, {} and any -wal and -shm file \
+             beside that database",
+            soul.traits.name,
+            path.display(),
+            soul_path.display(),
+            db.display()
+        )));
+    }
+
+    let config = Config::load(paths)?;
+    let keys = Keys::new(paths, &config);
+    progress("Storing the key");
+    keys.store(id, key.trim())?;
+    let partial = db.with_extension("db.part");
+    // Whatever goes wrong from here, nothing stays behind to block a retry.
+    let remove = || {
+        for path in files.iter().chain([&partial]) {
+            let _ = std::fs::remove_file(path);
+        }
+        keys.forget(id);
+    };
+    progress("Copying the database");
+    let placed = (|| -> Result<()> {
+        std::fs::create_dir_all(&paths.data)?;
+        std::fs::create_dir_all(&paths.souls)?;
+        std::fs::copy(&source_db, &partial).with_context(|| format!("copying {DB_FILE}"))?;
+        std::fs::rename(&partial, &db)?;
+        std::fs::write(&soul_path, &text)
+            .with_context(|| format!("writing {}", soul_path.display()))
+    })();
+    if let Err(e) = placed {
+        remove();
+        return Err(e.context(format!(
+            "the import failed and what it had placed was removed again; {} is untouched",
+            dir.display()
+        )));
+    }
+
+    progress("Opening it to check it");
+    let check = match open(&soul_path) {
+        Ok(_) => Check::Opened,
+        Err(e) => match e.downcast_ref::<clanka_core::Error>() {
+            Some(clanka_core::Error::EmbedderChanged { stored, .. }) => Check::Reembed {
+                stored: stored.clone(),
+            },
+            // The embedding model failed, not the import.
+            Some(clanka_core::Error::Embedder(_)) | None => Check::Unchecked {
+                why: format!("{e:#}"),
+            },
+            // Wrong key, a broken copy, a database newer than this clanka.
+            Some(_) => {
+                remove();
+                return Err(e.context(format!(
+                    "the imported companion does not open, so it was removed again; {} is \
+                     untouched",
+                    dir.display()
+                )));
+            }
+        },
+    };
+    let lore = config.lore(paths);
+    Ok(Imported {
+        soul: soul_path.display().to_string(),
+        missing_lore: crate::lore::missing_grants(&soul, &lore.ids()?),
+        lore_dir: lore.dir.display().to_string(),
+        name: soul.traits.name,
+        id,
+        check,
+    })
+}
+
+/// Deletes what an export wrote in `dir`: its soul.md, database and key,
+/// then the directory if that left it empty. Refuses, touching nothing, a
+/// directory without a key or whose soul.md does not parse. Answers the
+/// names it left.
+pub fn export_remove(dir: &Path) -> Result<ExportRemoved> {
+    let is_export = dir.join(KEY_FILE).is_file()
+        && std::fs::read_to_string(dir.join(SOUL_FILE)).is_ok_and(|t| Soul::parse(&t).is_ok());
+    if !is_export {
+        return Err(refused(format!(
+            "{} is no `clanka export` directory: it needs a {KEY_FILE} and a {SOUL_FILE} \
+             that loads; nothing was deleted",
+            dir.display()
+        )));
+    }
+    for name in [SOUL_FILE, DB_FILE, KEY_FILE] {
+        match std::fs::remove_file(dir.join(name)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(anyhow::Error::from(e)
+                    .context(format!("deleting {}", dir.join(name).display())));
+            }
+            _ => {}
+        }
+    }
+    let mut left: Vec<String> = std::fs::read_dir(dir)?
+        .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
+        .collect::<Result<_>>()?;
+    left.sort();
+    if left.is_empty() {
+        std::fs::remove_dir(dir)?;
+    }
+    Ok(ExportRemoved { left })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Round, draft_body};
+    use super::{Round, draft, draft_body};
+    use clanka::setup::Paths;
     use clanka_core::deps::LlmRequest;
 
     const CLEAN: &str = "# Mara\n\nYou are Mara, a night-shift radiographer.\n\n## Core values\n\n\
@@ -798,5 +1147,34 @@ mod tests {
         let mut write = |_: &LlmRequest| Ok(format!("{CLEAN}- TODO\n"));
         let (_, lint, used) = draft_body(&mut write, "Mara", "b", 1, &mut |_| Ok(())).unwrap();
         assert_eq!((used, lint.warnings.len()), (2, 2));
+    }
+
+    #[test]
+    fn a_draft_makes_sure_of_the_model_before_its_first_round() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().to_owned();
+        let paths = Paths {
+            config: at.clone(),
+            souls: at.clone(),
+            data: at.clone(),
+            models: at,
+        };
+        let mut rounds = 0;
+        let error = draft(
+            &paths,
+            "Mara",
+            "dry, kind",
+            2,
+            Some("exit 1"),
+            &mut || anyhow::bail!("offline"),
+            &mut |_| {
+                rounds += 1;
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "offline");
+        assert_eq!(rounds, 0, "no round was paid for");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 }

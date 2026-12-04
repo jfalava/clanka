@@ -2,14 +2,15 @@
 
 use anyhow::{Context, Result, bail};
 use clanka::diagnostics::{Host, Log, Report, Upload, error_code};
-use clanka::setup::{self, Config, Embedding, Keys, Paths, SharedEmbedder};
+use clanka::setup::{self, Config, Keys, Paths, SharedEmbedder};
 use clanka::status::{self, Outcome};
 use clanka_core::diagnostics::{Event, Recorder, ms_since};
 use clanka_core::soul::Soul;
+use clanka_protocol::model::ModelFetched;
 use clap::builder::styling::Styles;
 use clap::{Parser, Subcommand};
 use std::ffi::OsString;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -26,7 +27,7 @@ mod transfer;
 mod upgrade;
 
 use doctor::DoctorCommand;
-use soul::{create, draft, fork, guide, persona_continue, persona_update, template_body};
+use soul::{draft, fork, guide, persona_continue, persona_update, template_body};
 
 /// Help in the colors the rest of clanka's output uses. clap leaves them out
 /// when the help is piped or `NO_COLOR` is set.
@@ -911,11 +912,14 @@ fn run(command: Command) -> Result<bool> {
                 Some(path) => std::fs::read_to_string(&path)
                     .with_context(|| format!("reading {}", path.display()))?,
             };
-            let (soul, id) = create(&paths, &name, &body)?;
+            let created = actions::init(&paths, &name, Some(&body), &mut || {
+                download_model(&paths).map(drop)
+            })?;
+            let (soul, id) = (created.soul, created.id);
             clanka::ui::success(&format!("Created {name} ({id})."));
             status::summary(&format!("Created {name}"));
-            clanka::ui::print(&format!("Edit the persona: {}", soul.display()));
-            clanka::ui::print(&format!("Then try it: clanka chat {}", soul.display()));
+            clanka::ui::print(&format!("Edit the persona: {soul}"));
+            clanka::ui::print(&format!("Then try it: clanka chat {soul}"));
             Ok(())
         }
         Command::Soul {
@@ -992,12 +996,10 @@ fn run(command: Command) -> Result<bool> {
             );
         }
         Command::Embedding => {
-            let embedding = Config::load(&paths)?.embedding.model;
-            download_model(&paths, embedding)?;
+            let fetched = download_model(&paths)?;
             clanka::ui::print(&format!(
                 "The embedding model is {} in {}.",
-                embedding.id(),
-                embedding.dir(&paths).display()
+                fetched.model, fetched.dir
             ));
             Ok(())
         }
@@ -1381,63 +1383,37 @@ fn memories(paths: &Paths, soul: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Downloads the embedding model's files that are missing or aren't the
-/// expected ones (a download cut off by hand, a damaged disk).
-fn download_model(paths: &Paths, embedding: Embedding) -> Result<()> {
-    let dir = embedding.dir(paths);
-    std::fs::create_dir_all(&dir)?;
-    for (local, remote, sha256) in embedding.files() {
-        let path = dir.join(local);
-        if path.exists() && setup::sha256_file(&path)? == sha256 {
-            continue;
-        }
-        download(&format!("{}/{remote}", embedding.repo()), &path, sha256)?;
-    }
+/// Makes sure of the embedding model config.toml names, with the download
+/// in the terminal.
+fn download_model(paths: &Paths) -> Result<ModelFetched> {
+    let fetched = actions::embedding_download(paths, &announced, &mut |_, read, size| {
+        status::bytes(read, size);
+        true
+    })?;
     // What the caller prints next is not this step's.
     status::quiet();
-    Ok(())
+    Ok(fetched)
 }
 
 /// Downloads `url` to `path` and keeps it only if its SHA-256 is `sha256`.
 fn download(url: &str, path: &Path, sha256: &str) -> Result<()> {
+    announced(url, path, sha256, &mut |read, size| {
+        status::bytes(read, size);
+        true
+    })
+}
+
+/// [`actions::fetch`], said in the terminal.
+fn announced(
+    url: &str,
+    path: &Path,
+    sha256: &str,
+    progress: &mut dyn FnMut(usize, usize) -> bool,
+) -> Result<()> {
     clanka::ui::note(&format!("Downloading {url}"));
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     status::phase(&format!("Downloading {name}"));
-    let mut response = ureq::get(url).call().with_context(|| url.to_owned())?;
-    // 0 when the server doesn't say: then there is no percentage.
-    let size = response
-        .headers()
-        .get("content-length")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
-    let mut body = response
-        .body_mut()
-        .with_config()
-        .limit(1024 * 1024 * 1024)
-        .reader();
-    // Written whole, checked and renamed, so a download that was
-    // interrupted or answered with something else never looks complete.
-    let partial = path.with_extension("part");
-    let mut file = std::fs::File::create(&partial)?;
-    let (mut chunk, mut read) = (vec![0; 64 * 1024], 0);
-    loop {
-        status::bytes(read, size);
-        let n = body.read(&mut chunk).with_context(|| url.to_owned())?;
-        if n == 0 {
-            break;
-        }
-        file.write_all(&chunk[..n])?;
-        read += n;
-    }
-    drop(file);
-    let found = setup::sha256_file(&partial)?;
-    if found != sha256 {
-        std::fs::remove_file(&partial)?;
-        bail!("{url} is not the expected file: its SHA-256 is {found}, not {sha256}");
-    }
-    std::fs::rename(&partial, path)?;
-    Ok(())
+    actions::fetch(url, path, sha256, progress)
 }
 
 #[cfg(test)]

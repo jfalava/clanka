@@ -575,6 +575,7 @@ fn a_memory_written_during_a_reembed_gets_its_vector() {
     let mut progress = Vec::new();
     let c = Companion::reembed(f.dir.path(), &f.soul, d, &mut |done, total| {
         progress.push((done, total));
+        true
     })
     .unwrap();
     assert_eq!(
@@ -643,7 +644,7 @@ fn reembed_rebuilds_every_vector_or_none() {
 
     let mut broken = deps("k", "model-b");
     broken.embedder = Box::new(Broken);
-    assert!(Companion::reembed(f.dir.path(), &f.soul, broken, &mut |_, _| {}).is_err());
+    assert!(Companion::reembed(f.dir.path(), &f.soul, broken, &mut |_, _| true).is_err());
     assert_eq!(
         ids(&open(&f, "k").unwrap(), "Laura"),
         [laura],
@@ -657,7 +658,7 @@ fn reembed_rebuilds_every_vector_or_none() {
     };
     // A handle opened before the re-embed still holds the old model.
     let mut stale = open(&f, "k").unwrap();
-    let c = Companion::reembed(f.dir.path(), &f.soul, wider(), &mut |_, _| {}).unwrap();
+    let c = Companion::reembed(f.dir.path(), &f.soul, wider(), &mut |_, _| true).unwrap();
     assert_eq!(ids(&c, "Laura"), [laura]);
     assert!(matches!(
         stale.recall("Laura", &Ranking::default()),
@@ -681,6 +682,35 @@ fn reembed_rebuilds_every_vector_or_none() {
     drop(c);
     assert!(Companion::open(f.dir.path(), &f.soul, wider()).is_ok());
     assert!(matches!(open(&f, "k"), Err(Error::EmbedderChanged { .. })));
+}
+
+#[test]
+fn a_reembed_stopped_by_its_progress_leaves_the_old_vectors() {
+    let f = fixture();
+    let laura = open(&f, "k")
+        .unwrap()
+        .write(
+            Actor::Writer,
+            &draft(MemoryType::Episode, Level::Normal, "Laura"),
+        )
+        .unwrap();
+    let mut calls = 0;
+    let stopped = Companion::reembed(f.dir.path(), &f.soul, deps("k", "model-b"), &mut |_, _| {
+        calls += 1;
+        false
+    });
+    assert!(
+        matches!(stopped, Err(Error::Cancelled)),
+        "{:?}",
+        stopped.err()
+    );
+    assert_eq!(calls, 1, "it stops at the first answer");
+    // The old model still opens it and finds the memory; the new one still may not.
+    assert_eq!(ids(&open(&f, "k").unwrap(), "Laura"), [laura]);
+    assert!(matches!(
+        Companion::open(f.dir.path(), &f.soul, deps("k", "model-b")),
+        Err(Error::EmbedderChanged { .. })
+    ));
 }
 
 #[test]

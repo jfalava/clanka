@@ -341,6 +341,7 @@ impl Error {
             Error::Key(_) => "key",
             Error::Embedder(_) => "embedder",
             Error::Llm(_) => "llm",
+            Error::Cancelled => "cancelled",
         }
     }
 }

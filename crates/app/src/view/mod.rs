@@ -560,7 +560,7 @@ fn progress(s: &App, open: &Open) -> Option<String> {
     let client = s.machine(&open.key.machine)?.client.as_ref()?;
     client
         .all_pending()
-        .filter_map(|(id, p)| Some((id, p.progress.clone()?)))
+        .filter_map(|(id, p)| Some((id, p.progress.as_ref()?.message.clone())))
         .max_by_key(|(id, _)| *id)
         .map(|(_, message)| message)
 }

@@ -60,12 +60,14 @@ impl Companion {
     /// The doctor's re-embed: opens the companion even though its vectors came
     /// from another embedding model, and rebuilds every vector with this one in
     /// a single transaction, so a failure leaves the old vectors in place.
-    /// `progress` hears how many memories are embedded, of how many.
+    /// `progress` hears how many memories are embedded, of how many, and
+    /// answers whether to go on: false stops it with [`Error::Cancelled`]
+    /// before the vectors are swapped, so the old ones stay.
     pub fn reembed(
         data_dir: &Path,
         soul_path: &Path,
         deps: Deps,
-        progress: &mut dyn FnMut(usize, usize),
+        progress: &mut dyn FnMut(usize, usize) -> bool,
     ) -> Result<Self> {
         let mut companion = Self::open_inner(data_dir, soul_path, deps, true)?;
         companion.rebuild_vectors(progress)?;
@@ -308,6 +310,12 @@ impl Companion {
         Ok(meta(&self.conn, "frozen")?.as_deref() == Some("1"))
     }
 
+    /// The model that made the stored vectors, read from the database: a
+    /// re-embed from another process changes it under this handle.
+    pub fn stored_embedder(&self) -> Result<Option<String>> {
+        meta(&self.conn, "embedder_model")
+    }
+
     pub fn set_frozen(&self, frozen: bool) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         set_meta(&tx, "frozen", if frozen { "1" } else { "0" })?;
@@ -372,7 +380,7 @@ pub struct Storage {
 }
 
 impl Companion {
-    fn rebuild_vectors(&mut self, progress: &mut dyn FnMut(usize, usize)) -> Result<()> {
+    fn rebuild_vectors(&mut self, progress: &mut dyn FnMut(usize, usize) -> bool) -> Result<()> {
         // Embedding is slow, so it happens before the write lock is taken.
         let memories = interpretations(&self.conn)?;
         let embedder = &self.deps.embedder;
@@ -398,7 +406,7 @@ impl Companion {
         for ((id, text), vector) in
             late.iter()
                 .cloned()
-                .zip(embed_all(embedder.as_ref(), &late, &mut |_, _| {})?)
+                .zip(embed_all(embedder.as_ref(), &late, &mut |_, _| true)?)
         {
             ready.insert(id, (text, vector));
         }
@@ -425,11 +433,11 @@ fn interpretations(conn: &Connection) -> Result<Vec<(i64, String)>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// One sqlite-vec blob per memory, in order.
+/// One sqlite-vec blob per memory, in order, unless `progress` answers false.
 fn embed_all(
     embedder: &dyn Embedder,
     memories: &[(i64, String)],
-    progress: &mut dyn FnMut(usize, usize),
+    progress: &mut dyn FnMut(usize, usize) -> bool,
 ) -> Result<Vec<Vec<u8>>> {
     let mut vectors = Vec::with_capacity(memories.len());
     for chunk in memories.chunks(64) {
@@ -445,7 +453,9 @@ fn embed_all(
         for vector in &embedded {
             vectors.push(blob(vector, embedder.dimensions())?);
         }
-        progress(vectors.len(), memories.len());
+        if !progress(vectors.len(), memories.len()) {
+            return Err(Error::Cancelled);
+        }
     }
     Ok(vectors)
 }

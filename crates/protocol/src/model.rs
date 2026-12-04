@@ -363,6 +363,92 @@ pub struct Drafted {
     pub lint: Lint,
 }
 
+/// A companion `init` made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Created {
+    pub soul: String,
+    pub id: Uuid,
+}
+
+/// A companion written to an export directory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Exported {
+    pub dir: String,
+    pub name: String,
+    pub id: Uuid,
+    /// Its lore grants: the lore is not in the export.
+    pub lore: Vec<String>,
+    /// Where this machine's lore is, to copy along.
+    pub lore_dir: String,
+}
+
+/// A companion set up from an export directory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Imported {
+    pub soul: String,
+    pub name: String,
+    pub id: Uuid,
+    pub check: Check,
+    /// Its lore grants that name no entry here, as sentences.
+    pub missing_lore: Vec<String>,
+    /// Where this machine's lore is, to copy the missing entries into.
+    pub lore_dir: String,
+}
+
+/// Whether an imported companion was opened to check it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Check {
+    /// It opened: the key fits and the copy is whole.
+    Opened,
+    /// It was not opened, e.g. the embedding model is not here.
+    Unchecked { why: String },
+    /// Its vectors come from another embedding model: rebuild them first.
+    Reembed { stored: String },
+}
+
+/// What `export.remove` left in the directory, which then stays.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExportRemoved {
+    pub left: Vec<String>,
+}
+
+/// The embedding model config.toml names, and whether it is here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelState {
+    /// `[embedding] model`: `english` or `multilingual`.
+    pub setting: String,
+    /// The model's ID, as stored with the vectors it makes.
+    pub model: String,
+    pub dir: String,
+    /// Its files not in `dir`, by name. Only whether they exist is checked.
+    pub missing: Vec<String>,
+}
+
+/// What `embedding.download` fetched.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelFetched {
+    pub model: String,
+    pub dir: String,
+    /// The files fetched, by name; none when every one was already whole.
+    pub fetched: Vec<String>,
+}
+
+/// A companion's vectors, rebuilt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reembedded {
+    /// The model that made them.
+    pub model: String,
+    pub memories: usize,
+}
+
 words! {
     /// What a lore ledger line is.
     LineKind {

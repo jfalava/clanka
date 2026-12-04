@@ -318,14 +318,20 @@ pub fn run(paths: &Paths, command: DoctorCommand) -> Result<()> {
         DoctorCommand::Reembed { soul } => {
             let embedder = SharedEmbedder::load(paths)?;
             status::phase("Rebuilding the vectors");
-            let companion = setup::reembed(paths, &soul, embedder, &mut status::progress)?;
+            let rebuilt = actions::reembed(
+                |progress| setup::reembed(paths, &soul, embedder, progress),
+                &mut |done, total| {
+                    status::progress(done, total);
+                    true
+                },
+            )?;
             status::quiet();
             status::summary("Rebuilt the vectors");
             clanka::ui::success(&format!(
                 "Rebuilt the vectors of {} with {}. Restart anything that has it open: until \
                  then its turns fail instead of mixing the two models.",
                 soul.display(),
-                companion.deps().embedder.model_id()
+                rebuilt.model
             ));
         }
         DoctorCommand::DeleteAll { soul } => delete_all(open(&soul)?, &soul)?,

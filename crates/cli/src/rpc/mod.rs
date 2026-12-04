@@ -16,19 +16,19 @@
 use crate::actions;
 use anyhow::Result;
 use clanka::diagnostics::error_code;
-use clanka::setup::{self, Config, Paths, SharedEmbedder};
+use clanka::setup::{self, Config, Embedding, Paths, SharedEmbedder};
 use clanka_core::Companion;
 use clanka_core::diagnostics::{Event, ms_since};
 use clanka_core::doctor::REINTERPRET_BATCH;
 use clanka_core::soul::Soul;
-use clanka_protocol::model::{Frozen, Redigested, Reread, Updated};
+use clanka_protocol::model::{Frozen, ModelFetched, Redigested, Reembedded, Reread, Updated};
 use clanka_protocol::{
-    CANCEL, Cancel, CheckFacts, Delete, DeletePlan, DoRollback, EndSession, Freeze, GetDetail,
-    GetOverview, Greeting, Hello, Id, List, Log, LoreForget, LoreLintAll, LoreList, LoreNew,
-    LoreNotes, LoreRedigest, LoreSet, LoreShow, LoreStrike, LoreStrikeBy, Memories, Message,
-    Method, PROGRESS, PROTOCOL, PlanRollback, Progress, Recall, Reinterpret, RpcError,
-    SoulContinue, SoulDraft, SoulFork, SoulGuide, SoulLint, SoulPersona, SoulRead, SoulUpdate,
-    SoulWrite, Unfreeze,
+    CANCEL, Cancel, CheckFacts, Delete, DeletePlan, DoRollback, EmbeddingDownload, EmbeddingState,
+    EndSession, Export, ExportRemove, Freeze, GetDetail, GetOverview, Greeting, Hello, Id, Import,
+    Init, List, Log, LoreForget, LoreLintAll, LoreList, LoreNew, LoreNotes, LoreRedigest, LoreSet,
+    LoreShow, LoreStrike, LoreStrikeBy, Memories, Message, Method, PROGRESS, PROTOCOL,
+    PlanRollback, Progress, Recall, Reembed, Reinterpret, RpcError, SoulContinue, SoulDraft,
+    SoulFork, SoulGuide, SoulLint, SoulPersona, SoulRead, SoulUpdate, SoulWrite, Unfreeze,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -47,6 +47,12 @@ mod tests;
 pub type Open = Box<dyn Fn(&Path) -> Result<Companion> + Send + Sync>;
 /// The name of the model a companion re-reads its memories on, if it has one.
 pub type ModelName = Box<dyn Fn(Uuid) -> Option<String> + Send + Sync>;
+/// Rebuilds a companion's vectors on the model config.toml names
+/// (`Companion::reembed`), with the progress that can stop it.
+pub type Rebuild =
+    Box<dyn Fn(&Path, &mut dyn FnMut(usize, usize) -> bool) -> Result<Companion> + Send + Sync>;
+/// The ID of the embedding model config.toml names now, if it loads.
+pub type EmbedderName = Box<dyn Fn() -> Option<String> + Send + Sync>;
 type Handles = Mutex<HashMap<Uuid, Arc<Mutex<Companion>>>>;
 
 /// The companions of this machine, as `clanka rpc` serves them.
@@ -60,6 +66,14 @@ pub struct Machine {
     /// so a read never waits behind a call to the model.
     on_model: Open,
     rereaders: Handles,
+    /// A kept handle embedding with another model is opened again.
+    embedder: EmbedderName,
+    /// Fetches the embedding model's files; `serve` gives it the real one.
+    fetch: Box<actions::Fetch>,
+    /// Held across a download: two at once would write the same `.part` file.
+    fetching: Mutex<()>,
+    /// What `doctor.reembed` runs; `serve` gives it the opener's model.
+    reembed: Rebuild,
     /// Where what no companion does is noted: lore writes and drafts.
     log: clanka::diagnostics::Log,
 }
@@ -82,9 +96,17 @@ pub struct Request<'a> {
 
 impl Request<'_> {
     fn progress(&self, message: impl Into<String>) {
+        self.progress_of(message, None);
+    }
+
+    /// Progress that says how far it is: `done` of a total.
+    fn progress_of(&self, message: impl Into<String>, count: Option<(usize, usize)>) {
+        let wide = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
         let progress = Progress {
             id: self.id.clone(),
             message: message.into(),
+            done: count.map(|(done, _)| wide(done)),
+            total: count.map(|(_, total)| wide(total)),
         };
         self.out.send(&Message::Notification {
             method: PROGRESS.into(),
@@ -121,6 +143,10 @@ impl Machine {
             model,
             on_model,
             rereaders: Mutex::default(),
+            embedder: Box::new(|| None),
+            fetch: Box::new(|_, _, _, _| anyhow::bail!("this server downloads nothing")),
+            fetching: Mutex::default(),
+            reembed: Box::new(|_, _| anyhow::bail!("this server rebuilds no vectors")),
             log: clanka::diagnostics::Log::off(),
         }
     }
@@ -149,20 +175,17 @@ impl Machine {
     ) -> Result<Arc<Mutex<Companion>>> {
         let held = lock(kept).get(&id).cloned();
         if let Some(handle) = held {
-            if !stale(&lock(&handle)) {
+            if !stale(&lock(&handle), (self.embedder)().as_deref()) {
                 return Ok(handle);
             }
             // Its persona was edited: `refresh` keeps the soul it opened
-            // with, so a new handle sees the edit as one to settle.
+            // with, so a new handle sees the edit as one to settle. Or it
+            // embeds with a model that is not the vectors' or the setting's:
+            // a new handle opens on the setting, or answers that a rebuild is
+            // due.
             lock(kept).remove(&id);
         }
-        let (soul, loaded) = self.soul_of(id)?;
-        let name = loaded.traits.name;
-        if !self.paths.data.join(format!("{id}.db")).exists() {
-            return Err(missing(format!(
-                "{name} has never been opened, so it has no memory yet"
-            )));
-        }
+        let (soul, name) = self.opened_soul(id)?;
         request.check()?;
         request.progress(format!("Opening {name}"));
         let companion = open(&soul)?;
@@ -170,6 +193,63 @@ impl Machine {
             .entry(id)
             .or_insert_with(|| Arc::new(Mutex::new(companion)))
             .clone())
+    }
+
+    /// The soul.md and name of a companion that has a database: looking at
+    /// one never opened must not make one.
+    fn opened_soul(&self, id: Uuid) -> Result<(PathBuf, String)> {
+        let (soul, loaded) = self.soul_of(id)?;
+        let name = loaded.traits.name;
+        if !self.paths.data.join(format!("{id}.db")).exists() {
+            return Err(missing(format!(
+                "{name} has never been opened, so it has no memory yet"
+            )));
+        }
+        Ok((soul, name))
+    }
+
+    /// Makes sure of the embedding model config.toml names, with progress in
+    /// bytes and a cancel that stops the file being fetched.
+    fn download(&self, request: &Request) -> Result<ModelFetched> {
+        request.check()?;
+        // Once another download is through, its files are whole and skipped.
+        let _fetching = lock(&self.fetching);
+        request.check()?;
+        // A message per whole percent, or per MiB when the size is unknown.
+        let mut sent = None;
+        actions::embedding_download(&self.paths, &*self.fetch, &mut |file, done, total| {
+            if request.check().is_err() {
+                return false;
+            }
+            let step = (done * 100).checked_div(total).unwrap_or(done >> 20);
+            if sent.as_ref() != Some(&(file.to_owned(), step)) {
+                sent = Some((file.to_owned(), step));
+                let count = (total > 0).then_some((done, total));
+                request.progress_of(format!("Downloading {file}"), count);
+            }
+            true
+        })
+    }
+
+    /// `doctor reembed`: the vectors rebuilt on the model config.toml names,
+    /// with progress in memories. Kept handles on another model are stale and
+    /// open again when next asked for.
+    fn reembed(&self, id: Uuid, request: &Request) -> Result<Reembedded> {
+        let (soul, name) = self.opened_soul(id)?;
+        request.check()?;
+        self.noted(Some(id), "doctor reembed", || {
+            actions::reembed(
+                |progress| (self.reembed)(&soul, progress),
+                &mut |done, total| {
+                    if request.check().is_err() {
+                        return false;
+                    }
+                    let message = format!("Embedding the memories of {name}");
+                    request.progress_of(message, Some((done, total)));
+                    true
+                },
+            )
+        })
     }
 
     /// Runs `read` on a companion that has caught up with the disk.
@@ -241,13 +321,19 @@ impl Machine {
         })
     }
 
-    /// Runs `work`, which no companion does, and notes it as `command`.
-    fn noted<T>(&self, command: &'static str, work: impl FnOnce() -> Result<T>) -> Result<T> {
+    /// Runs `work`, which no open handle does, and notes it as `command`, of
+    /// `companion` when it is about one.
+    fn noted<T>(
+        &self,
+        companion: Option<Uuid>,
+        command: &'static str,
+        work: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
         use clanka_core::diagnostics::Recorder;
         let started = std::time::Instant::now();
         let done = work();
         self.log.record(
-            None,
+            companion,
             &Event::Command {
                 name: command,
                 ms: ms_since(started),
@@ -386,12 +472,12 @@ impl Machine {
                 call::<LoreShow>(params, |p| actions::lore_show(&self.lore()?, &p.entry))
             }
             LoreNew::NAME => call::<LoreNew>(params, |p| {
-                self.noted("lore new", || {
+                self.noted(None, "lore new", || {
                     actions::lore_new(&self.lore()?, &p.entry, p.title)
                 })
             }),
             LoreSet::NAME => call::<LoreSet>(params, |p| {
-                self.noted("lore set", || {
+                self.noted(None, "lore set", || {
                     actions::lore_set(&self.lore()?, &p.entry, &p.text, p.base.as_deref())
                 })
             }),
@@ -399,7 +485,7 @@ impl Machine {
                 call::<LoreLintAll>(params, |_| actions::lore_lint(&self.paths, &self.lore()?))
             }
             LoreStrike::NAME => call::<LoreStrike>(params, |p| {
-                self.noted("lore strike", || {
+                self.noted(None, "lore strike", || {
                     actions::lore_strike(&self.lore()?, &p.entry, &p.line, now())
                 })
             }),
@@ -410,7 +496,7 @@ impl Machine {
                 if p.dry_run {
                     strike()
                 } else {
-                    self.noted("lore strike", strike)
+                    self.noted(None, "lore strike", strike)
                 }
             }),
             LoreNotes::NAME => call::<LoreNotes>(params, |p| {
@@ -427,13 +513,14 @@ impl Machine {
                 call::<LoreRedigest>(params, |p| self.redigest(p.companion, &p.entry, r))
             }
             SoulDraft::NAME => call::<SoulDraft>(params, |p| {
-                self.noted("soul draft", || {
+                self.noted(None, "soul draft", || {
                     actions::draft(
                         &self.paths,
                         &p.name,
                         &p.brief,
                         p.rounds,
                         None,
+                        &mut || self.download(r).map(drop),
                         &mut |round| {
                             // Nothing is made until the last round is in.
                             r.check()?;
@@ -452,8 +539,61 @@ impl Machine {
                     )
                 })
             }),
+            EmbeddingState::NAME => {
+                call::<EmbeddingState>(params, |_| actions::embedding_state(&self.paths))
+            }
+            EmbeddingDownload::NAME => call::<EmbeddingDownload>(params, |_| {
+                self.noted(None, "embedding", || self.download(r))
+            }),
+            Reembed::NAME => call::<Reembed>(params, |p| self.reembed(p.companion, r)),
+            Init::NAME => call::<Init>(params, |p| {
+                self.noted(None, "init", || {
+                    actions::init(&self.paths, &p.name, p.body.as_deref(), &mut || {
+                        self.download(r).map(drop)
+                    })
+                })
+            }),
+            Export::NAME => call::<Export>(params, |p| {
+                let (soul, name) = self.opened_soul(p.companion)?;
+                let dir = directory(&p.dir)?;
+                r.check()?;
+                r.progress(format!("Exporting {name}"));
+                self.noted(Some(p.companion), "export", || {
+                    actions::export(&self.paths, &soul, &dir)
+                })
+            }),
+            Import::NAME => call::<Import>(params, |p| {
+                let dir = directory(&p.dir)?;
+                r.check()?;
+                // Checked through this server's own open, and not kept.
+                let id = Soul::load(&dir.join("soul.md")).ok().map(|s| s.traits.id);
+                self.noted(id, "import", || {
+                    actions::import(&self.paths, &dir, &self.open, &mut |phase| {
+                        r.progress(phase);
+                    })
+                })
+            }),
+            ExportRemove::NAME => {
+                call::<ExportRemove>(params, |p| actions::export_remove(&directory(&p.dir)?))
+            }
             _ => Err(RpcError::new(RpcError::NO_METHOD, format!("no method {method:?}")).into()),
         }
+    }
+}
+
+/// A directory the app names: absolute, or under `~/`, this user's home. The
+/// server's working directory means nothing to the app, so nothing else is.
+fn directory(dir: &str) -> Result<PathBuf> {
+    if let Some(rest) = dir.strip_prefix("~/") {
+        let home = directories::BaseDirs::new()
+            .ok_or_else(|| anyhow::anyhow!("no home directory to find {dir} in"))?;
+        return Ok(home.home_dir().join(rest));
+    }
+    match Path::new(dir).is_absolute() {
+        true => Ok(PathBuf::from(dir)),
+        false => Err(actions::refused(format!(
+            "{dir:?} is not a directory here: give an absolute path, or one under ~/"
+        ))),
     }
 }
 
@@ -479,10 +619,18 @@ fn now() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
-/// Whether a kept handle's persona is not the soul.md's on disk any more.
-fn stale(companion: &Companion) -> bool {
-    Soul::load(companion.soul_path())
-        .is_ok_and(|soul| soul.traits.id == companion.id() && soul.hash != companion.soul().hash)
+/// Whether a kept handle's persona is not the soul.md's on disk any more, or
+/// the model it embeds with is not the one its database's vectors came from
+/// or the one `configured` (config.toml) names now.
+fn stale(companion: &Companion, configured: Option<&str>) -> bool {
+    let edited = Soul::load(companion.soul_path())
+        .is_ok_and(|soul| soul.traits.id == companion.id() && soul.hash != companion.soul().hash);
+    let embeds_with = companion.deps().embedder.model_id();
+    let reembedded = companion
+        .stored_embedder()
+        .is_ok_and(|stored| stored.is_some_and(|m| m != embeds_with));
+    let reconfigured = configured.is_some_and(|m| m != embeds_with);
+    edited || reembedded || reconfigured
 }
 
 /// Runs `work` and notes it as a `command` event, as a run of the command
@@ -505,11 +653,15 @@ fn noted<T>(
 
 /// An error as the app is told it.
 fn rpc_error(error: &anyhow::Error) -> RpcError {
-    if let Some(error) = error.downcast_ref::<RpcError>() {
-        return error.clone();
+    // Its own code, and the whole chain: an RpcError may be the context of
+    // the error that caused it.
+    if let Some(rpc) = error.downcast_ref::<RpcError>() {
+        return RpcError::new(rpc.code, format!("{error:#}"));
     }
     let code = match error.downcast_ref::<clanka_core::Error>() {
         Some(clanka_core::Error::NotFound(_)) => RpcError::NOT_FOUND,
+        Some(clanka_core::Error::EmbedderChanged { .. }) => RpcError::REEMBED,
+        Some(clanka_core::Error::Cancelled) => RpcError::CANCELLED,
         Some(
             clanka_core::Error::NotFrozen
             | clanka_core::Error::Frozen
@@ -581,24 +733,41 @@ pub fn serve_on(
     Ok(())
 }
 
+/// The embedding model `clanka rpc` has loaded, and which setting it is.
+type Slot = Arc<Mutex<Option<(Embedding, SharedEmbedder)>>>;
+
+/// The model `config` names, from `slot` or loaded into it in place of the
+/// one there.
+fn configured(paths: &Paths, config: &Config, slot: &Slot) -> Result<SharedEmbedder> {
+    let embedding = config.embedding.model;
+    let kept = lock(slot)
+        .as_ref()
+        .filter(|(model, _)| *model == embedding)
+        .map(|(_, embedder)| embedder.clone());
+    if let Some(embedder) = kept {
+        return Ok(embedder);
+    }
+    // Loaded outside the lock: a read waits for no load.
+    let embedder = SharedEmbedder::of(paths, embedding)?;
+    *lock(slot) = Some((embedding, embedder.clone()));
+    Ok(embedder)
+}
+
 /// `clanka rpc`: serves this machine's companions on stdin and stdout.
 pub fn serve(paths: Paths) -> Result<()> {
-    // The embedding model loads with the first companion opened, and once.
-    let embedder: Arc<Mutex<Option<SharedEmbedder>>> = Arc::default();
+    // The embedding model config.toml names loads with the first companion
+    // opened, and once. config.toml is read each time, so an edit needs no
+    // restart: another `[embedding] model` replaces the loaded one, and the
+    // handles on the old one go stale and let it go as they are next asked for.
+    let loaded: Slot = Arc::default();
     let opener = |on_model: bool| -> Result<Open> {
         let paths = Paths::get()?;
-        let embedder = embedder.clone();
+        let loaded = loaded.clone();
         Ok(Box::new(move |soul: &Path| {
-            let embedder = {
-                let mut loaded = lock(&embedder);
-                match &*loaded {
-                    Some(embedder) => embedder.clone(),
-                    None => loaded.insert(SharedEmbedder::load(&paths)?).clone(),
-                }
-            };
-            // config.toml is read each time, so an edit needs no restart.
+            let config = Config::load(&paths)?;
+            let embedder = configured(&paths, &config, &loaded)?;
             let model = match on_model {
-                true => Config::load(&paths)?.model_of(soul)?,
+                true => config.model_of(soul)?,
                 false => None,
             };
             setup::open(&paths, soul, embedder, model.as_ref())
@@ -608,6 +777,15 @@ pub fn serve(paths: Paths) -> Result<()> {
     let model: ModelName =
         Box::new(move |id| Config::load(&named).ok()?.model_for(id).map(|m| m.model));
     let mut machine = Machine::new(paths, opener(false)?, model, opener(true)?);
+    let setting = Paths::get()?;
+    machine.embedder =
+        Box::new(move || Some(Config::load(&setting).ok()?.embedding.model.id().to_owned()));
+    let (rebuilding, slot) = (Paths::get()?, loaded.clone());
+    machine.fetch = Box::new(actions::fetch);
+    machine.reembed = Box::new(move |soul, progress| {
+        let embedder = configured(&rebuilding, &Config::load(&rebuilding)?, &slot)?;
+        setup::reembed(&rebuilding, soul, embedder, progress)
+    });
     // A config.toml that doesn't load is for each request to report, as
     // `main` leaves it to the command.
     machine.log = Config::load(&machine.paths).map_or_else(

@@ -205,6 +205,7 @@ fn companion(
                 let mut progress = |done, total| {
                     rebuilt = done;
                     status::progress(done, total);
+                    true
                 };
                 setup::reembed(paths, path, embedder.clone(), &mut progress)
             };

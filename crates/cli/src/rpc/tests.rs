@@ -1,15 +1,16 @@
 use super::common::{self, Scripted};
 use super::{Machine, ModelName, Open, Out, Request, serve_on};
+use crate::actions::Fetch;
 use clanka::setup::Paths;
 use clanka_core::deps::{LlmRequest, LlmResponse, ToolCall};
 use clanka_core::diagnostics::{Event, Recorder};
 use clanka_core::model::{Actor, Level, MemoryType, Speaker, Status};
 use clanka_core::{Companion, MemoryDraft, Mood};
-use clanka_protocol::{Message, PROTOCOL, RpcError};
+use clanka_protocol::{Message, PROTOCOL, Progress, RpcError};
 use serde_json::{Value, json};
 use std::io::Write;
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 fn all_in(dir: &Path) -> Paths {
@@ -71,16 +72,46 @@ fn ask_as(
     params: Value,
     cancelled: bool,
 ) -> Result<Value, RpcError> {
-    let out = Out(Mutex::new(Box::new(std::io::sink())));
-    let flag = AtomicBool::new(cancelled);
+    heard(machine, method, params, cancelled).0
+}
+
+/// The answer to one request and the progress sent before it.
+fn heard(
+    machine: &Machine,
+    method: &str,
+    params: Value,
+    cancelled: bool,
+) -> (Result<Value, RpcError>, Vec<Progress>) {
+    heard_on(machine, method, params, &AtomicBool::new(cancelled))
+}
+
+/// [`heard`], cancelled when `flag` is set: by the test's own closures, to
+/// cancel partway.
+fn heard_on(
+    machine: &Machine,
+    method: &str,
+    params: Value,
+    flag: &AtomicBool,
+) -> (Result<Value, RpcError>, Vec<Progress>) {
+    let lines = Lines::default();
+    let out = Out(Mutex::new(Box::new(lines.clone())));
     let request = Request {
         id: json!(1),
-        cancelled: &flag,
+        cancelled: flag,
         out: &out,
     };
-    machine
+    let answer = machine
         .answer(method, params, &request)
-        .map_err(|e| super::rpc_error(&e))
+        .map_err(|e| super::rpc_error(&e));
+    let progress = lines
+        .messages()
+        .into_iter()
+        .map(|message| match message {
+            Message::Notification { params, .. } => serde_json::from_value(params).unwrap(),
+            other => panic!("only progress before the answer: {other:?}"),
+        })
+        .collect();
+    (answer, progress)
 }
 
 fn ok(machine: &Machine, method: &str, params: Value) -> Value {
@@ -703,6 +734,64 @@ fn a_persona_edit_reaches_a_kept_handle_and_is_settled() {
 }
 
 #[test]
+fn a_kept_handle_opens_again_off_the_vectors_or_the_settings_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = common::open(dir.path());
+    seed(&mut c);
+    let soul = dir.path().join("soul.md");
+    let companion = json!({ "companion": c.id() });
+    drop(c);
+
+    // config.toml's `[embedding] model`, as the opener and the server read it.
+    let setting = Arc::new(Mutex::new("dummy"));
+    let opens = Arc::new(AtomicUsize::new(0));
+    let open: Open = {
+        let (setting, opens) = (setting.clone(), opens.clone());
+        Box::new(move |soul: &Path| {
+            opens.fetch_add(1, Ordering::Relaxed);
+            let embedder = common::Named(*setting.lock().unwrap());
+            Ok(Companion::open(
+                beside(soul),
+                soul,
+                common::deps_on(embedder),
+            )?)
+        })
+    };
+    let mut m = Machine::new(all_in(dir.path()), open, no_model(), plain());
+    m.embedder = {
+        let setting = setting.clone();
+        Box::new(move || Some((*setting.lock().unwrap()).to_owned()))
+    };
+    let set = |model| *setting.lock().unwrap() = model;
+    let opens = || opens.load(Ordering::Relaxed);
+    ok(&m, "overview", companion.clone());
+    ok(&m, "overview", companion.clone());
+    assert_eq!(opens(), 1, "the handle is kept");
+
+    // The setting changes, the database is untouched: a rebuild is due.
+    set("other");
+    assert_eq!(code(&m, "overview", companion.clone()).0, RpcError::REEMBED);
+    assert_eq!(opens(), 2);
+    set("dummy");
+    ok(&m, "overview", companion.clone());
+    assert_eq!(opens(), 3);
+
+    // The database is re-embedded behind the kept handle, the setting not yet.
+    Companion::reembed(
+        dir.path(),
+        &soul,
+        common::deps_on(common::Named("other")),
+        &mut |_, _| true,
+    )
+    .unwrap();
+    assert_eq!(code(&m, "overview", companion.clone()).0, RpcError::REEMBED);
+    set("other");
+    ok(&m, "overview", companion.clone());
+    ok(&m, "overview", companion.clone());
+    assert_eq!(opens(), 5);
+}
+
+#[test]
 fn an_update_rereads_the_memories_under_the_new_persona() {
     let dir = tempfile::tempdir().unwrap();
     let mut c = common::open(dir.path());
@@ -937,4 +1026,382 @@ fn the_lore_is_listed_shown_edited_and_struck() {
         code(&m, "lore.show", json!({ "entry": "moonrot" })).0,
         RpcError::NOT_FOUND
     );
+}
+
+/// A fetch that writes each file, with progress, and the URLs it was asked
+/// for; or answers `fails` instead.
+fn fetching(fails: Option<fn() -> anyhow::Error>) -> (Box<Fetch>, Arc<Mutex<Vec<String>>>) {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let urls = asked.clone();
+    let fetch: Box<Fetch> = Box::new(move |url, path, _, progress| {
+        urls.lock().unwrap().push(url.to_owned());
+        if let Some(fails) = fails {
+            return Err(fails());
+        }
+        for done in [0, 3] {
+            if !progress(done, 3) {
+                return Err(clanka_core::Error::Cancelled.into());
+            }
+        }
+        Ok(std::fs::write(path, "not the model")?)
+    });
+    (fetch, asked)
+}
+
+#[test]
+fn the_embedding_model_is_listed_and_fetched() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = machine(dir.path());
+    let (fetch, asked) = fetching(None);
+    m.fetch = fetch;
+    let state = ok(&m, "embedding.state", json!({}));
+    assert_eq!(state["setting"], "english");
+    assert_eq!(state["model"], "all-MiniLM-L6-v2-q");
+    let missing = state["missing"].as_array().unwrap().clone();
+    assert_eq!(missing.len(), 5);
+
+    let error = ask_as(&m, "embedding.download", json!({}), true).unwrap_err();
+    assert_eq!(error.code, RpcError::CANCELLED);
+    assert!(asked.lock().unwrap().is_empty());
+
+    // Cancelled while the first file comes in: its next progress stops it.
+    let flag = Arc::new(AtomicBool::new(false));
+    m.fetch = {
+        let flag = flag.clone();
+        Box::new(move |_, path, _, progress| {
+            flag.store(true, Ordering::SeqCst);
+            if !progress(1, 3) {
+                return Err(clanka_core::Error::Cancelled.into());
+            }
+            Ok(std::fs::write(path, "not the model")?)
+        })
+    };
+    let (answer, progress) = heard_on(&m, "embedding.download", json!({}), &flag);
+    assert_eq!(answer.unwrap_err().code, RpcError::CANCELLED);
+    assert!(progress.is_empty());
+    assert_eq!(
+        ok(&m, "embedding.state", json!({}))["missing"]
+            .as_array()
+            .unwrap()
+            .len(),
+        5
+    );
+    let (fetch, asked) = fetching(None);
+    m.fetch = fetch;
+
+    let (answer, progress) = heard(&m, "embedding.download", json!({}), false);
+    let answer = answer.unwrap();
+    assert_eq!(answer["fetched"], Value::Array(missing));
+    assert_eq!(asked.lock().unwrap().len(), 5);
+    assert!(asked.lock().unwrap()[0].starts_with("https://huggingface.co/"));
+    let first = &progress[0];
+    assert_eq!(first.message, "Downloading model.onnx");
+    assert_eq!((first.done, first.total), (Some(0), Some(3)));
+    assert_eq!(progress.len(), 10, "two per file: 0 and all of it");
+    assert_eq!(ok(&m, "embedding.state", json!({}))["missing"], json!([]));
+
+    // Whole is checked against the model's checksums, which these are not.
+    asked.lock().unwrap().clear();
+    ok(&m, "embedding.download", json!({}));
+    assert_eq!(asked.lock().unwrap().len(), 5);
+}
+
+#[test]
+fn vectors_are_rebuilt_over_rpc_and_kept_handles_follow() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = common::open(dir.path());
+    seed(&mut c);
+    let companion = json!({ "companion": c.id() });
+    drop(c);
+
+    let setting = Arc::new(Mutex::new("dummy"));
+    let opens = Arc::new(AtomicUsize::new(0));
+    let open: Open = {
+        let (setting, opens) = (setting.clone(), opens.clone());
+        Box::new(move |soul: &Path| {
+            opens.fetch_add(1, Ordering::Relaxed);
+            let embedder = common::Named(*setting.lock().unwrap());
+            Ok(Companion::open(
+                beside(soul),
+                soul,
+                common::deps_on(embedder),
+            )?)
+        })
+    };
+    let mut m = Machine::new(all_in(dir.path()), open, no_model(), plain());
+    m.embedder = {
+        let setting = setting.clone();
+        Box::new(move || Some((*setting.lock().unwrap()).to_owned()))
+    };
+    // Set before the rebuild while `stop` is: its first progress stops it.
+    let (flag, stop) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(true)),
+    );
+    m.reembed = {
+        let (setting, flag, stop) = (setting.clone(), flag.clone(), stop.clone());
+        Box::new(move |soul, progress| {
+            flag.store(stop.load(Ordering::SeqCst), Ordering::SeqCst);
+            let embedder = common::Named(*setting.lock().unwrap());
+            let deps = common::deps_on(embedder);
+            Ok(Companion::reembed(beside(soul), soul, deps, progress)?)
+        })
+    };
+    ok(&m, "overview", companion.clone());
+    *setting.lock().unwrap() = "other";
+
+    let error = ask_as(&m, "doctor.reembed", companion.clone(), true).unwrap_err();
+    assert_eq!(error.code, RpcError::CANCELLED);
+    let stored = || common::open(dir.path()).stored_embedder().unwrap();
+    assert_eq!(stored().as_deref(), Some("dummy"), "nothing rebuilt");
+    let (answer, _) = heard_on(&m, "doctor.reembed", companion.clone(), &flag);
+    assert_eq!(answer.unwrap_err().code, RpcError::CANCELLED);
+    assert_eq!(
+        stored().as_deref(),
+        Some("dummy"),
+        "stopped before the swap"
+    );
+    stop.store(false, Ordering::SeqCst);
+
+    let (answer, progress) = heard(&m, "doctor.reembed", companion.clone(), false);
+    assert_eq!(answer.unwrap(), json!({ "model": "other", "memories": 2 }));
+    let last = progress.last().unwrap();
+    assert_eq!((last.done, last.total), (Some(2), Some(2)));
+    assert_eq!(last.message, "Embedding the memories of Nova");
+    // The handle kept from before the rebuild is on the old model: the next
+    // request opens the companion again, on the new one.
+    ok(&m, "overview", companion.clone());
+    assert_eq!(opens.load(Ordering::Relaxed), 2);
+
+    // A companion never opened is not rebuilt, and gets no database.
+    let other = tempfile::tempdir().unwrap();
+    std::fs::copy(dir.path().join("soul.md"), other.path().join("soul.md")).unwrap();
+    let mut m = machine(other.path());
+    m.reembed = Box::new(|_, _| panic!("nothing to rebuild"));
+    assert_eq!(code(&m, "doctor.reembed", companion).0, RpcError::NOT_FOUND);
+    assert_eq!(std::fs::read_dir(other.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn a_new_companion_is_made_only_once_its_model_is_here() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("config.toml"), "[keys]\nstore = \"file\"\n").unwrap();
+    let made = || {
+        let names = std::fs::read_dir(dir.path()).unwrap();
+        let mut names: Vec<_> = names
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".md") || name == "keys")
+            .collect();
+        names.sort();
+        names
+    };
+    let nova = json!({ "name": "Nova" });
+
+    // Offline: nothing is made.
+    let mut m = machine(dir.path());
+    let (fetch, asked) = fetching(Some(|| anyhow::anyhow!("offline")));
+    m.fetch = fetch;
+    let (code_, why) = code(&m, "init", nova.clone());
+    assert_eq!(code_, RpcError::INTERNAL);
+    assert!(why.contains("offline"), "{why}");
+    assert_eq!(asked.lock().unwrap().len(), 1);
+    assert!(made().is_empty());
+
+    // A body that makes no soul.md is refused before anything is fetched.
+    asked.lock().unwrap().clear();
+    let unclosed = json!({ "name": "Nova", "body": "# Nova\n\n<!-- never closed\n" });
+    let (code_, why) = code(&m, "init", unclosed);
+    assert_eq!(code_, RpcError::REFUSED);
+    assert!(
+        why.starts_with("the persona body does not make a valid soul.md: "),
+        "{why}"
+    );
+    assert!(asked.lock().unwrap().is_empty());
+
+    // Cancelled before the fetch, or during it: nothing is made.
+    m.fetch = fetching(Some(|| clanka_core::Error::Cancelled.into())).0;
+    assert_eq!(code(&m, "init", nova.clone()).0, RpcError::CANCELLED);
+    let error = ask_as(&m, "init", nova.clone(), true).unwrap_err();
+    assert_eq!(error.code, RpcError::CANCELLED);
+    assert!(made().is_empty());
+
+    m.fetch = fetching(None).0;
+    let created = ok(&m, "init", nova);
+    let id: uuid::Uuid = serde_json::from_value(created["id"].clone()).unwrap();
+    let soul = clanka_core::soul::Soul::load(Path::new(created["soul"].as_str().unwrap())).unwrap();
+    assert_eq!((soul.traits.id, soul.traits.name.as_str()), (id, "Nova"));
+    assert!(dir.path().join(format!("keys/{id}.key")).exists());
+    assert_eq!(made(), [format!("{id}.md"), "keys".to_owned()]);
+    assert_eq!(ok(&m, "embedding.state", json!({}))["missing"], json!([]));
+}
+
+/// A root whose config.toml keeps keys in files, and a machine on it whose
+/// opener embeds with `model` and answers its errors.
+fn root(model: &'static str) -> (tempfile::TempDir, Machine) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("config.toml"), "[keys]\nstore = \"file\"\n").unwrap();
+    let open: Open = Box::new(move |soul: &Path| {
+        let deps = common::deps_on(common::Named(model));
+        Ok(Companion::open(beside(soul), soul, deps)?)
+    });
+    let m = Machine::new(all_in(dir.path()), open, no_model(), plain());
+    (dir, m)
+}
+
+/// Nova in a root of [`root`], with memories, a lore grant and her key in the
+/// file store, as `clanka export` reads it.
+fn nova_to_export() -> (tempfile::TempDir, Machine, Value) {
+    let (dir, m) = root("dummy");
+    let mut c = common::open(dir.path());
+    seed(&mut c);
+    let id = c.id();
+    drop(c);
+    let soul = dir.path().join("soul.md");
+    let text = std::fs::read_to_string(&soul).unwrap();
+    std::fs::write(
+        &soul,
+        text.replacen(
+            "name = \"Nova\"\n",
+            "name = \"Nova\"\nlore = [\"places\"]\n",
+            1,
+        ),
+    )
+    .unwrap();
+    let keys = dir.path().join("keys");
+    clanka::setup::write_private(&keys, &keys.join(format!("{id}.key")), "k").unwrap();
+    (dir, m, json!(id))
+}
+
+#[test]
+fn a_companion_moves_through_an_export() {
+    let (a, from, id) = nova_to_export();
+    let out = tempfile::tempdir().unwrap();
+    let to = out.path().join("nova");
+    let export = |dir: &Path| json!({ "companion": id, "dir": dir });
+
+    assert_eq!(
+        code(&from, "export", export(Path::new("nova"))).0,
+        RpcError::REFUSED
+    );
+    let exported = ok(&from, "export", export(&to));
+    assert_eq!(
+        (&exported["name"], &exported["id"], &exported["lore"]),
+        (&json!("Nova"), &id, &json!(["places"]))
+    );
+    let mut files: Vec<_> = std::fs::read_dir(&to)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    files.sort();
+    assert_eq!(files, ["companion.db", "key", "soul.md"]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(&to), mode(&to.join("key"))), (0o700, 0o600));
+    }
+    let (code_, why) = code(&from, "export", export(&to));
+    assert_eq!(code_, RpcError::REFUSED);
+    assert!(why.contains("already exists"), "{why}");
+    // One never opened has no memory to export, and gets no database.
+    let (never, fresh) = root("dummy");
+    std::fs::copy(a.path().join("soul.md"), never.path().join("soul.md")).unwrap();
+    let elsewhere = out.path().join("never");
+    let never_opened = json!({ "companion": id, "dir": elsewhere });
+    assert_eq!(code(&fresh, "export", never_opened).0, RpcError::NOT_FOUND);
+    assert!(!elsewhere.exists());
+
+    let (_b, there) = root("dummy");
+    let import = json!({ "dir": to });
+    let (answer, progress) = heard(&there, "import", import.clone(), false);
+    let imported = answer.unwrap();
+    assert_eq!(imported["check"], json!({ "state": "opened" }));
+    assert_eq!(
+        imported["missing_lore"],
+        json!(["lore grants \"places\", which names no entry here"])
+    );
+    let phases: Vec<_> = progress.iter().map(|p| p.message.as_str()).collect();
+    assert_eq!(
+        phases,
+        [
+            "Storing the key",
+            "Copying the database",
+            "Opening it to check it"
+        ]
+    );
+    let companion = json!({ "companion": id });
+    assert_eq!(
+        ok(&there, "memories", companion.clone())
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // A second import refuses, and the first stays whole.
+    let (code_, why) = code(&there, "import", import.clone());
+    assert_eq!(code_, RpcError::REFUSED);
+    assert!(why.contains("is already here"), "{why}");
+    assert_eq!(
+        ok(&there, "memories", companion).as_array().unwrap().len(),
+        2
+    );
+
+    // Vectors from another model: imported, with the rebuild to do.
+    let (c, elsewhere) = root("other");
+    let imported = ok(&elsewhere, "import", import.clone());
+    assert_eq!(
+        imported["check"],
+        json!({ "state": "reembed", "stored": "dummy" })
+    );
+    assert!(
+        c.path()
+            .join(format!("{}.md", id.as_str().unwrap()))
+            .exists()
+    );
+
+    // A companion that does not open for a reason of its own goes again.
+    let (d, _) = root("dummy");
+    let open: Open = Box::new(|_| Err(clanka_core::Error::Key("not this one".into()).into()));
+    let refusing = Machine::new(all_in(d.path()), open, no_model(), plain());
+    let (_, why) = code(&refusing, "import", import);
+    assert!(why.contains("removed again"), "{why}");
+    let left: Vec<_> = std::fs::read_dir(d.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name != "config.toml" && name != "keys")
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+    let keys = d.path().join("keys");
+    assert!(!keys.exists() || std::fs::read_dir(keys).unwrap().count() == 0);
+}
+
+#[test]
+fn an_export_is_deleted_only_as_it_was_written() {
+    let (_a, from, id) = nova_to_export();
+    let out = tempfile::tempdir().unwrap();
+    let export = |name: &str| {
+        let dir = out.path().join(name);
+        ok(&from, "export", json!({ "companion": id, "dir": dir }));
+        json!({ "dir": dir })
+    };
+
+    let whole = export("whole");
+    assert_eq!(ok(&from, "export.remove", whole), json!({ "left": [] }));
+    assert!(!out.path().join("whole").exists());
+
+    let kept = export("kept");
+    std::fs::write(out.path().join("kept/notes.txt"), "mine").unwrap();
+    assert_eq!(
+        ok(&from, "export.remove", kept),
+        json!({ "left": ["notes.txt"] })
+    );
+    assert!(out.path().join("kept/notes.txt").exists());
+
+    // No key here: not an export, so nothing goes.
+    let other = json!({ "dir": out.path().join("kept") });
+    assert_eq!(code(&from, "export.remove", other).0, RpcError::REFUSED);
+    assert!(out.path().join("kept/notes.txt").exists());
+    let relative = json!({ "dir": "kept" });
+    assert_eq!(code(&from, "export.remove", relative).0, RpcError::REFUSED);
 }

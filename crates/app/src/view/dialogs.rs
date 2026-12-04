@@ -682,7 +682,7 @@ pub fn draft(s: &App, k: &Kit, layer: &mut Vec<El>) {
             .and_then(|c| {
                 c.all_pending()
                     .find(|(id, _)| Some(*id) == d.running)
-                    .and_then(|(_, p)| p.progress.clone())
+                    .and_then(|(_, p)| Some(p.progress.as_ref()?.message.clone()))
             })
             .unwrap_or_else(|| "Asking the model…".into());
         body = body.child(

@@ -35,6 +35,14 @@ pub enum Embedding {
 }
 
 impl Embedding {
+    /// The setting's value in config.toml.
+    pub fn setting(self) -> &'static str {
+        match self {
+            Self::English => "english",
+            Self::Multilingual => "multilingual",
+        }
+    }
+
     pub fn id(self) -> &'static str {
         match self {
             Self::English => "all-MiniLM-L6-v2-q",
@@ -742,7 +750,11 @@ pub struct SharedEmbedder(Arc<FastEmbedder>);
 impl SharedEmbedder {
     /// Loads the embedding model config.toml names.
     pub fn load(paths: &Paths) -> Result<Self> {
-        let embedding = Config::load(paths)?.embedding.model;
+        Self::of(paths, Config::load(paths)?.embedding.model)
+    }
+
+    /// Loads `embedding` from the models directory.
+    pub fn of(paths: &Paths, embedding: Embedding) -> Result<Self> {
         let dir = embedding.dir(paths);
         // Every file, not only the model: an interrupted download leaves some.
         if let Some((missing, ..)) = embedding
@@ -887,12 +899,12 @@ pub fn companion_id(soul: &Path) -> Option<Uuid> {
 
 /// The doctor's re-embed: opens a companion whose vectors came from another
 /// embedding model and rebuilds every one with `embedder`. `progress` hears how
-/// many memories are embedded, of how many.
+/// many memories are embedded, of how many, and answers whether to go on.
 pub fn reembed(
     paths: &Paths,
     soul: &Path,
     embedder: SharedEmbedder,
-    progress: &mut dyn FnMut(usize, usize),
+    progress: &mut dyn FnMut(usize, usize) -> bool,
 ) -> Result<Companion> {
     let deps = deps(paths, &Config::load(paths)?, embedder, Box::new(NoModel))?;
     Ok(Companion::reembed(&paths.data, soul, deps, progress)?)

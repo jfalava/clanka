@@ -66,8 +66,8 @@ impl Ended {
 /// A request still waiting for its answer.
 pub struct Pending<P> {
     pub purpose: P,
-    /// The last `$/progress` message about it.
-    pub progress: Option<String>,
+    /// The last `$/progress` about it, with how far it is when it says.
+    pub progress: Option<Progress>,
 }
 
 /// Something the UI thread has to act on.
@@ -271,10 +271,13 @@ impl<P> Client<P> {
                 Incoming::Message(Message::Notification { method, params })
                     if method == PROGRESS =>
                 {
-                    if let Ok(Progress { id, message }) = serde_json::from_value(params)
-                        && let Some(pending) = id.as_u64().and_then(|id| self.pending.get_mut(&id))
+                    if let Ok(progress) = serde_json::from_value::<Progress>(params)
+                        && let Some(pending) = progress
+                            .id
+                            .as_u64()
+                            .and_then(|id| self.pending.get_mut(&id))
                     {
-                        pending.progress = Some(message);
+                        pending.progress = Some(progress);
                     }
                 }
                 // The server sends nothing else unasked.

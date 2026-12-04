@@ -16,15 +16,15 @@ use uuid::Uuid;
 pub mod model;
 
 use model::{
-    Deletion, Detail, Drafted, Ended, FactIssue, FileText, Forked, Found, Frozen, Lint, Listed,
-    LoreCreated, LoreEntry, LoreIndex, LoreLint, LoreNote, LoreWritten, Memory, Overview,
-    Redigested, Reread, Rollback, RollbackPlan, Settled, SoulWritten, Struck, StruckBy, Updated,
-    WriteEntry,
+    Created, Deletion, Detail, Drafted, Ended, ExportRemoved, Exported, FactIssue, FileText,
+    Forked, Found, Frozen, Imported, Lint, Listed, LoreCreated, LoreEntry, LoreIndex, LoreLint,
+    LoreNote, LoreWritten, Memory, ModelFetched, ModelState, Overview, Redigested, Reembedded,
+    Reread, Rollback, RollbackPlan, Settled, SoulWritten, Struck, StruckBy, Updated, WriteEntry,
 };
 
 /// The version of these messages. Both ends must speak the same one: any
 /// change to a method, its parameters or its answer raises it.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 /// A request's ID, as JSON-RPC allows: a number or a string. The app uses numbers.
 pub type Id = Value;
@@ -131,6 +131,24 @@ methods! {
     LoreForget = "lore.forget" (NoteOf) -> LoreNote;
     /// `clanka lore redigest`, on the companion's model.
     LoreRedigest = "lore.redigest" (CompanionEntry) -> Redigested;
+    /// The embedding model config.toml names and which of its files are not
+    /// here (`clanka embedding` at rest). Downloads nothing.
+    EmbeddingState = "embedding.state" (Empty) -> ModelState;
+    /// `clanka embedding`: fetches the files that are missing or damaged, with
+    /// progress in bytes.
+    EmbeddingDownload = "embedding.download" (Empty) -> ModelFetched;
+    /// `clanka doctor reembed`, on the model config.toml names, with progress
+    /// in memories.
+    Reembed = "doctor.reembed" (Companion) -> Reembedded;
+    /// `clanka init`: the embedding model first, then the key and the soul.md.
+    Init = "init" (NewCompanion) -> Created;
+    /// `clanka export` to a new directory: absolute, or under `~/`.
+    Export = "export" (ExportTo) -> Exported;
+    /// `clanka import` from an export directory, checked by opening it.
+    Import = "import" (Directory) -> Imported;
+    /// Deletes what an export wrote: its three files, then the directory if
+    /// that left it empty. Refuses a directory that is no export.
+    ExportRemove = "export.remove" (Directory) -> ExportRemoved;
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -197,6 +215,27 @@ pub struct SoulEdit {
     pub text: String,
     /// The hash of the file the edit started from.
     pub base: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportTo {
+    pub companion: Uuid,
+    /// A directory that does not exist yet: absolute, or starting with `~/`.
+    pub dir: String,
+}
+
+/// A directory on the machine that answers: absolute, or starting with `~/`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Directory {
+    pub dir: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewCompanion {
+    /// The companion's display name.
+    pub name: String,
+    /// The persona body, from `# Name` on; the template's when `None`.
+    pub body: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -271,6 +310,12 @@ pub struct Progress {
     pub id: Id,
     /// What it is doing now, as a person reads it.
     pub message: String,
+    /// How far it is, of `total`, when it knows: bytes of a download,
+    /// memories of a re-embed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -300,6 +345,9 @@ impl RpcError {
     /// The file changed since the edit started from it: read it again; the
     /// edit was not saved.
     pub const STALE: i64 = -32003;
+    /// The companion's vectors came from another embedding model than the
+    /// one config.toml names: `doctor.reembed` rebuilds them.
+    pub const REEMBED: i64 = -32004;
 
     pub fn new(code: i64, message: impl Into<String>) -> Self {
         Self {
@@ -426,6 +474,22 @@ mod tests {
         ];
         for message in messages {
             assert_eq!(Message::decode(&message.encode()), Ok(message.clone()));
+        }
+    }
+
+    #[test]
+    fn a_progress_line_reads_back_with_and_without_its_numbers() {
+        let plain = json!({ "id": 7, "message": "Opening Nova" });
+        let counted = json!({ "id": 7, "message": "Embedding", "done": 64, "total": 300 });
+        let read = |line: &Value| serde_json::from_value::<Progress>(line.clone()).unwrap();
+        assert_eq!((read(&plain).done, read(&plain).total), (None, None));
+        assert_eq!(
+            (read(&counted).done, read(&counted).total),
+            (Some(64), Some(300))
+        );
+        // Without numbers it is the line protocol 2 sent.
+        for line in [plain, counted] {
+            assert_eq!(serde_json::to_value(read(&line)).unwrap(), line);
         }
     }
 

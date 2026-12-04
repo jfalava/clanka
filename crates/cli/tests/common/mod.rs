@@ -23,6 +23,19 @@ impl Embedder for Dummy {
         Ok(texts.iter().map(|_| vec![1.0, 0.0]).collect())
     }
 }
+/// An embedder like [`Dummy`]'s that says it is another model.
+pub struct Named(pub &'static str);
+impl Embedder for Named {
+    fn model_id(&self) -> &str {
+        self.0
+    }
+    fn dimensions(&self) -> usize {
+        2
+    }
+    fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+        Dummy.embed(texts)
+    }
+}
 /// Every reading is one millisecond later than the last.
 struct Ticking(AtomicI64);
 impl Clock for Ticking {
@@ -87,13 +100,25 @@ pub fn open_noting(
         )
         .unwrap();
     }
-    let deps = Deps {
+    Companion::open(dir, &soul, deps(llm, Dummy, diagnostics)).unwrap()
+}
+
+/// What a handle embedding with `embedder` and a model that says nothing runs on.
+pub fn deps_on(embedder: impl Embedder + 'static) -> Deps {
+    deps(Dummy, embedder, clanka_core::diagnostics::Silent)
+}
+
+fn deps(
+    llm: impl Llm + 'static,
+    embedder: impl Embedder + 'static,
+    diagnostics: impl clanka_core::diagnostics::Recorder + 'static,
+) -> Deps {
+    Deps {
         llm: Box::new(llm),
-        embedder: Box::new(Dummy),
+        embedder: Box::new(embedder),
         clock: Box::new(Ticking(AtomicI64::new(1))),
         rng: Box::new(Dummy),
         keys: Box::new(Dummy),
         diagnostics: Box::new(diagnostics),
-    };
-    Companion::open(dir, &soul, deps).unwrap()
+    }
 }

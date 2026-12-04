@@ -7,6 +7,7 @@ use clanka::setup::{self, Config, Paths, SharedEmbedder};
 use clanka::status;
 use clanka::ui;
 use clanka_core::soul::Soul;
+use clanka_protocol::RpcError;
 use clanka_protocol::model::Lint;
 use std::path::{Path, PathBuf};
 
@@ -106,19 +107,30 @@ pub(crate) fn with_id(text: &str, old: uuid::Uuid, new: uuid::Uuid) -> Result<St
     Ok(forked)
 }
 
-/// Creates a companion from a persona body: a soul.md with fresh frontmatter,
-/// its database key and the embedding model. Returns the soul.md and its ID.
-pub fn create(paths: &Paths, name: &str, body: &str) -> Result<(PathBuf, uuid::Uuid)> {
+/// A new companion's soul.md: fresh frontmatter on a persona body, refused
+/// when the two make no soul.md. Answers its ID and text; writes nothing.
+pub fn new_soul(name: &str, body: &str) -> Result<(uuid::Uuid, String)> {
     let id = uuid::Uuid::now_v7();
     let text = soul_text(id, name, &setup::random_hex(16), body);
-    Soul::parse(&text).context("the persona body does not make a valid soul.md")?;
+    // The refusal as context: the CLI prints the parse error under it.
+    Soul::parse(&text)
+        .map_err(anyhow::Error::from)
+        .context(RpcError::new(
+            RpcError::REFUSED,
+            "the persona body does not make a valid soul.md",
+        ))?;
+    Ok((id, text))
+}
+
+/// Makes the companion [`new_soul`] wrote: its database key, then its
+/// soul.md. The embedding model is the caller's to make sure of first.
+pub fn create(paths: &Paths, id: uuid::Uuid, text: &str) -> Result<PathBuf> {
     std::fs::create_dir_all(&paths.souls)?;
     let soul = paths.souls.join(format!("{id}.md"));
     let config = Config::load(paths)?;
     setup::Keys::new(paths, &config).store(id, &setup::random_hex(32))?;
     std::fs::write(&soul, text).with_context(|| format!("writing {}", soul.display()))?;
-    crate::download_model(paths, config.embedding.model)?;
-    Ok((soul, id))
+    Ok(soul)
 }
 
 /// The soul-writing guide: the `clanka-soul-writer` skill without its frontmatter.
@@ -140,26 +152,38 @@ pub fn draft(
     rounds: usize,
     writer: Option<&str>,
 ) -> Result<()> {
-    status::phase(&format!("Drafting {name}"));
-    if writer.is_some() {
-        // The writer command has the terminal: what it shows is its own.
-        status::quiet();
-    }
-    let drafted = actions::draft(paths, name, brief, rounds, writer, &mut |round| {
-        match round {
-            Round::Writing { round, of } => {
-                status::detail(&format!("round {round} of at most {of}"));
+    let mut model = || crate::download_model(paths).map(drop);
+    let mut started = false;
+    let drafted = actions::draft(
+        paths,
+        name,
+        brief,
+        rounds,
+        writer,
+        &mut model,
+        &mut |round| {
+            if !std::mem::replace(&mut started, true) {
+                status::phase(&format!("Drafting {name}"));
+                if writer.is_some() {
+                    // The writer command has the terminal: what it shows is its own.
+                    status::quiet();
+                }
             }
-            Round::Written {
-                round,
-                words,
-                warnings,
-            } => clanka::ui::note(&format!(
-                "round {round}: {words} words, {warnings} warnings"
-            )),
-        }
-        Ok(())
-    })?;
+            match round {
+                Round::Writing { round, of } => {
+                    status::detail(&format!("round {round} of at most {of}"));
+                }
+                Round::Written {
+                    round,
+                    words,
+                    warnings,
+                } => clanka::ui::note(&format!(
+                    "round {round}: {words} words, {warnings} warnings"
+                )),
+            }
+            Ok(())
+        },
+    )?;
     status::quiet();
     let soul = PathBuf::from(&drafted.soul);
     clanka::ui::success(&format!("Created {name} ({}).", drafted.id));
