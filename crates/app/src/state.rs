@@ -4,12 +4,12 @@
 
 use crate::editor::Target;
 use crate::rpc::Client;
-use clanka_protocol::Greeting;
 use clanka_protocol::model::{
-    Deletion, Detail, FactIssue, Found, Level, Lint, Listed, LoreEntry, LoreIndex, LoreLine,
-    LoreLint, LoreNote, Memory, MemoryType, Overview, RollbackPlan, Section, Status, StruckBy,
-    WriteEntry,
+    Chore, Deletion, Detail, FactIssue, Found, Level, Lint, Listed, LoreEntry, LoreIndex, LoreLine,
+    LoreLint, LoreNote, Memory, MemoryType, ModelState, Overview, RollbackPlan, Section, Status,
+    StruckBy, TidyHead, TidyReport, WriteEntry,
 };
+use clanka_protocol::{Greeting, Progress};
 use rune::{TextEdit, Waker};
 use rune_kit::{PaneState, TableState};
 use std::collections::{BTreeSet, HashSet};
@@ -57,6 +57,49 @@ pub enum Purpose {
     StrikePlan(Uuid),
     /// `soul.draft`: a new companion written by the machine's model.
     Draft,
+    /// `embedding.state` for the machine that answers.
+    ModelState,
+    /// The Tidy page's report, read without doing anything.
+    TidyReport,
+    /// A tidy that does chores, from one of the Tidy page's buttons.
+    TidyRun(Chores),
+    /// The Tidy page's Download.
+    Download,
+}
+
+/// What a button of the Tidy page has tidy do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Chores {
+    /// Rebuilds stale vectors, writes queued lore lines, compacts.
+    Apply,
+    /// Sleeps on the nights left, on each companion's model.
+    Sleep,
+    /// Strikes the ledger lines that repeat their writer's own.
+    Strike,
+}
+
+impl Chores {
+    /// Whether this button does `chore`, a chore left in the report.
+    pub fn does(self, chore: &Chore) -> bool {
+        match self {
+            Chores::Apply => matches!(
+                chore,
+                Chore::StaleVectors | Chore::QueuedLore { .. } | Chore::FreeSpace { .. }
+            ),
+            Chores::Sleep => matches!(chore, Chore::Unslept { .. }),
+            Chores::Strike => matches!(chore, Chore::Repeated { .. }),
+        }
+    }
+
+    /// The chores in `report` this button would do, with the section each is in.
+    pub fn in_report(self, report: &TidyReport) -> Vec<(&TidyHead, &Chore)> {
+        report
+            .sections
+            .iter()
+            .flat_map(|s| s.chores.iter().map(move |c| (&s.head, c)))
+            .filter(|(_, c)| self.does(c))
+            .collect()
+    }
 }
 
 /// What the Lore page changed.
@@ -83,6 +126,11 @@ pub enum RepairKind {
     /// The Lore tab's: a note forgotten, and a strike of what it added.
     Forget,
     StrikeBy,
+    /// The embedding model fetched, then the vectors rebuilt when `rebuild`.
+    Download {
+        rebuild: bool,
+    },
+    Reembed,
 }
 
 impl RepairKind {
@@ -92,6 +140,8 @@ impl RepairKind {
             RepairKind::Update => "The update did not go through",
             RepairKind::Continue | RepairKind::Fork => "The choice did not go through",
             RepairKind::Forget | RepairKind::StrikeBy => "That did not go through",
+            RepairKind::Download { .. } => "The download did not go through",
+            RepairKind::Reembed => "The rebuild did not go through",
             _ => "The repair did not go through",
         }
     }
@@ -116,6 +166,8 @@ pub struct Machine {
     pub link: Link,
     pub client: Option<Client<Purpose>>,
     pub companions: Data<Vec<Listed>>,
+    /// The embedding model its config.toml names, and the files of it not there.
+    pub model: Data<ModelState>,
 }
 
 impl Machine {
@@ -126,7 +178,16 @@ impl Machine {
             link: Link::Idle,
             client: None,
             companions: Data::default(),
+            model: Data::default(),
         }
+    }
+
+    /// The model's files missing here, as far as is known.
+    pub fn model_missing(&self) -> bool {
+        self.model
+            .value
+            .as_ref()
+            .is_some_and(|m| !m.missing.is_empty())
     }
 }
 
@@ -309,6 +370,8 @@ pub enum Asking {
         period: Period,
         plan: Data<StruckBy>,
     },
+    /// Rebuilds the vectors, after downloading the model when it is not there.
+    Reembed,
 }
 
 /// The repair at work, or how the last one went.
@@ -319,6 +382,8 @@ pub enum Repair {
         label: String,
         id: u64,
         cancellable: bool,
+        /// The last progress about it, with how far it is when it says.
+        progress: Option<Progress>,
     },
     Done {
         summary: String,
@@ -332,6 +397,15 @@ pub enum Repair {
 }
 
 impl Repair {
+    pub fn running(label: impl Into<String>, id: u64, cancellable: bool) -> Self {
+        Repair::Running {
+            label: label.into(),
+            id,
+            cancellable,
+            progress: None,
+        }
+    }
+
     pub fn failed(title: &str, why: impl Into<String>) -> Self {
         Repair::Failed {
             title: title.to_owned(),
@@ -377,6 +451,9 @@ pub struct Open {
     /// The Lore tab: the companion's notes, and how far back a strike goes.
     pub notes: Data<Vec<LoreNote>>,
     pub strike_period: Period,
+    /// The overview was refused because the vectors are from another
+    /// embedding model: the companion opens once they are rebuilt.
+    pub stale_vectors: bool,
 }
 
 impl Open {
@@ -409,6 +486,7 @@ impl Open {
             update_failed: false,
             notes: Data::default(),
             strike_period: Period::Day,
+            stale_vectors: false,
         }
     }
 
@@ -535,7 +613,7 @@ impl Open {
             Some(Asking::Reread { ids }) => !ids.is_empty(),
             Some(Asking::Continue | Asking::Update) => true,
             Some(Asking::Fork { typed }) => typed.text.trim() == self.name,
-            Some(Asking::Forget { .. }) => true,
+            Some(Asking::Forget { .. } | Asking::Reembed) => true,
             Some(Asking::StrikeBy { plan, .. }) => {
                 plan.loading.is_none() && plan.value.is_some_and(|p| p.struck > 0)
             }
@@ -607,6 +685,48 @@ pub enum Selected {
     Companion(CompanionKey),
     /// A machine's lore, by the machine's name.
     Lore(String),
+    /// A machine's Tidy page, by the machine's name.
+    Tidy(String),
+}
+
+/// What needs looking after on a machine: tidy's report, and the chores
+/// done from it.
+pub struct TidyPage {
+    pub machine: String,
+    pub report: Data<TidyReport>,
+    /// The one companion the report is about; every one and the lore when `None`.
+    pub companion: Option<Uuid>,
+    pub asking: Option<Chores>,
+    /// The download or the chores at work, or how the last went.
+    pub status: Repair,
+}
+
+impl TidyPage {
+    pub fn new(machine: impl Into<String>) -> Self {
+        Self {
+            machine: machine.into(),
+            report: Data::default(),
+            companion: None,
+            asking: None,
+            status: Repair::Idle,
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        matches!(self.status, Repair::Running { .. })
+    }
+
+    /// Whether a button may ask: the report it shows is in, not being read
+    /// again, and has something for it.
+    pub fn offers(&self, chores: Chores) -> bool {
+        !self.busy()
+            && self.report.loading.is_none()
+            && self
+                .report
+                .value
+                .as_ref()
+                .is_some_and(|r| !chores.in_report(r).is_empty())
+    }
 }
 
 /// A machine's lore: its entries, what the lint says, and the entry open.
@@ -685,6 +805,8 @@ pub struct App {
     pub open: Option<Open>,
     /// The Lore page, while a machine's lore is selected.
     pub lore: Option<LorePage>,
+    /// The Tidy page, while a machine's Tidy is selected.
+    pub tidy: Option<TidyPage>,
     pub tab: Tab,
     /// The companions the doctor switch is on for. Off at launch, never saved.
     pub doctor: HashSet<CompanionKey>,
@@ -768,6 +890,7 @@ impl App {
             selected: None,
             open: None,
             lore: None,
+            tidy: None,
             tab: Tab::Overview,
             doctor: HashSet::new(),
             adding: None,

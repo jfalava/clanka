@@ -3,9 +3,9 @@
 
 use super::parts::{meta, para};
 use crate::actions;
-use crate::state::{App, Asking, Data, LoreAsking, MAX_ROUNDS, Open, Period};
+use crate::state::{App, Asking, Chores, Data, LoreAsking, MAX_ROUNDS, Open, Period};
 use crate::text;
-use clanka_protocol::model::{Level, Memory};
+use clanka_protocol::model::{Chore, Level, Memory};
 use jfalava_ui_rune::{Callout, Tone};
 use rune::{El, col, row, text as label};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, Spinner, TextArea, TextInput};
@@ -76,7 +76,11 @@ struct Question {
     danger: bool,
 }
 
-fn question(open: &Open, k: &Kit) -> Option<Question> {
+fn question(s: &App, open: &Open, k: &Kit) -> Option<Question> {
+    // Asked of a companion that does not open, so before its overview is needed.
+    if let Some(Asking::Reembed) = &open.asking {
+        return Some(reembed(s, open, k));
+    }
     let o = open.overview.value.as_ref()?;
     let among = |ids: &[i64]| -> Vec<&Memory> {
         open.memories
@@ -322,6 +326,7 @@ fn question(open: &Open, k: &Kit) -> Option<Question> {
                 danger: true,
             }
         }
+        Asking::Reembed => reembed(s, open, k),
         Asking::StrikeBy {
             period, plan: p, ..
         } => {
@@ -356,6 +361,149 @@ fn question(open: &Open, k: &Kit) -> Option<Question> {
             }
         }
     })
+}
+
+/// Rebuild vectors…, which downloads the model first when it is not all there.
+fn reembed(s: &App, open: &Open, k: &Kit) -> Question {
+    let model = s
+        .machine(&open.key.machine)
+        .and_then(|m| m.model.value.as_ref());
+    let missing = model.map_or(0, |m| m.missing.len());
+    let body = model.map(|m| {
+        let says = if missing == 0 {
+            format!("With {}, the model config.toml names.", m.model)
+        } else {
+            format!(
+                "With {}, the model config.toml names. {} of its files {} not on {}: they are \
+                 downloaded first.",
+                m.model,
+                missing,
+                if missing == 1 { "is" } else { "are" },
+                open.key.machine
+            )
+        };
+        Callout::new(Tone::Neutral).build(k).child(para(k, says))
+    });
+    Question {
+        title: format!("Rebuild {}'s vectors?", open.name),
+        description: format!(
+            "Every memory is embedded again, and the vectors are replaced all at once, or not at \
+             all if it stops. Anything that has {} open, such as a Hermes gateway or an MCP \
+             server, fails its turns until it is restarted.",
+            open.name
+        ),
+        body: body.into_iter().collect(),
+        action: if missing == 0 {
+            "Rebuild".into()
+        } else {
+            "Download the model and rebuild".into()
+        },
+        danger: false,
+    }
+}
+
+/// How many of a button's chores its question lists.
+const LISTED: usize = 12;
+
+/// The Tidy page's question before one of its buttons: what the report on
+/// screen says it will do.
+pub fn tidy_confirm(s: &App, k: &Kit, layer: &mut Vec<El>) {
+    if !matches!(s.selected, Some(crate::state::Selected::Tidy(_))) {
+        return;
+    }
+    let Some(page) = &s.tidy else {
+        return;
+    };
+    let (Some(chores), Some(report)) = (page.asking, page.report.value.as_ref()) else {
+        return;
+    };
+    let found = chores.in_report(report);
+    let lines: Vec<String> = found
+        .iter()
+        .map(|(head, chore)| {
+            let who = super::tidy::whose(head);
+            match chore {
+                Chore::StaleVectors => format!("Rebuild {who}'s vectors"),
+                Chore::QueuedLore { lines } => format!(
+                    "Write {} of {who}'s to the lore",
+                    text::plural(*lines, "line", "lines")
+                ),
+                Chore::FreeSpace { bytes } => format!(
+                    "Compact {who}'s database, giving back {}",
+                    text::megabytes(*bytes)
+                ),
+                Chore::Unslept { nights } => format!(
+                    "{who} sleeps on {}",
+                    text::plural(*nights, "night", "nights")
+                ),
+                Chore::Repeated {
+                    entry,
+                    name,
+                    line,
+                    earlier,
+                } => format!("{entry}: {name}'s [{line}], a repeat of [{earlier}]"),
+                _ => String::new(),
+            }
+        })
+        .collect();
+    let mut list = Callout::new(Tone::Neutral)
+        .build(k)
+        .key("tidy-plan")
+        .children(lines.iter().take(LISTED).map(|l| para(k, l.clone())));
+    if lines.len() > LISTED {
+        list = list.child(meta(k, format!("and {} more.", lines.len() - LISTED)));
+    }
+    let mut body = vec![list];
+    let rebuilds = found.iter().any(|(_, c)| matches!(c, Chore::StaleVectors));
+    if rebuilds {
+        body.push(
+            Callout::new(Tone::Warning)
+                .text(
+                    k,
+                    "Anything that has a rebuilt companion open, such as a Hermes gateway or an \
+                     MCP server, fails its turns until it is restarted.",
+                )
+                .build(k),
+        );
+    }
+    let stops = "Cancel stops it between two chores; the ones done stay done.";
+    let q = match chores {
+        Chores::Apply => Question {
+            title: "Do the chores?".into(),
+            description: format!("On {}, as the report lists them. {stops}", page.machine),
+            body,
+            action: "Do the chores".into(),
+            danger: false,
+        },
+        Chores::Sleep => Question {
+            title: "Sleep on the nights left?".into(),
+            description: format!(
+                "Each companion sleeps on its nights with its own model, as after a \
+                 conversation: these are model calls, and they write memories. {stops}"
+            ),
+            body,
+            action: "Sleep".into(),
+            danger: false,
+        },
+        Chores::Strike => Question {
+            title: "Strike the repeats?".into(),
+            description: "No companion reads a struck line again; each stays in its ledger \
+                          with your strike after it. A repeat written after this report is \
+                          struck too: it copies a line that stays."
+                .into(),
+            body,
+            action: format!("Strike {}", text::plural(found.len(), "line", "lines")),
+            danger: true,
+        },
+    };
+    ask_dialog(
+        k,
+        layer,
+        q,
+        page.offers(chores),
+        actions::dismiss_chores,
+        actions::confirm_chores,
+    );
 }
 
 /// `clanka soul guide`, to read beside the soul.md.
@@ -423,7 +571,7 @@ pub fn confirm(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let Some(open) = &s.open else {
         return;
     };
-    let Some(q) = question(open, k) else {
+    let Some(q) = question(s, open, k) else {
         return;
     };
     ask_dialog(

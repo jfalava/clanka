@@ -169,11 +169,7 @@ pub fn confirm_lore(app: &mut App) {
     if let Some(page) = app.lore.as_mut() {
         page.asking = None;
         page.status = match sent {
-            Ok(id) => Repair::Running {
-                label,
-                id,
-                cancellable: false,
-            },
+            Ok(id) => Repair::running(label, id, false),
             Err(why) => Repair::failed(FAILED, why),
         };
     }

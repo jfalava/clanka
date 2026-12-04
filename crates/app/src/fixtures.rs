@@ -7,18 +7,18 @@ use crate::actions;
 use crate::editor::{Edit, EditState, Target};
 use crate::rpc::Ended;
 use crate::state::{
-    Adding, App, Asking, CompanionKey, Data, Drafting, Link, LoreAsking, LorePage, Machine, Open,
-    Period, Repair, Selected, SettingsTab, Tab,
+    Adding, App, Asking, Chores, CompanionKey, Data, Drafting, Link, LoreAsking, LorePage, Machine,
+    Open, Period, Repair, Selected, SettingsTab, Tab, TidyPage,
 };
 use crate::update::{Checked, Step, Update};
-use clanka_protocol::Greeting;
 use clanka_protocol::model::{
-    Anchored, Deletion, Detail, FactIssue, FileText, Found, Level, LineKind, Lint, Listed,
-    LoreEntry, LoreIndex, LoreLine, LoreLint, LoreListed, LoreNote, Memory, MemoryType,
-    MemoryVersion, Mood, Overview, Provenance, Recalled, Rollback, RollbackPlan, Section,
-    SectionHistory, SectionVersion, Session, SourceTurn, Speaker, Status, StruckBy, Urgency,
-    WriteEntry,
+    Anchored, Chore, ChoreState, Deletion, Detail, FactIssue, FileText, Found, Level, LineKind,
+    Lint, Listed, LoreEntry, LoreIndex, LoreLine, LoreLint, LoreListed, LoreNote, Memory,
+    MemoryType, MemoryVersion, ModelState, Mood, Overview, Provenance, Recalled, Rollback,
+    RollbackPlan, Section, SectionHistory, SectionVersion, Session, SourceTurn, Speaker, Status,
+    StruckBy, TidyHead, TidyReport, TidySection, Urgency, WriteEntry,
 };
+use clanka_protocol::{Greeting, Progress};
 use rune::TextEdit;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -483,6 +483,7 @@ pub fn machines(app: &mut App) {
     let mac = &mut app.machines[0];
     mac.link = Link::Connected(greeting(clanka_protocol::PROTOCOL, "0.6.0"));
     mac.companions = Data::ready(listed());
+    mac.model = Data::ready(model_state(&[]));
     let mut pi = Machine::new("pi", true);
     pi.link = Link::Mismatch(actions::mismatch("pi", &greeting(0, "0.5.9")));
     let mut old = Machine::new("oci-box", true);
@@ -610,11 +611,7 @@ pub const SCENES: &[Scene] = &[
     ("rereading", |app| {
         doctor(app, true);
         app.tab = Tab::Memories;
-        open(app).repair = Repair::Running {
-            label: "Re-reading 2 memories".into(),
-            id: 9,
-            cancellable: true,
-        };
+        open(app).repair = Repair::running("Re-reading 2 memories", 9, true);
     }),
     ("rollback", |app| rollback(app, "")),
     ("rollback-named", |app| rollback(app, "Kestrel")),
@@ -762,11 +759,8 @@ pub const SCENES: &[Scene] = &[
     }),
     ("updating", |app| {
         soul(app, true);
-        open(app).repair = Repair::Running {
-            label: "Re-reading the memories under the new persona".into(),
-            id: 9,
-            cancellable: true,
-        };
+        open(app).repair =
+            Repair::running("Re-reading the memories under the new persona", 9, true);
     }),
     ("update-stopped", |app| {
         soul(app, false);
@@ -918,6 +912,51 @@ pub const SCENES: &[Scene] = &[
         base(app);
         actions::set_zoom(app, 1.25);
     }),
+    ("progress", |app| {
+        no_model(app);
+        open(app).repair = running(
+            "Downloading the embedding model",
+            ("Downloading model.onnx", Some((9_437_184, 23_068_672))),
+        );
+    }),
+    ("tidy", |app| tidy_page(app, tidy_report())),
+    ("tidy-clean", |app| tidy_page(app, tidy_clean())),
+    ("model-missing", |app| {
+        tidy_page(app, tidy_unopened());
+        app.machines[0].model = Data::ready(model_state(&["model.onnx", "tokenizer.json"]));
+    }),
+    ("downloading", |app| {
+        tidy_page(app, tidy_unopened());
+        app.machines[0].model = Data::ready(model_state(&["model.onnx", "tokenizer.json"]));
+        tidy(app).status = running(
+            "Downloading the embedding model",
+            ("Downloading model.onnx", Some((14_680_064, 23_068_672))),
+        );
+    }),
+    ("tidy-ask", |app| {
+        tidy_page(app, tidy_report());
+        tidy(app).asking = Some(Chores::Apply);
+    }),
+    ("tidying", |app| {
+        tidy_page(app, tidy_report());
+        tidy(app).status = running(
+            "Doing the chores",
+            ("Rebuilding the vectors of Wren", Some((212, 540))),
+        );
+    }),
+    ("rebuild", stale),
+    ("rebuild-ask", |app| {
+        stale(app);
+        open(app).asking = Some(Asking::Reembed);
+    }),
+    ("rebuilding", |app| {
+        stale(app);
+        open(app).repair = running(
+            "Rebuilding the vectors",
+            ("Embedding the memories of Kestrel", Some((128, 300))),
+        );
+    }),
+    ("no-model", no_model),
     ("update-check-failed", |app| {
         base(app);
         app.checked = Some(Checked::Failed(
@@ -1107,4 +1146,180 @@ fn rollback(app: &mut App, typed: &str) {
         plan: Data::ready(rollback_plan()),
         typed: TextEdit::new(typed),
     });
+}
+
+/// This Mac's embedding model, with `missing` of its files not there.
+pub fn model_state(missing: &[&str]) -> ModelState {
+    ModelState {
+        setting: "english".into(),
+        model: "all-MiniLM-L6-v2-q".into(),
+        dir: "/Users/jfa/Library/Application Support/clanka/models/all-MiniLM-L6-v2-q".into(),
+        missing: missing.iter().map(|&f| f.into()).collect(),
+    }
+}
+
+fn section(id: Uuid, name: &str, chores: Vec<Chore>) -> TidySection {
+    TidySection {
+        head: TidyHead::Companion {
+            id,
+            name: name.into(),
+            soul: format!(
+                "/Users/jfa/Library/Application Support/clanka/{}.md",
+                name.to_lowercase()
+            ),
+        },
+        chores,
+    }
+}
+
+/// A report with `sections`, its chores left counted.
+fn report(sections: Vec<TidySection>) -> TidyReport {
+    let left = sections
+        .iter()
+        .flat_map(|s| &s.chores)
+        .filter(|c| c.state() == ChoreState::Left)
+        .count();
+    TidyReport {
+        sections,
+        left,
+        stopped: false,
+    }
+}
+
+/// What tidy finds on this Mac: something for each of the page's buttons,
+/// and chores settled elsewhere.
+pub fn tidy_report() -> TidyReport {
+    report(vec![
+        section(
+            KESTREL,
+            "Kestrel",
+            vec![
+                Chore::SoulLint {
+                    warning: "The persona says nothing about how it speaks.".into(),
+                },
+                Chore::Unslept { nights: 2 },
+                Chore::FreeSpace { bytes: 1_258_291 },
+                Chore::Size { bytes: 4_718_592 },
+            ],
+        ),
+        section(
+            WREN,
+            "Wren",
+            vec![
+                Chore::StaleVectors,
+                Chore::Frozen,
+                Chore::UnsaidFacts { facts: 3 },
+                Chore::QueuedLore { lines: 4 },
+                Chore::Size { bytes: 1_258_291 },
+            ],
+        ),
+        section(
+            MIRA,
+            "Mira",
+            vec![
+                Chore::OpenConversation { days: 3 },
+                Chore::Size { bytes: 802_816 },
+            ],
+        ),
+        section(LISETTE, "Lisette", vec![Chore::NeverOpened]),
+        TidySection {
+            head: TidyHead::Lore { dir: LORE.into() },
+            chores: vec![
+                Chore::Repeated {
+                    entry: "ashford/manor".into(),
+                    name: "Kestrel".into(),
+                    line: "3f9a1c".into(),
+                    earlier: "b27e04".into(),
+                },
+                Chore::Stub {
+                    entry: "ashford/cellar".into(),
+                },
+                Chore::DigestDue {
+                    entry: "ashford/village".into(),
+                    lines: 14,
+                },
+            ],
+        },
+    ])
+}
+
+/// Nothing left: only what tidy notes.
+fn tidy_clean() -> TidyReport {
+    report(vec![
+        section(KESTREL, "Kestrel", vec![Chore::Size { bytes: 4_718_592 }]),
+        section(WREN, "Wren", vec![Chore::Size { bytes: 1_258_291 }]),
+        section(MIRA, "Mira", vec![Chore::Size { bytes: 802_816 }]),
+        section(LISETTE, "Lisette", vec![Chore::NeverOpened]),
+        TidySection {
+            head: TidyHead::Lore { dir: LORE.into() },
+            chores: Vec::new(),
+        },
+    ])
+}
+
+/// Every companion that was opened fails to open without the model.
+fn tidy_unopened() -> TidyReport {
+    let error = || Chore::DoesNotOpen {
+        error: "embedding model file model.onnx is missing; run `clanka embedding`".into(),
+    };
+    report(vec![
+        section(KESTREL, "Kestrel", vec![error()]),
+        section(WREN, "Wren", vec![error()]),
+        section(MIRA, "Mira", vec![error()]),
+        section(LISETTE, "Lisette", vec![Chore::NeverOpened]),
+    ])
+}
+
+/// This Mac's Tidy page showing `report`.
+fn tidy_page(app: &mut App, report: TidyReport) {
+    machines(app);
+    app.selected = Some(Selected::Tidy(crate::machines::THIS_MAC.into()));
+    let mut page = TidyPage::new(crate::machines::THIS_MAC);
+    page.report = Data::ready(report);
+    app.tidy = Some(page);
+}
+
+fn tidy(app: &mut App) -> &mut TidyPage {
+    app.tidy.as_mut().expect("the scene opened Tidy")
+}
+
+/// A repair at work, with the progress last sent about it.
+fn running(label: &str, (message, count): (&str, Option<(u64, u64)>)) -> Repair {
+    let mut repair = Repair::running(label, 9, true);
+    if let Repair::Running { progress, .. } = &mut repair {
+        *progress = Some(Progress {
+            id: 9.into(),
+            message: message.into(),
+            done: count.map(|c| c.0),
+            total: count.map(|c| c.1),
+        });
+    }
+    repair
+}
+
+/// Kestrel, whose overview was refused: its vectors are from another model.
+fn stale(app: &mut App) {
+    base(app);
+    let o = open(app);
+    o.overview = Data {
+        value: None,
+        loading: None,
+        error: Some(
+            "the memory was embedded with paraphrase-multilingual-MiniLM-L12-v2-q, but \
+             config.toml names all-MiniLM-L6-v2-q"
+                .into(),
+        ),
+    };
+    o.stale_vectors = true;
+}
+
+/// Kestrel, which does not open: the embedding model is not on this Mac.
+fn no_model(app: &mut App) {
+    base(app);
+    app.machines[0].model = Data::ready(model_state(&["model.onnx", "tokenizer.json"]));
+    open(app).overview = Data {
+        value: None,
+        loading: None,
+        error: Some("embedding model file model.onnx is missing; run `clanka embedding`".into()),
+    };
 }

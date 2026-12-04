@@ -5,13 +5,13 @@ use super::{client_of, parse, send};
 use crate::state::{App, Asking, Data, Purpose, Repair, RepairKind};
 use crate::text;
 use clanka_protocol::model::{
-    Deletion, Ended as EndedSession, Forked, Frozen, LoreNote, Reread, Rollback, Settled, StruckBy,
-    Updated, WriteEntry,
+    Deletion, Ended as EndedSession, Forked, Frozen, LoreNote, ModelFetched, Reembedded, Reread,
+    Rollback, Settled, StruckBy, Updated, WriteEntry,
 };
 use clanka_protocol::{
-    Companion, Delete, DeletePlan, DoRollback, EndSession, Freeze, LoreForget, LoreStrikeBy,
-    MemoriesOf, Method, NoteOf, PlanRollback, Reinterpret, RollbackOrder, RollbackTo, RpcError,
-    SoulContinue, SoulFork, SoulUpdate, StrikeBy, Unfreeze,
+    Companion, Delete, DeletePlan, DoRollback, EmbeddingDownload, Empty, EndSession, Freeze,
+    LoreForget, LoreStrikeBy, MemoriesOf, Method, NoteOf, PlanRollback, Reembed, Reinterpret,
+    RollbackOrder, RollbackTo, RpcError, SoulContinue, SoulFork, SoulUpdate, StrikeBy, Unfreeze,
 };
 use serde_json::Value;
 
@@ -43,18 +43,22 @@ pub(super) fn settle<M: Method>(app: &mut App, params: M::Params, kind: RepairKi
         return;
     };
     let (machine, companion) = (open.key.machine.clone(), open.key.companion);
-    // Both run on the model, and stop when cancelled before the first change.
-    let cancellable = matches!(kind, RepairKind::Reread(_) | RepairKind::Update);
+    // A re-read and an update run on the model, and stop when cancelled before
+    // the first change; a rebuild stops until the vectors are swapped, and a
+    // download keeps the files already whole.
+    let cancellable = matches!(
+        kind,
+        RepairKind::Reread(_)
+            | RepairKind::Update
+            | RepairKind::Download { .. }
+            | RepairKind::Reembed
+    );
     let failed = kind.failed();
     let sent = send::<M>(app, &machine, &params, Purpose::Repair(companion, kind));
     if let Some(open) = app.open.as_mut() {
         open.asking = None;
         open.repair = match sent {
-            Ok(id) => Repair::Running {
-                label: label.to_owned(),
-                id,
-                cancellable,
-            },
+            Ok(id) => Repair::running(label, id, cancellable),
             Err(why) => Repair::failed(failed, why),
         };
     }
@@ -70,7 +74,49 @@ fn unguarded(asking: &Asking) -> bool {
             | Asking::Fork { .. }
             | Asking::Forget { .. }
             | Asking::StrikeBy { .. }
+            | Asking::Reembed
     )
+}
+
+/// Rebuild vectors…: asks first. Not behind the doctor, since a companion
+/// whose vectors are stale does not open until they are rebuilt.
+pub fn ask_reembed(app: &mut App) {
+    let Some(open) = app.open.as_ref().filter(|o| !o.repairing()) else {
+        return;
+    };
+    if !app.ever_opened(&open.key) {
+        return;
+    }
+    let machine = open.key.machine.clone();
+    // Whether the model must come first, read again for the question.
+    super::load_model(app, &machine);
+    if let Some(open) = app.open.as_mut() {
+        open.asking = Some(Asking::Reembed);
+    }
+}
+
+/// Download, on a companion that does not open for want of the embedding
+/// model. The button is the question.
+pub fn download_model(app: &mut App) {
+    settle::<EmbeddingDownload>(
+        app,
+        Empty {},
+        RepairKind::Download { rebuild: false },
+        "Downloading the embedding model",
+    );
+}
+
+/// The rebuild itself, once asked, or once the model it needed is here.
+pub(super) fn reembed(app: &mut App) {
+    let Some(companion) = app.open.as_ref().map(|o| o.key.companion) else {
+        return;
+    };
+    settle::<Reembed>(
+        app,
+        Companion { companion },
+        RepairKind::Reembed,
+        "Rebuilding the vectors",
+    );
 }
 
 pub fn freeze(app: &mut App, on: bool) {
@@ -268,6 +314,21 @@ pub fn confirm(app: &mut App) {
                 &format!("Forgetting note {note}"),
             )
         }
+        Some(Asking::Reembed) => {
+            let missing = app
+                .machine(&open.key.machine)
+                .is_some_and(|m| m.model_missing());
+            if missing {
+                settle::<EmbeddingDownload>(
+                    app,
+                    Empty {},
+                    RepairKind::Download { rebuild: true },
+                    "Downloading the embedding model",
+                );
+            } else {
+                reembed(app);
+            }
+        }
         Some(Asking::StrikeBy { since, .. }) => {
             let since = *since;
             settle::<LoreStrikeBy>(
@@ -405,6 +466,23 @@ pub(super) fn repaired(kind: &RepairKind, outcome: Result<Value, RpcError>) -> R
                     text::plural(s.struck, "line", "lines")
                 ),
                 Vec::new(),
+            )
+        }),
+        RepairKind::Download { .. } => {
+            parse::<ModelFetched>(outcome).map(|m| done(text::fetched(&m), Vec::new()))
+        }
+        RepairKind::Reembed => parse::<Reembedded>(outcome).map(|r| {
+            done(
+                format!(
+                    "Rebuilt the vectors of {} with {}.",
+                    text::plural(r.memories, "memory", "memories"),
+                    r.model
+                ),
+                vec![
+                    "Restart anything that has it open, such as a Hermes gateway or an MCP \
+                     server: until then its turns fail."
+                        .into(),
+                ],
             )
         }),
         RepairKind::Fork => parse::<Forked>(outcome).map(|f| {

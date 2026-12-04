@@ -1,0 +1,214 @@
+//! What needs looking after on a machine (the Tidy page): the embedding model
+//! its config.toml names, with Download, and tidy's report, with the three
+//! buttons that do its chores. Each button asks first.
+
+use super::{client_of, list_machine, load_model, parse, send, take};
+use crate::state::{App, Chores, CompanionKey, Data, Purpose, Repair, Selected, Tab, TidyPage};
+use crate::text;
+use clanka_protocol::model::{ChoreState, ModelFetched, TidyReport};
+use clanka_protocol::{EmbeddingDownload, Empty, RpcError, Tidy, TidyOrder};
+use serde_json::Value;
+use uuid::Uuid;
+
+/// Shows a machine's Tidy page, read again unless it is the one shown.
+pub fn select_tidy(app: &mut App, machine: String) {
+    app.menu = None;
+    app.selected = Some(Selected::Tidy(machine.clone()));
+    if app.tidy.as_ref().is_some_and(|p| p.machine == machine) {
+        return;
+    }
+    app.tidy = Some(TidyPage::new(machine));
+    load_tidy(app);
+}
+
+/// Reads the page again: the model and the report, which only looks.
+pub fn load_tidy(app: &mut App) {
+    let Some(page) = app.tidy.as_mut() else {
+        return;
+    };
+    let machine = page.machine.clone();
+    let order = TidyOrder {
+        companion: page.companion,
+        apply: false,
+        sleep: false,
+        strike_repeats: false,
+    };
+    let old = page.report.loading.take();
+    if let (Some(old), Some(client)) = (old, client_of(app, &machine)) {
+        client.abandon(old);
+    }
+    load_model(app, &machine);
+    let sent = send::<Tidy>(app, &machine, &order, Purpose::TidyReport);
+    if let Some(page) = app.tidy.as_mut() {
+        page.report.asked(sent);
+    }
+}
+
+/// The picker: one companion, or every one and the lore.
+pub fn set_tidy_companion(app: &mut App, companion: Option<Uuid>) {
+    app.menu = None;
+    let Some(page) = app.tidy.as_mut().filter(|p| p.companion != companion) else {
+        return;
+    };
+    page.companion = companion;
+    page.report = Data::default();
+    load_tidy(app);
+}
+
+/// Download or Check: fetches the model's files that are missing or damaged.
+pub fn download(app: &mut App) {
+    let Some(page) = app.tidy.as_ref().filter(|p| !p.busy()) else {
+        return;
+    };
+    let machine = page.machine.clone();
+    let sent = send::<EmbeddingDownload>(app, &machine, &Empty {}, Purpose::Download);
+    if let Some(page) = app.tidy.as_mut() {
+        page.status = match sent {
+            Ok(id) => Repair::running("Downloading the embedding model", id, true),
+            Err(why) => Repair::failed("The download did not go through", why),
+        };
+    }
+}
+
+/// One of the three buttons: asks first, with what the report says it will do.
+pub fn ask_chores(app: &mut App, chores: Chores) {
+    if let Some(page) = app.tidy.as_mut().filter(|p| p.offers(chores)) {
+        page.asking = Some(chores);
+    }
+}
+
+pub fn dismiss_chores(app: &mut App) {
+    if let Some(page) = app.tidy.as_mut() {
+        page.asking = None;
+    }
+}
+
+/// The yes: tidy with only the button's flag.
+pub fn confirm_chores(app: &mut App) {
+    let Some(page) = app.tidy.as_ref() else {
+        return;
+    };
+    let Some(chores) = page.asking.filter(|&c| page.offers(c)) else {
+        return;
+    };
+    let machine = page.machine.clone();
+    let order = TidyOrder {
+        companion: page.companion,
+        apply: chores == Chores::Apply,
+        sleep: chores == Chores::Sleep,
+        strike_repeats: chores == Chores::Strike,
+    };
+    let label = match chores {
+        Chores::Apply => "Doing the chores",
+        Chores::Sleep => "Sleeping on the nights left",
+        Chores::Strike => "Striking the repeats",
+    };
+    let sent = send::<Tidy>(app, &machine, &order, Purpose::TidyRun(chores));
+    if let Some(page) = app.tidy.as_mut() {
+        page.asking = None;
+        page.status = match sent {
+            Ok(id) => Repair::running(label, id, true),
+            Err(why) => Repair::failed(FAILED, why),
+        };
+    }
+}
+
+/// Cancel on the page's status: the download, or the chores between two.
+pub fn cancel_tidy(app: &mut App) {
+    let Some(page) = &app.tidy else {
+        return;
+    };
+    if let Repair::Running { id, .. } = page.status {
+        let machine = page.machine.clone();
+        if let Some(client) = client_of(app, &machine) {
+            client.cancel(id);
+        }
+    }
+}
+
+const FAILED: &str = "Tidying did not go through";
+
+/// An answer for the Tidy page of `machine`.
+pub(super) fn answer(
+    app: &mut App,
+    machine: &str,
+    id: u64,
+    purpose: Purpose,
+    outcome: Result<Value, RpcError>,
+) {
+    let Some(page) = app.tidy.as_mut().filter(|p| p.machine == machine) else {
+        return;
+    };
+    match purpose {
+        Purpose::TidyReport => take(&mut page.report, id, outcome),
+        Purpose::TidyRun(_) | Purpose::Download => {
+            if !matches!(page.status, Repair::Running { id: running, .. } if running == id) {
+                return;
+            }
+            if purpose == Purpose::Download {
+                page.status = match parse::<ModelFetched>(outcome) {
+                    Ok(m) => Repair::Done {
+                        summary: text::fetched(&m),
+                        notes: Vec::new(),
+                    },
+                    Err(why) => Repair::failed("The download did not go through", why),
+                };
+                load_model(app, machine);
+                return;
+            }
+            match parse::<TidyReport>(outcome) {
+                Ok(report) => {
+                    page.status = ran(&report);
+                    page.report = Data::ready(report);
+                }
+                Err(why) => page.status = Repair::failed(FAILED, why),
+            }
+            // A compaction changes the sizes the sidebar shows.
+            list_machine(app, machine);
+        }
+        _ => {}
+    }
+}
+
+/// How a run went: what it did, what is left, and whether it stopped.
+fn ran(report: &TidyReport) -> Repair {
+    let done = report
+        .sections
+        .iter()
+        .flat_map(|s| &s.chores)
+        .filter(|c| c.state() == ChoreState::Done)
+        .count();
+    let mut summary = match done {
+        0 => "Nothing was done.".to_owned(),
+        n => format!("Done: {}.", text::plural(n, "chore", "chores")),
+    };
+    summary.push_str(&match report.left {
+        0 => " Nothing is left.".to_owned(),
+        n => format!(" {} left.", text::plural(n, "chore", "chores")),
+    });
+    let notes = if report.stopped {
+        vec!["Stopped partway: the chores done before it stopped stay done.".to_owned()]
+    } else {
+        Vec::new()
+    };
+    Repair::Done { summary, notes }
+}
+
+/// A chore's Go button: the companion's tab that settles it, with the facts
+/// never said shown alone when those are the chore.
+pub fn go_to_companion(app: &mut App, key: CompanionKey, name: String, tab: Tab, unsaid: bool) {
+    super::select_companion(app, key, name);
+    if unsaid && let Some(open) = app.open.as_mut() {
+        open.filters.unsaid = true;
+        open.refilter();
+    }
+    super::show_tab(app, tab);
+}
+
+/// A lore chore's Go button: the machine's Lore page, the entry open.
+pub fn go_to_lore(app: &mut App, machine: String, entry: Option<String>) {
+    super::select_lore(app, machine);
+    if let Some(entry) = entry {
+        super::open_entry(app, entry);
+    }
+}

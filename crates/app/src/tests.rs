@@ -324,6 +324,11 @@ fn answers_progress_and_errors_come_through_to_the_window() {
         says(rt, "This companion could not be opened: no companion here")
     });
     assert!(!shown(&rt, "progress"), "progress stays after the answer");
+    // A companion that does not open has the machine asked whether the
+    // embedding model is there, the one cause the app can mend.
+    until(&mut rt, "the model's state", |rt| {
+        rt.state.machines[0].model.error.is_some()
+    });
     assert_eq!(
         methods(&asked),
         [
@@ -331,7 +336,8 @@ fn answers_progress_and_errors_come_through_to_the_window() {
             "list",
             "overview",
             "memories",
-            "doctor.check_facts"
+            "doctor.check_facts",
+            "embedding.state"
         ]
     );
 }
@@ -1550,4 +1556,179 @@ fn a_folded_machine_is_kept_and_forgotten_with_the_machine() {
     actions::remove_machine(&mut app, "oci-box");
     assert!(crate::prefs::load(&file).collapsed.is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Tidy flags from a `tidy` request's params: apply, sleep, strike_repeats.
+fn flags(params: &Value) -> [bool; 3] {
+    ["apply", "sleep", "strike_repeats"].map(|f| params[f] == json!(true))
+}
+
+#[test]
+fn tidy_is_read_on_select_and_each_button_asks_before_sending_only_its_flag() {
+    let (release, released) = channel::<()>();
+    let (client, asked) = fake(move |m, send| {
+        let Message::Request { id, method, params } = m else {
+            return;
+        };
+        let value = match method.as_str() {
+            "embedding.state" => serde_json::to_value(fixtures::model_state(&[])).unwrap(),
+            "tidy" if flags(params) == [false; 3] => {
+                serde_json::to_value(fixtures::tidy_report()).unwrap()
+            }
+            "tidy" => {
+                let mut done = fixtures::tidy_report();
+                done.sections.clear();
+                done.left = 0;
+                // The strike runs until the test cancels it, and stops partway.
+                if params["strike_repeats"] == json!(true) {
+                    let _ = released.recv();
+                    done.stopped = true;
+                }
+                serde_json::to_value(done).unwrap()
+            }
+            _ => json!([]),
+        };
+        send(reply(id, value));
+    });
+    let mut app = scene("overview");
+    app.machines[0].client = Some(client);
+    let mut rt = runtime(app);
+    press(&mut rt, &format!("tidy/{THIS_MAC}"));
+    until(&mut rt, "the report", |rt| {
+        rt.state.tidy.as_ref().unwrap().report.value.is_some()
+    });
+    let read = sent(&asked, "tidy");
+    assert_eq!(read.len(), 1);
+    assert_eq!(flags(&read[0]), [false; 3], "the page only looks at first");
+    assert_eq!(read[0]["companion"], Value::Null);
+
+    for (button, flag) in [("ask-apply", 0), ("ask-sleep", 1), ("ask-strike", 2)] {
+        // A report that has something for every button.
+        rt.update(|s, _| actions::load_tidy(s));
+        until(&mut rt, "the report again", |rt| {
+            let page = rt.state.tidy.as_ref().unwrap();
+            page.report.loading.is_none() && page.report.value.as_ref().unwrap().left > 0
+        });
+        let _ = sent(&asked, "tidy");
+        press(&mut rt, button);
+        assert!(shown(&rt, "tidy-plan"), "{button} asks first");
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(
+            sent(&asked, "tidy").is_empty(),
+            "{button} sent before the yes"
+        );
+        press(&mut rt, "confirm");
+        if flag == 2 {
+            until(&mut rt, "the strike running", |rt| {
+                shown(rt, "cancel-repair")
+            });
+            press(&mut rt, "cancel-repair");
+            // The fake reads the cancel once it answers.
+            release.send(()).unwrap();
+        }
+        until(&mut rt, "the run", |rt| {
+            matches!(
+                rt.state.tidy.as_ref().unwrap().status,
+                crate::state::Repair::Done { .. }
+            )
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        let messages: Vec<Message> = asked.try_iter().collect();
+        let run: Vec<&Value> = messages
+            .iter()
+            .filter_map(|m| match m {
+                Message::Request { method, params, .. } if method == "tidy" => Some(params),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(run.len(), 1, "{button}");
+        let cancelled = messages.iter().any(
+            |m| matches!(m, Message::Notification { method, .. } if method == "$/cancelRequest"),
+        );
+        assert_eq!(
+            cancelled,
+            flag == 2,
+            "{button}: only the strike was cancelled"
+        );
+        let mut only = [false; 3];
+        only[flag] = true;
+        assert_eq!(flags(run[0]), only, "{button}");
+        // The report that came back is shown, and nothing is left for the buttons.
+        assert!(
+            !rt.state
+                .tidy
+                .as_ref()
+                .unwrap()
+                .offers(crate::state::Chores::Apply)
+        );
+    }
+    assert!(says(&rt, "Stopped partway"));
+}
+
+#[test]
+fn stale_vectors_offer_a_rebuild_that_downloads_the_model_first_when_it_is_missing() {
+    let (mut fetched, mut rebuilt) = (false, false);
+    let (client, asked) = fake(move |m, send| {
+        let Message::Request { id, method, .. } = m else {
+            return;
+        };
+        let outcome = match method.as_str() {
+            "overview" if !rebuilt => Err(RpcError::new(
+                RpcError::REEMBED,
+                "the memory was embedded with another model",
+            )),
+            "overview" => Ok(serde_json::to_value(fixtures::overview()).unwrap()),
+            "embedding.state" => {
+                let missing: &[&str] = if fetched { &[] } else { &["model.onnx"] };
+                Ok(serde_json::to_value(fixtures::model_state(missing)).unwrap())
+            }
+            "embedding.download" => {
+                fetched = true;
+                Ok(json!({ "model": "all-MiniLM-L6-v2-q", "dir": "/m", "fetched": ["model.onnx"] }))
+            }
+            "doctor.reembed" => {
+                rebuilt = fetched;
+                Ok(json!({ "model": "all-MiniLM-L6-v2-q", "memories": 12 }))
+            }
+            "memories" => Ok(serde_json::to_value(fixtures::memories()).unwrap()),
+            _ => Ok(json!([])),
+        };
+        send(Message::Response {
+            id: id.clone(),
+            outcome,
+        });
+    });
+    let mut app = scene("overview");
+    app.machines[0].client = Some(client);
+    app.machines[0].model = Data::default();
+    app.open.as_mut().unwrap().overview = Data::default();
+    let mut rt = runtime(app);
+    rt.update(|s, _| actions::load_companion(s));
+    until(&mut rt, "the rebuild offered", |rt| {
+        shown(rt, "notice-rebuild")
+    });
+    assert!(!rt.state.doctor_on(), "offered without the doctor");
+    assert!(!says(&rt, "could not be opened"));
+
+    press(&mut rt, "notice-rebuild");
+    until(&mut rt, "the model's state", |rt| {
+        rt.state.machines[0].model.value.is_some() && says(rt, "Download the model and rebuild")
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(
+        !methods(&asked)
+            .iter()
+            .any(|m| m == "embedding.download" || m == "doctor.reembed"),
+        "nothing runs before the yes"
+    );
+    press(&mut rt, "confirm");
+    until(&mut rt, "the rebuild and the companion open", |rt| {
+        let open = rt.state.open.as_ref().unwrap();
+        matches!(open.repair, crate::state::Repair::Done { .. }) && open.overview.value.is_some()
+    });
+    let m = methods(&asked);
+    let at = |name: &str| m.iter().position(|m| m == name).expect(name);
+    assert!(at("embedding.download") < at("doctor.reembed"), "{m:?}");
+    assert!(says(&rt, "Rebuilt the vectors of 12 memories"));
+    assert!(!shown(&rt, "stale-vectors"));
 }

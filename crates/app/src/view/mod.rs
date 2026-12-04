@@ -11,6 +11,7 @@ mod overview;
 pub mod parts;
 pub mod settings;
 mod soul;
+mod tidy;
 
 use crate::actions;
 use crate::state::{App, CompanionKey, Link, Machine, Open, Repair, Selected, Tab};
@@ -24,8 +25,8 @@ use parts::{dot, meta, nothing, notice, para};
 use rune::{Color, Cx, El, TextStyle, col, row, text as label};
 use rune_kit::shell::SplitView;
 use rune_kit::{
-    Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Sidebar,
-    SidebarRow, Spinner, Switch, Toolbar, glyphs,
+    Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonVariant, Kit,
+    Progress as Bar, Sidebar, SidebarRow, Spinner, Switch, Toolbar, glyphs,
 };
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
@@ -47,6 +48,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             };
             lore::page(s, k, cx.window_size().0 - sidebar >= 820.0)
         }
+        Some(Selected::Tidy(_)) if s.tidy.is_some() => tidy::page(s, k, &mut layer),
         _ => welcome(k),
     };
     // A closed sidebar's toggle floats in the bottom left: the page ends above it.
@@ -57,6 +59,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     };
     dialogs::confirm(s, k, &mut layer);
     dialogs::lore_confirm(s, k, &mut layer);
+    dialogs::tidy_confirm(s, k, &mut layer);
     dialogs::draft(s, k, &mut layer);
     dialogs::guide(s, k, &mut layer);
     update_details(s, k, &mut layer);
@@ -426,6 +429,19 @@ fn sidebar(s: &App, k: &Kit) -> El {
                         .build(k)
                         .key(format!("lore/{}", m.name)),
                 );
+                // What needs looking after there.
+                let name = m.name.clone();
+                let selected = matches!(&s.selected, Some(Selected::Tidy(t)) if *t == m.name);
+                section = section.child(
+                    SidebarRow::new("Tidy")
+                        .title_style(k.ty.ui_medium)
+                        .detail("chores")
+                        .selected(selected)
+                        .height(parts::FILLED)
+                        .on_select(move |s: &mut App, _| actions::select_tidy(s, name.clone()))
+                        .build(k)
+                        .key(format!("tidy/{}", m.name)),
+                );
             }
             section = section.children(
                 m.companions
@@ -555,11 +571,17 @@ const SESSION: [(Session, &str); 3] = [
     (Session::None, "no conversation open"),
 ];
 
-/// The progress `clanka rpc` sent about a request for this companion still running.
+/// The progress `clanka rpc` sent about a request for this companion still
+/// running, but for the repair's, which its status box shows.
 fn progress(s: &App, open: &Open) -> Option<String> {
     let client = s.machine(&open.key.machine)?.client.as_ref()?;
+    let repair = match open.repair {
+        Repair::Running { id, .. } => Some(id),
+        _ => None,
+    };
     client
         .all_pending()
+        .filter(|(id, _)| Some(*id) != repair)
         .filter_map(|(id, p)| Some((id, p.progress.as_ref()?.message.clone())))
         .max_by_key(|(id, _)| *id)
         .map(|(_, message)| message)
@@ -678,7 +700,12 @@ fn notices(s: &App, open: &Open, k: &Kit) -> Vec<El> {
 }
 
 /// The repair or change at work, or how the last one went; Dismiss puts it away.
-fn repair_status(repair: &Repair, k: &Kit, dismissed: fn(&mut App)) -> Option<El> {
+fn repair_status(
+    repair: &Repair,
+    k: &Kit,
+    dismissed: fn(&mut App),
+    cancel: fn(&mut App),
+) -> Option<El> {
     let dismiss = || {
         Button::new("Dismiss")
             .variant(ButtonVariant::Ghost)
@@ -702,21 +729,42 @@ fn repair_status(repair: &Repair, k: &Kit, dismissed: fn(&mut App)) -> Option<El
         Repair::Running {
             label: what,
             cancellable,
+            progress,
             ..
         } => {
             let cancel = cancellable.then(|| {
                 Button::new("Cancel")
                     .variant(ButtonVariant::Outline)
                     .control_size(ControlSize::Small)
-                    .on_press(actions::cancel_repair)
+                    .on_press(cancel)
                     .build(k)
                     .key("cancel-repair")
             });
-            let body = row()
+            // A bar when it says how far it is, else a spinner.
+            let share = progress.as_ref().and_then(|p| match (p.done, p.total) {
+                (Some(done), Some(total)) if total > 0 => {
+                    Some((p.message.clone(), (done as f32 / total as f32).min(1.0)))
+                }
+                _ => None,
+            });
+            let mut title = row().gap(8.0).center_y();
+            if share.is_none() {
+                title = title.child(Spinner::new().size(12.0).build(k));
+            }
+            let mut body = col()
                 .gap(8.0)
-                .center_y()
-                .child(Spinner::new().size(12.0).build(k))
-                .child(para(k, format!("{what}…")));
+                .child(title.child(para(k, format!("{what}…"))));
+            body = match (share, progress) {
+                (Some((message, share)), _) => body.child(
+                    Bar::new(Some(share))
+                        .label(message)
+                        .show_value()
+                        .build(k)
+                        .key("progress-bar"),
+                ),
+                (None, Some(p)) => body.child(meta(k, p.message.clone())),
+                (None, None) => body,
+            };
             Some(boxed(Tone::Neutral, body, cancel))
         }
         Repair::Done { summary, notes } => {
@@ -740,6 +788,69 @@ fn repair_status(repair: &Repair, k: &Kit, dismissed: fn(&mut App)) -> Option<El
     }
 }
 
+/// Why the companion did not open, and the way to open it when the app has one:
+/// rebuilding its vectors, or downloading the embedding model.
+fn unopened(s: &App, open: &Open, error: &str, k: &Kit) -> El {
+    let busy = open.repairing();
+    let with = |text: String, button: El| {
+        row()
+            .w_full()
+            .gap(12.0)
+            .center_y()
+            .child(notice(k, Tone::Warning, text).grow(1.0).shrink())
+            .child(button)
+    };
+    let machine = s.machine(&open.key.machine);
+    if open.stale_vectors {
+        return with(
+            format!(
+                "{}'s vectors were made by another embedding model than the one config.toml \
+                 names, so it does not open. Rebuilding embeds every memory again with the \
+                 model named now.",
+                open.name
+            ),
+            Button::new("Rebuild vectors…")
+                .variant(ButtonVariant::Outline)
+                .disabled(busy)
+                .on_press(actions::ask_reembed)
+                .build(k)
+                .key("notice-rebuild"),
+        )
+        .key("stale-vectors");
+    }
+    if let Some(model) = machine
+        .and_then(|m| m.model.value.as_ref())
+        .filter(|m| !m.missing.is_empty())
+    {
+        return with(
+            format!(
+                "{} does not open without the embedding model, and {} of its files {} not on \
+                 {}. Download fetches them.",
+                open.name,
+                model.missing.len(),
+                if model.missing.len() == 1 {
+                    "is"
+                } else {
+                    "are"
+                },
+                open.key.machine
+            ),
+            Button::new("Download")
+                .variant(ButtonVariant::Outline)
+                .disabled(busy)
+                .on_press(actions::download_model)
+                .build(k)
+                .key("notice-download"),
+        )
+        .key("no-model");
+    }
+    notice(
+        k,
+        Tone::Danger,
+        format!("This companion could not be opened: {error}"),
+    )
+}
+
 fn companion(s: &App, open: &Open, k: &Kit, layer: &mut Vec<El>) -> El {
     let labels: Vec<&str> = Tab::ALL.iter().map(|t| t.label()).collect();
     let current = Tab::ALL.iter().position(|t| *t == s.tab).unwrap_or(0);
@@ -754,11 +865,7 @@ fn companion(s: &App, open: &Open, k: &Kit, layer: &mut Vec<El>) -> El {
     let content = if let (Some(error), false) = (&open.overview.error, s.tab == Tab::Soul) {
         parts::scroll(
             "tab-error",
-            col().w_full().child(notice(
-                k,
-                Tone::Danger,
-                format!("This companion could not be opened: {error}"),
-            )),
+            col().w_full().child(unopened(s, open, error, k)),
         )
     } else {
         match s.tab {
@@ -787,7 +894,7 @@ fn companion(s: &App, open: &Open, k: &Kit, layer: &mut Vec<El>) -> El {
             open.repair = Repair::Idle;
         }
     };
-    if let Some(status) = repair_status(&open.repair, k, dismissed) {
+    if let Some(status) = repair_status(&open.repair, k, dismissed, actions::cancel_repair) {
         c = c.child(status);
     }
     c.child(tabs).child(

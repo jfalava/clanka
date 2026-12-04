@@ -12,8 +12,9 @@ use crate::state::{
 use crate::text;
 use clanka_protocol::model::Forked;
 use clanka_protocol::{
-    CheckFacts, Companion, Empty, GetDetail, GetOverview, Greeting, Hello, List, Log, Memories,
-    MemoryOf, Method, PROTOCOL, Query, Recall, RpcError, Since, SoulGuide, SoulLint, SoulPersona,
+    CheckFacts, Companion, EmbeddingState, Empty, GetDetail, GetOverview, Greeting, Hello, List,
+    Log, Memories, MemoryOf, Method, PROTOCOL, Query, Recall, RpcError, Since, SoulGuide, SoulLint,
+    SoulPersona,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -22,10 +23,12 @@ use std::sync::Arc;
 mod doctor;
 mod draft;
 mod lore;
+mod tidy;
 use doctor::repaired;
 pub use doctor::*;
 pub use draft::*;
 pub use lore::*;
+pub use tidy::*;
 
 // CONNECTIONS
 
@@ -151,8 +154,37 @@ pub fn poll(app: &mut App) -> bool {
         for event in events {
             answer(app, &name, event);
         }
+        follow(app, &name);
     }
     changed
+}
+
+/// Keeps the last progress about each repair at work on `machine` with it,
+/// for its status box.
+fn follow(app: &mut App, machine: &str) {
+    let Some(client) = app
+        .machines
+        .iter()
+        .find(|m| m.name == machine)
+        .and_then(|m| m.client.as_ref())
+    else {
+        return;
+    };
+    let mut statuses = Vec::new();
+    if let Some(open) = app.open.as_mut().filter(|o| o.key.machine == machine) {
+        statuses.push(&mut open.repair);
+    }
+    if let Some(page) = app.lore.as_mut().filter(|p| p.machine == machine) {
+        statuses.push(&mut page.status);
+    }
+    if let Some(page) = app.tidy.as_mut().filter(|p| p.machine == machine) {
+        statuses.push(&mut page.status);
+    }
+    for status in statuses {
+        if let Repair::Running { id, progress, .. } = status {
+            *progress = client.pending(*id).and_then(|p| p.progress.clone());
+        }
+    }
 }
 
 pub fn parse<T: DeserializeOwned>(outcome: Result<Value, RpcError>) -> Result<T, String> {
@@ -230,12 +262,30 @@ fn answer(app: &mut App, name: &str, event: Event<Purpose>) {
             }
         }
         Purpose::Overview(c) => {
-            if let Some(open) = open_on(app, name, c) {
-                take(&mut open.overview, id, outcome);
-                if let Some(overview) = &open.overview.value {
-                    open.name = overview.name.clone();
-                }
+            let Some(open) = open_on(app, name, c) else {
+                return;
+            };
+            if open.overview.loading != Some(id) {
+                return;
             }
+            open.stale_vectors = matches!(&outcome, Err(e) if e.code == RpcError::REEMBED);
+            let failed = outcome.is_err();
+            take(&mut open.overview, id, outcome);
+            if let Some(overview) = &open.overview.value {
+                open.name = overview.name.clone();
+            }
+            // Whether it failed for want of the model, or what a rebuild needs.
+            if failed {
+                load_model(app, name);
+            }
+        }
+        Purpose::ModelState => {
+            if let Some(machine) = app.machine_mut(name) {
+                take(&mut machine.model, id, outcome);
+            }
+        }
+        Purpose::TidyReport | Purpose::TidyRun(_) | Purpose::Download => {
+            tidy::answer(app, name, id, purpose, outcome)
         }
         Purpose::Memories(c) => {
             if let Some(open) = open_on(app, name, c) {
@@ -349,6 +399,15 @@ fn answer(app: &mut App, name: &str, event: Event<Purpose>) {
             if let Some(forked) = forked {
                 forked_to(app, name, forked);
                 return;
+            }
+            if let RepairKind::Download { rebuild } = kind {
+                load_model(app, name);
+                let fetched =
+                    open_on(app, name, c).is_some_and(|o| matches!(o.repair, Repair::Done { .. }));
+                if rebuild && fetched {
+                    doctor::reembed(app);
+                    return;
+                }
             }
             let Some(open) = open_on(app, name, c) else {
                 return;
@@ -532,6 +591,32 @@ pub fn load_log(app: &mut App) {
     );
 }
 
+/// Reads a machine's list of companions again.
+fn list_machine(app: &mut App, name: &str) {
+    let old = app
+        .machine_mut(name)
+        .and_then(|m| m.companions.loading.take());
+    if let (Some(old), Some(client)) = (old, client_of(app, name)) {
+        client.abandon(old);
+    }
+    let sent = send::<List>(app, name, &Empty {}, Purpose::List);
+    if let Some(m) = app.machine_mut(name) {
+        m.companions.asked(sent);
+    }
+}
+
+/// Reads which embedding model a machine's config.toml names and whether its
+/// files are there, unless that is already being read.
+fn load_model(app: &mut App, name: &str) {
+    if app.machine(name).is_none_or(|m| m.model.loading.is_some()) {
+        return;
+    }
+    let sent = send::<EmbeddingState>(app, name, &Empty {}, Purpose::ModelState);
+    if let Some(m) = app.machine_mut(name) {
+        m.model.asked(sent);
+    }
+}
+
 /// Refresh: the list of companions on every connected machine, and the open
 /// companion. A machine that failed is connected again.
 pub fn refresh(app: &mut App) {
@@ -542,16 +627,7 @@ pub fn refresh(app: &mut App) {
         .collect();
     for (name, connected) in names {
         if connected {
-            let old = app
-                .machine_mut(&name)
-                .and_then(|m| m.companions.loading.take());
-            if let (Some(old), Some(client)) = (old, client_of(app, &name)) {
-                client.abandon(old);
-            }
-            let sent = send::<List>(app, &name, &Empty {}, Purpose::List);
-            if let Some(m) = app.machine_mut(&name) {
-                m.companions.asked(sent);
-            }
+            list_machine(app, &name);
         } else if app.live
             && app
                 .machine(&name)
@@ -562,6 +638,7 @@ pub fn refresh(app: &mut App) {
     }
     load_companion(app);
     load_lore(app);
+    load_tidy(app);
 }
 
 // CHOOSING
@@ -715,12 +792,15 @@ pub fn remove_machine(app: &mut App, name: &str) {
     if app.lore.as_ref().is_some_and(|p| p.machine == name) {
         app.lore = None;
     }
+    if app.tidy.as_ref().is_some_and(|p| p.machine == name) {
+        app.tidy = None;
+    }
     if app.drafting.as_ref().is_some_and(|d| d.machine == name) {
         app.drafting = None;
     }
     let gone = match &app.selected {
         Some(Selected::Companion(key)) => key.machine == name,
-        Some(Selected::Lore(machine)) => machine == name,
+        Some(Selected::Lore(machine) | Selected::Tidy(machine)) => machine == name,
         None => false,
     };
     if gone {

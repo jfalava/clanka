@@ -119,6 +119,23 @@ pub fn tab(s: &App, open: &Open, k: &Kit) -> El {
                 .key("go-log"),
         )
         .key("card-rollback");
+    let rebuild = SettingsRow::new("Rebuild vectors")
+        .description(format!(
+            "Embeds every memory again with the embedding model config.toml names, and replaces \
+             the vectors all at once. Anything that has {} open, such as a Hermes gateway, fails \
+             its turns until it is restarted. Cancel stops it before the swap, with nothing \
+             changed.",
+            open.name
+        ))
+        .control(
+            Button::new("Rebuild vectors…")
+                .variant(ButtonVariant::Outline)
+                .disabled(busy || !s.ever_opened(&open.key))
+                .on_press(actions::ask_reembed)
+                .build(k)
+                .key("ask-rebuild"),
+        )
+        .key("card-rebuild");
     let everything = col()
         .w_full()
         .gap(8.0)
@@ -147,6 +164,7 @@ pub fn tab(s: &App, open: &Open, k: &Kit) -> El {
                     .row(session)
                     .row(memories)
                     .row(rollback)
+                    .row(rebuild)
                     .build(k),
             )
             .child(section(k, "Delete everything", everything).key("card-delete-all")),

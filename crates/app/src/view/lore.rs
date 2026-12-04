@@ -73,7 +73,12 @@ pub fn page(s: &App, k: &Kit, wide: bool) -> El {
         .pt(0.0)
         .gap(12.0)
         .child(head)
-        .children(super::repair_status(&page.status, k, dismissed));
+        .children(super::repair_status(
+            &page.status,
+            k,
+            dismissed,
+            |_: &mut App| {},
+        ));
     // The lint is about the whole lore: on a narrow window an open entry gets the room.
     if wide || page.opened.is_none() {
         c = c.child(lint(page, k));

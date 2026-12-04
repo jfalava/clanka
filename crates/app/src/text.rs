@@ -129,6 +129,14 @@ pub fn megabytes(bytes: u64) -> String {
     }
 }
 
+/// What a download of the embedding model fetched, in a sentence.
+pub fn fetched(m: &clanka_protocol::model::ModelFetched) -> String {
+    match m.fetched.len() {
+        0 => format!("Every file of {} was already here and whole.", m.model),
+        n => format!("Downloaded {} of {}.", plural(n, "file", "files"), m.model),
+    }
+}
+
 /// A fact's value as one line.
 pub fn fact(value: &serde_json::Value) -> String {
     match value {
