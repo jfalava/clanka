@@ -71,6 +71,20 @@ export const crates = [
     "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
   },
   {
+    "name": "objc2",
+    "version": "0.6.5",
+    "license": "MIT",
+    "licenseUrl": "https://github.com/madsmtm/objc2/blob/main/LICENSE.md",
+    "excerpt": ""
+  },
+  {
+    "name": "objc2-foundation",
+    "version": "0.3.2",
+    "license": "MIT",
+    "licenseUrl": "https://github.com/madsmtm/objc2/blob/main/LICENSE.md",
+    "excerpt": ""
+  },
+  {
     "name": "pyo3",
     "version": "0.30.1",
     "license": "MIT OR Apache-2.0",

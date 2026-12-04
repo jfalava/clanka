@@ -55,7 +55,24 @@ pub fn app() -> rune::App<App> {
         .on_key_capture(menu::zoom_keys)
 }
 
+/// AppKit shows a tooltip after the pointer rests 1.5 to 2 seconds, too long
+/// for a machine's status on its name; a quarter second here, unless
+/// `defaults write dev.jfa.clanka NSInitialToolTipDelay -int <ms>` says otherwise.
+#[cfg(target_os = "macos")]
+fn tooltip_delay() {
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::{NSDictionary, NSNumber, NSString, NSUserDefaults};
+    let key = NSString::from_str("NSInitialToolTipDelay");
+    let ms = NSNumber::new_isize(250);
+    let ms: &AnyObject = &ms;
+    let fallback = NSDictionary::<NSString, AnyObject>::from_slices(&[&*key], &[ms]);
+    // SAFETY: registerDefaults takes string keys to objects, which this is.
+    unsafe { NSUserDefaults::standardUserDefaults().registerDefaults(&fallback) };
+}
+
 fn main() {
+    #[cfg(target_os = "macos")]
+    tooltip_delay();
     rune::prewarm_gpu();
     let mut app = app();
     // A headless render reaches Settings with `--window settings --scene settings-general`;

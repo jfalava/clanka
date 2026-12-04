@@ -7,6 +7,20 @@
     "excerpt": "MIT License\nCopyright (c) 2026 Jorge Fernando Álava\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
   },
   {
+    "name": "objc2",
+    "version": "0.6.5",
+    "license": "MIT",
+    "licenseUrl": "https://github.com/madsmtm/objc2/blob/main/LICENSE.md",
+    "excerpt": ""
+  },
+  {
+    "name": "objc2-foundation",
+    "version": "0.3.2",
+    "license": "MIT",
+    "licenseUrl": "https://github.com/madsmtm/objc2/blob/main/LICENSE.md",
+    "excerpt": ""
+  },
+  {
     "name": "rune",
     "version": "0.0.1",
     "license": "MIT",
