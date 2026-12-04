@@ -413,6 +413,20 @@ fn answer(app: &mut App, name: &str, event: Event<Purpose>) {
                 load_model(app, name);
                 let fetched =
                     open_on(app, name, c).is_some_and(|o| matches!(o.repair, Repair::Done { .. }));
+                // Doctor may have been turned off while the model came down:
+                // a repair never starts without it.
+                if rebuild && fetched && !app.doctor_on() {
+                    if let Some(open) = open_on(app, name, c) {
+                        open.repair = Repair::Done {
+                            summary: "The embedding model is here. Doctor was turned off, so the \
+                                      rebuild was not started: turn it on and press Rebuild \
+                                      vectors… again."
+                                .into(),
+                            notes: Vec::new(),
+                        };
+                    }
+                    return;
+                }
                 if rebuild && fetched {
                     doctor::reembed(app);
                     return;
@@ -829,7 +843,8 @@ pub fn remove_machine(app: &mut App, name: &str) {
     let gone = match &app.selected {
         Some(Selected::Companion(key)) => key.machine == name,
         Some(Selected::Lore(machine) | Selected::Tidy(machine)) => machine == name,
-        None => false,
+        // The Toolbox asks This Mac, which is never removed.
+        Some(Selected::Toolbox) | None => false,
     };
     if gone {
         app.selected = None;

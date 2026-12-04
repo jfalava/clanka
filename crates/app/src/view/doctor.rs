@@ -130,7 +130,7 @@ pub fn tab(s: &App, open: &Open, k: &Kit) -> El {
         .control(
             Button::new("Rebuild vectors…")
                 .variant(ButtonVariant::Outline)
-                .disabled(busy || !s.ever_opened(&open.key))
+                .disabled(busy || !s.doctor_on() || !s.ever_opened(&open.key))
                 .on_press(actions::ask_reembed)
                 .build(k)
                 .key("ask-rebuild"),

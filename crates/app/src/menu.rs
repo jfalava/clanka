@@ -1,5 +1,5 @@
 //! The app's own items in the menu bar: in the Clanka menu after About, the update item
-//! (`update::menu_entry`), Settings… (⌘,) and Find Tics…; in View, Toggle Sidebar (⌘B), Actual Size (⌘0),
+//! (`update::menu_entry`), Settings… (⌘,) and Toolbox…; in View, Toggle Sidebar (⌘B), Actual Size (⌘0),
 //! Zoom In (⌘+) and Zoom Out (⌘−). Rune's
 //! `set_menu` replaces them all at once, so [`sync`] sets them together, and only when the
 //! update item says something new.
@@ -56,10 +56,10 @@ pub fn items(app: &App, bundled: bool) -> Vec<MenuItem<App>> {
         .id("settings")
         .after("update")
         .key_equivalent(shortcut(SETTINGS)),
-        MenuItem::new("Find Tics…", |s: &mut App, _| {
-            crate::actions::open_tics(s)
+        MenuItem::new("Toolbox…", |s: &mut App, _| {
+            crate::actions::open_toolbox(s)
         })
-        .id("find-tics")
+        .id("toolbox")
         .after("settings"),
         MenuItem::new("Toggle Sidebar", |s: &mut App, _| s.sidebar.toggle())
             .id("toggle-sidebar")

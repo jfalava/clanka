@@ -8,7 +8,7 @@ use crate::actions;
 use crate::state::{App, Chores, CompanionKey, Repair, Tab, TidyPage, whose};
 use crate::text;
 use clanka_protocol::model::{Chore, ChoreState, TidyHead, TidyReport, TidyStep};
-use jfalava_ui_rune::{SettingsGroup, SettingsRow, Tone, display};
+use jfalava_ui_rune::{SettingsGroup, SettingsRow, Tone};
 use rune::{El, col, row};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Select, Spinner};
 use uuid::Uuid;
@@ -246,7 +246,7 @@ pub fn page(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .gap(2.0)
         .window_drag()
         .child(jfalava_ui_rune::label(k, page.machine.clone()))
-        .child(display(k, "Tidy"));
+        .child(super::parts::title(k, "Tidy"));
     let dismissed = |s: &mut App| {
         if let Some(page) = s.tidy.as_mut() {
             page.status = Repair::Idle;

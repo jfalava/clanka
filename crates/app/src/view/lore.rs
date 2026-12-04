@@ -9,7 +9,7 @@ use crate::editor::{self, Target};
 use crate::state::{App, LoreAsking, LorePage, Open, Period, Repair};
 use crate::text;
 use clanka_protocol::model::{LoreEntry, LoreLine, LoreListed};
-use jfalava_ui_rune::{SettingsGroup, SettingsRow, Tone, display};
+use jfalava_ui_rune::{SettingsGroup, SettingsRow, Tone};
 use rune::{Align, El, TextEdit, col, row, text as label};
 use rune_kit::{
     Button, ButtonVariant, Cell, ControlSize, IconButton, IconButtonVariant, Kit, Select, Spinner,
@@ -49,7 +49,7 @@ pub fn page(s: &App, k: &Kit, wide: bool) -> El {
         .gap(2.0)
         .window_drag()
         .child(jfalava_ui_rune::label(k, page.machine.clone()))
-        .child(display(k, "Lore"));
+        .child(super::parts::title(k, "Lore"));
     if let Some(index) = &page.index.value {
         head = head.child(
             label(index.dir.clone())

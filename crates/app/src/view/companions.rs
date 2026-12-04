@@ -1,10 +1,10 @@
-//! Making, moving and reading companions: the + menu on a machine, New
-//! companion, Export…, Import… with Delete the export…, and Find Tics….
+//! Making and moving companions: the + menu on a machine, New companion,
+//! Export…, and Import… with Delete the export….
 
 use super::parts::{meta, para};
 use crate::actions;
 use crate::state::{App, Removal};
-use clanka_protocol::model::{Check, TicKind};
+use clanka_protocol::model::Check;
 use jfalava_ui_rune::{Callout, Tone};
 use rune::{El, FileDialogOptions, FileDialogResult, Tx, col, row};
 use rune_kit::{
@@ -631,108 +631,4 @@ fn imported(s: &App, k: &Kit, i: &crate::state::Importing) -> El {
             .key("open-imported"),
     );
     body.child(buttons(actions_row))
-}
-
-// FIND TICS
-
-/// A tic's kind in words, as `clanka tics` names it.
-fn tic_name(kind: TicKind) -> &'static str {
-    match kind {
-        TicKind::Negation => "Negation-first reveal",
-        TicKind::Label => "Significance label",
-        TicKind::Fragments => "Clipped fragments",
-        TicKind::Maxim => "Closing maxim",
-    }
-}
-
-/// What to write instead, as `clanka tics` says it.
-fn tic_instead(kind: TicKind) -> &'static str {
-    match kind {
-        TicKind::Negation => "Say what it is without first saying what it is not.",
-        TicKind::Label => "Say the thing without calling it the real, whole or only one.",
-        TicKind::Fragments => "Write whole sentences.",
-        TicKind::Maxim => "End on something said to the person, not a general truth.",
-    }
-}
-
-pub fn tics(s: &App, k: &Kit, layer: &mut Vec<El>) {
-    let Some(t) = &s.tics else {
-        return;
-    };
-    let field = TextArea::new(&t.reply)
-        .label("A reply")
-        .placeholder("Paste one reply a model wrote.")
-        .width(None)
-        .rows(7)
-        .on_edit(|s: &mut App| match s.tics.as_mut() {
-            Some(t) => &mut t.reply,
-            None => &mut s.scratch,
-        })
-        .build(k)
-        .key("tics-reply");
-    let found = match (&t.found.value, &t.found.error, t.found.loading) {
-        (_, _, Some(_)) => row()
-            .gap(8.0)
-            .center_y()
-            .child(Spinner::new().size(12.0).build(k))
-            .child(meta(k, "Reading…")),
-        (_, Some(why), None) => error(k, "tics-error", format!("It could not be read: {why}")),
-        (Some(replies), None, None) => {
-            let tics: Vec<_> = replies.iter().flat_map(|r| &r.tics).collect();
-            if tics.is_empty() {
-                Callout::new(Tone::Success)
-                    .text(k, "No tics in this reply.")
-                    .build(k)
-            } else {
-                Callout::new(Tone::Neutral)
-                    .build(k)
-                    .child(para(
-                        k,
-                        crate::text::plural(tics.len(), "tic", "tics") + ":",
-                    ))
-                    .children(tics.iter().map(|tic| {
-                        col()
-                            .w_full()
-                            .gap(2.0)
-                            .mt(6.0)
-                            .child(para(k, format!("{}: “{}”", tic_name(tic.kind), tic.quote)))
-                            .child(meta(k, tic_instead(tic.kind)))
-                    }))
-            }
-        }
-        (None, None, None) => meta(
-            k,
-            "The shapes of sentence a model repeats: a reveal that first says what something is \
-             not, a significance label, clipped fragments, a closing maxim.",
-        ),
-    };
-    let body = col()
-        .w_full()
-        .padding(16.0)
-        .pt(0.0)
-        .gap(12.0)
-        .child(field)
-        .child(found.key("tics-found"))
-        .child(buttons(vec![
-            Button::new("Close")
-                .variant(ButtonVariant::Ghost)
-                .on_press(actions::close_tics)
-                .build(k)
-                .key("close-tics"),
-            Button::new("Find tics")
-                .variant(ButtonVariant::Contrast)
-                .disabled(t.reply.text.trim().is_empty() || t.found.loading.is_some())
-                .on_press(actions::find_tics)
-                .build(k)
-                .key("find-tics"),
-        ]));
-    Dialog::new("tics", "Find tics")
-        .description("One reply at a time, read on this Mac.")
-        .width(600.0)
-        .fit()
-        .open(true)
-        .close_button(false)
-        .on_close(actions::close_tics)
-        .child(body)
-        .build(k, layer);
 }

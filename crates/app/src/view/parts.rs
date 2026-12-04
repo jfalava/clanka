@@ -84,6 +84,15 @@ pub fn scroll(key: &str, content: El) -> El {
         .child(content.pb(20.0))
 }
 
+/// A page's big title when the app names the page itself (Lore, Tidy, Toolbox,
+/// Settings' Clanka): [`jfalava_ui_rune::DISPLAY`] in the brand's sans. The
+/// serif is kept for what people wrote, such as a companion's name.
+pub fn title(k: &Kit, t: impl Into<String>) -> El {
+    rune::text(t.into())
+        .font(jfalava_ui_rune::DISPLAY.family(rune::Family::Named(jfalava_ui_rune::FAMILIES.0)))
+        .color(k.c.text_base)
+}
+
 /// A small round mark for a state: how a machine's connection stands, or a hot thread.
 pub fn dot(color: Color) -> El {
     el().w(7.0).h(7.0).radius(3.5).fill(color)
@@ -152,6 +161,13 @@ pub static EXPORT: rune::Icon = rune::Icon {
     name: "clanka-export",
     view: 16.0,
     body: r#"<path d="M8 10V2.5M5.5 5L8 2.5L10.5 5M3 9V13H13V9" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+/// The Toolbox's case with a handle, in the same stroke as [`GEAR`].
+pub static TOOLBOX: rune::Icon = rune::Icon {
+    name: "clanka-toolbox",
+    view: 16.0,
+    body: r#"<path d="M2.5 6H13.5V12.5H2.5ZM6 6V4H10V6M2.5 9H13.5" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
 /// A rule between rows of a list.

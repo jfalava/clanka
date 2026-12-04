@@ -2163,7 +2163,7 @@ dependencies = [
 [[package]]
 name = "jfalava-ui-rune"
 version = "0.1.0"
-source = "git+https://github.com/jfalava/ui?rev=1ad0356b4a1c12a191c9265e17111d36a15c21bb#1ad0356b4a1c12a191c9265e17111d36a15c21bb"
+source = "git+https://github.com/jfalava/ui?rev=f3c670aac8fc68af985a87a177370bc0ccf56c2b#f3c670aac8fc68af985a87a177370bc0ccf56c2b"
 dependencies = [
  "rune",
  "rune-kit",

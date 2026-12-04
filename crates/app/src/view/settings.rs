@@ -9,7 +9,7 @@ use crate::prefs::Theme;
 use crate::prefs::ZOOMS;
 use crate::state::{App, Link, Machine, SettingsTab};
 use crate::update::Checked;
-use jfalava_ui_rune::{KbdGroup, SettingsGroup, SettingsRow, Tabs, display};
+use jfalava_ui_rune::{KbdGroup, SettingsGroup, SettingsRow, Tabs};
 use rune::{Cx, El, SharedWindowSpec, col, row};
 use rune_kit::{
     Badge, Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit,
@@ -346,7 +346,7 @@ fn about(s: &App, k: &Kit) -> El {
             col()
                 .w_full()
                 .gap(4.0)
-                .child(display(k, "Clanka"))
+                .child(super::parts::title(k, "Clanka"))
                 .child(
                     rune::text(format!("Version {}", env!("CARGO_PKG_VERSION")))
                         .font(k.ty.ui)

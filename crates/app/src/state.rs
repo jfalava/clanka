@@ -853,6 +853,8 @@ pub enum Selected {
     Lore(String),
     /// A machine's Tidy page, by the machine's name.
     Tidy(String),
+    /// The app's own tools, which no one machine owns: Find tics.
+    Toolbox,
 }
 
 /// What needs looking after on a machine: tidy's report, and the chores
@@ -1125,17 +1127,19 @@ impl App {
     }
 
     /// Whether the open companion's question can be answered yes: as
-    /// `Open::confirmable`, and a rebuild only once the model's state is in,
-    /// since that decides whether it downloads the model first.
+    /// `Open::confirmable`, and a rebuild only with the doctor on and once the
+    /// model's state is in, since that decides whether it downloads the model
+    /// first.
     pub fn confirmable(&self) -> bool {
         let Some(open) = &self.open else {
             return false;
         };
         open.confirmable()
             && (!matches!(open.asking, Some(Asking::Reembed))
-                || self
-                    .machine(&open.key.machine)
-                    .is_none_or(|m| m.rebuild_downloads().is_some()))
+                || self.doctor_on()
+                    && self
+                        .machine(&open.key.machine)
+                        .is_none_or(|m| m.rebuild_downloads().is_some()))
     }
 
     /// Whether repairs are on for the companion being looked at.

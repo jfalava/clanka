@@ -13,6 +13,7 @@ pub mod parts;
 pub mod settings;
 mod soul;
 mod tidy;
+mod toolbox;
 
 use crate::actions;
 use crate::state::{App, CompanionKey, Link, Machine, Open, Repair, Selected, Tab};
@@ -50,6 +51,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             lore::page(s, k, cx.window_size().0 - sidebar >= 820.0)
         }
         Some(Selected::Tidy(_)) if s.tidy.is_some() => tidy::page(s, k, &mut layer),
+        Some(Selected::Toolbox) => toolbox::page(s, k),
         _ => welcome(k),
     };
     // A closed sidebar's toggle floats in the bottom left: the page ends above it.
@@ -65,7 +67,6 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     companions::new_companion(s, k, &mut layer);
     companions::export(s, k, &mut layer);
     companions::import(s, k, &mut layer);
-    companions::tics(s, k, &mut layer);
     dialogs::guide(s, k, &mut layer);
     update_details(s, k, &mut layer);
     update_checked(s, k, &mut layer);
@@ -450,37 +451,60 @@ fn sidebar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         }
         sb = sb.child(section);
     }
+    // Above Settings: the app's own tools, which no one machine owns.
+    let toolbox = parts::filled(
+        k,
+        &parts::TOOLBOX,
+        Some("Toolbox"),
+        "Toolbox",
+        None,
+        |s: &mut App, _| actions::open_toolbox(s),
+    )
+    .w_full()
+    .key("open-toolbox");
+    // Shown, its button reads as the page it opened, as a selected row does.
+    let toolbox = if matches!(s.selected, Some(Selected::Toolbox)) {
+        toolbox.fill(k.c.layer_03)
+    } else {
+        toolbox
+    };
     sb.footer(
         // The footer's own padding below is 8; 4 more puts the buttons parts::CORNER from the
         // window's bottom edge, as the inset does from its left.
-        row()
+        col()
             .w_full()
             .gap(4.0)
             .pb(parts::CORNER - 8.0)
-            .center_y()
+            .child(toolbox)
             .child(
-                parts::filled(
-                    k,
-                    &parts::GEAR,
-                    Some("Settings"),
-                    "Settings",
-                    Some(KbdGroup::new(["⌘", ","]).size(KbdSize::Small).build(k)),
-                    |s: &mut App, tx| actions::open_settings(s, tx, None),
-                )
-                .key("open-settings")
-                .grow(1.0)
-                .shrink(),
-            )
-            .child(
-                parts::filled(
-                    k,
-                    &rune_kit::shell::SIDEBAR,
-                    None,
-                    "Hide sidebar (⌘B)",
-                    None,
-                    |s: &mut App, _| s.sidebar.toggle(),
-                )
-                .key("hide-sidebar"),
+                row()
+                    .w_full()
+                    .gap(4.0)
+                    .center_y()
+                    .child(
+                        parts::filled(
+                            k,
+                            &parts::GEAR,
+                            Some("Settings"),
+                            "Settings",
+                            Some(KbdGroup::new(["⌘", ","]).size(KbdSize::Small).build(k)),
+                            |s: &mut App, tx| actions::open_settings(s, tx, None),
+                        )
+                        .key("open-settings")
+                        .grow(1.0)
+                        .shrink(),
+                    )
+                    .child(
+                        parts::filled(
+                            k,
+                            &rune_kit::shell::SIDEBAR,
+                            None,
+                            "Hide sidebar (⌘B)",
+                            None,
+                            |s: &mut App, _| s.sidebar.toggle(),
+                        )
+                        .key("hide-sidebar"),
+                    ),
             ),
     )
     .build(k)
@@ -814,16 +838,22 @@ fn unopened(s: &App, open: &Open, error: &str, k: &Kit) -> El {
     };
     let machine = s.machine(&open.key.machine);
     if open.stale_vectors {
+        let doctor = s.doctor_on();
         return with(
             format!(
                 "{}'s vectors were made by another embedding model than the one config.toml \
                  names, so it does not open. Rebuilding embeds every memory again with the \
-                 model named now.",
-                open.name
+                 model named now.{}",
+                open.name,
+                if doctor {
+                    ""
+                } else {
+                    " It is a repair: turn on Doctor in the toolbar to rebuild them."
+                }
             ),
             Button::new("Rebuild vectors…")
                 .variant(ButtonVariant::Outline)
-                .disabled(busy)
+                .disabled(busy || !doctor)
                 .on_press(actions::ask_reembed)
                 .build(k)
                 .key("notice-rebuild"),

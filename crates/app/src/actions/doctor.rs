@@ -74,13 +74,15 @@ fn unguarded(asking: &Asking) -> bool {
             | Asking::Fork { .. }
             | Asking::Forget { .. }
             | Asking::StrikeBy { .. }
-            | Asking::Reembed
     )
 }
 
-/// Rebuild vectors…: asks first. Not behind the doctor, since a companion
-/// whose vectors are stale does not open until they are rebuilt.
+/// Rebuild vectors…: asks first, and only with the doctor on, the notice's
+/// button too, so whoever rebuilds knows a repair is coming.
 pub fn ask_reembed(app: &mut App) {
+    if !app.doctor_on() {
+        return;
+    }
     let Some(open) = app.open.as_ref().filter(|o| !o.repairing()) else {
         return;
     };

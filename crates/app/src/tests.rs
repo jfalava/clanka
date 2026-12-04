@@ -1538,6 +1538,29 @@ fn an_export_on_another_machine_refuses_a_relative_directory_before_sending() {
 }
 
 #[test]
+fn the_toolbox_opens_from_the_sidebar_and_finds_tics_on_this_mac() {
+    let (client, asked) = answering(|method, _| match method {
+        "tics" => Some(Ok(
+            json!([{ "tics": [{ "kind": "maxim", "quote": "The sea keeps it." }] }]),
+        )),
+        _ => None,
+    });
+    let mut app = scene("overview");
+    app.machines[0].client = Some(client);
+    let mut rt = runtime(app);
+    press(&mut rt, "open-toolbox");
+    assert_eq!(rt.state.selected, Some(crate::state::Selected::Toolbox));
+    press(&mut rt, "tics-reply");
+    type_text(&mut rt, "The sea keeps it.");
+    press(&mut rt, "find-tics");
+    until(&mut rt, "the tics", |rt| says(rt, "Closing maxim"));
+    assert_eq!(
+        sent(&asked, "tics"),
+        [json!({ "replies": ["The sea keeps it."] })]
+    );
+}
+
+#[test]
 fn delete_the_export_asks_first() {
     let (client, asked) = answering(|method, _| match method {
         "export.remove" => Some(Ok(json!({ "left": ["notes.txt"] }))),
@@ -1798,7 +1821,7 @@ fn tidy_is_read_on_select_and_each_button_asks_before_sending_only_its_flag() {
 }
 
 #[test]
-fn stale_vectors_offer_a_rebuild_that_downloads_the_model_first_when_it_is_missing() {
+fn stale_vectors_offer_a_rebuild_behind_the_doctor_that_downloads_the_model_first() {
     let (mut fetched, mut rebuilt, mut states) = (false, false, 0);
     let (release, released) = channel::<()>();
     let (client, asked) = fake(move |m, send| {
@@ -1845,8 +1868,31 @@ fn stale_vectors_offer_a_rebuild_that_downloads_the_model_first_when_it_is_missi
     until(&mut rt, "the rebuild offered", |rt| {
         shown(rt, "notice-rebuild")
     });
-    assert!(!rt.state.doctor_on(), "offered without the doctor");
     assert!(!says(&rt, "could not be opened"));
+    // A repair: with the doctor off nothing can be asked or sent.
+    assert!(!rt.state.doctor_on() && says(&rt, "turn on Doctor"));
+    press(&mut rt, "notice-rebuild");
+    rt.update(|s, _| {
+        actions::ask_reembed(s);
+        s.open.as_mut().unwrap().asking = Some(crate::state::Asking::Reembed);
+    });
+    assert!(
+        !rt.state.confirmable(),
+        "nor answered, however it was asked"
+    );
+    rt.update(|s, _| {
+        actions::confirm(s);
+        s.open.as_mut().unwrap().asking = None;
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(
+        !methods(&asked)
+            .iter()
+            .any(|m| m == "embedding.download" || m == "doctor.reembed"),
+        "nothing is sent with the doctor off"
+    );
+    press(&mut rt, "doctor-switch");
+    assert!(rt.state.doctor_on() && !says(&rt, "turn on Doctor"));
 
     press(&mut rt, "notice-rebuild");
     // Asked before the model's state is in, the yes does nothing: it would
@@ -1876,6 +1922,45 @@ fn stale_vectors_offer_a_rebuild_that_downloads_the_model_first_when_it_is_missi
     assert!(at("embedding.download") < at("doctor.reembed"), "{m:?}");
     assert!(says(&rt, "Rebuilt the vectors of 12 memories"));
     assert!(!shown(&rt, "stale-vectors"));
+}
+
+#[test]
+fn a_rebuild_waiting_on_the_model_does_not_start_once_doctor_is_off() {
+    let (release, released) = channel::<()>();
+    let (client, asked) = fake(move |m, send| {
+        let Message::Request { id, method, .. } = m else {
+            return;
+        };
+        let outcome = match method.as_str() {
+            "embedding.download" => {
+                let _ = released.recv();
+                Ok(json!({ "model": "all-MiniLM-L6-v2-q", "dir": "/m", "fetched": ["model.onnx"] }))
+            }
+            "embedding.state" => Ok(serde_json::to_value(fixtures::model_state(&[])).unwrap()),
+            "doctor.reembed" => Ok(json!({ "model": "all-MiniLM-L6-v2-q", "memories": 12 })),
+            _ => Ok(json!([])),
+        };
+        send(Message::Response {
+            id: id.clone(),
+            outcome,
+        });
+    });
+    let mut app = scene("rebuild-ask");
+    app.machines[0].client = Some(client);
+    app.machines[0].model = Data::ready(fixtures::model_state(&["model.onnx"]));
+    let mut rt = runtime(app);
+    press(&mut rt, "confirm");
+    // Turned off while the model comes down.
+    rt.update(|s, _| actions::toggle_doctor(s));
+    release.send(()).unwrap();
+    until(&mut rt, "the download's answer", |rt| {
+        says(rt, "the rebuild was not started")
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    rt.frame(1.0 / 60.0);
+    let m = methods(&asked);
+    assert!(m.iter().any(|m| m == "embedding.download"), "{m:?}");
+    assert!(!m.iter().any(|m| m == "doctor.reembed"), "{m:?}");
 }
 
 #[test]

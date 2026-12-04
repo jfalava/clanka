@@ -722,8 +722,9 @@ pub const SCENES: &[Scene] = &[
         i.removal = Removal::Asking;
         app.importing = Some(i);
     }),
-    ("tics", |app| {
+    ("toolbox", |app| {
         base(app);
+        app.selected = Some(Selected::Toolbox);
         app.tics = Some(Tics {
             reply: TextEdit::new(
                 "That isn't fear. That's the tide coming in. Few words. Hard ones. No \
@@ -1043,12 +1044,18 @@ pub const SCENES: &[Scene] = &[
         tidy(app).status = actions::ran(&report);
     }),
     ("rebuild", stale),
+    ("rebuild-doctor", |app| {
+        stale(app);
+        app.doctor.insert(kestrel());
+    }),
     ("rebuild-ask", |app| {
         stale(app);
+        app.doctor.insert(kestrel());
         open(app).asking = Some(Asking::Reembed);
     }),
     ("rebuilding", |app| {
         stale(app);
+        app.doctor.insert(kestrel());
         open(app).repair = running(
             "Rebuilding the vectors",
             ("Embedding the memories of Kestrel", Some((128, 300))),
