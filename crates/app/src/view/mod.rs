@@ -313,8 +313,9 @@ fn companion_row(s: &App, m: &Machine, listed: &Listed, k: &Kit) -> El {
 }
 
 /// A machine's section header: its status dot and name, which collapse its
-/// rows when pressed and say its status on hover, then its actions.
-fn machine_header(m: &Machine, k: &Kit, collapsed: bool, actions: Vec<El>) -> El {
+/// rows when pressed and say its status on hover, then its actions. `folds`
+/// is whether it has rows: without them there is no triangle and no press.
+fn machine_header(m: &Machine, k: &Kit, collapsed: bool, folds: bool, actions: Vec<El>) -> El {
     let (_, ink) = link_word(m, k);
     let mut title = row()
         .gap(6.0)
@@ -331,13 +332,14 @@ fn machine_header(m: &Machine, k: &Kit, collapsed: bool, actions: Vec<El>) -> El
     if matches!(m.link, Link::Connecting) {
         title = title.child(Spinner::new().size(10.0).build(k));
     }
-    let glyph = if collapsed {
-        k.glyph.triangle_right
-    } else {
-        k.glyph.triangle_down
-    };
-    title = title.child(rune::icon(glyph, 12.0).color(k.c.icon_faint));
-    let name = m.name.clone();
+    if folds {
+        let glyph = if collapsed {
+            k.glyph.triangle_right
+        } else {
+            k.glyph.triangle_down
+        };
+        title = title.child(rune::icon(glyph, 12.0).color(k.c.icon_faint));
+    }
     let header = row()
         .key(format!("machine-head/{}", m.name))
         .label(m.name.clone())
@@ -350,14 +352,18 @@ fn machine_header(m: &Machine, k: &Kit, collapsed: bool, actions: Vec<El>) -> El
         .child(title.a11y_hidden())
         .child(rune::el().grow(1.0).a11y_hidden())
         .children(actions)
-        .on_press(move |s: &mut App| actions::toggle_machine(s, &name));
+        .help(status_line(m, k));
+    if !folds {
+        return header;
+    }
+    let name = m.name.clone();
+    let header = header.on_press(move |s: &mut App| actions::toggle_machine(s, &name));
     // Pointer only, as Rune's own section headers: in the list's focus group the
     // arrows step through rows.
     k.interactive(header)
         .role("button")
         .expanded(!collapsed)
         .focusable(false)
-        .help(status_line(m, k))
 }
 
 fn sidebar(s: &App, k: &Kit) -> El {
@@ -391,6 +397,9 @@ fn sidebar(s: &App, k: &Kit) -> El {
             );
         }
         let collapsed = s.prefs.collapsed.contains(&m.name);
+        // The Lore row comes with a connection; companions may be known without one.
+        let folds = matches!(m.link, Link::Connected(_))
+            || m.companions.value.as_ref().is_some_and(|c| !c.is_empty());
         let mut section = col()
             .key(format!("machine/{}", m.name))
             .role("group")
@@ -401,7 +410,7 @@ fn sidebar(s: &App, k: &Kit) -> El {
             .pt(4.0)
             .gap(2.0)
             .motion(k.motion.disclosure)
-            .child(machine_header(m, k, collapsed, buttons));
+            .child(machine_header(m, k, collapsed, folds, buttons));
         if !collapsed {
             // The world's lore on the machine, which its companions share.
             if matches!(m.link, Link::Connected(_)) {
