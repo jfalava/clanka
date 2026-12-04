@@ -147,6 +147,13 @@ pub static REFRESH: rune::Icon = rune::Icon {
     body: r#"<path d="M13 8A5 5 0 1 1 11.5 4.5M13 2.5V5H10.5" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
+/// Export…'s arrow out of a tray, in the same stroke as [`GEAR`].
+pub static EXPORT: rune::Icon = rune::Icon {
+    name: "clanka-export",
+    view: 16.0,
+    body: r#"<path d="M8 10V2.5M5.5 5L8 2.5L10.5 5M3 9V13H13V9" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
 /// A rule between rows of a list.
 pub fn rule(k: &Kit) -> El {
     rune::rule(1.0, k.c.border_weak).w_full()

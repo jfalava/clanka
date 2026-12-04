@@ -7,16 +7,18 @@ use crate::actions;
 use crate::editor::{Edit, EditState, Target};
 use crate::rpc::Ended;
 use crate::state::{
-    Adding, App, Asking, Chores, CompanionKey, Data, Drafting, Link, LoreAsking, LorePage, Machine,
-    Open, Period, Repair, Selected, SettingsTab, Tab, TidyPage,
+    Adding, App, Asking, Chores, CompanionKey, Creating, Data, Drafting, Exporting, Importing,
+    Link, LoreAsking, LorePage, Machine, Open, Period, Removal, Repair, Selected, SettingsTab, Tab,
+    Tics, TidyPage,
 };
 use crate::update::{Checked, Step, Update};
 use clanka_protocol::model::{
-    Anchored, Chore, ChoreState, Deletion, Detail, FactIssue, FileText, Found, Level, LineKind,
-    Lint, Listed, LoreEntry, LoreIndex, LoreLine, LoreLint, LoreListed, LoreNote, Memory,
-    MemoryType, MemoryVersion, ModelState, Mood, Overview, Provenance, Recalled, Rollback,
-    RollbackPlan, Section, SectionHistory, SectionVersion, Session, SourceTurn, Speaker, Status,
-    StruckBy, TidyHead, TidyReport, TidySection, Urgency, WriteEntry,
+    Anchored, Check, Chore, ChoreState, Deletion, Detail, Exported, FactIssue, FileText, Found,
+    Imported, Level, LineKind, Lint, Listed, LoreEntry, LoreIndex, LoreLine, LoreLint, LoreListed,
+    LoreNote, Memory, MemoryType, MemoryVersion, ModelState, Mood, Overview, Provenance, Recalled,
+    ReplyTics, Rollback, RollbackPlan, Section, SectionHistory, SectionVersion, Session,
+    SourceTurn, Speaker, Status, StruckBy, Tic, TicKind, TidyHead, TidyReport, TidySection,
+    TidyStep, Urgency, WriteEntry,
 };
 use clanka_protocol::{Greeting, Progress};
 use rune::TextEdit;
@@ -659,6 +661,92 @@ pub const SCENES: &[Scene] = &[
         );
         app.drafting = Some(d);
     }),
+    ("add-menu", |app| {
+        base(app);
+        app.add_menu = Some(crate::machines::THIS_MAC.into());
+    }),
+    ("new-companion", |app| {
+        base(app);
+        let mut c = Creating::new(crate::machines::THIS_MAC);
+        c.name = TextEdit::new("Mara");
+        c.own = true;
+        c.body = TextEdit::new(
+            "# Mara\n\nA night-shift radiographer in a coastal town, forty, dry and kind. She \
+             keeps bees on the hospital roof and talks about them more than about herself.",
+        );
+        app.creating = Some(c);
+    }),
+    ("export", |app| {
+        base(app);
+        app.exporting = Some(Exporting {
+            key: kestrel(),
+            name: "Kestrel".into(),
+            dir: TextEdit::new("~/kestrel-export"),
+            running: None,
+            error: None,
+        });
+    }),
+    ("exported", |app| {
+        base(app);
+        let status = actions::exported_status(
+            app,
+            crate::machines::THIS_MAC,
+            &Exported {
+                dir: "/Users/jfa/kestrel-export".into(),
+                name: "Kestrel".into(),
+                id: KESTREL,
+                lore: vec!["ashford/manor".into()],
+                lore_dir: LORE.into(),
+            },
+        );
+        open(app).repair = status;
+    }),
+    ("import", |app| {
+        base(app);
+        app.importing = Some(Importing::new("oci-box", "~/kestrel-export"));
+    }),
+    ("imported", |app| {
+        base(app);
+        let mut i = Importing::new("oci-box", "~/kestrel-export");
+        i.from = "/home/jfa/kestrel-export".into();
+        i.imported = Some(imported(Check::Reembed {
+            stored: "bge-small-en-v1.5".into(),
+        }));
+        app.importing = Some(i);
+    }),
+    ("import-remove", |app| {
+        base(app);
+        let mut i = Importing::new("oci-box", "~/kestrel-export");
+        i.from = "/home/jfa/kestrel-export".into();
+        i.imported = Some(imported(Check::Opened));
+        i.removal = Removal::Asking;
+        app.importing = Some(i);
+    }),
+    ("tics", |app| {
+        base(app);
+        app.tics = Some(Tics {
+            reply: TextEdit::new(
+                "That isn't fear. That's the tide coming in. Few words. Hard ones. No \
+                 speeches. The sea keeps what it takes.",
+            ),
+            found: Data::ready(vec![ReplyTics {
+                tics: vec![
+                    Tic {
+                        kind: TicKind::Negation,
+                        quote: "That isn't fear. That's the tide coming in.".into(),
+                    },
+                    Tic {
+                        kind: TicKind::Fragments,
+                        quote: "Few words. Hard ones. No speeches.".into(),
+                    },
+                    Tic {
+                        kind: TicKind::Maxim,
+                        quote: "The sea keeps what it takes.".into(),
+                    },
+                ],
+            }]),
+        });
+    }),
     ("lore", |app| lore_page(app, None)),
     ("lore-entry", |app| lore_page(app, Some("ashford/manor"))),
     ("lore-editing", |app| {
@@ -944,6 +1032,16 @@ pub const SCENES: &[Scene] = &[
             ("Rebuilding the vectors of Wren", Some((212, 540))),
         );
     }),
+    ("tidy-failed", |app| {
+        let report = tidy_failed();
+        tidy_page(app, report.clone());
+        tidy(app).status = actions::ran(&report);
+    }),
+    ("tidy-stopped", |app| {
+        let report = tidy_stopped();
+        tidy_page(app, report.clone());
+        tidy(app).status = actions::ran(&report);
+    }),
     ("rebuild", stale),
     ("rebuild-ask", |app| {
         stale(app);
@@ -964,6 +1062,17 @@ pub const SCENES: &[Scene] = &[
         ));
     }),
 ];
+
+fn imported(check: Check) -> Imported {
+    Imported {
+        soul: "/home/jfa/.local/share/clanka/kestrel.md".into(),
+        name: "Kestrel".into(),
+        id: KESTREL,
+        check,
+        missing_lore: vec!["It is granted ashford/manor, which is not in the lore here.".into()],
+        lore_dir: "/home/jfa/.local/share/clanka/lore".into(),
+    }
+}
 
 const EDITS: &str = "/Users/jfa/Library/Application Support/clanka/app/edits";
 const LORE: &str = "/Users/jfa/Library/Application Support/clanka/lore";
@@ -1244,7 +1353,7 @@ pub fn tidy_report() -> TidyReport {
 }
 
 /// Nothing left: only what tidy notes.
-fn tidy_clean() -> TidyReport {
+pub fn tidy_clean() -> TidyReport {
     report(vec![
         section(KESTREL, "Kestrel", vec![Chore::Size { bytes: 4_718_592 }]),
         section(WREN, "Wren", vec![Chore::Size { bytes: 1_258_291 }]),
@@ -1255,6 +1364,60 @@ fn tidy_clean() -> TidyReport {
             chores: Vec::new(),
         },
     ])
+}
+
+/// A run whose chores partly failed: each failure is offered again.
+fn tidy_failed() -> TidyReport {
+    report(vec![
+        section(
+            KESTREL,
+            "Kestrel",
+            vec![
+                Chore::Compacted {
+                    before: 5_976_883,
+                    after: 4_718_592,
+                },
+                Chore::SleepFailed {
+                    error: "the model answered 529: overloaded".into(),
+                },
+            ],
+        ),
+        section(
+            WREN,
+            "Wren",
+            vec![
+                Chore::Skipped {
+                    step: TidyStep::Rebuilding,
+                    error: None,
+                },
+                Chore::FlushFailed {
+                    lines: 4,
+                    error: "ashford/manor does not parse".into(),
+                },
+            ],
+        ),
+        TidySection {
+            head: TidyHead::Lore { dir: LORE.into() },
+            chores: vec![Chore::StruckRepeats { lines: 1 }],
+        },
+    ])
+}
+
+/// A run cancelled after Kestrel's chores: the rest was never looked at.
+pub fn tidy_stopped() -> TidyReport {
+    let mut stopped = report(vec![section(
+        KESTREL,
+        "Kestrel",
+        vec![
+            Chore::Compacted {
+                before: 5_976_883,
+                after: 4_718_592,
+            },
+            Chore::Size { bytes: 4_718_592 },
+        ],
+    )]);
+    stopped.stopped = true;
+    stopped
 }
 
 /// Every companion that was opened fails to open without the model.

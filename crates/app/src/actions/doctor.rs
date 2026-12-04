@@ -234,7 +234,10 @@ pub fn dismiss(app: &mut App) {
 
 /// The yes to the question asked: the repair it was about.
 pub fn confirm(app: &mut App) {
-    let Some(open) = app.open.as_ref().filter(|o| o.confirmable()) else {
+    if !app.confirmable() {
+        return;
+    }
+    let Some(open) = app.open.as_ref() else {
         return;
     };
     let companion = open.key.companion;
@@ -315,10 +318,10 @@ pub fn confirm(app: &mut App) {
             )
         }
         Some(Asking::Reembed) => {
-            let missing = app
+            let downloads = app
                 .machine(&open.key.machine)
-                .is_some_and(|m| m.model_missing());
-            if missing {
+                .and_then(|m| m.rebuild_downloads());
+            if downloads == Some(true) {
                 settle::<EmbeddingDownload>(
                     app,
                     Empty {},

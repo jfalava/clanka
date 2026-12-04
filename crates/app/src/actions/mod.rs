@@ -23,12 +23,16 @@ use std::sync::Arc;
 mod doctor;
 mod draft;
 mod lore;
+mod tics;
 mod tidy;
+mod transfer;
 use doctor::repaired;
 pub use doctor::*;
 pub use draft::*;
 pub use lore::*;
+pub use tics::*;
 pub use tidy::*;
+pub use transfer::*;
 
 // CONNECTIONS
 
@@ -356,6 +360,11 @@ fn answer(app: &mut App, name: &str, event: Event<Purpose>) {
             lore::answer(app, name, id, purpose, outcome)
         }
         Purpose::Draft => draft::answer(app, name, id, outcome),
+        Purpose::Init => draft::created(app, name, id, outcome),
+        Purpose::Export | Purpose::Import | Purpose::ExportRemove => {
+            transfer::answer(app, name, id, purpose, outcome)
+        }
+        Purpose::Tics => tics::answer(app, id, outcome),
         Purpose::Notes(c) => {
             if let Some(open) = open_on(app, name, c) {
                 take(&mut open.notes, id, outcome);
@@ -638,7 +647,10 @@ pub fn refresh(app: &mut App) {
     }
     load_companion(app);
     load_lore(app);
-    load_tidy(app);
+    // Tidy opens every companion on the machine: only for the page shown.
+    if matches!(app.selected, Some(Selected::Tidy(_))) {
+        load_tidy(app);
+    }
 }
 
 // CHOOSING
@@ -797,6 +809,22 @@ pub fn remove_machine(app: &mut App, name: &str) {
     }
     if app.drafting.as_ref().is_some_and(|d| d.machine == name) {
         app.drafting = None;
+    }
+    if app.creating.as_ref().is_some_and(|c| c.machine == name) {
+        app.creating = None;
+    }
+    if app
+        .exporting
+        .as_ref()
+        .is_some_and(|e| e.key.machine == name)
+    {
+        app.exporting = None;
+    }
+    if app.importing.as_ref().is_some_and(|i| i.machine == name) {
+        app.importing = None;
+    }
+    if app.add_menu.as_deref() == Some(name) {
+        app.add_menu = None;
     }
     let gone = match &app.selected {
         Some(Selected::Companion(key)) => key.machine == name,

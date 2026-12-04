@@ -5,7 +5,7 @@ use super::parts::{meta, para};
 use crate::actions;
 use crate::state::{App, Asking, Chores, Data, LoreAsking, MAX_ROUNDS, Open, Period};
 use crate::text;
-use clanka_protocol::model::{Chore, Level, Memory};
+use clanka_protocol::model::{Chore, Level, Memory, TidyStep};
 use jfalava_ui_rune::{Callout, Tone};
 use rune::{El, col, row, text as label};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, Spinner, TextArea, TextInput};
@@ -365,25 +365,38 @@ fn question(s: &App, open: &Open, k: &Kit) -> Option<Question> {
 
 /// Rebuild vectors…, which downloads the model first when it is not all there.
 fn reembed(s: &App, open: &Open, k: &Kit) -> Question {
-    let model = s
-        .machine(&open.key.machine)
-        .and_then(|m| m.model.value.as_ref());
-    let missing = model.map_or(0, |m| m.missing.len());
-    let body = model.map(|m| {
-        let says = if missing == 0 {
-            format!("With {}, the model config.toml names.", m.model)
-        } else {
-            format!(
-                "With {}, the model config.toml names. {} of its files {} not on {}: they are \
-                 downloaded first.",
-                m.model,
-                missing,
-                if missing == 1 { "is" } else { "are" },
-                open.key.machine
-            )
-        };
-        Callout::new(Tone::Neutral).build(k).child(para(k, says))
-    });
+    let machine = s.machine(&open.key.machine);
+    let downloads = machine.and_then(|m| m.rebuild_downloads());
+    // The plan is the model's state, read again when the question was asked;
+    // a read that failed leaves the plain rebuild.
+    let body = match (machine, downloads) {
+        (Some(m), None) => plan(k, &m.model, |_| rune::el()),
+        (Some(m), Some(true)) => {
+            let model = m.model.value.as_ref().expect("missing files were read");
+            let missing = model.missing.len();
+            Callout::new(Tone::Neutral).build(k).key("plan").child(para(
+                k,
+                format!(
+                    "With {}, the model config.toml names. {} of its files {} not on {}: they \
+                     are downloaded first.",
+                    model.model,
+                    missing,
+                    if missing == 1 { "is" } else { "are" },
+                    open.key.machine
+                ),
+            ))
+        }
+        (Some(m), Some(false)) => match &m.model.value {
+            Some(model) if m.model.error.is_none() => {
+                Callout::new(Tone::Neutral).build(k).key("plan").child(para(
+                    k,
+                    format!("With {}, the model config.toml names.", model.model),
+                ))
+            }
+            _ => rune::el(),
+        },
+        (None, _) => rune::el(),
+    };
     Question {
         title: format!("Rebuild {}'s vectors?", open.name),
         description: format!(
@@ -392,11 +405,11 @@ fn reembed(s: &App, open: &Open, k: &Kit) -> Question {
              server, fails its turns until it is restarted.",
             open.name
         ),
-        body: body.into_iter().collect(),
-        action: if missing == 0 {
-            "Rebuild".into()
-        } else {
+        body: vec![body],
+        action: if downloads == Some(true) {
             "Download the model and rebuild".into()
+        } else {
+            "Rebuild".into()
         },
         danger: false,
     }
@@ -417,35 +430,7 @@ pub fn tidy_confirm(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let (Some(chores), Some(report)) = (page.asking, page.report.value.as_ref()) else {
         return;
     };
-    let found = chores.in_report(report);
-    let lines: Vec<String> = found
-        .iter()
-        .map(|(head, chore)| {
-            let who = super::tidy::whose(head);
-            match chore {
-                Chore::StaleVectors => format!("Rebuild {who}'s vectors"),
-                Chore::QueuedLore { lines } => format!(
-                    "Write {} of {who}'s to the lore",
-                    text::plural(*lines, "line", "lines")
-                ),
-                Chore::FreeSpace { bytes } => format!(
-                    "Compact {who}'s database, giving back {}",
-                    text::megabytes(*bytes)
-                ),
-                Chore::Unslept { nights } => format!(
-                    "{who} sleeps on {}",
-                    text::plural(*nights, "night", "nights")
-                ),
-                Chore::Repeated {
-                    entry,
-                    name,
-                    line,
-                    earlier,
-                } => format!("{entry}: {name}'s [{line}], a repeat of [{earlier}]"),
-                _ => String::new(),
-            }
-        })
-        .collect();
+    let lines = chores.in_report(report);
     let mut list = Callout::new(Tone::Neutral)
         .build(k)
         .key("tidy-plan")
@@ -454,7 +439,17 @@ pub fn tidy_confirm(s: &App, k: &Kit, layer: &mut Vec<El>) {
         list = list.child(meta(k, format!("and {} more.", lines.len() - LISTED)));
     }
     let mut body = vec![list];
-    let rebuilds = found.iter().any(|(_, c)| matches!(c, Chore::StaleVectors));
+    let rebuilds = chores == Chores::Apply
+        && report.sections.iter().flat_map(|s| &s.chores).any(|c| {
+            matches!(
+                c,
+                Chore::StaleVectors
+                    | Chore::Skipped {
+                        step: TidyStep::Rebuilding,
+                        ..
+                    }
+            )
+        });
     if rebuilds {
         body.push(
             Callout::new(Tone::Warning)
@@ -470,7 +465,11 @@ pub fn tidy_confirm(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let q = match chores {
         Chores::Apply => Question {
             title: "Do the chores?".into(),
-            description: format!("On {}, as the report lists them. {stops}", page.machine),
+            description: format!(
+                "On {}: what the report lists, and anything like it that tidy finds when it \
+                 runs, since it looks again first. {stops}",
+                page.machine
+            ),
             body,
             action: "Do the chores".into(),
             danger: false,
@@ -492,7 +491,7 @@ pub fn tidy_confirm(s: &App, k: &Kit, layer: &mut Vec<El>) {
                           struck too: it copies a line that stays."
                 .into(),
             body,
-            action: format!("Strike {}", text::plural(found.len(), "line", "lines")),
+            action: format!("Strike {}", text::plural(lines.len(), "line", "lines")),
             danger: true,
         },
     };
@@ -578,7 +577,7 @@ pub fn confirm(s: &App, k: &Kit, layer: &mut Vec<El>) {
         k,
         layer,
         q,
-        open.confirmable(),
+        s.confirmable(),
         actions::dismiss,
         actions::confirm,
     );

@@ -2,6 +2,7 @@
 //! picked, its tabs. Each tab is a module of its own; `dialogs.rs` asks
 //! before a repair and adds machines.
 
+mod companions;
 mod dialogs;
 mod doctor;
 mod lists;
@@ -61,6 +62,10 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     dialogs::lore_confirm(s, k, &mut layer);
     dialogs::tidy_confirm(s, k, &mut layer);
     dialogs::draft(s, k, &mut layer);
+    companions::new_companion(s, k, &mut layer);
+    companions::export(s, k, &mut layer);
+    companions::import(s, k, &mut layer);
+    companions::tics(s, k, &mut layer);
     dialogs::guide(s, k, &mut layer);
     update_details(s, k, &mut layer);
     update_checked(s, k, &mut layer);
@@ -86,8 +91,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             ),
         );
     }
+    let side = sidebar(s, k, &mut layer);
     let body = SplitView::new(main)
-        .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar(s, k))
+        .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, side)
         .toolbar(toolbar(s, k))
         .titlebar_inset(cx.titlebar_inset())
         .frame_inset(8.0)
@@ -369,23 +375,14 @@ fn machine_header(m: &Machine, k: &Kit, collapsed: bool, folds: bool, actions: V
         .focusable(false)
 }
 
-fn sidebar(s: &App, k: &Kit) -> El {
+fn sidebar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     // One edge for the rows and the footer: parts::CORNER from the window's.
     let mut sb = Sidebar::new().label("Machines").inset(parts::CORNER);
     for m in &s.machines {
-        // + drafts a companion on a machine that answers; − removes an SSH target.
+        // + adds a companion on a machine that answers; − removes an SSH target.
         let mut buttons = Vec::new();
         if matches!(m.link, Link::Connected(_)) {
-            let name = m.name.clone();
-            buttons.push(
-                IconButton::new(&glyphs::PLUS)
-                    .variant(IconButtonVariant::GhostMuted)
-                    .control_size(ControlSize::Small)
-                    .label(format!("Draft a companion on {}", m.name))
-                    .on_press(move |s: &mut App| actions::begin_draft(s, name.clone()))
-                    .build(k)
-                    .key(format!("draft/{}", m.name)),
-            );
+            buttons.push(companions::add_menu(s, k, &m.name, layer));
         }
         if m.remote {
             let name = m.name.clone();
@@ -497,6 +494,19 @@ fn sidebar(s: &App, k: &Kit) -> El {
 fn toolbar(s: &App, k: &Kit) -> Toolbar {
     let mut bar = Toolbar::new();
     if let (Some(Selected::Companion(_)), Some(_)) = (&s.selected, &s.open) {
+        // Any companion's, whether it opens or not.
+        bar = bar.trailing(
+            parts::filled(
+                k,
+                &parts::EXPORT,
+                Some("Export…"),
+                "Export…",
+                None,
+                |s: &mut App, _| actions::begin_export(s),
+            )
+            .h(28.0)
+            .key("export-open"),
+        );
         // On a filled pill, so the switch's track shows off as well as on.
         bar = bar.trailing(
             row()
@@ -747,13 +757,15 @@ fn repair_status(
                 }
                 _ => None,
             });
-            let mut title = row().gap(8.0).center_y();
+            // Cancel on the title's line, so a bar runs the box's width.
+            let mut title = row().w_full().gap(8.0).center_y();
             if share.is_none() {
                 title = title.child(Spinner::new().size(12.0).build(k));
             }
-            let mut body = col()
-                .gap(8.0)
-                .child(title.child(para(k, format!("{what}…"))));
+            let title = title
+                .child(para(k, format!("{what}…")).grow(1.0).shrink())
+                .children(cancel);
+            let mut body = col().w_full().gap(8.0).child(title);
             body = match (share, progress) {
                 (Some((message, share)), _) => body.child(
                     Bar::new(Some(share))
@@ -765,7 +777,7 @@ fn repair_status(
                 (None, Some(p)) => body.child(meta(k, p.message.clone())),
                 (None, None) => body,
             };
-            Some(boxed(Tone::Neutral, body, cancel))
+            Some(boxed(Tone::Neutral, body, None))
         }
         Repair::Done { summary, notes } => {
             let body = col()

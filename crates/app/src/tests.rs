@@ -564,8 +564,8 @@ fn the_menu_items_have_their_shortcuts() {
     let items = crate::menu::items(&App::new(), true);
     assert_eq!(
         items.len(),
-        6,
-        "update, Settings…, Toggle Sidebar and the three zooms"
+        7,
+        "update, Settings…, Find Tics…, Toggle Sidebar and the three zooms"
     );
     use crate::menu::{ACTUAL_SIZE, SETTINGS, SIDEBAR, ZOOM_IN, ZOOM_OUT};
     for s in [SETTINGS, SIDEBAR, ACTUAL_SIZE, ZOOM_IN, ZOOM_OUT] {
@@ -1413,7 +1413,9 @@ fn a_draft_keeps_its_brief_when_it_fails_and_opens_the_companion_when_done() {
     let mut app = scene("overview");
     app.machines[0].client = Some(client);
     let mut rt = runtime(app);
-    press(&mut rt, &format!("draft/{THIS_MAC}"));
+    press(&mut rt, &format!("add/{THIS_MAC}"));
+    press(&mut rt, "add-draft");
+    assert!(rt.state.add_menu.is_none(), "choosing closes the menu");
     assert!(shown(&rt, "start-draft"));
     press(&mut rt, "draft-name");
     type_text(&mut rt, "Mara");
@@ -1451,6 +1453,132 @@ fn a_draft_keeps_its_brief_when_it_fails_and_opens_the_companion_when_done() {
         !sent(&asked, "list").is_empty(),
         "the machine is listed again"
     );
+}
+
+#[test]
+fn a_new_companion_with_a_pasted_persona_opens_on_its_soul_tab() {
+    let new = uuid::Uuid::now_v7();
+    let (client, asked) = answering(move |method, _| match method {
+        "init" => Some(Ok(json!({ "soul": "/souls/mara.md", "id": new }))),
+        "list" => Some(Ok(serde_json::to_value(fixtures::listed()).unwrap())),
+        _ => None,
+    });
+    let mut app = scene("overview");
+    app.machines[0].client = Some(client);
+    let mut rt = runtime(app);
+    press(&mut rt, &format!("add/{THIS_MAC}"));
+    press(&mut rt, "add-new");
+    assert!(
+        !shown(&rt, "new-body"),
+        "the template's persona needs no text"
+    );
+    press(&mut rt, "new-name");
+    type_text(&mut rt, "Mara");
+    press(&mut rt, "persona-own");
+    assert!(
+        rt.state.creating.as_ref().is_some_and(|c| !c.ready()),
+        "an empty persona of one's own is not ready"
+    );
+    press(&mut rt, "new-body");
+    type_text(&mut rt, "# Mara");
+    press(&mut rt, "create");
+    until(&mut rt, "Mara open", |rt| {
+        rt.state
+            .open
+            .as_ref()
+            .is_some_and(|o| o.key.companion == new)
+    });
+    assert_eq!(
+        sent(&asked, "init"),
+        [json!({ "name": "Mara", "body": "# Mara" })]
+    );
+    assert!(rt.state.creating.is_none());
+    assert_eq!(rt.state.tab, Tab::Soul);
+    assert!(says(&rt, "Created Mara"));
+}
+
+#[test]
+fn an_export_on_another_machine_refuses_a_relative_directory_before_sending() {
+    let (client, asked) = answering(|method, _| match method {
+        "export" => Some(Ok(json!({
+            "dir": "/home/jfa/kestrel-export",
+            "name": "Kestrel",
+            "id": fixtures::KESTREL,
+            "lore": [],
+            "lore_dir": "/home/jfa/.local/share/clanka/lore",
+        }))),
+        _ => None,
+    });
+    let mut app = scene("export");
+    let greeted = app.machines[0].link.clone();
+    let pi = app.machines.iter_mut().find(|m| m.name == "pi").unwrap();
+    pi.link = greeted;
+    pi.client = Some(client);
+    if let Some(e) = app.exporting.as_mut() {
+        e.key.machine = "pi".into();
+        e.dir = rune::TextEdit::new("kestrel-export");
+    }
+    let mut rt = runtime(app);
+    assert!(
+        !shown(&rt, "export-choose"),
+        "pi's folders are not this Mac's"
+    );
+    press(&mut rt, "export");
+    assert!(shown(&rt, "export-error") && says(&rt, "~/"));
+    assert!(rt.state.exporting.as_ref().unwrap().running.is_none());
+
+    rt.update(|s, _| s.exporting.as_mut().unwrap().dir = rune::TextEdit::new("~/kestrel-export"));
+    press(&mut rt, "export");
+    until(&mut rt, "the export", |rt| rt.state.exporting.is_none());
+    assert_eq!(
+        sent(&asked, "export"),
+        [json!({ "companion": fixtures::KESTREL, "dir": "~/kestrel-export" })],
+        "only the whole path was sent"
+    );
+}
+
+#[test]
+fn delete_the_export_asks_first() {
+    let (client, asked) = answering(|method, _| match method {
+        "export.remove" => Some(Ok(json!({ "left": ["notes.txt"] }))),
+        _ => None,
+    });
+    let mut app = scene("imported");
+    let greeted = app.machines[0].link.clone();
+    let oci = app
+        .machines
+        .iter_mut()
+        .find(|m| m.name == "oci-box")
+        .unwrap();
+    oci.link = greeted;
+    oci.client = Some(client);
+    let mut rt = runtime(app);
+    assert!(
+        !shown(&rt, "ask-remove"),
+        "an import that did not open keeps its export"
+    );
+    rt.update(|s, _| {
+        s.importing
+            .as_mut()
+            .unwrap()
+            .imported
+            .as_mut()
+            .unwrap()
+            .check = clanka_protocol::model::Check::Opened
+    });
+    settle(&mut rt);
+    press(&mut rt, "ask-remove");
+    assert!(shown(&rt, "remove-ask") && methods(&asked).is_empty());
+    press(&mut rt, "keep-export");
+    assert!(!shown(&rt, "remove-ask") && methods(&asked).is_empty());
+    press(&mut rt, "ask-remove");
+    press(&mut rt, "remove-export");
+    until(&mut rt, "the removal", |rt| shown(rt, "removed"));
+    assert_eq!(
+        sent(&asked, "export.remove"),
+        [json!({ "dir": "/home/jfa/kestrel-export" })]
+    );
+    assert!(says(&rt, "notes.txt is still in"));
 }
 
 #[test]
@@ -1517,20 +1645,20 @@ fn a_machines_name_collapses_its_rows_and_says_its_status_on_hover() {
     );
     // The + sits in the middle of the header's height, as the name does.
     let (_, middle) = rt.find(&head).unwrap();
-    let (_, plus) = rt.find(&format!("draft/{THIS_MAC}")).unwrap();
+    let (_, plus) = rt.find(&format!("add/{THIS_MAC}")).unwrap();
     assert!((middle - plus).abs() < 0.5, "{middle} vs {plus}");
     press(&mut rt, &head);
     assert!(!shown(&rt, &kestrel) && !shown(&rt, &format!("lore/{THIS_MAC}")));
     assert!(
-        shown(&rt, &format!("draft/{THIS_MAC}")),
+        shown(&rt, &format!("add/{THIS_MAC}")),
         "the + stays on the header"
     );
     // The other machines are not collapsed with it.
     assert!(rt.state.prefs.collapsed.len() == 1);
     // The + is the header's own button, not a toggle.
-    press(&mut rt, &format!("draft/{THIS_MAC}"));
-    assert!(rt.state.drafting.is_some() && rt.state.prefs.collapsed.len() == 1);
-    rt.update(|s, _| s.drafting = None);
+    press(&mut rt, &format!("add/{THIS_MAC}"));
+    assert!(rt.state.add_menu.is_some() && rt.state.prefs.collapsed.len() == 1);
+    rt.update(|s, _| s.add_menu = None);
     settle(&mut rt);
     press(&mut rt, &head);
     assert!(shown(&rt, &kestrel));
@@ -1662,12 +1790,17 @@ fn tidy_is_read_on_select_and_each_button_asks_before_sending_only_its_flag() {
                 .offers(crate::state::Chores::Apply)
         );
     }
+    // A stopped run looked at only part: no all-clear, and Refresh looks again.
     assert!(says(&rt, "Stopped partway"));
+    assert!(says(&rt, "Refresh looks at everything again"));
+    assert!(!says(&rt, "Nothing is left"));
+    assert!(!shown(&rt, "tidy-clean"));
 }
 
 #[test]
 fn stale_vectors_offer_a_rebuild_that_downloads_the_model_first_when_it_is_missing() {
-    let (mut fetched, mut rebuilt) = (false, false);
+    let (mut fetched, mut rebuilt, mut states) = (false, false, 0);
+    let (release, released) = channel::<()>();
     let (client, asked) = fake(move |m, send| {
         let Message::Request { id, method, .. } = m else {
             return;
@@ -1679,6 +1812,11 @@ fn stale_vectors_offer_a_rebuild_that_downloads_the_model_first_when_it_is_missi
             )),
             "overview" => Ok(serde_json::to_value(fixtures::overview()).unwrap()),
             "embedding.state" => {
+                // The read the question asks for is held until the test says.
+                states += 1;
+                if states == 2 {
+                    let _ = released.recv();
+                }
                 let missing: &[&str] = if fetched { &[] } else { &["model.onnx"] };
                 Ok(serde_json::to_value(fixtures::model_state(missing)).unwrap())
             }
@@ -1711,6 +1849,13 @@ fn stale_vectors_offer_a_rebuild_that_downloads_the_model_first_when_it_is_missi
     assert!(!says(&rt, "could not be opened"));
 
     press(&mut rt, "notice-rebuild");
+    // Asked before the model's state is in, the yes does nothing: it would
+    // rebuild without the model it needs.
+    assert!(!rt.state.confirmable());
+    press(&mut rt, "confirm");
+    rt.update(|s, _| actions::confirm(s));
+    assert!(rt.state.open.as_ref().unwrap().asking.is_some());
+    release.send(()).unwrap();
     until(&mut rt, "the model's state", |rt| {
         rt.state.machines[0].model.value.is_some() && says(rt, "Download the model and rebuild")
     });
@@ -1731,4 +1876,118 @@ fn stale_vectors_offer_a_rebuild_that_downloads_the_model_first_when_it_is_missi
     assert!(at("embedding.download") < at("doctor.reembed"), "{m:?}");
     assert!(says(&rt, "Rebuilt the vectors of 12 memories"));
     assert!(!shown(&rt, "stale-vectors"));
+}
+
+#[test]
+fn tidy_reads_again_when_come_back_to_and_refresh_elsewhere_does_not_read_it() {
+    let mut looks = 0;
+    let (client, asked) = fake(move |m, send| {
+        let Message::Request { id, method, .. } = m else {
+            return;
+        };
+        let value = match method.as_str() {
+            "embedding.state" => serde_json::to_value(fixtures::model_state(&[])).unwrap(),
+            "tidy" => {
+                // The first look finds chores; by the second they were settled.
+                looks += 1;
+                let report = if looks == 1 {
+                    fixtures::tidy_report()
+                } else {
+                    fixtures::tidy_clean()
+                };
+                serde_json::to_value(report).unwrap()
+            }
+            _ => json!([]),
+        };
+        send(reply(id, value));
+    });
+    let mut app = scene("overview");
+    app.machines[0].client = Some(client);
+    let mut rt = runtime(app);
+    let tidy = format!("tidy/{THIS_MAC}");
+    press(&mut rt, &tidy);
+    until(&mut rt, "the first report", |rt| shown(rt, "ask-apply"));
+    until(&mut rt, "the first report", |rt| {
+        rt.state.tidy.as_ref().unwrap().report.value.is_some()
+    });
+    assert_eq!(sent(&asked, "tidy").len(), 1);
+
+    // Off to a companion, where Refresh does not open every companion again.
+    press(&mut rt, &format!("companion/{THIS_MAC}/{KESTREL}"));
+    press(&mut rt, "refresh");
+    std::thread::sleep(Duration::from_millis(50));
+    settle(&mut rt);
+    assert!(
+        sent(&asked, "tidy").is_empty(),
+        "Refresh away from Tidy read it"
+    );
+
+    // Back on the page, it looks again.
+    press(&mut rt, &tidy);
+    until(&mut rt, "the second report", |rt| shown(rt, "tidy-clean"));
+    assert_eq!(sent(&asked, "tidy").len(), 1);
+}
+
+#[test]
+fn a_go_button_on_unsaid_facts_shows_only_those_in_memories() {
+    let (client, _asked) = answering(|method, _| {
+        Some(Ok(match method {
+            "overview" => serde_json::to_value(fixtures::overview()).unwrap(),
+            "memories" => serde_json::to_value(fixtures::memories()).unwrap(),
+            "doctor.check_facts" => serde_json::to_value(fixtures::issues()).unwrap(),
+            _ => json!([]),
+        }))
+    });
+    let mut app = scene("tidy");
+    app.machines[0].client = Some(client);
+    // Wren's section alone, so its rows are on screen.
+    let mut report = fixtures::tidy_report();
+    report.sections.retain(
+        |s| matches!(s.head, clanka_protocol::model::TidyHead::Companion { id, .. } if id == WREN),
+    );
+    app.tidy.as_mut().unwrap().report = Data::ready(report);
+    let mut rt = runtime(app);
+    // Wren's third chore: facts never said.
+    press(&mut rt, "go/0/2");
+    assert_eq!(rt.state.tab, Tab::Memories);
+    until(&mut rt, "the memories and the facts", |rt| {
+        let open = rt.state.open.as_ref().unwrap();
+        open.memories.value.is_some() && open.issues.value.is_some()
+    });
+    let open = rt.state.open.as_ref().unwrap();
+    assert_eq!(open.key.companion, WREN);
+    let unsaid = open.unsaid();
+    assert!(!open.shown.is_empty());
+    let memories = open.memories.value.as_ref().unwrap();
+    assert!(
+        open.shown.iter().all(|&i| unsaid.contains(&memories[i].id)),
+        "only the memories with a fact never said"
+    );
+    assert!(open.shown.len() < memories.len());
+}
+
+#[test]
+fn a_download_on_the_tidy_page_reads_the_model_and_the_report_again() {
+    let (client, asked) = answering(|method, _| {
+        Some(Ok(match method {
+            "embedding.download" => {
+                json!({ "model": "all-MiniLM-L6-v2-q", "dir": "/m", "fetched": ["model.onnx"] })
+            }
+            "embedding.state" => serde_json::to_value(fixtures::model_state(&[])).unwrap(),
+            "tidy" => serde_json::to_value(fixtures::tidy_clean()).unwrap(),
+            _ => json!([]),
+        }))
+    });
+    let mut app = scene("model-missing");
+    app.machines[0].client = Some(client);
+    let mut rt = runtime(app);
+    press(&mut rt, "download");
+    until(&mut rt, "the report read again", |rt| {
+        shown(rt, "tidy-clean")
+    });
+    assert!(!rt.state.machines[0].model_missing());
+    let m = methods(&asked);
+    let at = |name: &str| m.iter().position(|m| m == name).expect(name);
+    assert!(at("embedding.download") < at("tidy"), "{m:?}");
+    assert!(says(&rt, "Downloaded 1 file of all-MiniLM-L6-v2-q."));
 }

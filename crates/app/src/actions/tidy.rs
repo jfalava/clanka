@@ -13,8 +13,15 @@ use uuid::Uuid;
 /// Shows a machine's Tidy page, read again unless it is the one shown.
 pub fn select_tidy(app: &mut App, machine: String) {
     app.menu = None;
-    app.selected = Some(Selected::Tidy(machine.clone()));
-    if app.tidy.as_ref().is_some_and(|p| p.machine == machine) {
+    let shown = Some(Selected::Tidy(machine.clone()));
+    let came_back = app.selected != shown;
+    app.selected = shown;
+    if let Some(page) = app.tidy.as_ref().filter(|p| p.machine == machine) {
+        // What was settled elsewhere shows when the page is come back to,
+        // unless a run or a download is at work on it.
+        if came_back && !page.busy() {
+            load_tidy(app);
+        }
         return;
     }
     app.tidy = Some(TidyPage::new(machine));
@@ -33,6 +40,14 @@ pub fn load_tidy(app: &mut App) {
         sleep: false,
         strike_repeats: false,
     };
+    // A run answers with its own report: a look beside it would race it.
+    if running_chores(app) {
+        load_model(app, &machine);
+        return;
+    }
+    let Some(page) = app.tidy.as_mut() else {
+        return;
+    };
     let old = page.report.loading.take();
     if let (Some(old), Some(client)) = (old, client_of(app, &machine)) {
         client.abandon(old);
@@ -41,6 +56,28 @@ pub fn load_tidy(app: &mut App) {
     let sent = send::<Tidy>(app, &machine, &order, Purpose::TidyReport);
     if let Some(page) = app.tidy.as_mut() {
         page.report.asked(sent);
+    }
+}
+
+/// Whether one of the page's buttons is at work, rather than a download.
+fn running_chores(app: &App) -> bool {
+    let Some(page) = &app.tidy else {
+        return false;
+    };
+    let Repair::Running { id, .. } = page.status else {
+        return false;
+    };
+    app.machine(&page.machine)
+        .and_then(|m| m.client.as_ref())
+        .and_then(|c| c.pending(id))
+        .is_some_and(|p| matches!(p.purpose, Purpose::TidyRun(_)))
+}
+
+/// After a download or a run on `machine`: the open companion on it is read
+/// again, since what kept it from opening may be gone.
+fn reopen(app: &mut App, machine: &str) {
+    if app.open.as_ref().is_some_and(|o| o.key.machine == machine) {
+        super::load_companion(app);
     }
 }
 
@@ -153,7 +190,13 @@ pub(super) fn answer(
                     },
                     Err(why) => Repair::failed("The download did not go through", why),
                 };
-                load_model(app, machine);
+                // The model's state, and the report the missing model shaped.
+                if matches!(&app.selected, Some(Selected::Tidy(m)) if m == machine) {
+                    load_tidy(app);
+                } else {
+                    load_model(app, machine);
+                }
+                reopen(app, machine);
                 return;
             }
             match parse::<TidyReport>(outcome) {
@@ -165,13 +208,14 @@ pub(super) fn answer(
             }
             // A compaction changes the sizes the sidebar shows.
             list_machine(app, machine);
+            reopen(app, machine);
         }
         _ => {}
     }
 }
 
 /// How a run went: what it did, what is left, and whether it stopped.
-fn ran(report: &TidyReport) -> Repair {
+pub fn ran(report: &TidyReport) -> Repair {
     let done = report
         .sections
         .iter()
@@ -182,13 +226,18 @@ fn ran(report: &TidyReport) -> Repair {
         0 => "Nothing was done.".to_owned(),
         n => format!("Done: {}.", text::plural(n, "chore", "chores")),
     };
-    summary.push_str(&match report.left {
-        0 => " Nothing is left.".to_owned(),
-        n => format!(" {} left.", text::plural(n, "chore", "chores")),
-    });
     let notes = if report.stopped {
-        vec!["Stopped partway: the chores done before it stopped stay done.".to_owned()]
+        // It did not look at everything, so what is left is not known.
+        vec![
+            "Stopped partway: the chores done before it stopped stay done. Refresh looks at \
+             everything again."
+                .to_owned(),
+        ]
     } else {
+        summary.push_str(&match report.left {
+            0 => " Nothing is left.".to_owned(),
+            n => format!(" {} left.", text::plural(n, "chore", "chores")),
+        });
         Vec::new()
     };
     Repair::Done { summary, notes }

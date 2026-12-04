@@ -5,9 +5,9 @@
 use crate::editor::Target;
 use crate::rpc::Client;
 use clanka_protocol::model::{
-    Chore, Deletion, Detail, FactIssue, Found, Level, Lint, Listed, LoreEntry, LoreIndex, LoreLine,
-    LoreLint, LoreNote, Memory, MemoryType, ModelState, Overview, RollbackPlan, Section, Status,
-    StruckBy, TidyHead, TidyReport, WriteEntry,
+    Chore, Deletion, Detail, ExportRemoved, FactIssue, Found, Imported, Level, Lint, Listed,
+    LoreEntry, LoreIndex, LoreLine, LoreLint, LoreNote, Memory, MemoryType, ModelState, Overview,
+    ReplyTics, RollbackPlan, Section, Status, StruckBy, TidyHead, TidyReport, TidyStep, WriteEntry,
 };
 use clanka_protocol::{Greeting, Progress};
 use rune::{TextEdit, Waker};
@@ -65,6 +65,22 @@ pub enum Purpose {
     TidyRun(Chores),
     /// The Tidy page's Download.
     Download,
+    /// New companion's `init`, Export's `export`, Import's `import` and its
+    /// Delete the export's `export.remove`, and Find Tics' `tics`.
+    Init,
+    Export,
+    Import,
+    ExportRemove,
+    Tics,
+}
+
+/// Whom a section of tidy's report is about.
+pub fn whose(head: &TidyHead) -> String {
+    match head {
+        TidyHead::Companion { name, .. } => name.clone(),
+        TidyHead::Unloaded { soul } => soul.rsplit('/').next().unwrap_or(soul).to_owned(),
+        TidyHead::Lore { .. } => "The lore".into(),
+    }
 }
 
 /// What a button of the Tidy page has tidy do.
@@ -79,25 +95,71 @@ pub enum Chores {
 }
 
 impl Chores {
-    /// Whether this button does `chore`, a chore left in the report.
-    pub fn does(self, chore: &Chore) -> bool {
-        match self {
-            Chores::Apply => matches!(
-                chore,
-                Chore::StaleVectors | Chore::QueuedLore { .. } | Chore::FreeSpace { .. }
+    /// What this button would do about `chore` in the section `head`, as a
+    /// line of its question; `None` when the chore is not this button's. A
+    /// chore that failed in a run is tried again.
+    pub fn line(self, head: &TidyHead, chore: &Chore) -> Option<String> {
+        let who = whose(head);
+        let lines = |n: usize| crate::text::plural(n, "line", "lines");
+        Some(match (self, chore) {
+            (Chores::Apply, Chore::StaleVectors) => format!("Rebuild {who}'s vectors"),
+            (
+                Chores::Apply,
+                Chore::Skipped {
+                    step: TidyStep::Rebuilding,
+                    ..
+                },
+            ) => format!("Try again to rebuild {who}'s vectors"),
+            (Chores::Apply, Chore::QueuedLore { lines: n }) => {
+                format!("Write {} of {who}'s to the lore", lines(*n))
+            }
+            (Chores::Apply, Chore::FlushFailed { lines: n, .. }) => {
+                format!("Try again to write {} of {who}'s to the lore", lines(*n))
+            }
+            (Chores::Apply, Chore::FreeSpace { bytes }) => format!(
+                "Compact {who}'s database, giving back {}",
+                crate::text::megabytes(*bytes)
             ),
-            Chores::Sleep => matches!(chore, Chore::Unslept { .. }),
-            Chores::Strike => matches!(chore, Chore::Repeated { .. }),
-        }
+            (
+                Chores::Apply,
+                Chore::Skipped {
+                    step: TidyStep::Compacting,
+                    ..
+                },
+            ) => format!("Try again to compact {who}'s database"),
+            (Chores::Sleep, Chore::Unslept { nights }) => format!(
+                "{who} sleeps on {}",
+                crate::text::plural(*nights, "night", "nights")
+            ),
+            (Chores::Sleep, Chore::SleepFailed { .. }) => {
+                format!("Try again to sleep on {who}'s nights")
+            }
+            (
+                Chores::Strike,
+                Chore::Repeated {
+                    entry,
+                    name,
+                    line,
+                    earlier,
+                },
+            ) => format!("{entry}: {name}'s [{line}], a repeat of [{earlier}]"),
+            _ => return None,
+        })
     }
 
-    /// The chores in `report` this button would do, with the section each is in.
-    pub fn in_report(self, report: &TidyReport) -> Vec<(&TidyHead, &Chore)> {
+    /// Whether this button does `chore`, a chore left in the report.
+    pub fn does(self, chore: &Chore) -> bool {
+        // Any head will do: only the chore decides.
+        self.line(&TidyHead::Lore { dir: String::new() }, chore)
+            .is_some()
+    }
+
+    /// What this button would do about the chores in `report`, a line each.
+    pub fn in_report(self, report: &TidyReport) -> Vec<String> {
         report
             .sections
             .iter()
-            .flat_map(|s| s.chores.iter().map(move |c| (&s.head, c)))
-            .filter(|(_, c)| self.does(c))
+            .flat_map(|s| s.chores.iter().filter_map(|c| self.line(&s.head, c)))
             .collect()
     }
 }
@@ -188,6 +250,16 @@ impl Machine {
             .value
             .as_ref()
             .is_some_and(|m| !m.missing.is_empty())
+    }
+
+    /// Whether a rebuild must download the model first, from the last read
+    /// of it: `None` while that read is out. A read that failed says no, and
+    /// the rebuild is tried as it is.
+    pub fn rebuild_downloads(&self) -> Option<bool> {
+        if self.model.loading.is_some() {
+            return None;
+        }
+        Some(self.model.error.is_none() && self.model_missing())
     }
 }
 
@@ -672,6 +744,100 @@ impl Drafting {
     }
 }
 
+/// New companion: `init` on `machine`, with the template's persona or the
+/// body given.
+pub struct Creating {
+    pub machine: String,
+    pub name: TextEdit,
+    /// A persona of one's own, pasted or read from a file, in place of the template's.
+    pub own: bool,
+    pub body: TextEdit,
+    /// The `init` at work, which downloads the model first when it is not there.
+    pub running: Option<u64>,
+    pub error: Option<String>,
+}
+
+impl Creating {
+    pub fn new(machine: impl Into<String>) -> Self {
+        Self {
+            machine: machine.into(),
+            name: TextEdit::new(""),
+            own: false,
+            body: TextEdit::new(""),
+            running: None,
+            error: None,
+        }
+    }
+
+    pub fn ready(&self) -> bool {
+        self.running.is_none()
+            && !self.name.text.trim().is_empty()
+            && (!self.own || !self.body.text.trim().is_empty())
+    }
+}
+
+/// A directory to send to a machine: absolute, or under `~/`, as `clanka
+/// rpc` takes it. Anything else would mean the server's working directory.
+pub fn directory(typed: &str) -> Result<String, String> {
+    let dir = typed.trim();
+    if dir.starts_with('/') || dir.starts_with("~/") {
+        Ok(dir.to_owned())
+    } else {
+        Err("Give the whole path: one starting with / or with ~/.".into())
+    }
+}
+
+/// Export…: the open companion written to a new directory on its machine.
+pub struct Exporting {
+    pub key: CompanionKey,
+    pub name: String,
+    pub dir: TextEdit,
+    pub running: Option<u64>,
+    pub error: Option<String>,
+}
+
+/// Import… on a machine, and once it is done, what came of it.
+pub struct Importing {
+    pub machine: String,
+    pub dir: TextEdit,
+    pub running: Option<u64>,
+    pub error: Option<String>,
+    pub imported: Option<Imported>,
+    /// The directory it was imported from, for Delete the export….
+    pub from: String,
+    pub removal: Removal,
+}
+
+/// Delete the export…, after an import that opened.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Removal {
+    None,
+    Asking,
+    Running(u64),
+    Done(ExportRemoved),
+    Failed(String),
+}
+
+impl Importing {
+    pub fn new(machine: impl Into<String>, dir: &str) -> Self {
+        Self {
+            machine: machine.into(),
+            dir: TextEdit::new(dir),
+            running: None,
+            error: None,
+            imported: None,
+            from: String::new(),
+            removal: Removal::None,
+        }
+    }
+}
+
+/// Find Tics…: replies pasted one at a time, read by This Mac's `clanka rpc`.
+pub struct Tics {
+    pub reply: TextEdit,
+    pub found: Data<Vec<ReplyTics>>,
+}
+
 /// The add-machine dialog.
 pub struct Adding {
     pub target: TextEdit,
@@ -813,6 +979,12 @@ pub struct App {
     pub adding: Option<Adding>,
     /// The Draft dialog, while it is open.
     pub drafting: Option<Drafting>,
+    /// The machine whose + menu is open.
+    pub add_menu: Option<String>,
+    pub creating: Option<Creating>,
+    pub exporting: Option<Exporting>,
+    pub importing: Option<Importing>,
+    pub tics: Option<Tics>,
     /// Which drop-down menu is open.
     pub menu: Option<&'static str>,
     /// What a text field edits when what it belonged to has just gone.
@@ -895,6 +1067,11 @@ impl App {
             doctor: HashSet::new(),
             adding: None,
             drafting: None,
+            add_menu: None,
+            creating: None,
+            exporting: None,
+            importing: None,
+            tics: None,
             menu: None,
             scratch: TextEdit::new(""),
             update: None,
@@ -945,6 +1122,20 @@ impl App {
     /// persona choices, which open it, would answer that it is not there.
     pub fn ever_opened(&self, key: &CompanionKey) -> bool {
         self.listed(key).is_some_and(|l| l.db_bytes.is_some())
+    }
+
+    /// Whether the open companion's question can be answered yes: as
+    /// `Open::confirmable`, and a rebuild only once the model's state is in,
+    /// since that decides whether it downloads the model first.
+    pub fn confirmable(&self) -> bool {
+        let Some(open) = &self.open else {
+            return false;
+        };
+        open.confirmable()
+            && (!matches!(open.asking, Some(Asking::Reembed))
+                || self
+                    .machine(&open.key.machine)
+                    .is_none_or(|m| m.rebuild_downloads().is_some()))
     }
 
     /// Whether repairs are on for the companion being looked at.

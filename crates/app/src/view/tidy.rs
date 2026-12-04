@@ -5,7 +5,7 @@
 
 use super::parts::{mark, meta, nothing, notice, scroll};
 use crate::actions;
-use crate::state::{App, Chores, CompanionKey, Repair, Tab, TidyPage};
+use crate::state::{App, Chores, CompanionKey, Repair, Tab, TidyPage, whose};
 use crate::text;
 use clanka_protocol::model::{Chore, ChoreState, TidyHead, TidyReport, TidyStep};
 use jfalava_ui_rune::{SettingsGroup, SettingsRow, Tone, display};
@@ -75,15 +75,26 @@ fn worded(chore: &Chore, model_missing: bool) -> (String, String, Go) {
                 TidyStep::Opening => "Opening it",
                 TidyStep::Compacting => "Compacting its database",
             };
+            // A look reports a skipped open too: only the chores' own steps
+            // are Do the chores…'s to try again.
+            let again = match step {
+                TidyStep::Opening => "Refresh looks again",
+                TidyStep::Rebuilding | TidyStep::Compacting => "Do the chores… tries again",
+            };
             match error {
                 None => (
                     format!("{what} was skipped"),
-                    "Another process was writing to it, such as a Hermes gateway. Try again \
-                     when it is idle."
-                        .into(),
+                    format!(
+                        "Another process was writing to it, such as a Hermes gateway. {again} \
+                         when it is idle."
+                    ),
                     Go::Nowhere,
                 ),
-                Some(error) => (format!("{what} failed"), error.clone(), Go::Nowhere),
+                Some(error) => (
+                    format!("{what} failed"),
+                    format!("{error}. {again}."),
+                    Go::Nowhere,
+                ),
             }
         }
         Chore::DoesNotOpen { .. } if model_missing => (
@@ -139,7 +150,7 @@ fn worded(chore: &Chore, model_missing: bool) -> (String, String, Go) {
         ),
         Chore::SleepFailed { error } => (
             "Sleeping on the nights left failed".into(),
-            error.clone(),
+            format!("{error}. Sleep on the nights left… tries again."),
             Go::Nowhere,
         ),
         Chore::QueuedLore { lines } => (
@@ -160,7 +171,7 @@ fn worded(chore: &Chore, model_missing: bool) -> (String, String, Go) {
                 "{} could not be written to the lore",
                 n(*lines, "line", "lines")
             ),
-            error.clone(),
+            format!("{error}. Do the chores… tries again."),
             Go::Nowhere,
         ),
         Chore::Size { bytes } => (
@@ -224,15 +235,6 @@ fn worded(chore: &Chore, model_missing: bool) -> (String, String, Go) {
         ),
     };
     (title, says, go)
-}
-
-/// Whom a section of the report is about.
-pub(super) fn whose(head: &TidyHead) -> String {
-    match head {
-        TidyHead::Companion { name, .. } => name.clone(),
-        TidyHead::Unloaded { soul } => soul.rsplit('/').next().unwrap_or(soul).to_owned(),
-        TidyHead::Lore { .. } => "The lore".into(),
-    }
 }
 
 pub fn page(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -429,25 +431,38 @@ fn looking(s: &App, page: &TidyPage) -> String {
 fn sections(s: &App, page: &TidyPage, report: &TidyReport, k: &Kit) -> Vec<El> {
     let model_missing = s.machine(&page.machine).is_some_and(|m| m.model_missing());
     let mut out = Vec::new();
-    if report.stopped {
-        out.push(
-            notice(
-                k,
-                Tone::Warning,
-                "Stopped partway: this is what it got to, and the chores done before it \
-                 stopped stay done.",
-            )
-            .key("tidy-stopped"),
-        );
-    }
-    out.push(match report.left {
-        0 => notice(
+    // A stopped run did not look at everything: its count is no all-clear.
+    out.push(match (report.stopped, report.left) {
+        (true, left) => notice(
             k,
-            Tone::Success,
-            format!("Nothing is left to do on {}.", page.machine),
+            Tone::Warning,
+            format!(
+                "Stopped partway: this is only what it got to{}, and the chores done before it \
+                 stopped stay done. Refresh looks at everything again.",
+                match left {
+                    0 => String::new(),
+                    n => format!(", where {} left", text::plural(n, "chore is", "chores are")),
+                }
+            ),
         )
-        .key("tidy-clean"),
-        n => meta(k, format!("{} left.", text::plural(n, "chore", "chores"))).key("tidy-left"),
+        .key("tidy-stopped"),
+        (false, 0) => {
+            let place = page
+                .companion
+                .and_then(|c| {
+                    companions(s, &page.machine)
+                        .into_iter()
+                        .find(|(id, _)| *id == c)
+                })
+                .map_or_else(
+                    || format!("on {}", page.machine),
+                    |(_, name)| format!("for {name}"),
+                );
+            notice(k, Tone::Success, format!("Nothing is left to do {place}.")).key("tidy-clean")
+        }
+        (false, n) => {
+            meta(k, format!("{} left.", text::plural(n, "chore", "chores"))).key("tidy-left")
+        }
     });
     for (i, section) in report.sections.iter().enumerate() {
         if section.chores.is_empty() {
