@@ -17,10 +17,16 @@
     "/app/doctor.png",
     "/app/doctor/index.md",
     "/app/doctor/index.mdx",
+    "/app/draft.png",
     "/app/index.md",
     "/app/index.mdx",
     "/app/llms.txt",
     "/app/log.png",
+    "/app/lore",
+    "/app/lore-tab.png",
+    "/app/lore.png",
+    "/app/lore/index.md",
+    "/app/lore/index.mdx",
     "/app/memories.png",
     "/app/overview.png",
     "/app/recall.png",
@@ -30,6 +36,7 @@
     "/app/settings-machines.png",
     "/app/settings/index.md",
     "/app/settings/index.mdx",
+    "/app/soul.png",
     "/app/update-banner.png",
     "/app/updates",
     "/app/updates/index.md",
@@ -152,6 +159,7 @@
     "/og/app.png",
     "/og/app/companions.png",
     "/og/app/doctor.png",
+    "/og/app/lore.png",
     "/og/app/settings.png",
     "/og/app/updates.png",
     "/og/cli.png",
@@ -220,5 +228,5 @@
     "docs": ""
   },
   "opaqueNamespaces": [],
-  "builtAt": "2026-12-03T22:37:39.038Z"
+  "builtAt": "2026-12-04T17:13:17.381Z"
 }

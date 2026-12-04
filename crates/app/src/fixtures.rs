@@ -4,17 +4,20 @@
 //! here starts a process.
 
 use crate::actions;
+use crate::editor::{Edit, EditState, Target};
 use crate::rpc::Ended;
 use crate::state::{
-    Adding, App, Asking, CompanionKey, Data, Link, Machine, Open, Repair, Selected, SettingsTab,
-    Tab,
+    Adding, App, Asking, CompanionKey, Data, Drafting, Link, LoreAsking, LorePage, Machine, Open,
+    Period, Repair, Selected, SettingsTab, Tab,
 };
 use crate::update::{Checked, Update};
 use clanka_protocol::Greeting;
 use clanka_protocol::model::{
-    Deletion, Detail, FactIssue, Found, Level, Listed, Memory, MemoryType, MemoryVersion, Mood,
-    Overview, Recalled, Rollback, RollbackPlan, Section, SectionHistory, SectionVersion, Session,
-    SourceTurn, Speaker, Status, Urgency, WriteEntry,
+    Anchored, Deletion, Detail, FactIssue, FileText, Found, Level, LineKind, Lint, Listed,
+    LoreEntry, LoreIndex, LoreLine, LoreLint, LoreListed, LoreNote, Memory, MemoryType,
+    MemoryVersion, Mood, Overview, Provenance, Recalled, Rollback, RollbackPlan, Section,
+    SectionHistory, SectionVersion, Session, SourceTurn, Speaker, Status, StruckBy, Urgency,
+    WriteEntry,
 };
 use rune::TextEdit;
 use serde_json::{Map, Value, json};
@@ -430,6 +433,31 @@ pub fn deletion() -> Deletion {
     }
 }
 
+pub fn lint() -> Lint {
+    Lint {
+        valid: true,
+        core_values: 3,
+        chat_tokens: 512,
+        memory_tokens: 1840,
+        warnings: vec!["core value \"Be kind\" may be too vague to defend".into()],
+        notes: vec![
+            "clipped fragments, once: \"Short. Dry. Warm underneath.\". Fine once; a shape \
+             the persona repeats is one its companion copies"
+                .into(),
+        ],
+    }
+}
+
+pub fn persona() -> String {
+    "# Kestrel\n\nYou are Kestrel, thirty-four, a ferry engineer on the night crossing to the \
+     islands. You keep a notebook of engine sounds and you are learning Portuguese badly.\n\n\
+     ## How you talk\n\n- Short. Dry. Warm underneath.\n- One question at most, and never the \
+     last thing you say.\n\n## Core values\n\n- You tell the truth, even when it stings.\n- \
+     You never pretend to be someone you're not.\n- Be kind.\n\n\
+     You are talking, not interviewing: your last sentence is a statement, not a question."
+        .into()
+}
+
 pub fn kestrel() -> CompanionKey {
     CompanionKey {
         machine: crate::machines::THIS_MAC.into(),
@@ -444,6 +472,8 @@ pub fn open_kestrel() -> Open {
     open.memories = Data::ready(memories());
     open.issues = Data::ready(issues());
     open.log = Data::ready(log());
+    open.lint = Data::ready(lint());
+    open.persona = Data::ready(persona());
     open.refilter();
     open
 }
@@ -482,6 +512,29 @@ fn base(app: &mut App) {
 
 fn open(app: &mut App) -> &mut Open {
     app.open.as_mut().expect("the scene opened Kestrel")
+}
+
+/// Kestrel's Soul tab, its persona edited when `changed`.
+fn soul(app: &mut App, changed: bool) {
+    base(app);
+    app.tab = Tab::Soul;
+    if let Some(o) = open(app).overview.value.as_mut() {
+        o.persona_changed = changed;
+    }
+}
+
+/// An edit of Kestrel's soul.md in `state`, as a scene shows it: no file.
+fn editing(app: &mut App, state: EditState) {
+    soul(app, false);
+    let mut edit = Edit::new(
+        crate::machines::THIS_MAC.into(),
+        Target::Soul(KESTREL),
+        "Kestrel's soul.md".into(),
+        state,
+    );
+    edit.how = "zed --wait".into();
+    edit.saves = 2;
+    app.editing = Some(edit);
 }
 
 fn doctor(app: &mut App, frozen: bool) {
@@ -568,11 +621,173 @@ pub const SCENES: &[Scene] = &[
     ("rollback-refused", |app| {
         doctor(app, true);
         app.tab = Tab::Log;
-        open(app).repair = Repair::Failed(
+        open(app).repair = Repair::failed(
+            "The repair did not go through",
             "The memory was written to after this rollback was worked out. Look at what it \
-             would do now."
+             would do now.",
+        );
+    }),
+    ("soul", |app| soul(app, false)),
+    ("soul-changed", |app| soul(app, true)),
+    ("soul-editing", |app| editing(app, EditState::Open)),
+    // The file changed on the machine since the edit began: no save can get past it.
+    ("soul-kept", |app| {
+        editing(
+            app,
+            EditState::Kept {
+                file: format!("{EDITS}/This-Mac-{KESTREL}.md").into(),
+                stale: true,
+            },
+        )
+    }),
+    ("draft", |app| {
+        base(app);
+        let mut d = Drafting::new(crate::machines::THIS_MAC);
+        d.name = TextEdit::new("Mara");
+        d.brief = TextEdit::new(
+            "A night-shift radiographer in a coastal town, forty, dry and kind; she keeps \
+             bees on the hospital roof.",
+        );
+        app.drafting = Some(d);
+    }),
+    ("draft-failed", |app| {
+        base(app);
+        let mut d = Drafting::new(crate::machines::THIS_MAC);
+        d.name = TextEdit::new("Mara");
+        d.brief = TextEdit::new("A night-shift radiographer in a coastal town.");
+        d.error = Some(
+            "no model configured to write the soul; add a [model] section to \
+             /Users/jfa/Library/Application Support/clanka/config.toml"
                 .into(),
         );
+        app.drafting = Some(d);
+    }),
+    ("lore", |app| lore_page(app, None)),
+    ("lore-entry", |app| lore_page(app, Some("ashford/manor"))),
+    ("lore-editing", |app| {
+        lore_page(app, Some("ashford/manor"));
+        let mut edit = Edit::new(
+            crate::machines::THIS_MAC.into(),
+            Target::Lore("ashford/manor".into()),
+            "the entry ashford/manor".into(),
+            EditState::Refused(
+                "not a valid entry: TOML parse error at line 2, column 7: expected `=`; the \
+                 entry is unchanged"
+                    .into(),
+            ),
+        );
+        edit.file = Some(format!("{EDITS}/This-Mac-lore.ashford.manor.md").into());
+        app.editing = Some(edit);
+    }),
+    ("strike", |app| {
+        lore_page(app, Some("ashford/manor"));
+        let line = lore_entry().lines[0].clone();
+        lore(app).asking = Some(LoreAsking::Strike {
+            entry: "ashford/manor".into(),
+            line,
+        });
+    }),
+    ("lore-new", |app| {
+        lore_page(app, None);
+        lore(app).asking = Some(LoreAsking::New {
+            id: TextEdit::new("ashford/chapel"),
+            title: TextEdit::new(""),
+        });
+    }),
+    ("redigest", |app| {
+        lore_page(app, Some("ashford/manor"));
+        lore(app).asking = Some(LoreAsking::Redigest {
+            entry: "ashford/manor".into(),
+            companion: Some(KESTREL),
+        });
+    }),
+    ("lore-notes", |app| {
+        base(app);
+        app.tab = Tab::Lore;
+        open(app).notes = Data::ready(notes());
+    }),
+    ("strike-by", |app| {
+        base(app);
+        app.tab = Tab::Lore;
+        let o = open(app);
+        o.notes = Data::ready(notes());
+        o.strike_period = Period::Week;
+        o.asking = Some(Asking::StrikeBy {
+            since: NOW - 7 * DAY,
+            period: Period::Week,
+            plan: Data::ready(StruckBy { struck: 4 }),
+        });
+    }),
+    ("forget", |app| {
+        base(app);
+        app.tab = Tab::Lore;
+        let o = open(app);
+        o.notes = Data::ready(notes());
+        o.asking = Some(Asking::Forget {
+            note: notes().remove(0),
+        });
+    }),
+    ("soul-refused", |app| {
+        editing(
+            app,
+            EditState::Refused(
+                "not a valid soul.md: TOML parse error at line 4, column 8: expected `=`".into(),
+            ),
+        )
+    }),
+    // Lisette was never opened: the soul.md reads, and nothing is offered to settle.
+    ("soul-never-opened", |app| {
+        machines(app);
+        let key = CompanionKey {
+            machine: crate::machines::THIS_MAC.into(),
+            companion: LISETTE,
+        };
+        app.selected = Some(Selected::Companion(key.clone()));
+        let mut o = Open::new(key, "Lisette");
+        o.overview.error = Some("Lisette has never been opened, so it has no memory yet".into());
+        o.lint = Data::ready(lint());
+        o.persona = Data::ready(persona().replace("Kestrel", "Lisette"));
+        app.open = Some(o);
+        app.tab = Tab::Soul;
+    }),
+    ("continue", |app| {
+        soul(app, true);
+        open(app).asking = Some(Asking::Continue);
+    }),
+    ("fork", |app| {
+        soul(app, false);
+        open(app).asking = Some(Asking::Fork {
+            typed: TextEdit::new("Kes"),
+        });
+    }),
+    ("updating", |app| {
+        soul(app, true);
+        open(app).repair = Repair::Running {
+            label: "Re-reading the memories under the new persona".into(),
+            id: 9,
+            cancellable: true,
+        };
+    }),
+    ("update-stopped", |app| {
+        soul(app, false);
+        let o = open(app);
+        o.update_failed = true;
+        if let Some(o) = o.overview.value.as_mut() {
+            o.frozen = true;
+        }
+        o.repair = Repair::failed(
+            "The update did not go through",
+            "the model did not answer: timed out after 120 s",
+        );
+    }),
+    ("guide", |app| {
+        soul(app, false);
+        app.guide = Some(Data::ready(
+            "# Writing a clanka soul\n\nA soul.md is who the companion is: the chat model \
+             reads it on every turn.\n\n## The brief\n\nThree or four sentences: age, look, \
+             situation."
+                .into(),
+        ));
     }),
     ("add-machine", |app| {
         base(app);
@@ -668,6 +883,159 @@ pub const SCENES: &[Scene] = &[
         ));
     }),
 ];
+
+const EDITS: &str = "/Users/jfa/Library/Application Support/clanka/app/edits";
+const LORE: &str = "/Users/jfa/Library/Application Support/clanka/lore";
+
+fn lore_line(n: u128, kind: LineKind, by: (Uuid, &str), at: i64, text: &str) -> LoreLine {
+    let id = Uuid::from_u128(0x0193_8000_0000_7000_8000_0000_3fa9_c2d0 + n);
+    let short = id.to_string();
+    LoreLine {
+        id,
+        short: short[short.len() - 8..].into(),
+        kind,
+        by: by.0.to_string(),
+        name: by.1.into(),
+        provenance: match kind {
+            LineKind::Digest => None,
+            _ => Some(Provenance::ALL[n as usize % Provenance::ALL.len()]),
+        },
+        at,
+        text: text.into(),
+    }
+}
+
+pub fn lore_index() -> LoreIndex {
+    let one = |id: &str, title: Option<&str>, standing, stub, sealed| LoreListed {
+        id: id.into(),
+        title: title.map(Into::into),
+        standing,
+        stub,
+        sealed,
+        error: None,
+    };
+    LoreIndex {
+        dir: LORE.into(),
+        entries: vec![
+            one("ashford/manor", Some("Ashford Manor"), 3, false, false),
+            one("ashford/village", Some("Ashford village"), 0, false, false),
+            LoreListed {
+                error: Some("TOML parse error at line 2, column 7: expected `=`".into()),
+                ..one("ashford/chapel", None, 0, false, false)
+            },
+            one("moonrot", Some("Moonrot"), 1, true, false),
+            one("old-roads", Some("The old roads"), 0, false, true),
+        ],
+        unread: vec!["Notes.txt".into()],
+    }
+}
+
+pub fn lore_lint() -> LoreLint {
+    LoreLint {
+        errors: vec!["ashford/chapel: TOML parse error at line 2, column 7: expected `=`".into()],
+        warnings: vec![format!(
+            "/Users/jfa/Library/Application Support/clanka/wren.md: grants \"harbour/\", which \
+             names no entry"
+        )],
+        entries: 5,
+    }
+}
+
+pub fn lore_entry() -> LoreEntry {
+    let kestrel = (KESTREL, "Kestrel");
+    let wren = (WREN, "Wren");
+    let text = "The manor stands above the ferry landing, nine rooms around a courtyard. The \
+                east wing is never locked.\n\nThe Ashfords sold it in the spring; nobody in \
+                the village knows to whom.";
+    let locked = lore_line(
+        4,
+        LineKind::Deed,
+        kestrel,
+        NOW - 2 * HOUR,
+        "Kestrel locked the east wing behind her after the storm.",
+    );
+    LoreEntry {
+        id: "ashford/manor".into(),
+        title: "Ashford Manor".into(),
+        text: text.into(),
+        stub: false,
+        sealed: false,
+        digest: Some(lore_line(
+            0,
+            LineKind::Digest,
+            (Uuid::nil(), "the keeper"),
+            NOW - 9 * DAY,
+            "Kestrel and Wren have both been inside; the courtyard well is dry.",
+        )),
+        anchored: vec![Anchored {
+            line: locked.clone(),
+            quote: "The east wing is never locked.".into(),
+        }],
+        lines: vec![
+            locked,
+            lore_line(
+                2,
+                LineKind::Note,
+                wren,
+                NOW - DAY,
+                "The new owner signs letters only with an initial, R.",
+            ),
+            lore_line(
+                3,
+                LineKind::Note,
+                kestrel,
+                NOW - 3 * DAY,
+                "There are ten rooms, not nine: one behind the library is bricked up.",
+            ),
+        ],
+        struck: 1,
+        unreadable: 0,
+        file: FileText {
+            path: format!("{LORE}/ashford/manor.md"),
+            text: format!("+++\ntitle = \"Ashford Manor\"\naliases = []\n+++\n\n{text}\n"),
+            hash: "9f2c".into(),
+        },
+    }
+}
+
+pub fn notes() -> Vec<LoreNote> {
+    vec![
+        LoreNote {
+            id: 12,
+            entry: "ashford/manor".into(),
+            text: "There are ten rooms, not nine: one behind the library is bricked up.".into(),
+            provenance: Provenance::WorkedOut,
+            released: Some(lore_entry().lines[2].id.to_string()),
+            created_at: NOW - 3 * DAY,
+        },
+        LoreNote {
+            id: 9,
+            entry: "moonrot".into(),
+            text: "The ferry crew won't say the word aloud.".into(),
+            provenance: Provenance::Told,
+            released: None,
+            created_at: NOW - 12 * DAY,
+        },
+    ]
+}
+
+/// This Mac's lore, `entry` open beside the table.
+fn lore_page(app: &mut App, entry: Option<&str>) {
+    machines(app);
+    app.selected = Some(Selected::Lore(crate::machines::THIS_MAC.into()));
+    let mut page = LorePage::new(crate::machines::THIS_MAC);
+    page.index = Data::ready(lore_index());
+    page.lint = Data::ready(lore_lint());
+    if let Some(entry) = entry {
+        page.opened = Some(entry.into());
+        page.entry = Data::ready(lore_entry());
+    }
+    app.lore = Some(page);
+}
+
+fn lore(app: &mut App) -> &mut LorePage {
+    app.lore.as_mut().expect("the scene opened the lore")
+}
 
 /// Kestrel open, an update in `state`, and the Hermes plugin installed.
 fn update(app: &mut App, state: Update) {

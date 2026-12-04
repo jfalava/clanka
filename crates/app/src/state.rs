@@ -2,11 +2,13 @@
 //! being looked at and what has been read of it, and the repair at work.
 //! Requests go out and answers come back in `actions.rs`.
 
+use crate::editor::Target;
 use crate::rpc::Client;
 use clanka_protocol::Greeting;
 use clanka_protocol::model::{
-    Deletion, Detail, FactIssue, Found, Level, Listed, Memory, MemoryType, Overview, RollbackPlan,
-    Section, Status, WriteEntry,
+    Deletion, Detail, FactIssue, Found, Level, Lint, Listed, LoreEntry, LoreIndex, LoreLine,
+    LoreLint, LoreNote, Memory, MemoryType, Overview, RollbackPlan, Section, Status, StruckBy,
+    WriteEntry,
 };
 use rune::{TextEdit, Waker};
 use rune_kit::{PaneState, TableState};
@@ -38,6 +40,32 @@ pub enum Purpose {
     DeletePlan(Uuid),
     RollbackPlan(Uuid),
     Repair(Uuid, RepairKind),
+    Lint(Uuid),
+    Persona(Uuid),
+    Guide,
+    /// A soul.md or a lore entry read to edit, and an edit of it written back.
+    EditRead(Target),
+    EditWrite(Target),
+    /// The Lore page's reads, for the machine that answers.
+    LoreList,
+    LoreLint,
+    LoreEntry(String),
+    /// A change made from the Lore page.
+    LoreChange(LoreChange),
+    /// The companion's Lore tab: its notes, and what a strike by it would hide.
+    Notes(Uuid),
+    StrikePlan(Uuid),
+    /// `soul.draft`: a new companion written by the machine's model.
+    Draft,
+}
+
+/// What the Lore page changed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LoreChange {
+    Strike,
+    /// A new entry, by its ID, opened once it is there.
+    New(String),
+    Redigest,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -48,6 +76,25 @@ pub enum RepairKind {
     Delete(Vec<i64>),
     Reread(usize),
     Rollback(i64),
+    /// The persona choices: `soul.continue`, `soul.update`, `soul.fork`.
+    Continue,
+    Update,
+    Fork,
+    /// The Lore tab's: a note forgotten, and a strike of what it added.
+    Forget,
+    StrikeBy,
+}
+
+impl RepairKind {
+    /// The words for one that did not go through.
+    pub fn failed(&self) -> &'static str {
+        match self {
+            RepairKind::Update => "The update did not go through",
+            RepairKind::Continue | RepairKind::Fork => "The choice did not go through",
+            RepairKind::Forget | RepairKind::StrikeBy => "That did not go through",
+            _ => "The repair did not go through",
+        }
+    }
 }
 
 /// Where a machine's connection stands.
@@ -143,15 +190,19 @@ pub enum Tab {
     Memories,
     Recall,
     Log,
+    Soul,
+    Lore,
     Doctor,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [
+    pub const ALL: [Tab; 7] = [
         Tab::Overview,
         Tab::Memories,
         Tab::Recall,
         Tab::Log,
+        Tab::Soul,
+        Tab::Lore,
         Tab::Doctor,
     ];
 
@@ -161,6 +212,8 @@ impl Tab {
             Tab::Memories => "Memories",
             Tab::Recall => "Recall",
             Tab::Log => "Log",
+            Tab::Soul => "Soul",
+            Tab::Lore => "Lore",
             Tab::Doctor => "Doctor",
         }
     }
@@ -238,6 +291,24 @@ pub enum Asking {
         plan: Data<RollbackPlan>,
         typed: TextEdit,
     },
+    /// The persona choices, which need no doctor: nothing talks to the
+    /// companion until one is made.
+    Continue,
+    Update,
+    /// Archives the memory for good, so the name is typed, as for a rollback.
+    Fork {
+        typed: TextEdit,
+    },
+    /// Deletes a note for good; a released one's line stays in the ledger.
+    Forget {
+        note: LoreNote,
+    },
+    /// Strikes every line the companion added since `since`, counted first.
+    StrikeBy {
+        since: i64,
+        period: Period,
+        plan: Data<StruckBy>,
+    },
 }
 
 /// The repair at work, or how the last one went.
@@ -253,7 +324,20 @@ pub enum Repair {
         summary: String,
         notes: Vec<String>,
     },
-    Failed(String),
+    /// What did not go through, and why.
+    Failed {
+        title: String,
+        why: String,
+    },
+}
+
+impl Repair {
+    pub fn failed(title: &str, why: impl Into<String>) -> Self {
+        Repair::Failed {
+            title: title.to_owned(),
+            why: why.into(),
+        }
+    }
 }
 
 /// The companion being looked at and what has been read of it.
@@ -284,6 +368,15 @@ pub struct Open {
     pub earlier: HashSet<Section>,
     pub asking: Option<Asking>,
     pub repair: Repair,
+    /// The Soul tab: what the lint says and the persona the chat model gets.
+    pub lint: Data<Lint>,
+    pub persona: Data<String>,
+    /// The app's own Update failed. With the persona accepted and the memory
+    /// still frozen, it stopped partway, and Update is offered as the retry.
+    pub update_failed: bool,
+    /// The Lore tab: the companion's notes, and how far back a strike goes.
+    pub notes: Data<Vec<LoreNote>>,
+    pub strike_period: Period,
 }
 
 impl Open {
@@ -311,7 +404,23 @@ impl Open {
             earlier: HashSet::new(),
             asking: None,
             repair: Repair::Idle,
+            lint: Data::default(),
+            persona: Data::default(),
+            update_failed: false,
+            notes: Data::default(),
+            strike_period: Period::Day,
         }
+    }
+
+    /// Whether an Update of the app's stopped partway: the persona accepted
+    /// and the memory still frozen.
+    pub fn update_stopped(&self) -> bool {
+        self.update_failed
+            && self
+                .overview
+                .value
+                .as_ref()
+                .is_some_and(|o| o.frozen && !o.persona_changed)
     }
 
     pub fn frozen(&self) -> bool {
@@ -424,6 +533,12 @@ impl Open {
             Some(Asking::EndSession) => true,
             Some(Asking::Delete { plan, .. }) => plan.value.is_some() && plan.loading.is_none(),
             Some(Asking::Reread { ids }) => !ids.is_empty(),
+            Some(Asking::Continue | Asking::Update) => true,
+            Some(Asking::Fork { typed }) => typed.text.trim() == self.name,
+            Some(Asking::Forget { .. }) => true,
+            Some(Asking::StrikeBy { plan, .. }) => {
+                plan.loading.is_none() && plan.value.is_some_and(|p| p.struck > 0)
+            }
             Some(Asking::Rollback { plan, typed, .. }) => {
                 plan.value.is_some()
                     && plan.loading.is_none()
@@ -444,6 +559,41 @@ pub struct Rereadable {
     pub uncited: Vec<i64>,
 }
 
+/// The most rewrites the Draft dialog offers; `clanka soul draft` defaults to 2.
+pub const MAX_ROUNDS: usize = 5;
+
+/// The Draft dialog: a new companion on `machine`, its soul.md written by the
+/// machine's model from a brief.
+pub struct Drafting {
+    pub machine: String,
+    pub name: TextEdit,
+    pub brief: TextEdit,
+    /// Most times the lint's warnings go back to the model.
+    pub rounds: usize,
+    /// The `soul.draft` at work.
+    pub running: Option<u64>,
+    pub error: Option<String>,
+}
+
+impl Drafting {
+    pub fn new(machine: impl Into<String>) -> Self {
+        Self {
+            machine: machine.into(),
+            name: TextEdit::new(""),
+            brief: TextEdit::new(""),
+            rounds: 2,
+            running: None,
+            error: None,
+        }
+    }
+
+    pub fn ready(&self) -> bool {
+        self.running.is_none()
+            && !self.name.text.trim().is_empty()
+            && !self.brief.text.trim().is_empty()
+    }
+}
+
 /// The add-machine dialog.
 pub struct Adding {
     pub target: TextEdit,
@@ -455,6 +605,70 @@ pub struct Adding {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Selected {
     Companion(CompanionKey),
+    /// A machine's lore, by the machine's name.
+    Lore(String),
+}
+
+/// A machine's lore: its entries, what the lint says, and the entry open.
+pub struct LorePage {
+    pub machine: String,
+    pub index: Data<LoreIndex>,
+    pub lint: Data<LoreLint>,
+    pub table: TableState,
+    pub opened: Option<String>,
+    pub entry: Data<LoreEntry>,
+    pub asking: Option<LoreAsking>,
+    /// The change at work, or how the last one went.
+    pub status: Repair,
+}
+
+impl LorePage {
+    pub fn new(machine: impl Into<String>) -> Self {
+        Self {
+            machine: machine.into(),
+            index: Data::default(),
+            lint: Data::default(),
+            table: TableState::new().key("entries"),
+            opened: None,
+            entry: Data::default(),
+            asking: None,
+            status: Repair::Idle,
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        matches!(self.status, Repair::Running { .. })
+    }
+
+    /// Whether the question asked can be answered yes.
+    pub fn confirmable(&self) -> bool {
+        !self.busy()
+            && match &self.asking {
+                None => false,
+                Some(LoreAsking::Strike { .. }) => true,
+                Some(LoreAsking::New { id, .. }) => !id.text.trim().is_empty(),
+                Some(LoreAsking::Redigest { companion, .. }) => companion.is_some(),
+            }
+    }
+}
+
+/// A question the Lore page asks before a change. There is one at a time,
+/// as with `Asking`.
+#[allow(clippy::large_enum_variant)]
+pub enum LoreAsking {
+    Strike {
+        entry: String,
+        line: LoreLine,
+    },
+    New {
+        id: TextEdit,
+        title: TextEdit,
+    },
+    /// On whose model; only companions that were opened have one to run.
+    Redigest {
+        entry: String,
+        companion: Option<Uuid>,
+    },
 }
 
 pub struct App {
@@ -469,10 +683,14 @@ pub struct App {
     pub sidebar: PaneState,
     pub selected: Option<Selected>,
     pub open: Option<Open>,
+    /// The Lore page, while a machine's lore is selected.
+    pub lore: Option<LorePage>,
     pub tab: Tab,
     /// The companions the doctor switch is on for. Off at launch, never saved.
     pub doctor: HashSet<CompanionKey>,
     pub adding: Option<Adding>,
+    /// The Draft dialog, while it is open.
+    pub drafting: Option<Drafting>,
     /// Which drop-down menu is open.
     pub menu: Option<&'static str>,
     /// What a text field edits when what it belonged to has just gone.
@@ -482,6 +700,18 @@ pub struct App {
     pub update_task: Option<crate::update::Task>,
     /// A failed update's Details are open.
     pub update_details: bool,
+    /// The soul.md or lore entry being edited in the user's own editor, one
+    /// at a time.
+    pub editing: Option<crate::editor::Edit>,
+    /// Where an edit's private copy goes; set when the window is ready, and
+    /// by tests, so a scene writes nothing.
+    pub edits_dir: Option<PathBuf>,
+    /// The login shell's VISUAL, EDITOR and PATH, asked once.
+    pub shell_env: Option<crate::editor::ShellEnv>,
+    /// Settings' Editor field.
+    pub editor_field: TextEdit,
+    /// `clanka soul guide`, shown in a dialog.
+    pub guide: Option<Data<String>>,
     /// The Hermes plugin is installed, so updating restarts its gateway.
     /// Looked at once, at launch (`update::check`).
     pub hermes: bool,
@@ -537,15 +767,22 @@ impl App {
             sidebar: PaneState::new(250.0).range(200.0, 400.0),
             selected: None,
             open: None,
+            lore: None,
             tab: Tab::Overview,
             doctor: HashSet::new(),
             adding: None,
+            drafting: None,
             menu: None,
             scratch: TextEdit::new(""),
             update: None,
             update_task: None,
             update_details: false,
             hermes: false,
+            editing: None,
+            edits_dir: None,
+            shell_env: None,
+            editor_field: TextEdit::new(""),
+            guide: None,
             checked: None,
             checked_in_settings: false,
             menu_bar: None,
@@ -569,6 +806,22 @@ impl App {
     /// Whether the windows draw dark, given whether macOS is.
     pub fn dark(&self, system_dark: bool) -> bool {
         self.prefs.theme.dark(system_dark)
+    }
+
+    /// The sidebar's entry for a companion, from its machine's list.
+    pub fn listed(&self, key: &CompanionKey) -> Option<&Listed> {
+        self.machine(&key.machine)?
+            .companions
+            .value
+            .as_ref()?
+            .iter()
+            .find(|l| l.id == Some(key.companion))
+    }
+
+    /// Whether a companion has a database: one never opened has none, and the
+    /// persona choices, which open it, would answer that it is not there.
+    pub fn ever_opened(&self, key: &CompanionKey) -> bool {
+        self.listed(key).is_some_and(|l| l.db_bytes.is_some())
     }
 
     /// Whether repairs are on for the companion being looked at.

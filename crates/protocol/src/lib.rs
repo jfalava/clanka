@@ -16,13 +16,15 @@ use uuid::Uuid;
 pub mod model;
 
 use model::{
-    Deletion, Detail, Ended, FactIssue, Found, Frozen, Listed, Memory, Overview, Reread, Rollback,
-    RollbackPlan, WriteEntry,
+    Deletion, Detail, Drafted, Ended, FactIssue, FileText, Forked, Found, Frozen, Lint, Listed,
+    LoreCreated, LoreEntry, LoreIndex, LoreLint, LoreNote, LoreWritten, Memory, Overview,
+    Redigested, Reread, Rollback, RollbackPlan, Settled, SoulWritten, Struck, StruckBy, Updated,
+    WriteEntry,
 };
 
 /// The version of these messages. Both ends must speak the same one: any
 /// change to a method, its parameters or its answer raises it.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 /// A request's ID, as JSON-RPC allows: a number or a string. The app uses numbers.
 pub type Id = Value;
@@ -88,6 +90,47 @@ methods! {
     DoRollback = "doctor.rollback" (RollbackOrder) -> Rollback;
     /// `clanka doctor reinterpret`, on the companion's model.
     Reinterpret = "doctor.reinterpret" (MemoriesOf) -> Reread;
+    /// `clanka soul lint`, with the lore grants that name no entry here as
+    /// warnings. Opens no database.
+    SoulLint = "soul.lint" (Companion) -> Lint;
+    /// The soul.md as it is on disk, to edit. Opens no database.
+    SoulRead = "soul.read" (Companion) -> FileText;
+    /// Replaces the soul.md with an edit of it, refused when the text is no
+    /// soul.md, names another companion or the file changed since `base`.
+    SoulWrite = "soul.write" (SoulEdit) -> SoulWritten;
+    /// `clanka soul persona`: the persona without its frontmatter.
+    SoulPersona = "soul.persona" (Companion) -> String;
+    /// `clanka soul guide`: how to write a soul.
+    SoulGuide = "soul.guide" (Empty) -> String;
+    /// `clanka soul continue`: accepts an edited persona, memories as they were felt.
+    SoulContinue = "soul.continue" (Companion) -> Settled;
+    /// `clanka soul update`, on the companion's model, with progress per batch.
+    SoulUpdate = "soul.update" (Companion) -> Updated;
+    /// `clanka soul fork`: archives the companion and starts a new one from its soul.md.
+    SoulFork = "soul.fork" (Companion) -> Forked;
+    /// `clanka soul draft` on the machine's [model], with progress per round.
+    SoulDraft = "soul.draft" (DraftOrder) -> Drafted;
+    /// `clanka lore list`.
+    LoreList = "lore.list" (Empty) -> LoreIndex;
+    /// `clanka lore show`, with the entry's file to edit.
+    LoreShow = "lore.show" (EntryOf) -> LoreEntry;
+    /// `clanka lore new`.
+    LoreNew = "lore.new" (NewEntry) -> LoreCreated;
+    /// `clanka lore set` and `lore edit`: refused when the text does not parse,
+    /// or the file changed since `base` when one is given.
+    LoreSet = "lore.set" (EntryEdit) -> LoreWritten;
+    /// `clanka lore lint`.
+    LoreLintAll = "lore.lint" (Empty) -> LoreLint;
+    /// `clanka lore strike <id> <line>`.
+    LoreStrike = "lore.strike" (LineOf) -> Struck;
+    /// `clanka lore strike --by --since`: every line a companion added since then.
+    LoreStrikeBy = "lore.strike_by" (StrikeBy) -> StruckBy;
+    /// `clanka lore notes`, newest first.
+    LoreNotes = "lore.notes" (NotesOf) -> Vec<LoreNote>;
+    /// `clanka lore forget`.
+    LoreForget = "lore.forget" (NoteOf) -> LoreNote;
+    /// `clanka lore redigest`, on the companion's model.
+    LoreRedigest = "lore.redigest" (CompanionEntry) -> Redigested;
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -147,6 +190,81 @@ pub struct RollbackOrder {
     pub seen: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SoulEdit {
+    pub companion: Uuid,
+    /// The whole soul.md.
+    pub text: String,
+    /// The hash of the file the edit started from.
+    pub base: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftOrder {
+    /// The companion's display name.
+    pub name: String,
+    pub brief: String,
+    /// Most times the lint's warnings go back to the model.
+    pub rounds: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntryOf {
+    pub entry: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewEntry {
+    pub entry: String,
+    /// The ID's last segment unless given.
+    pub title: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntryEdit {
+    pub entry: String,
+    /// The entry's whole file.
+    pub text: String,
+    /// The hash of the file the edit started from, if it started from one.
+    pub base: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LineOf {
+    pub entry: String,
+    /// The line's ID, or its short form.
+    pub line: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StrikeBy {
+    pub companion: Uuid,
+    /// Lines added at or after this time; 0 for every line.
+    pub since: i64,
+    /// Count the lines and strike none.
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotesOf {
+    pub companion: Uuid,
+    /// Only the notes on this entry.
+    pub entry: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteOf {
+    pub companion: Uuid,
+    pub note: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompanionEntry {
+    pub companion: Uuid,
+    pub entry: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Progress {
     /// The request it is about.
@@ -179,6 +297,9 @@ impl RpcError {
     pub const NOT_FOUND: i64 = -32001;
     /// The core will not do it as things stand: not frozen, seared, archived.
     pub const REFUSED: i64 = -32002;
+    /// The file changed since the edit started from it: read it again; the
+    /// edit was not saved.
+    pub const STALE: i64 = -32003;
 
     pub fn new(code: i64, message: impl Into<String>) -> Self {
         Self {

@@ -162,7 +162,7 @@ fn the_doctor_is_off_at_launch_and_on_for_one_companion_at_a_time() {
     // On for Kestrel: the controls are there.
     press(&mut rt, "doctor-switch");
     assert!(shown(&rt, "rollback/103"));
-    press(&mut rt, "tabs-tab-4");
+    press(&mut rt, "tabs-tab-6");
     assert!(shown(&rt, "freeze") && shown(&rt, "delete-all-command"));
     assert!(!shown(&rt, "doctor-off"));
 
@@ -529,6 +529,7 @@ fn settings_are_kept_and_a_missing_or_broken_file_keeps_the_defaults() {
         theme: Theme::Light,
         zoom: 1.25,
         check_at_launch: false,
+        editor: Some("zed --wait".into()),
     };
     prefs::save(&file, &kept).unwrap();
     assert_eq!(prefs::load(&file), kept);
@@ -538,6 +539,7 @@ fn settings_are_kept_and_a_missing_or_broken_file_keeps_the_defaults() {
     std::fs::write(&file, r#"{"theme":"dark"}"#).unwrap();
     assert_eq!(prefs::load(&file).theme, Theme::Dark);
     assert!(prefs::load(&file).check_at_launch);
+    assert_eq!(prefs::load(&file).editor, None);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -658,4 +660,791 @@ fn cargo_lock_has_one_rune() {
              to the one jfalava-ui-rune uses (its Cargo.toml)"
         );
     }
+}
+
+/// A directory of its own under the system's temporary one, removed on drop.
+struct Scratch(std::path::PathBuf);
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("clanka-app-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        Self(dir)
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The params of every request for `method` the app sent so far.
+fn sent(asked: &Receiver<Message>, method: &str) -> Vec<Value> {
+    asked
+        .try_iter()
+        .filter_map(|m| match m {
+            Message::Request {
+                method: m, params, ..
+            } if m == method => Some(params),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_changed_save_goes_back_with_the_hash_it_started_from_and_a_refusal_keeps_the_edit() {
+    use crate::editor::EditState;
+    use std::os::unix::fs::PermissionsExt;
+    let original = "+++\nid = \"x\"\n+++\n# Kestrel\n";
+    // The first write is refused, the second written with a new hash.
+    let mut writes = 0;
+    let (client, asked) = fake(move |m, send| {
+        let Message::Request { id, method, .. } = m else {
+            return;
+        };
+        match method.as_str() {
+            "soul.read" => send(reply(
+                id,
+                json!({ "path": fixtures::SOUL, "text": original, "hash": "h0" }),
+            )),
+            "soul.write" => {
+                writes += 1;
+                send(match writes {
+                    1 => Message::Response {
+                        id: id.clone(),
+                        outcome: Err(RpcError::new(RpcError::REFUSED, "not a valid soul.md: bad")),
+                    },
+                    _ => reply(
+                        id,
+                        json!({ "hash": "h1", "lint": serde_json::to_value(fixtures::lint()).unwrap() }),
+                    ),
+                });
+            }
+            _ => send(reply(id, json!(null))),
+        }
+    });
+    let scratch = Scratch::new("edit");
+    let mut app = scene("soul");
+    app.machines[0].client = Some(client);
+    app.edits_dir = Some(scratch.0.clone());
+    let mut rt = runtime(app);
+    press(&mut rt, "edit-soul");
+    until(&mut rt, "the soul.md read", |rt| {
+        rt.state
+            .editing
+            .as_ref()
+            .is_some_and(|e| e.state == EditState::Open)
+    });
+    let file = rt.state.editing.as_ref().unwrap().file.clone().unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+    let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!((mode(&scratch.0), mode(&file)), (0o700, 0o600));
+
+    // An unchanged file sends nothing; a save sends the text with the read's hash.
+    settle(&mut rt);
+    assert!(sent(&asked, "soul.write").is_empty());
+    std::fs::write(&file, "broken").unwrap();
+    until(&mut rt, "the refusal", |rt| {
+        matches!(
+            &rt.state.editing.as_ref().unwrap().state,
+            EditState::Refused(_)
+        )
+    });
+    let first = sent(&asked, "soul.write");
+    assert_eq!(
+        first,
+        [json!({ "companion": KESTREL, "text": "broken", "base": "h0" })]
+    );
+    assert!(says(&rt, "That save was not written"));
+
+    // The fix goes with the same base, since nothing was written; then the new hash holds.
+    std::fs::write(&file, "fixed").unwrap();
+    until(&mut rt, "the write", |rt| {
+        rt.state.editing.as_ref().unwrap().base.as_deref() == Some("h1")
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(
+        sent(&asked, "soul.write"),
+        [json!({ "companion": KESTREL, "text": "fixed", "base": "h0" })]
+    );
+    assert_eq!(rt.state.editing.as_ref().unwrap().state, EditState::Open);
+
+    // Done with nothing left to send ends the session and takes the copy away.
+    press(&mut rt, "edit-done");
+    assert!(rt.state.editing.is_none());
+    assert!(!file.exists());
+}
+
+#[test]
+fn a_refused_edit_is_kept_when_the_session_ends() {
+    use crate::editor::EditState;
+    let (client, _asked) = fake(|m, send| {
+        if let Message::Request { id, method, .. } = m {
+            send(match method.as_str() {
+                "soul.read" => reply(id, json!({ "path": "p", "text": "a", "hash": "h0" })),
+                _ => Message::Response {
+                    id: id.clone(),
+                    outcome: Err(RpcError::new(RpcError::REFUSED, "changed since")),
+                },
+            });
+        }
+    });
+    let scratch = Scratch::new("kept");
+    let mut app = scene("soul");
+    app.machines[0].client = Some(client);
+    app.edits_dir = Some(scratch.0.clone());
+    let mut rt = runtime(app);
+    press(&mut rt, "edit-soul");
+    until(&mut rt, "the read", |rt| {
+        rt.state.editing.as_ref().is_some_and(|e| e.file.is_some())
+    });
+    let file = rt.state.editing.as_ref().unwrap().file.clone().unwrap();
+    std::fs::write(&file, "b").unwrap();
+    until(&mut rt, "the refusal", |rt| {
+        matches!(
+            &rt.state.editing.as_ref().unwrap().state,
+            EditState::Refused(_)
+        )
+    });
+    press(&mut rt, "edit-done");
+    assert!(matches!(
+        &rt.state.editing.as_ref().unwrap().state,
+        EditState::Kept { file: kept, stale: false } if *kept == file
+    ));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "b");
+}
+
+#[test]
+fn each_persona_choice_asks_first_and_fork_needs_the_name() {
+    let (client, asked) = fake(|_, _| {});
+    let mut app = scene("soul-changed");
+    app.machines[0].client = Some(client);
+    let mut rt = runtime(app);
+    assert!(!rt.state.doctor_on(), "no doctor needed");
+    for (button, method) in [
+        ("ask-continue", "soul.continue"),
+        ("ask-update", "soul.update"),
+    ] {
+        press(&mut rt, button);
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(
+            sent(&asked, method).is_empty(),
+            "{method} sent before asking"
+        );
+        assert!(rt.state.open.as_ref().unwrap().asking.is_some());
+        press(&mut rt, "dismiss");
+    }
+    press(&mut rt, "ask-continue");
+    press(&mut rt, "confirm");
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(
+        sent(&asked, "soul.continue"),
+        [json!({ "companion": KESTREL })]
+    );
+
+    // Fork: nothing with a near miss, then the name itself.
+    rt.update(|s, _| s.open.as_mut().unwrap().repair = crate::state::Repair::Idle);
+    settle(&mut rt);
+    press(&mut rt, "ask-fork");
+    press(&mut rt, "typed-name");
+    type_text(&mut rt, "kestrel");
+    press(&mut rt, "confirm");
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(
+        sent(&asked, "soul.fork").is_empty(),
+        "forked with a near miss"
+    );
+    rt.update(|s, _| {
+        if let Some(crate::state::Asking::Fork { typed }) = s.open.as_mut().unwrap().asking.as_mut()
+        {
+            *typed = rune::TextEdit::new("");
+        }
+    });
+    settle(&mut rt);
+    press(&mut rt, "typed-name");
+    type_text(&mut rt, "Kestrel");
+    press(&mut rt, "confirm");
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(sent(&asked, "soul.fork"), [json!({ "companion": KESTREL })]);
+}
+
+#[test]
+fn a_never_opened_companion_shows_its_soul_but_offers_nothing_to_settle() {
+    let mut app = scene("soul-never-opened");
+    // Even with the persona changed, the choices would open a database that is not there.
+    app.open.as_mut().unwrap().overview = Data::ready(fixtures::overview());
+    app.open
+        .as_mut()
+        .unwrap()
+        .overview
+        .value
+        .as_mut()
+        .unwrap()
+        .persona_changed = true;
+    let mut rt = runtime(app);
+    assert!(shown(&rt, "edit-soul") && shown(&rt, "persona-text"));
+    for key in ["ask-continue", "ask-update", "ask-fork"] {
+        assert!(
+            !shown(&rt, key),
+            "{key} is offered for a companion never opened"
+        );
+    }
+    rt.update(|s, _| actions::ask_soul(s, crate::state::Asking::Continue));
+    assert!(rt.state.open.as_ref().unwrap().asking.is_none());
+}
+
+#[test]
+fn update_is_offered_after_a_changed_persona_or_the_apps_own_failed_update_only() {
+    // A companion the doctor froze: no Update, which would re-read everything.
+    let mut app = scene("soul");
+    app.open
+        .as_mut()
+        .unwrap()
+        .overview
+        .value
+        .as_mut()
+        .unwrap()
+        .frozen = true;
+    let rt = runtime(app);
+    assert!(!shown(&rt, "ask-update"));
+    assert!(shown(&rt, "ask-fork"), "Fork is always there");
+    let rt = runtime(scene("update-stopped"));
+    assert!(shown(&rt, "ask-update") && !shown(&rt, "ask-continue"));
+}
+
+/// A fake `clanka rpc` that answers `method` with what `answers` gives for
+/// its params, and every other request with an error.
+fn answering(
+    answers: impl Fn(&str, &Value) -> Option<Result<Value, RpcError>> + Send + 'static,
+) -> (Client<Purpose>, Receiver<Message>) {
+    fake(move |m, send| {
+        if let Message::Request { id, method, params } = m {
+            let outcome = answers(method, params)
+                .unwrap_or_else(|| Err(RpcError::new(RpcError::INTERNAL, "not in this test")));
+            send(Message::Response {
+                id: id.clone(),
+                outcome,
+            });
+        }
+    })
+}
+
+fn refused(code: i64, why: &str) -> Option<Result<Value, RpcError>> {
+    Some(Err(RpcError::new(code, why)))
+}
+
+fn edit_state(rt: &Runtime<App>) -> Option<crate::editor::EditState> {
+    rt.state.editing.as_ref().map(|e| e.state.clone())
+}
+
+#[test]
+fn a_kept_edit_is_not_written_over_by_the_next_edit() {
+    use crate::editor::EditState;
+    let (client, _asked) = answering(|method, _| match method {
+        "soul.read" => Some(Ok(json!({ "path": "p", "text": "a", "hash": "h0" }))),
+        "soul.write" => refused(RpcError::REFUSED, "not a valid soul.md: bad"),
+        _ => None,
+    });
+    let scratch = Scratch::new("kept-twice");
+    let mut app = scene("soul");
+    app.machines[0].client = Some(client);
+    app.edits_dir = Some(scratch.0.clone());
+    let mut rt = runtime(app);
+    press(&mut rt, "edit-soul");
+    until(&mut rt, "the read", |rt| {
+        rt.state.editing.as_ref().is_some_and(|e| e.file.is_some())
+    });
+    let first = rt.state.editing.as_ref().unwrap().file.clone().unwrap();
+    std::fs::write(&first, "refused text").unwrap();
+    until(&mut rt, "the refusal", |rt| {
+        matches!(edit_state(rt), Some(EditState::Refused(_)))
+    });
+    // Quit with the save, the editor can be opened on the copy again.
+    assert!(shown(&rt, "edit-reopen"));
+    assert!(says(&rt, &first.display().to_string()));
+    press(&mut rt, "edit-done");
+    assert!(matches!(edit_state(&rt), Some(EditState::Kept { .. })));
+    press(&mut rt, "edit-done");
+    assert!(
+        rt.state.editing.is_none(),
+        "Dismiss puts the kept edit away"
+    );
+
+    press(&mut rt, "edit-soul");
+    until(&mut rt, "the second read", |rt| {
+        rt.state.editing.as_ref().is_some_and(|e| e.file.is_some())
+    });
+    let second = rt.state.editing.as_ref().unwrap().file.clone().unwrap();
+    assert_ne!(second, first);
+    assert_eq!(std::fs::read_to_string(&second).unwrap(), "a");
+    assert_eq!(std::fs::read_to_string(&first).unwrap(), "refused text");
+}
+
+#[test]
+fn a_save_over_a_file_changed_since_ends_the_edit_and_keeps_it() {
+    use crate::editor::EditState;
+    let (client, asked) = answering(|method, _| match method {
+        "soul.read" => Some(Ok(json!({ "path": "p", "text": "a", "hash": "h0" }))),
+        "soul.write" => refused(
+            RpcError::STALE,
+            "the soul.md changed since this edit started",
+        ),
+        _ => None,
+    });
+    let scratch = Scratch::new("stale");
+    let mut app = scene("soul");
+    app.machines[0].client = Some(client);
+    app.edits_dir = Some(scratch.0.clone());
+    let mut rt = runtime(app);
+    press(&mut rt, "edit-soul");
+    until(&mut rt, "the read", |rt| {
+        rt.state.editing.as_ref().is_some_and(|e| e.file.is_some())
+    });
+    let file = rt.state.editing.as_ref().unwrap().file.clone().unwrap();
+    std::fs::write(&file, "b").unwrap();
+    // No Done: a save cannot get past the change, so the session ends on its own.
+    until(&mut rt, "the edit kept", |rt| {
+        matches!(edit_state(rt), Some(EditState::Kept { stale: true, .. }))
+    });
+    assert!(!says(&rt, "save again"));
+    std::fs::write(&file, "c").unwrap();
+    settle(&mut rt);
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(
+        sent(&asked, "soul.write").len(),
+        1,
+        "nothing is watched any more"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "c");
+}
+
+#[test]
+fn a_cancelled_update_then_continue_leaves_nothing_to_retry() {
+    let unchanged = {
+        let mut o = fixtures::overview();
+        o.persona_changed = false;
+        serde_json::to_value(o).unwrap()
+    };
+    let mut changed = serde_json::to_value(fixtures::overview()).unwrap();
+    changed["persona_changed"] = json!(true);
+    let continued = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (client, asked) = answering(move |method, _| {
+        use std::sync::atomic::Ordering::SeqCst;
+        match method {
+            "soul.update" => refused(RpcError::CANCELLED, "cancelled"),
+            "soul.continue" => {
+                continued.store(true, SeqCst);
+                Some(Ok(json!({ "changed": true })))
+            }
+            "overview" if continued.load(SeqCst) => Some(Ok(unchanged.clone())),
+            "overview" => Some(Ok(changed.clone())),
+            _ => None,
+        }
+    });
+    let mut app = scene("soul-changed");
+    app.machines[0].client = Some(client);
+    let mut rt = runtime(app);
+    press(&mut rt, "ask-update");
+    press(&mut rt, "confirm");
+    until(&mut rt, "the update cancelled", |rt| {
+        matches!(
+            rt.state.open.as_ref().unwrap().repair,
+            crate::state::Repair::Failed { .. }
+        )
+    });
+    assert!(says(&rt, "The update did not go through"));
+    assert!(!says(&rt, "The repair did not go through"));
+    // Not frozen, so nothing stopped partway.
+    assert!(!rt.state.open.as_ref().unwrap().update_stopped());
+    press(&mut rt, "dismiss-repair");
+    press(&mut rt, "ask-continue");
+    press(&mut rt, "confirm");
+    until(&mut rt, "continued and read again", |rt| {
+        let open = rt.state.open.as_ref().unwrap();
+        matches!(open.repair, crate::state::Repair::Done { .. })
+            && open
+                .overview
+                .value
+                .as_ref()
+                .is_some_and(|o| !o.persona_changed)
+    });
+    let open = rt.state.open.as_ref().unwrap();
+    assert!(!open.update_failed);
+    assert!(!shown(&rt, "soul-choices") && !says(&rt, "stopped partway"));
+    assert_eq!(sent(&asked, "soul.update").len(), 1);
+}
+
+#[test]
+fn a_fork_opens_the_new_id_and_ends_an_edit_of_the_old_one() {
+    use crate::editor::{Edit, EditState, Target};
+    let new = uuid::Uuid::now_v7();
+    let listed = {
+        let mut l = fixtures::listed();
+        l[0].id = Some(new);
+        serde_json::to_value(l).unwrap()
+    };
+    let (client, asked) = answering(move |method, _| match method {
+        "soul.fork" => Some(Ok(json!({ "archived": KESTREL, "id": new }))),
+        "list" => Some(Ok(listed.clone())),
+        _ => None,
+    });
+    let mut app = scene("soul");
+    app.machines[0].client = Some(client);
+    app.doctor.insert(fixtures::kestrel());
+    app.editing = Some(Edit::new(
+        THIS_MAC.into(),
+        Target::Soul(KESTREL),
+        "Kestrel's soul.md".into(),
+        EditState::Reading,
+    ));
+    let mut rt = runtime(app);
+    rt.update(|s, _| {
+        actions::ask_soul(
+            s,
+            crate::state::Asking::Fork {
+                typed: rune::TextEdit::new("Kestrel"),
+            },
+        )
+    });
+    settle(&mut rt);
+    press(&mut rt, "confirm");
+    until(&mut rt, "the new ID open", |rt| {
+        rt.state.open.as_ref().unwrap().key.companion == new
+    });
+    let s = &rt.state;
+    assert_eq!(s.tab, Tab::Soul);
+    assert!(s.doctor.is_empty(), "the doctor was on for the archived ID");
+    assert!(
+        s.editing.is_none(),
+        "an edit under the archived ID could only be refused"
+    );
+    assert!(matches!(
+        &s.open.as_ref().unwrap().repair,
+        crate::state::Repair::Done { summary, .. } if summary.starts_with("Forked")
+    ));
+    assert!(
+        !sent(&asked, "list").is_empty(),
+        "the machine is listed again"
+    );
+}
+
+#[test]
+fn removing_a_machine_ends_its_edit_and_keeps_only_an_unsent_copy() {
+    use crate::editor::{Edit, EditState, Target};
+    let scratch = Scratch::new("abandon");
+    std::fs::create_dir_all(&scratch.0).unwrap();
+    for (changed, kept) in [(false, false), (true, true)] {
+        let file = scratch.0.join(format!("oci-box-{changed}.md"));
+        std::fs::write(&file, if changed { "edited" } else { "as read" }).unwrap();
+        std::fs::write(file.with_extension("command"), "#!/bin/sh").unwrap();
+        let mut app = App::new();
+        app.machines
+            .push(crate::state::Machine::new("oci-box", true));
+        let mut edit = Edit::new(
+            "oci-box".into(),
+            Target::Lore("ashford/manor".into()),
+            "the entry ashford/manor".into(),
+            EditState::Open,
+        );
+        edit.file = Some(file.clone());
+        edit.last = "as read".into();
+        app.editing = Some(edit);
+        actions::remove_machine(&mut app, "oci-box");
+        assert!(app.editing.is_none());
+        assert_eq!(file.exists(), kept, "changed: {changed}");
+        assert!(!file.with_extension("command").exists());
+    }
+}
+
+#[test]
+fn the_shell_is_read_after_its_mark_only() {
+    use crate::editor::ShellEnv;
+    let out =
+        "Last login: today\nwelcome\0to zsh\n--clanka-env--\0zed --wait\0vim\0/opt/bin:/usr/bin";
+    assert_eq!(
+        ShellEnv::parse(out),
+        ShellEnv {
+            visual: Some("zed --wait".into()),
+            editor: Some("vim".into()),
+            path: Some("/opt/bin:/usr/bin".into()),
+        }
+    );
+    assert_eq!(ShellEnv::parse("no mark\0vim"), ShellEnv::default());
+}
+
+#[test]
+fn a_strike_asks_first_and_an_entry_is_edited_from_its_hash() {
+    use crate::editor::EditState;
+    let entry = serde_json::to_value(fixtures::lore_entry()).unwrap();
+    let line = fixtures::lore_entry().lines[0].clone();
+    let struck = json!({ "line": serde_json::to_value(&line).unwrap() });
+    let (client, asked) = answering(move |method, _| match method {
+        "lore.show" => Some(Ok(entry.clone())),
+        "lore.list" => Some(Ok(serde_json::to_value(fixtures::lore_index()).unwrap())),
+        "lore.lint" => Some(Ok(serde_json::to_value(fixtures::lore_lint()).unwrap())),
+        "lore.strike" => Some(Ok(struck.clone())),
+        "lore.set" => Some(Ok(json!({ "hash": "a1b2" }))),
+        _ => None,
+    });
+    let scratch = Scratch::new("lore-edit");
+    let mut app = scene("lore-entry");
+    app.machines[0].client = Some(client);
+    app.edits_dir = Some(scratch.0.clone());
+    let mut rt = runtime(app);
+    // The line's Strike… is below the fold of the entry pane.
+    assert!(shown(&rt, &format!("strike/{}", line.short)));
+    let asking = crate::state::LoreAsking::Strike {
+        entry: "ashford/manor".into(),
+        line: line.clone(),
+    };
+    rt.update(move |s, _| actions::ask_lore(s, asking));
+    settle(&mut rt);
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(
+        sent(&asked, "lore.strike").is_empty(),
+        "struck before asking"
+    );
+    assert!(shown(&rt, "confirm"));
+    press(&mut rt, "confirm");
+    until(&mut rt, "the strike", |rt| {
+        matches!(
+            rt.state.lore.as_ref().unwrap().status,
+            crate::state::Repair::Done { .. }
+        )
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(
+        sent(&asked, "lore.strike"),
+        [json!({ "entry": "ashford/manor", "line": line.id.to_string() })]
+    );
+
+    press(&mut rt, "edit-entry");
+    until(&mut rt, "the entry read", |rt| {
+        rt.state.editing.as_ref().is_some_and(|e| e.file.is_some())
+    });
+    let file = rt.state.editing.as_ref().unwrap().file.clone().unwrap();
+    assert!(
+        !file
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .contains(&KESTREL.to_string()),
+        "an entry's copy is not named as a soul's"
+    );
+    std::fs::write(&file, "+++\ntitle = \"Ashford Manor\"\n+++\n\nTen rooms.\n").unwrap();
+    until(&mut rt, "the write", |rt| {
+        rt.state.editing.as_ref().unwrap().base.as_deref() == Some("a1b2")
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(
+        sent(&asked, "lore.set"),
+        [json!({
+            "entry": "ashford/manor",
+            "text": "+++\ntitle = \"Ashford Manor\"\n+++\n\nTen rooms.\n",
+            "base": "9f2c",
+        })]
+    );
+    assert_eq!(edit_state(&rt), Some(EditState::Open));
+}
+
+#[test]
+fn a_strike_by_a_companion_is_counted_before_it_runs() {
+    let (client, asked) = answering(|method, _| match method {
+        "lore.strike_by" => Some(Ok(json!({ "struck": 3 }))),
+        _ => None,
+    });
+    let mut app = scene("lore-notes");
+    app.machines[0].client = Some(client);
+    let mut rt = runtime(app);
+    press(&mut rt, "ask-strike-by");
+    until(&mut rt, "the count", |rt| {
+        matches!(
+            &rt.state.open.as_ref().unwrap().asking,
+            Some(crate::state::Asking::StrikeBy { plan, .. }) if plan.value.is_some()
+        )
+    });
+    assert!(says(&rt, "3 lines would be struck"));
+    let asked_first = sent(&asked, "lore.strike_by");
+    assert_eq!(asked_first.len(), 1);
+    assert_eq!(asked_first[0]["dry_run"], json!(true));
+    assert_eq!(asked_first[0]["companion"], json!(KESTREL));
+    press(&mut rt, "confirm");
+    until(&mut rt, "the strike", |rt| {
+        matches!(
+            rt.state.open.as_ref().unwrap().repair,
+            crate::state::Repair::Done { .. }
+        )
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    let then = sent(&asked, "lore.strike_by");
+    assert_eq!(then.len(), 1);
+    assert_eq!(then[0]["dry_run"], json!(false));
+    assert_eq!(then[0]["since"], asked_first[0]["since"]);
+}
+
+#[test]
+fn a_job_the_shell_leaves_running_does_not_hold_up_the_answer() {
+    use crate::editor::ShellEnv;
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = Scratch::new("shell");
+    std::fs::create_dir_all(&scratch.0).unwrap();
+    // A login shell whose rc file starts a job that outlives it, holding its stdout.
+    let shell = scratch.0.join("shell");
+    std::fs::write(
+        &shell,
+        "#!/bin/sh\nsleep 20 &\nexport VISUAL='zed --wait' EDITOR=vim PATH=/opt/bin\n\
+         exec /bin/sh -c \"$4\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let started = std::time::Instant::now();
+    let env = ShellEnv::ask_shell(shell.to_str().unwrap(), Duration::from_secs(5));
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        env,
+        ShellEnv {
+            visual: Some("zed --wait".into()),
+            editor: Some("vim".into()),
+            path: Some("/opt/bin".into()),
+        }
+    );
+    // One that never answers is given up on.
+    std::fs::write(&shell, "#!/bin/sh\nexec sleep 20\n").unwrap();
+    let started = std::time::Instant::now();
+    let env = ShellEnv::ask_shell(shell.to_str().unwrap(), Duration::from_millis(300));
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_eq!(env, ShellEnv::default());
+}
+
+#[test]
+fn short_ids_are_cut_by_character() {
+    assert_eq!(crate::text::short_id("0193-abcd-3fa9c2d1"), "3fa9c2d1");
+    assert_eq!(crate::text::short_id("ééééééééé"), "éééééééé");
+    assert_eq!(crate::text::short_id("ab"), "ab");
+}
+
+#[test]
+fn a_draft_keeps_its_brief_when_it_fails_and_opens_the_companion_when_done() {
+    let new = uuid::Uuid::now_v7();
+    let listed = {
+        let mut l = fixtures::listed();
+        l.push(clanka_protocol::model::Listed {
+            soul: "/souls/mara.md".into(),
+            id: Some(new),
+            name: Some("Mara".into()),
+            db_bytes: None,
+            error: None,
+        });
+        serde_json::to_value(l).unwrap()
+    };
+    let drafts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (client, asked) = answering(move |method, _| match method {
+        "soul.draft" if drafts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 => {
+            refused(RpcError::REFUSED, "no model configured to write the soul")
+        }
+        "soul.draft" => Some(Ok(json!({
+            "soul": "/souls/mara.md",
+            "id": new,
+            "rounds": 2,
+            "lint": serde_json::to_value(fixtures::lint()).unwrap(),
+        }))),
+        "list" => Some(Ok(listed.clone())),
+        _ => None,
+    });
+    let mut app = scene("overview");
+    app.machines[0].client = Some(client);
+    let mut rt = runtime(app);
+    press(&mut rt, &format!("draft/{THIS_MAC}"));
+    assert!(shown(&rt, "start-draft"));
+    press(&mut rt, "draft-name");
+    type_text(&mut rt, "Mara");
+    press(&mut rt, "draft-brief");
+    type_text(&mut rt, "A radiographer");
+    press(&mut rt, "rounds/3");
+    press(&mut rt, "start-draft");
+    until(&mut rt, "the refusal", |rt| {
+        rt.state
+            .drafting
+            .as_ref()
+            .is_some_and(|d| d.error.is_some())
+    });
+    let d = rt.state.drafting.as_ref().unwrap();
+    assert_eq!(
+        (d.name.text.as_str(), d.brief.text.as_str()),
+        ("Mara", "A radiographer")
+    );
+    assert_eq!(
+        sent(&asked, "soul.draft"),
+        [json!({ "name": "Mara", "brief": "A radiographer", "rounds": 3 })]
+    );
+
+    press(&mut rt, "start-draft");
+    until(&mut rt, "Mara open", |rt| {
+        rt.state
+            .open
+            .as_ref()
+            .is_some_and(|o| o.key.companion == new)
+    });
+    assert!(rt.state.drafting.is_none());
+    assert_eq!(rt.state.tab, Tab::Soul);
+    assert!(says(&rt, "Drafted Mara in 2 rounds"));
+    assert!(
+        !sent(&asked, "list").is_empty(),
+        "the machine is listed again"
+    );
+}
+
+#[test]
+fn one_draft_runs_at_a_time_and_stop_cancels_it() {
+    let (client, asked) = fake(|_, _| {});
+    let mut app = scene("draft");
+    app.machines[0].client = Some(client);
+    let mut rt = runtime(app);
+    press(&mut rt, "start-draft");
+    assert!(rt.state.drafting.as_ref().unwrap().running.is_some());
+    // While it runs: no second draft, and the rewrites hold.
+    rt.update(|s, _| {
+        actions::draft(s);
+        actions::set_rounds(s, 5);
+        actions::begin_draft(s, THIS_MAC.into());
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.drafting.as_ref().unwrap().rounds, 2);
+    press(&mut rt, "cancel-draft");
+    std::thread::sleep(Duration::from_millis(50));
+    let m = methods(&asked);
+    assert_eq!(m.iter().filter(|m| *m == "soul.draft").count(), 1);
+    assert!(m.iter().any(|m| m == "$/cancelRequest"), "{m:?}");
+    assert!(
+        rt.state.drafting.is_some(),
+        "Stop keeps the dialog until the answer"
+    );
+}
+
+#[test]
+fn dismissing_an_edit_that_could_not_start_takes_its_copy_away() {
+    use crate::editor::{Edit, EditState, Target};
+    let scratch = Scratch::new("failed");
+    std::fs::create_dir_all(&scratch.0).unwrap();
+    let file = scratch.0.join("This-Mac-copy.md");
+    std::fs::write(&file, "as read").unwrap();
+    let mut app = App::new();
+    let mut edit = Edit::new(
+        THIS_MAC.into(),
+        Target::Soul(KESTREL),
+        "Kestrel's soul.md".into(),
+        EditState::Failed("Could not start zed: not found".into()),
+    );
+    edit.file = Some(file.clone());
+    edit.last = "as read".into();
+    app.editing = Some(edit);
+    crate::editor::done(&mut app);
+    assert!(app.editing.is_none());
+    assert!(
+        !file.exists(),
+        "a copy with nothing new would push later names to -2"
+    );
 }

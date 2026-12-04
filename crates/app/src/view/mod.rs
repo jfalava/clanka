@@ -5,10 +5,12 @@
 mod dialogs;
 mod doctor;
 mod lists;
+mod lore;
 mod memories;
 mod overview;
 pub mod parts;
 pub mod settings;
+mod soul;
 
 use crate::actions;
 use crate::state::{App, CompanionKey, Link, Machine, Open, Repair, Selected, SettingsTab, Tab};
@@ -35,6 +37,16 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         Some(Selected::Companion(_)) if s.open.is_some() => {
             companion(s, s.open.as_ref().expect("checked"), k, &mut layer)
         }
+        Some(Selected::Lore(_)) if s.lore.is_some() => {
+            // The table and an entry's 420-point pane side by side need this
+            // much beside the sidebar.
+            let sidebar = if s.sidebar.is_open() {
+                s.sidebar.width()
+            } else {
+                0.0
+            };
+            lore::page(s, k, cx.window_size().0 - sidebar >= 820.0)
+        }
         _ => welcome(k),
     };
     // A closed sidebar's toggle floats in the bottom left: the page ends above it.
@@ -44,6 +56,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         main.pb(parts::FILLED + 2.0 * parts::CORNER)
     };
     dialogs::confirm(s, k, &mut layer);
+    dialogs::lore_confirm(s, k, &mut layer);
+    dialogs::draft(s, k, &mut layer);
+    dialogs::guide(s, k, &mut layer);
     update_details(s, k, &mut layer);
     update_checked(s, k, &mut layer);
     layer.extend(update_badge(s, k, cx.is_reduced_motion()));
@@ -308,11 +323,40 @@ fn sidebar(s: &App, k: &Kit) -> El {
             .map(|l| companion_row(s, m, l, k));
         let mut section = SidebarSection::new(m.name.clone())
             .key(format!("machine/{}", m.name))
-            .row(status)
-            .rows(companions);
+            .row(status);
+        // The world's lore on the machine, which its companions share.
+        if matches!(m.link, Link::Connected(_)) {
+            let name = m.name.clone();
+            let selected = matches!(&s.selected, Some(Selected::Lore(l)) if *l == m.name);
+            section = section.row(
+                SidebarRow::new("Lore")
+                    .title_style(k.ty.ui_medium)
+                    .detail("the world")
+                    .selected(selected)
+                    .height(parts::FILLED)
+                    .on_select(move |s: &mut App, _| actions::select_lore(s, name.clone()))
+                    .build(k)
+                    .key(format!("lore/{}", m.name)),
+            );
+        }
+        section = section.rows(companions);
+        // + drafts a companion on a machine that answers; − removes an SSH target.
+        let mut buttons = Vec::new();
+        if matches!(m.link, Link::Connected(_)) {
+            let name = m.name.clone();
+            buttons.push(
+                IconButton::new(&glyphs::PLUS)
+                    .variant(IconButtonVariant::GhostMuted)
+                    .control_size(ControlSize::Small)
+                    .label(format!("Draft a companion on {}", m.name))
+                    .on_press(move |s: &mut App| actions::begin_draft(s, name.clone()))
+                    .build(k)
+                    .key(format!("draft/{}", m.name)),
+            );
+        }
         if m.remote {
             let name = m.name.clone();
-            section = section.action(
+            buttons.push(
                 IconButton::new(&glyphs::MINUS)
                     .variant(IconButtonVariant::GhostMuted)
                     .control_size(ControlSize::Small)
@@ -321,6 +365,9 @@ fn sidebar(s: &App, k: &Kit) -> El {
                     .build(k)
                     .key(format!("remove/{}", m.name)),
             );
+        }
+        if !buttons.is_empty() {
+            section = section.action(row().gap(2.0).center_y().children(buttons));
         }
         sb = sb.section(section);
     }
@@ -533,12 +580,26 @@ fn notices(s: &App, open: &Open, k: &Kit) -> Vec<El> {
         out.push(n);
     }
     if o.persona_changed {
-        out.push(notice(
-            k,
-            Tone::Warning,
-            "The persona in its soul.md changed since these memories were written. Nothing talks \
-             to it until you settle that with `clanka soul continue`, `update` or `fork`.",
-        ));
+        let mut n = row().w_full().gap(12.0).center_y().child(
+            notice(
+                k,
+                Tone::Warning,
+                "The persona in its soul.md changed since these memories were written. Nothing \
+                 talks to it until you choose what its memories do: continue, update or fork.",
+            )
+            .grow(1.0)
+            .shrink(),
+        );
+        if s.tab != Tab::Soul {
+            n = n.child(
+                Button::new("Choose…")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(|s: &mut App| actions::show_tab(s, Tab::Soul))
+                    .build(k)
+                    .key("notice-soul"),
+            );
+        }
+        out.push(n);
     }
     if o.archived {
         out.push(notice(
@@ -550,17 +611,13 @@ fn notices(s: &App, open: &Open, k: &Kit) -> Vec<El> {
     out
 }
 
-/// The repair at work, or how the last one went.
-fn repair_status(open: &Open, k: &Kit) -> Option<El> {
+/// The repair or change at work, or how the last one went; Dismiss puts it away.
+fn repair_status(repair: &Repair, k: &Kit, dismissed: fn(&mut App)) -> Option<El> {
     let dismiss = || {
         Button::new("Dismiss")
             .variant(ButtonVariant::Ghost)
             .control_size(ControlSize::Small)
-            .on_press(|s: &mut App| {
-                if let Some(open) = s.open.as_mut() {
-                    open.repair = Repair::Idle;
-                }
-            })
+            .on_press(dismissed)
             .build(k)
             .key("dismiss-repair")
     };
@@ -574,7 +631,7 @@ fn repair_status(open: &Open, k: &Kit) -> Option<El> {
                 .children(action),
         )
     };
-    match &open.repair {
+    match repair {
         Repair::Idle => None,
         Repair::Running {
             label: what,
@@ -603,11 +660,11 @@ fn repair_status(open: &Open, k: &Kit) -> Option<El> {
                 .children(notes.iter().map(|n| meta(k, n.clone())));
             Some(boxed(Tone::Neutral, body, Some(dismiss())))
         }
-        Repair::Failed(why) => {
+        Repair::Failed { title, why } => {
             let body = col()
                 .gap(4.0)
                 .child(
-                    para(k, "The repair did not go through")
+                    para(k, title.clone())
                         .font(k.ty.ui_medium)
                         .color(k.c.danger.fg),
                 )
@@ -626,7 +683,9 @@ fn companion(s: &App, open: &Open, k: &Kit, layer: &mut Vec<El>) -> El {
         .selected(current)
         .on_select(|s: &mut App, i, _| actions::show_tab(s, Tab::ALL[i]))
         .build(k);
-    let content = if let Some(error) = &open.overview.error {
+    // The Soul tab reads the soul.md, not the database: it shows a companion
+    // that was never opened, or whose memory does not open.
+    let content = if let (Some(error), false) = (&open.overview.error, s.tab == Tab::Soul) {
         parts::scroll(
             "tab-error",
             col().w_full().child(notice(
@@ -641,6 +700,8 @@ fn companion(s: &App, open: &Open, k: &Kit, layer: &mut Vec<El>) -> El {
             Tab::Memories => memories::tab(s, open, k, layer),
             Tab::Recall => lists::recall(s, open, k),
             Tab::Log => lists::log(s, open, k, layer),
+            Tab::Soul => soul::tab(s, open, k),
+            Tab::Lore => lore::tab(s, open, k, layer),
             Tab::Doctor => doctor::tab(s, open, k),
         }
     };
@@ -655,7 +716,12 @@ fn companion(s: &App, open: &Open, k: &Kit, layer: &mut Vec<El>) -> El {
         .gap(12.0)
         .child(header(s, open, k))
         .children(notices(s, open, k));
-    if let Some(status) = repair_status(open, k) {
+    let dismissed = |s: &mut App| {
+        if let Some(open) = s.open.as_mut() {
+            open.repair = Repair::Idle;
+        }
+    };
+    if let Some(status) = repair_status(&open.repair, k, dismissed) {
         c = c.child(status);
     }
     c.child(tabs).child(

@@ -1,27 +1,26 @@
 //! `clanka init` and `clanka soul`: writing a soul.md, checking it and settling a
 //! changed persona.
 
+use crate::actions::{self, Round};
 use anyhow::{Context, Result, bail};
-use clanka::setup::{self, Config, Keys, Paths, SharedEmbedder};
+use clanka::setup::{self, Config, Paths, SharedEmbedder};
 use clanka::status;
 use clanka::ui;
-use clanka_core::PersonaStatus;
 use clanka_core::soul::Soul;
+use clanka_protocol::model::Lint;
 use std::path::{Path, PathBuf};
 
 /// The persona choices open the companion as the doctor does, without the
 /// refusal `open_pair` gives a changed persona: settling that is their job.
 pub fn persona_continue(paths: &Paths, soul: &Path) -> Result<()> {
     let mut companion = setup::open(paths, soul, SharedEmbedder::load(paths)?, None)?;
-    refuse_archived(&companion, soul)?;
-    if !matches!(companion.persona_status(), PersonaStatus::Changed { .. }) {
+    if !actions::persona_continue(&mut companion)?.changed {
         clanka::ui::print(&format!(
             "{}: the persona has not changed; nothing to do.",
             soul.display()
         ));
         return Ok(());
     }
-    companion.continue_with_persona()?;
     clanka::ui::success(&format!(
         "Continued {} under its new persona; its memories stay as they were felt. \
          Anything that has it open takes up the new persona on its next turn.",
@@ -40,37 +39,33 @@ pub fn persona_update(paths: &Paths, soul: &Path) -> Result<()> {
         );
     };
     let mut companion = setup::open(paths, soul, SharedEmbedder::load(paths)?, Some(model))?;
-    refuse_archived(&companion, soul)?;
-    // A failed update has already accepted the persona and left it frozen; that
-    // is the one way to need an update with the persona unchanged.
-    if !matches!(companion.persona_status(), PersonaStatus::Changed { .. })
-        && !companion.is_frozen()?
-    {
+    let mut started = false;
+    let updated = actions::persona_update(&mut companion, &mut |done, of| {
+        if !started {
+            started = true;
+            status::phase("Re-reading memories");
+            status::session().count("model call");
+        }
+        status::progress(done, of);
+    })?;
+    status::quiet();
+    if !updated.changed {
         clanka::ui::print(&format!(
             "{}: the persona has not changed; nothing to do.",
             soul.display()
         ));
         return Ok(());
     }
-    status::phase("Re-reading memories");
-    status::session().count("model call");
-    let reflections = companion.update_persona(&mut status::progress)?;
-    status::quiet();
-    let reinterpreted = reflections
-        .iter()
-        .flat_map(|r| &r.calls)
-        .filter(|c| c.name == "reinterpret" && c.ok)
-        .count();
-    let rounds: usize = reflections.iter().map(|r| r.rounds).sum();
+    let (rewritten, calls) = (updated.rewritten, updated.model_calls);
     clanka::ui::success(&format!(
-        "Updated {}: {reinterpreted} memories re-read under the new persona in {rounds} model \
+        "Updated {}: {rewritten} memories re-read under the new persona in {calls} model \
          calls. Anything that has it open takes up the new persona on its next turn.",
         soul.display()
     ));
     status::summary(&format!(
-        "{reinterpreted} memories re-read under the new persona"
+        "{rewritten} memories re-read under the new persona"
     ));
-    if companion.is_frozen()? {
+    if updated.frozen {
         clanka::ui::print(&format!(
             "It is still frozen, as it was before; run `clanka doctor unfreeze {}` when ready.",
             soul.display()
@@ -79,43 +74,21 @@ pub fn persona_update(paths: &Paths, soul: &Path) -> Result<()> {
     Ok(())
 }
 
-fn refuse_archived(companion: &clanka_core::Companion, soul: &Path) -> Result<()> {
-    if companion.is_archived()? {
-        bail!(
-            "{} points at an archived companion; run `clanka soul fork {}` to finish forking it",
-            soul.display(),
-            soul.display()
-        );
-    }
-    Ok(())
-}
-
-/// Archives the companion, then moves the soul.md to a new ID and key. The key
-/// is stored first and the file replaced last, so stopping anywhere leaves
-/// either the old companion or an archived one that another fork finishes.
 pub fn fork(paths: &Paths, soul: &Path) -> Result<()> {
-    let text =
-        std::fs::read_to_string(soul).with_context(|| format!("reading {}", soul.display()))?;
-    let old = Soul::parse(&text)?.traits.id;
-    let new = uuid::Uuid::now_v7();
-    let forked = with_id(&text, old, new)?;
     let mut companion = setup::open(paths, soul, SharedEmbedder::load(paths)?, None)?;
-    Keys::new(paths, &Config::load(paths)?).store(new, &setup::random_hex(32))?;
-    companion.archive()?;
-    drop(companion);
-    let partial = soul.with_extension("md.part");
-    std::fs::write(&partial, forked).with_context(|| format!("writing {}", partial.display()))?;
-    std::fs::rename(&partial, soul).with_context(|| format!("replacing {}", soul.display()))?;
+    let forked = actions::fork(paths, &mut companion)?;
     clanka::ui::success(&format!(
-        "Forked {}: {old} is archived and read-only, and the soul.md now starts {new} with no \
+        "Forked {}: {} is archived and read-only, and the soul.md now starts {} with no \
          memories. Restart anything that has it open.",
-        soul.display()
+        soul.display(),
+        forked.archived,
+        forked.id
     ));
     Ok(())
 }
 
 /// The soul.md text with its frontmatter `id` changed, and nothing else.
-fn with_id(text: &str, old: uuid::Uuid, new: uuid::Uuid) -> Result<String> {
+pub(crate) fn with_id(text: &str, old: uuid::Uuid, new: uuid::Uuid) -> Result<String> {
     let end = text
         .get(4..)
         .and_then(|rest| rest.find("\n+++"))
@@ -134,20 +107,18 @@ fn with_id(text: &str, old: uuid::Uuid, new: uuid::Uuid) -> Result<String> {
 }
 
 /// Creates a companion from a persona body: a soul.md with fresh frontmatter,
-/// its database key and the embedding model. Returns the soul.md path.
-pub fn create(paths: &Paths, name: &str, body: &str) -> Result<PathBuf> {
+/// its database key and the embedding model. Returns the soul.md and its ID.
+pub fn create(paths: &Paths, name: &str, body: &str) -> Result<(PathBuf, uuid::Uuid)> {
     let id = uuid::Uuid::now_v7();
     let text = soul_text(id, name, &setup::random_hex(16), body);
     Soul::parse(&text).context("the persona body does not make a valid soul.md")?;
     std::fs::create_dir_all(&paths.souls)?;
     let soul = paths.souls.join(format!("{id}.md"));
     let config = Config::load(paths)?;
-    Keys::new(paths, &config).store(id, &setup::random_hex(32))?;
+    setup::Keys::new(paths, &config).store(id, &setup::random_hex(32))?;
     std::fs::write(&soul, text).with_context(|| format!("writing {}", soul.display()))?;
     crate::download_model(paths, config.embedding.model)?;
-    clanka::ui::success(&format!("Created {name} ({id})."));
-    status::summary(&format!("Created {name}"));
-    Ok(soul)
+    Ok((soul, id))
 }
 
 /// The soul-writing guide: the `clanka-soul-writer` skill without its frontmatter.
@@ -160,9 +131,8 @@ pub fn guide() -> &'static str {
         .trim()
 }
 
-/// The configured model, or the `--writer` command, writes a body from the
-/// brief, hears the lint warnings back up to `rounds` times, and the result
-/// becomes a companion.
+/// `clanka soul draft`: the model or the `--writer` command writes the body,
+/// and the companion it becomes is created.
 pub fn draft(
     paths: &Paths,
     name: &str,
@@ -170,71 +140,35 @@ pub fn draft(
     rounds: usize,
     writer: Option<&str>,
 ) -> Result<()> {
-    use clanka_core::deps::{Llm, LlmMessage, LlmRequest};
-    let llm = match writer {
-        Some(_) => None,
-        None => match Config::load(paths)?.model {
-            Some(model) => Some(clanka::llm::OpenAiModel::new(model)),
-            None => bail!(
-                "no model configured to write the soul; add a [model] section to {}, pass \
-                 --writer with a command that runs one, or write the body with any model \
-                 from `clanka soul guide` and pass it to `clanka init --from`",
-                paths.config_file().display()
-            ),
-        },
-    };
-    let write = |r: &LlmRequest| -> Result<String> {
-        match (writer, &llm) {
-            (Some(command), _) => write_through(command, r),
-            (None, Some(llm)) => Ok(llm.complete(r)?.text),
-            (None, None) => unreachable!("a writer or a model was chosen above"),
-        }
-    };
-    let mut request = LlmRequest {
-        system: format!(
-            "{}\n\nYou are writing the soul.md body for a new companion named {name}. Reply with \
-             the Markdown body only: it starts with the line `# {name}`, has no frontmatter and \
-             no code fence, and follows the guide above.",
-            guide()
-        ),
-        messages: vec![LlmMessage::user(format!("The brief: {brief}"))],
-        tools: Vec::new(),
-        temperature: 0.8,
-    };
-    let mut body = String::new();
-    let mut report = None;
     status::phase(&format!("Drafting {name}"));
     if writer.is_some() {
         // The writer command has the terminal: what it shows is its own.
         status::quiet();
     }
-    for round in 0..=rounds {
-        status::detail(&format!("round {} of at most {}", round + 1, rounds + 1));
-        body = unfenced(&write(&request)?);
-        let r = lint_draft(name, &body);
-        clanka::ui::note(&format!(
-            "round {}: {} words, {} warnings",
-            round + 1,
-            body.split_whitespace().count(),
-            r.warnings.len()
-        ));
-        if r.warnings.is_empty() || round == rounds {
-            report = Some(r);
-            break;
+    let drafted = actions::draft(paths, name, brief, rounds, writer, &mut |round| {
+        match round {
+            Round::Writing { round, of } => {
+                status::detail(&format!("round {round} of at most {of}"));
+            }
+            Round::Written {
+                round,
+                words,
+                warnings,
+            } => clanka::ui::note(&format!(
+                "round {round}: {words} words, {warnings} warnings"
+            )),
         }
-        request.messages.push(LlmMessage::assistant(body.clone()));
-        request.messages.push(LlmMessage::user(format!(
-            "`clanka soul lint` says:\n- {}\n\nReply with the whole corrected body.",
-            r.warnings.join("\n- ")
-        )));
-    }
+        Ok(())
+    })?;
     status::quiet();
-    let soul = create(paths, name, &body)?;
-    clanka::ui::print_lines(
-        &report
-            .expect("the loop ran at least once")
-            .text(&soul, clanka::ui::lines(clanka::ui::look().out)),
-    );
+    let soul = PathBuf::from(&drafted.soul);
+    clanka::ui::success(&format!("Created {name} ({}).", drafted.id));
+    status::summary(&format!("Created {name}"));
+    clanka::ui::print_lines(&lint_text(
+        &drafted.lint,
+        &soul,
+        clanka::ui::lines(clanka::ui::look().out),
+    ));
     clanka::ui::print(&format!(
         "Read it before anyone talks to it: {}",
         soul.display()
@@ -245,18 +179,28 @@ pub fn draft(
 /// Lints a drafted body as the soul it would become. The placeholder id must
 /// pass the same checks as a real one, or every round reports a warning the
 /// writer can't fix.
-fn lint_draft(name: &str, body: &str) -> LintReport {
+pub(crate) fn lint_draft(name: &str, body: &str) -> Lint {
     let text = soul_text(uuid::Uuid::now_v7(), name, &"0".repeat(32), body);
     match Soul::parse(&text) {
-        Ok(soul) => LintReport::of(&soul),
-        Err(e) => LintReport::invalid(e.to_string()),
+        Ok(soul) => lint(&soul),
+        Err(e) => Lint {
+            valid: false,
+            core_values: 0,
+            chat_tokens: 0,
+            memory_tokens: 0,
+            warnings: vec![format!("not a valid soul.md: {e}")],
+            notes: Vec::new(),
+        },
     }
 }
 
 /// Runs a `--writer` command with the whole request as one prompt on stdin: the
 /// system prompt, then each message, a later round's draft marked as such. What
 /// it prints is the reply.
-fn write_through(command: &str, request: &clanka_core::deps::LlmRequest) -> Result<String> {
+pub(crate) fn write_through(
+    command: &str,
+    request: &clanka_core::deps::LlmRequest,
+) -> Result<String> {
     use clanka_core::deps::Role;
     use std::io::Write;
     use std::process::{Command as Process, Stdio};
@@ -291,7 +235,7 @@ fn write_through(command: &str, request: &clanka_core::deps::LlmRequest) -> Resu
 }
 
 /// A model's reply without a Markdown code fence around it, if it added one.
-fn unfenced(text: &str) -> String {
+pub(crate) fn unfenced(text: &str) -> String {
     let text = text.trim();
     match text.strip_prefix("```") {
         Some(rest) => {
@@ -303,7 +247,7 @@ fn unfenced(text: &str) -> String {
 }
 
 /// A whole soul.md: frontmatter for `id`, `name` and `token` over `body`.
-fn soul_text(id: uuid::Uuid, name: &str, token: &str, body: &str) -> String {
+pub(crate) fn soul_text(id: uuid::Uuid, name: &str, token: &str, body: &str) -> String {
     // As TOML writes it: a quote or backslash in a name would otherwise break
     // the frontmatter, or add a key to it.
     let name = toml::Value::String(name.to_owned());
@@ -542,124 +486,94 @@ fn asked_tics(body: &str) -> Vec<String> {
 /// starts to cost more than it adds.
 const LONG_PERSONA_TOKENS: usize = 1000;
 
-/// What `clanka soul lint` has to say about a soul: the same report as text
-/// for a person and as JSON for a script or a model rewriting the persona.
-#[derive(Debug, serde::Serialize)]
-pub struct LintReport {
-    /// False when the text does not even parse as a soul.md; then `warnings`
-    /// holds the parse error and the counts are zero.
-    valid: bool,
-    core_values: usize,
-    /// Estimated tokens the persona adds to every chat turn.
-    chat_tokens: usize,
-    /// Estimated tokens of the memory writer's system prompt: persona,
-    /// instructions and actions.
-    memory_tokens: usize,
-    pub warnings: Vec<String>,
-    /// Guesses that need no action: a turn of phrase seen once.
-    notes: Vec<String>,
+/// What `clanka soul lint` has to say about a soul: the report as text for
+/// a person, and as JSON for a script or a model rewriting the persona.
+pub fn lint(soul: &Soul) -> Lint {
+    let mut warnings = Vec::new();
+    for line in todos(&soul.body) {
+        warnings.push(format!("still to fill in: \"{line}\""));
+    }
+    if soul.core_values.is_empty() {
+        warnings.push("no core values: nothing is defended against the user".to_string());
+    }
+    for value in &soul.core_values {
+        if value.split_whitespace().count() < 3 {
+            warnings.push(format!("core value \"{value}\" may be too vague to defend"));
+        }
+    }
+    let (quoted, questions) = voice_lines(&soul.body);
+    if quoted >= 2 && questions * 2 >= quoted {
+        warnings.push(format!(
+            "{questions} of {quoted} lines in the voice end on a question; a small model \
+             recites its examples, so an evening of these is an interview. End most of them \
+             on a statement"
+        ));
+    }
+    let (repeated, mut notes) = tics(&soul.body);
+    notes.extend(dashes(&soul.body));
+    warnings.extend(repeated);
+    warnings.extend(asked_tics(&soul.body));
+    let chat_tokens = clanka_core::context::estimate_tokens(&soul.persona());
+    let memory_tokens =
+        clanka_core::context::estimate_tokens(&clanka_core::writer::reflection_system_prompt(soul));
+    if chat_tokens > LONG_PERSONA_TOKENS {
+        warnings.push(format!(
+            "the persona is about {chat_tokens} tokens; it is sent every turn and again for \
+             every memory write, so keep it short"
+        ));
+    }
+    Lint {
+        valid: true,
+        core_values: soul.core_values.len(),
+        chat_tokens,
+        memory_tokens,
+        warnings,
+        notes,
+    }
 }
 
-impl LintReport {
-    pub fn of(soul: &Soul) -> Self {
-        let mut warnings = Vec::new();
-        for line in todos(&soul.body) {
-            warnings.push(format!("still to fill in: \"{line}\""));
-        }
-        if soul.core_values.is_empty() {
-            warnings.push("no core values: nothing is defended against the user".to_string());
-        }
-        for value in &soul.core_values {
-            if value.split_whitespace().count() < 3 {
-                warnings.push(format!("core value \"{value}\" may be too vague to defend"));
+/// The report for `path`, in `lines` on a terminal ([`ui::lines`]) and as
+/// plain `warning:` and `note:` lines where it is `None`.
+pub fn lint_text(report: &Lint, path: &Path, lines: Option<ui::Ui>) -> String {
+    let mut out = String::new();
+    let summary = format!(
+        "{}: {} ({} core values, {} warnings)",
+        path.display(),
+        if report.valid { "ok" } else { "invalid" },
+        report.core_values,
+        report.warnings.len()
+    );
+    match lines {
+        None => {
+            for w in &report.warnings {
+                out += &format!("warning: {w}\n");
             }
+            for n in &report.notes {
+                out += &format!("note: {n}\n");
+            }
+            out += &format!("{summary}\n");
         }
-        let (quoted, questions) = voice_lines(&soul.body);
-        if quoted >= 2 && questions * 2 >= quoted {
-            warnings.push(format!(
-                "{questions} of {quoted} lines in the voice end on a question; a small model \
-                 recites its examples, so an evening of these is an interview. End most of them \
-                 on a statement"
-            ));
-        }
-        let (repeated, mut notes) = tics(&soul.body);
-        notes.extend(dashes(&soul.body));
-        warnings.extend(repeated);
-        warnings.extend(asked_tics(&soul.body));
-        let chat_tokens = clanka_core::context::estimate_tokens(&soul.persona());
-        let memory_tokens = clanka_core::context::estimate_tokens(
-            &clanka_core::writer::reflection_system_prompt(soul),
-        );
-        if chat_tokens > LONG_PERSONA_TOKENS {
-            warnings.push(format!(
-                "the persona is about {chat_tokens} tokens; it is sent every turn and again for \
-                 every memory write, so keep it short"
-            ));
-        }
-        Self {
-            valid: true,
-            core_values: soul.core_values.len(),
-            chat_tokens,
-            memory_tokens,
-            warnings,
-            notes,
+        Some(ui) => {
+            for w in &report.warnings {
+                out += &format!("{}\n", ui.warning(w));
+            }
+            for n in &report.notes {
+                out += &format!("{}\n", ui.note(n));
+            }
+            let summary = match report.valid {
+                true => ui.success(&summary),
+                false => ui.error(&summary),
+            };
+            out += &format!("{summary}\n");
         }
     }
-
-    fn invalid(error: String) -> Self {
-        Self {
-            valid: false,
-            core_values: 0,
-            chat_tokens: 0,
-            memory_tokens: 0,
-            warnings: vec![format!("not a valid soul.md: {error}")],
-            notes: Vec::new(),
-        }
-    }
-
-    /// The report for `path`, in `lines` on a terminal ([`ui::lines`]) and
-    /// as plain `warning:` and `note:` lines where it is `None`.
-    pub fn text(&self, path: &Path, lines: Option<ui::Ui>) -> String {
-        let mut out = String::new();
-        let summary = format!(
-            "{}: {} ({} core values, {} warnings)",
-            path.display(),
-            if self.valid { "ok" } else { "invalid" },
-            self.core_values,
-            self.warnings.len()
-        );
-        match lines {
-            None => {
-                for w in &self.warnings {
-                    out += &format!("warning: {w}\n");
-                }
-                for n in &self.notes {
-                    out += &format!("note: {n}\n");
-                }
-                out += &format!("{summary}\n");
-            }
-            Some(ui) => {
-                for w in &self.warnings {
-                    out += &format!("{}\n", ui.warning(w));
-                }
-                for n in &self.notes {
-                    out += &format!("{}\n", ui.note(n));
-                }
-                let summary = match self.valid {
-                    true => ui.success(&summary),
-                    false => ui.error(&summary),
-                };
-                out += &format!("{summary}\n");
-            }
-        }
-        out += &format!(
-            "The persona is about {} tokens on every chat turn; writing memory after the turn \
-             sends about {} (persona, instructions and actions). Estimates, before the \
-             conversation and the memories recalled for it.\n",
-            self.chat_tokens, self.memory_tokens
-        );
-        out
-    }
+    out += &format!(
+        "The persona is about {} tokens on every chat turn; writing memory after the turn \
+         sends about {} (persona, instructions and actions). Estimates, before the \
+         conversation and the memories recalled for it.\n",
+        report.chat_tokens, report.memory_tokens
+    );
+    out
 }
 
 #[cfg(test)]
@@ -700,7 +614,7 @@ mod tests {
         let soul = clanka_core::soul::Soul::parse(&text).unwrap();
         assert_eq!(soul.traits.name, "Mara");
         assert_eq!(soul.core_values.len(), 1);
-        let report = super::LintReport::of(&soul);
+        let report = super::lint(&soul);
         assert!(report.valid && report.warnings.is_empty(), "{report:?}");
         assert!(report.chat_tokens > 0 && report.memory_tokens > report.chat_tokens);
         assert_eq!(super::unfenced("plain"), "plain", "no fence, no change");
@@ -771,7 +685,7 @@ mod tests {
             "{once:?}"
         );
         assert!(
-            once.text(std::path::Path::new("x.md"), None)
+            super::lint_text(&once, std::path::Path::new("x.md"), None)
                 .contains("note: negation-first")
         );
         let marks = clanka::ui::Ui::new(
@@ -781,7 +695,7 @@ mod tests {
                 color: false,
             },
         );
-        let marked = once.text(std::path::Path::new("x.md"), Some(marks));
+        let marked = super::lint_text(&once, std::path::Path::new("x.md"), Some(marks));
         // Warnings, then notes, then the summary with its mark.
         assert!(marked.starts_with("  ⚠ no core values"), "{marked}");
         assert!(marked.contains("\n  › negation-first"), "{marked}");

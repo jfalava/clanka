@@ -106,6 +106,13 @@ pub fn words(name: &str) -> String {
     name.replace('_', " ")
 }
 
+/// A ledger line's ID as `clanka lore show` prints it and `lore.strike` takes it.
+/// By characters: the ID is the other machine's data.
+pub fn short_id(line: &str) -> &str {
+    let from = line.char_indices().rev().nth(7).map_or(0, |(at, _)| at);
+    &line[from..]
+}
+
 pub fn numbers(ids: &[i64]) -> String {
     ids.iter()
         .map(|id| format!("#{id}"))

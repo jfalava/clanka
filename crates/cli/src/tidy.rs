@@ -7,7 +7,6 @@
 
 use crate::doctor::now;
 use crate::lore::missing_grants;
-use crate::soul::LintReport;
 use anyhow::{Context, Result};
 use clanka::diagnostics::{Log, error_code};
 use clanka::setup::{self, Config, Paths, SharedEmbedder};
@@ -173,7 +172,7 @@ fn companion(
     };
     found.head(&format!("{}  {}", soul.traits.name, path.display()));
     let shown = path.display();
-    for warning in LintReport::of(&soul).warnings {
+    for warning in crate::soul::lint(&soul).warnings {
         found.todo(&format!("soul lint: {warning}"));
     }
     for warning in missing_grants(&soul, ids) {

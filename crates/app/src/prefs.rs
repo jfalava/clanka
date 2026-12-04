@@ -51,6 +51,9 @@ pub struct Prefs {
     /// How large the windows draw everything, 1 as designed: one of [`ZOOMS`].
     pub zoom: f32,
     pub check_at_launch: bool,
+    /// The command a soul.md or lore entry opens in, as a shell runs it with the file after
+    /// it; unset, the login shell's VISUAL, then EDITOR in Terminal.
+    pub editor: Option<String>,
 }
 
 /// The zooms Settings' Size slider and View's Zoom In and Zoom Out step through.
@@ -69,6 +72,7 @@ impl Default for Prefs {
             theme: Theme::System,
             zoom: 1.0,
             check_at_launch: true,
+            editor: None,
         }
     }
 }

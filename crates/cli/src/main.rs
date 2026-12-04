@@ -26,9 +26,7 @@ mod transfer;
 mod upgrade;
 
 use doctor::DoctorCommand;
-use soul::{
-    LintReport, create, draft, fork, guide, persona_continue, persona_update, template_body,
-};
+use soul::{create, draft, fork, guide, persona_continue, persona_update, template_body};
 
 /// Help in the colors the rest of clanka's output uses. clap leaves them out
 /// when the help is piped or `NO_COLOR` is set.
@@ -913,7 +911,9 @@ fn run(command: Command) -> Result<bool> {
                 Some(path) => std::fs::read_to_string(&path)
                     .with_context(|| format!("reading {}", path.display()))?,
             };
-            let soul = create(&paths, &name, &body)?;
+            let (soul, id) = create(&paths, &name, &body)?;
+            clanka::ui::success(&format!("Created {name} ({id})."));
+            status::summary(&format!("Created {name}"));
             clanka::ui::print(&format!("Edit the persona: {}", soul.display()));
             clanka::ui::print(&format!("Then try it: clanka chat {}", soul.display()));
             Ok(())
@@ -921,20 +921,15 @@ fn run(command: Command) -> Result<bool> {
         Command::Soul {
             command: SoulCommand::Lint { soul, json, strict },
         } => {
-            let soul_file = Soul::load(&soul)?;
-            let mut report = LintReport::of(&soul_file);
-            // An entry that isn't here may be on another machine: a warning.
-            if let Ok(ids) = Config::load(&paths).and_then(|c| Ok(c.lore(&paths).ids()?)) {
-                report
-                    .warnings
-                    .extend(lore::missing_grants(&soul_file, &ids));
-            }
+            let report = actions::soul_lint(&paths, &Soul::load(&soul)?);
             if json {
                 clanka::ui::print(&serde_json::to_string_pretty(&report)?);
             } else {
-                clanka::ui::print_lines(
-                    &report.text(&soul, clanka::ui::lines(clanka::ui::look().out)),
-                );
+                clanka::ui::print_lines(&soul::lint_text(
+                    &report,
+                    &soul,
+                    clanka::ui::lines(clanka::ui::look().out),
+                ));
             }
             if strict && !report.warnings.is_empty() {
                 return Ok(false);
@@ -1464,6 +1459,23 @@ mod tests {
         ("doctor rollback", "doctor.rollback"),
         ("doctor delete", "doctor.delete"),
         ("doctor reinterpret", "doctor.reinterpret"),
+        ("soul lint", "soul.lint"),
+        ("soul guide", "soul.guide"),
+        ("soul draft", "soul.draft"),
+        ("soul persona", "soul.persona"),
+        ("soul continue", "soul.continue"),
+        ("soul update", "soul.update"),
+        ("soul fork", "soul.fork"),
+        ("lore new", "lore.new"),
+        ("lore edit", "lore.set"),
+        ("lore set", "lore.set"),
+        ("lore list", "lore.list"),
+        ("lore show", "lore.show"),
+        ("lore lint", "lore.lint"),
+        ("lore notes", "lore.notes"),
+        ("lore forget", "lore.forget"),
+        ("lore strike", "lore.strike"),
+        ("lore redigest", "lore.redigest"),
     ];
 
     /// The commands that stay in the terminal, with everything under them.
@@ -1481,8 +1493,6 @@ mod tests {
     /// The commands a later release brings to the app, with that release.
     /// Each leaves this list for `IN_THE_APP` with its rpc method.
     const LATER: &[(&str, u8)] = &[
-        ("soul", 2),
-        ("lore", 2),
         ("init", 3),
         ("embedding", 3),
         ("doctor reembed", 3),

@@ -8,6 +8,7 @@
 //! Settings window.
 
 mod actions;
+mod editor;
 mod fixtures;
 mod machines;
 mod menu;
@@ -29,7 +30,14 @@ pub fn spec() -> AppSpec<App> {
         scenes: fixtures::SCENES,
         min_size: Some((820.0, 560.0)),
         setup: Some(|s: &mut App, waker| s.waker = Some(waker)),
-        poll: Some(|s: &mut App, _, _: &mut Tx| actions::poll(s)),
+        poll: Some(|s: &mut App, _, tx: &mut Tx| {
+            let changed = actions::poll(s);
+            // An edit in the user's editor is looked for twice a second.
+            if s.editing.as_ref().is_some_and(editor::Edit::watching) {
+                tx.wake_after(std::time::Duration::from_millis(500));
+            }
+            changed
+        }),
         fonts: jfalava_ui_rune::FONTS,
         families: jfalava_ui_rune::FAMILIES,
         ..AppSpec::new("clanka", (1100.0, 720.0), App::new, view::view)

@@ -286,3 +286,231 @@ pub struct Reread {
     /// Calls of the model that were refused, each as `name: why`.
     pub refused: Vec<String>,
 }
+
+/// What `clanka soul lint` says about a soul. `soul lint --json` prints it as
+/// it is, so its fields keep their order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lint {
+    /// False when the text does not even parse as a soul.md; then `warnings`
+    /// holds the parse error and the counts are zero.
+    pub valid: bool,
+    pub core_values: usize,
+    /// Estimated tokens the persona adds to every chat turn.
+    pub chat_tokens: usize,
+    /// Estimated tokens of the memory writer's system prompt: persona,
+    /// instructions and actions.
+    pub memory_tokens: usize,
+    pub warnings: Vec<String>,
+    /// Guesses that need no action: a turn of phrase seen once.
+    pub notes: Vec<String>,
+}
+
+/// A file as it is on disk, to edit: its whole text and the SHA-256 (hex) a
+/// write sends back, so an edit made elsewhere meanwhile is not overwritten.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileText {
+    pub path: String,
+    pub text: String,
+    pub hash: String,
+}
+
+/// A soul.md written: its new hash and what the lint says of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SoulWritten {
+    pub hash: String,
+    pub lint: Lint,
+}
+
+/// Whether a persona choice changed anything: false when the persona had not
+/// changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Settled {
+    pub changed: bool,
+}
+
+/// How `soul update` went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Updated {
+    /// False when there was nothing to update.
+    pub changed: bool,
+    pub rewritten: usize,
+    pub model_calls: usize,
+    /// Still frozen, because it was before the update.
+    pub frozen: bool,
+}
+
+/// A fork: the companion archived and the one its soul.md now starts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Forked {
+    pub archived: Uuid,
+    pub id: Uuid,
+}
+
+/// A companion a model drafted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Drafted {
+    pub soul: String,
+    pub id: Uuid,
+    /// How many times the model wrote the body.
+    pub rounds: usize,
+    pub lint: Lint,
+}
+
+words! {
+    /// What a lore ledger line is.
+    LineKind {
+        Deed = "deed",
+        Note = "note",
+        Digest = "digest",
+        Strike = "strike",
+        Retract = "retract",
+        Stub = "stub",
+    }
+}
+
+words! {
+    /// How a ledger line's writer knows it, strongest first.
+    Provenance {
+        Narrated = "narrated",
+        Told = "told",
+        Claimed = "claimed",
+        WorkedOut = "worked_out",
+        Dreamt = "dreamt",
+    }
+}
+
+/// One entry of `clanka lore list`, or the error that keeps it from being read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoreListed {
+    pub id: String,
+    pub title: Option<String>,
+    /// Lines standing since the last digest.
+    pub standing: usize,
+    pub stub: bool,
+    pub sealed: bool,
+    pub error: Option<String>,
+}
+
+/// The world's lore on a machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoreIndex {
+    pub dir: String,
+    pub entries: Vec<LoreListed>,
+    /// Files in the directory whose name is no entry ID, so are not read.
+    pub unread: Vec<String>,
+}
+
+/// A line a companion added to an entry's ledger.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoreLine {
+    pub id: Uuid,
+    /// The ID as `clanka lore show` prints it and `lore.strike` takes it.
+    pub short: String,
+    pub kind: LineKind,
+    /// The writer's companion ID, or `user`.
+    pub by: String,
+    pub name: String,
+    pub provenance: Option<Provenance>,
+    pub at: i64,
+    pub text: String,
+}
+
+/// A deed that makes a sentence of the entry's text untrue.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Anchored {
+    pub line: LoreLine,
+    pub quote: String,
+}
+
+/// One entry and what stands in its ledger (`clanka lore show`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoreEntry {
+    pub id: String,
+    pub title: String,
+    /// The user's text, without the frontmatter. Empty for a stub.
+    pub text: String,
+    pub stub: bool,
+    pub sealed: bool,
+    pub digest: Option<LoreLine>,
+    pub anchored: Vec<Anchored>,
+    /// Lines after the digest, strongest first, newest first within each.
+    pub lines: Vec<LoreLine>,
+    pub struck: usize,
+    pub unreadable: usize,
+    /// The entry's file to edit. For a stub nobody has written, the text
+    /// `lore new` would write and the hash of an empty file, so a save after
+    /// someone created it is refused as stale.
+    pub file: FileText,
+}
+
+/// An entry started with `lore.new`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoreCreated {
+    pub path: String,
+    /// Whether git keeps the lore's changes on record.
+    pub git: bool,
+}
+
+/// An entry's file written whole: its new hash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoreWritten {
+    pub hash: String,
+}
+
+/// What `clanka lore lint` finds. An error keeps companions from reading the lore.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoreLint {
+    pub errors: Vec<String>,
+    pub warnings: Vec<String>,
+    pub entries: usize,
+}
+
+/// The line a strike hid.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Struck {
+    pub line: LoreLine,
+}
+
+/// How many lines a strike by companion hid, or would hide.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StruckBy {
+    pub struck: usize,
+}
+
+/// A companion's note on the lore, private or released.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoreNote {
+    pub id: i64,
+    pub entry: String,
+    pub text: String,
+    pub provenance: Provenance,
+    /// The ledger line it was released as, as `lore.strike` takes it.
+    pub released: Option<String>,
+    pub created_at: i64,
+}
+
+/// Whether `lore.redigest` wrote a digest: not when the entry has no lines to
+/// fold, is sealed, or the digest was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Redigested {
+    pub digest: bool,
+}

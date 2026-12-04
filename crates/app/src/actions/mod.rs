@@ -1,6 +1,7 @@
 //! What the app asks `clanka rpc` and what it does with the answers. Every
 //! request goes out from here, and `poll` hands every answer back here.
 
+use crate::editor::{self, Target};
 use crate::machines::{self, INSTALL, THIS_MAC};
 use crate::prefs::Theme;
 use crate::rpc::{Client, Ended, Event};
@@ -9,17 +10,22 @@ use crate::state::{
     RepairKind, Selected, SettingsTab, Tab,
 };
 use crate::text;
+use clanka_protocol::model::Forked;
 use clanka_protocol::{
     CheckFacts, Companion, Empty, GetDetail, GetOverview, Greeting, Hello, List, Log, Memories,
-    MemoryOf, Method, PROTOCOL, Query, Recall, RpcError, Since,
+    MemoryOf, Method, PROTOCOL, Query, Recall, RpcError, Since, SoulGuide, SoulLint, SoulPersona,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::sync::Arc;
 
 mod doctor;
+mod draft;
+mod lore;
 use doctor::repaired;
 pub use doctor::*;
+pub use draft::*;
+pub use lore::*;
 
 // CONNECTIONS
 
@@ -33,7 +39,13 @@ pub fn start(app: &mut App) {
     if let Some(handle) = &app.menu_bar {
         handle.set_color_scheme(app.prefs.theme.scheme());
     }
+    app.editor_field = rune::TextEdit::new(app.prefs.editor.clone().unwrap_or_default());
     app.machines_file = machines::machines_file();
+    app.edits_dir = app
+        .machines_file
+        .as_ref()
+        .and_then(|f| f.parent())
+        .map(|dir| dir.join("edits"));
     if let Some(file) = &app.machines_file {
         for target in machines::load(file) {
             if app.machine(&target).is_none() {
@@ -127,6 +139,7 @@ pub fn mismatch(name: &str, greeting: &Greeting) -> String {
 /// Takes in what every connection sent. True when anything shown changed.
 pub fn poll(app: &mut App) -> bool {
     let mut changed = crate::update::poll(app);
+    changed |= crate::editor::poll(app);
     crate::menu::sync(app);
     for i in 0..app.machines.len() {
         let Some(client) = app.machines[i].client.as_mut() else {
@@ -142,7 +155,7 @@ pub fn poll(app: &mut App) -> bool {
     changed
 }
 
-fn parse<T: DeserializeOwned>(outcome: Result<Value, RpcError>) -> Result<T, String> {
+pub fn parse<T: DeserializeOwned>(outcome: Result<Value, RpcError>) -> Result<T, String> {
     match outcome {
         Ok(value) => serde_json::from_value(value)
             .map_err(|e| format!("clanka rpc answered something this app does not read: {e}")),
@@ -269,7 +282,49 @@ fn answer(app: &mut App, name: &str, event: Event<Purpose>) {
                 take(plan, id, outcome);
             }
         }
+        Purpose::Lint(c) => {
+            if let Some(open) = open_on(app, name, c) {
+                take(&mut open.lint, id, outcome);
+            }
+        }
+        Purpose::Persona(c) => {
+            if let Some(open) = open_on(app, name, c) {
+                take(&mut open.persona, id, outcome);
+            }
+        }
+        Purpose::Guide => {
+            if let Some(guide) = app.guide.as_mut() {
+                take(guide, id, outcome);
+            }
+        }
+        Purpose::EditRead(target) => {
+            let read = editor::read_answer(&target, outcome);
+            editor::got_read(app, name, &target, read);
+        }
+        Purpose::EditWrite(target) => editor::got_write(app, name, &target, id, outcome),
+        Purpose::LoreList | Purpose::LoreLint | Purpose::LoreEntry(_) | Purpose::LoreChange(_) => {
+            lore::answer(app, name, id, purpose, outcome)
+        }
+        Purpose::Draft => draft::answer(app, name, id, outcome),
+        Purpose::Notes(c) => {
+            if let Some(open) = open_on(app, name, c) {
+                take(&mut open.notes, id, outcome);
+            }
+        }
+        Purpose::StrikePlan(c) => {
+            if let Some(Open {
+                asking: Some(Asking::StrikeBy { plan, .. }),
+                ..
+            }) = open_on(app, name, c)
+            {
+                take(plan, id, outcome);
+            }
+        }
         Purpose::Repair(c, kind) => {
+            let forked = match kind {
+                RepairKind::Fork => parse::<Forked>(outcome.clone()).ok(),
+                _ => None,
+            };
             let Some(open) = open_on(app, name, c) else {
                 return;
             };
@@ -277,6 +332,27 @@ fn answer(app: &mut App, name: &str, event: Event<Purpose>) {
                 return;
             }
             open.repair = repaired(&kind, outcome);
+            match (&kind, &open.repair) {
+                (RepairKind::Update, repair) => {
+                    open.update_failed = matches!(repair, Repair::Failed { .. })
+                }
+                // Continuing settles the persona, and unfreezing keeps the
+                // memories as they are: no update is left to retry.
+                (RepairKind::Continue | RepairKind::Unfreeze, Repair::Done { .. }) => {
+                    open.update_failed = false
+                }
+                _ => {}
+            }
+            if matches!(kind, RepairKind::Forget | RepairKind::StrikeBy) {
+                lore::lore_written(app, name);
+            }
+            if let Some(forked) = forked {
+                forked_to(app, name, forked);
+                return;
+            }
+            let Some(open) = open_on(app, name, c) else {
+                return;
+            };
             if let (RepairKind::Delete(ids), Repair::Done { .. }) = (&kind, &open.repair) {
                 if open.opened.is_some_and(|m| ids.contains(&m)) {
                     open.opened = None;
@@ -290,6 +366,38 @@ fn answer(app: &mut App, name: &str, event: Event<Purpose>) {
             load_companion(app);
         }
     }
+}
+
+/// A fork went through: the soul.md now starts `forked.id`, which the app
+/// opens on its Soul tab, and the machine's list is read again.
+fn forked_to(app: &mut App, machine: &str, forked: Forked) {
+    let done = app
+        .open
+        .as_ref()
+        .map(|o| (o.name.clone(), o.repair.clone()));
+    let Some((name, repair)) = done else {
+        return;
+    };
+    // An edit of the soul.md under the archived ID could only be refused now.
+    if app
+        .editing
+        .as_ref()
+        .is_some_and(|e| e.is(machine, &Target::Soul(forked.archived)))
+    {
+        editor::abandon(app);
+    }
+    app.doctor
+        .retain(|k| !(k.machine == machine && k.companion == forked.archived));
+    refresh(app);
+    let key = CompanionKey {
+        machine: machine.to_owned(),
+        companion: forked.id,
+    };
+    select_companion(app, key, name);
+    if let Some(open) = app.open.as_mut() {
+        open.repair = repair;
+    }
+    show_tab(app, Tab::Soul);
 }
 
 // REQUESTS
@@ -348,6 +456,7 @@ pub fn load_companion(app: &mut App) {
     };
     let companion = open.key.companion;
     let (opened, log) = (open.opened, open.log.value.is_some());
+    let (soul, notes) = (open.lint.value.is_some(), open.notes.value.is_some());
     let c = Companion { companion };
     load::<GetOverview, _>(app, c.clone(), Purpose::Overview(companion), |o| {
         &mut o.overview
@@ -362,6 +471,12 @@ pub fn load_companion(app: &mut App) {
     if log || app.tab == Tab::Log {
         load_log(app);
     }
+    if soul || app.tab == Tab::Soul {
+        load_soul(app);
+    }
+    if notes || app.tab == Tab::Lore {
+        load_notes(app);
+    }
 }
 
 fn load_detail(app: &mut App, memory: i64) {
@@ -375,6 +490,32 @@ fn load_detail(app: &mut App, memory: i64) {
         Purpose::Detail(companion, memory),
         |o| &mut o.detail,
     );
+}
+
+/// The Soul tab's lint and persona, read from the soul.md: no database opens.
+pub fn load_soul(app: &mut App) {
+    let Some(open) = &app.open else {
+        return;
+    };
+    let companion = open.key.companion;
+    let c = Companion { companion };
+    load::<SoulLint, _>(app, c.clone(), Purpose::Lint(companion), |o| &mut o.lint);
+    load::<SoulPersona, _>(app, c, Purpose::Persona(companion), |o| &mut o.persona);
+}
+
+/// The Soul tab's Guide: `clanka soul guide`, read once.
+pub fn show_guide(app: &mut App) {
+    if app.guide.as_ref().is_some_and(|g| g.value.is_some()) {
+        app.guide.as_mut().expect("checked").error = None;
+        return;
+    }
+    let Some(machine) = app.open.as_ref().map(|o| o.key.machine.clone()) else {
+        return;
+    };
+    let sent = send::<SoulGuide>(app, &machine, &Empty {}, Purpose::Guide);
+    let mut guide = Data::default();
+    guide.asked(sent);
+    app.guide = Some(guide);
 }
 
 pub fn load_log(app: &mut App) {
@@ -420,6 +561,7 @@ pub fn refresh(app: &mut App) {
         }
     }
     load_companion(app);
+    load_lore(app);
 }
 
 // CHOOSING
@@ -444,6 +586,22 @@ pub fn show_tab(app: &mut App, tab: Tab) {
             .is_some_and(|o| o.log.value.is_none() && o.log.loading.is_none())
     {
         load_log(app);
+    }
+    if tab == Tab::Soul
+        && app
+            .open
+            .as_ref()
+            .is_some_and(|o| o.lint.value.is_none() && o.lint.loading.is_none())
+    {
+        load_soul(app);
+    }
+    if tab == Tab::Lore
+        && app
+            .open
+            .as_ref()
+            .is_some_and(|o| o.notes.value.is_none() && o.notes.loading.is_none())
+    {
+        load_notes(app);
     }
 }
 
@@ -548,11 +706,21 @@ pub fn remove_machine(app: &mut App, name: &str) {
     }
     app.machines.retain(|m| m.name != name);
     app.doctor.retain(|key| key.machine != name);
+    if app.editing.as_ref().is_some_and(|e| e.machine == name) {
+        editor::abandon(app);
+    }
     if app.open.as_ref().is_some_and(|o| o.key.machine == name) {
         app.open = None;
     }
+    if app.lore.as_ref().is_some_and(|p| p.machine == name) {
+        app.lore = None;
+    }
+    if app.drafting.as_ref().is_some_and(|d| d.machine == name) {
+        app.drafting = None;
+    }
     let gone = match &app.selected {
         Some(Selected::Companion(key)) => key.machine == name,
+        Some(Selected::Lore(machine)) => machine == name,
         None => false,
     };
     if gone {
@@ -595,6 +763,13 @@ pub fn zoom_by(app: &mut App, steps: isize) {
     let last = crate::prefs::ZOOMS.len() - 1;
     let at = crate::prefs::zoom_step(app.prefs.zoom).saturating_add_signed(steps);
     set_zoom(app, crate::prefs::ZOOMS[at.min(last)]);
+}
+
+/// Settings' Editor: the command a soul.md or lore entry opens in, kept as typed.
+pub fn set_editor(app: &mut App) {
+    let typed = app.editor_field.text.trim().to_owned();
+    app.prefs.editor = (!typed.is_empty()).then_some(typed);
+    save_prefs(app);
 }
 
 pub fn set_check_at_launch(app: &mut App, on: bool) {

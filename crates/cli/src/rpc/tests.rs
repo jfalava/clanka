@@ -551,3 +551,390 @@ fn over_the_wire_each_request_is_answered_once_after_its_progress() {
         3
     );
 }
+
+#[test]
+fn a_soul_is_read_linted_and_written_without_opening_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let id = uuid::Uuid::now_v7();
+    let soul = dir.path().join("soul.md");
+    let text = format!(
+        "+++\nid = \"{id}\"\nname = \"Nova\"\ncontrariness = 0.5\npersistence = 0.5\n\
+         time_sense = false\nrecall_window = 2\ndrift = 0.3\ntired_at = 0.7\nsleep_at = 0.9\n\
+         pushback_window = 20\ndoctor_token = \"{}\"\n+++\n# Nova\n\nYou are Nova.\n",
+        common::TOKEN
+    );
+    std::fs::write(&soul, &text).unwrap();
+    std::fs::set_permissions(&soul, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let m = machine(dir.path());
+    let companion = json!({ "companion": id });
+
+    let lint = ok(&m, "soul.lint", companion.clone());
+    assert_eq!(
+        (&lint["valid"], &lint["core_values"]),
+        (&json!(true), &json!(0))
+    );
+    assert!(
+        lint["warnings"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("no core values")
+    );
+    assert!(
+        ok(&m, "soul.persona", companion.clone())
+            .as_str()
+            .unwrap()
+            .contains("You are Nova."),
+    );
+    assert!(
+        !ok(&m, "soul.persona", companion.clone())
+            .as_str()
+            .unwrap()
+            .contains(common::TOKEN)
+    );
+    assert!(
+        ok(&m, "soul.guide", json!({}))
+            .as_str()
+            .unwrap()
+            .starts_with("# Writing")
+    );
+
+    let read = ok(&m, "soul.read", companion.clone());
+    assert_eq!(read["text"], text);
+    let base = read["hash"].as_str().unwrap().to_owned();
+    let write = |text: &str, base: &str| {
+        ask(
+            &m,
+            "soul.write",
+            json!({ "companion": id, "text": text, "base": base }),
+        )
+    };
+    // No soul.md, another companion's, or a file changed since the edit began.
+    let other = text.replace(&id.to_string(), &uuid::Uuid::now_v7().to_string());
+    // A stale base has a code of its own: saving again cannot help.
+    for (edit, base, why, code) in [
+        (
+            "# Nova, no frontmatter",
+            base.as_str(),
+            "not a valid soul.md",
+            RpcError::REFUSED,
+        ),
+        (
+            other.as_str(),
+            base.as_str(),
+            "not this companion's",
+            RpcError::REFUSED,
+        ),
+        (text.as_str(), "0000", "changed since", RpcError::STALE),
+    ] {
+        let error = write(edit, base).expect_err(why);
+        assert_eq!(error.code, code, "{why}");
+        assert!(error.message.contains(why), "{}", error.message);
+        assert_eq!(std::fs::read_to_string(&soul).unwrap(), text, "{why}");
+    }
+
+    // A change to the frontmatter alone is written, the file keeps its mode,
+    // and the new hash is the one the next write starts from.
+    let drifting = text.replace("drift = 0.3\n", "drift = 0.4\n");
+    let written = write(&drifting, &base).unwrap();
+    assert_eq!(std::fs::read_to_string(&soul).unwrap(), drifting);
+    assert_eq!(
+        std::fs::metadata(&soul).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        written["hash"],
+        ok(&m, "soul.read", companion.clone())["hash"]
+    );
+    assert_eq!(written["lint"], lint);
+    assert_eq!(write(&text, &base).unwrap_err().code, RpcError::STALE);
+    assert!(write(&text, written["hash"].as_str().unwrap()).is_ok());
+
+    assert!(
+        !dir.path().join(format!("{id}.db")).exists(),
+        "nothing opened it"
+    );
+
+    let (code_, why) = code(
+        &m,
+        "soul.draft",
+        json!({ "name": "Mara", "brief": "dry, kind", "rounds": 1 }),
+    );
+    assert_eq!(code_, RpcError::REFUSED);
+    assert!(why.contains("[model]"), "{why}");
+}
+
+/// Writes the persona `body` under the soul.md's frontmatter, as an editor would.
+fn edit_persona(dir: &Path, body: &str) {
+    let soul = dir.join("soul.md");
+    let text = std::fs::read_to_string(&soul).unwrap();
+    let end = text[4..].find("\n+++\n").unwrap() + 9;
+    std::fs::write(&soul, format!("{}{body}", &text[..end])).unwrap();
+}
+
+#[test]
+fn a_persona_edit_reaches_a_kept_handle_and_is_settled() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = common::open(dir.path());
+    let m = machine(dir.path());
+    let companion = json!({ "companion": c.id() });
+    let changed = || ok(&m, "overview", companion.clone())["persona_changed"].clone();
+    assert_eq!(changed(), false);
+    assert_eq!(
+        ok(&m, "soul.continue", companion.clone()),
+        json!({ "changed": false })
+    );
+
+    edit_persona(
+        dir.path(),
+        "# Nova\n\nYou are Nova, who keeps a lighthouse.\n",
+    );
+    assert_eq!(changed(), true, "the kept handle sees the edit");
+    assert_eq!(
+        ok(&m, "soul.continue", companion.clone()),
+        json!({ "changed": true })
+    );
+    assert_eq!(changed(), false);
+    assert_eq!(
+        ok(&m, "soul.continue", companion.clone()),
+        json!({ "changed": false })
+    );
+    assert!(!c.is_frozen().unwrap());
+}
+
+#[test]
+fn an_update_rereads_the_memories_under_the_new_persona() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = common::open(dir.path());
+    let (_, fact, _) = seed(&mut c);
+    let id = c.id();
+    let companion = json!({ "companion": id });
+    assert_eq!(
+        code(&machine(dir.path()), "soul.update", companion.clone()).0,
+        RpcError::REFUSED,
+        "no [model]"
+    );
+    let m = Machine::new(
+        all_in(dir.path()),
+        plain(),
+        Box::new(|_| Some("a-model".into())),
+        rereader(vec![(fact, "Marisol moved away, and Nova misses her too")]),
+    );
+    assert_eq!(
+        ok(&m, "soul.update", companion.clone()),
+        json!({ "changed": false, "rewritten": 0, "model_calls": 0, "frozen": false })
+    );
+    let changed = || ok(&m, "overview", companion.clone())["persona_changed"].clone();
+    assert_eq!(changed(), false);
+    edit_persona(
+        dir.path(),
+        "# Nova\n\nYou are Nova, who keeps a lighthouse.\n",
+    );
+    // The reads' handle opens on the edit; the update settles it on another.
+    assert_eq!(changed(), true);
+    let updated = ok(&m, "soul.update", companion.clone());
+    assert_eq!(
+        (
+            &updated["changed"],
+            &updated["rewritten"],
+            &updated["frozen"]
+        ),
+        (&json!(true), &json!(1), &json!(false))
+    );
+    assert_eq!(
+        c.memory(fact).unwrap().interpretation,
+        "Marisol moved away, and Nova misses her too"
+    );
+    assert_eq!(changed(), false);
+}
+
+#[test]
+fn a_fork_archives_the_companion_and_starts_another() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("config.toml"), "[keys]\nstore = \"file\"\n").unwrap();
+    let c = common::open(dir.path());
+    let old = c.id();
+    let m = machine(dir.path());
+    ok(&m, "overview", json!({ "companion": old }));
+    let forked = ok(&m, "soul.fork", json!({ "companion": old }));
+    assert_eq!(forked["archived"], json!(old));
+    let new: uuid::Uuid = serde_json::from_value(forked["id"].clone()).unwrap();
+    assert_ne!(new, old);
+    assert!(c.is_archived().unwrap());
+    let soul = clanka_core::soul::Soul::load(&dir.path().join("soul.md")).unwrap();
+    assert_eq!(soul.traits.id, new);
+    assert!(dir.path().join("keys").join(format!("{new}.key")).exists());
+    assert_eq!(
+        code(&m, "overview", json!({ "companion": old })).0,
+        RpcError::NOT_FOUND,
+        "no soul.md names it now"
+    );
+    assert_eq!(ok(&m, "list", json!({}))[0]["id"], json!(new));
+}
+
+#[test]
+fn the_lore_is_listed_shown_edited_and_struck() {
+    use clanka_core::lore::{Kind, Line, Provenance};
+    let dir = tempfile::tempdir().unwrap();
+    let c = common::open(dir.path());
+    let nova = c.id().to_string();
+    let m = machine(dir.path());
+    let lore = clanka_core::Lore::new(dir.path().join("lore"));
+    assert_eq!(ok(&m, "lore.list", json!({}))["entries"], json!([]));
+
+    let created = ok(
+        &m,
+        "lore.new",
+        json!({ "entry": "ashford/manor", "title": null }),
+    );
+    assert!(
+        created["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("lore/ashford/manor.md")
+    );
+    assert_eq!(
+        code(
+            &m,
+            "lore.new",
+            json!({ "entry": "ashford/manor", "title": null })
+        )
+        .0,
+        RpcError::REFUSED
+    );
+    assert_eq!(
+        code(
+            &m,
+            "lore.new",
+            json!({ "entry": "Not An ID", "title": null })
+        )
+        .0,
+        RpcError::REFUSED
+    );
+    let shown = ok(&m, "lore.show", json!({ "entry": "ashford/manor" }));
+    assert_eq!(shown["title"], "manor");
+    let base = shown["file"]["hash"].as_str().unwrap().to_owned();
+    let set = |text: &str, base: Option<&str>| {
+        ask(
+            &m,
+            "lore.set",
+            json!({ "entry": "ashford/manor", "text": text, "base": base }),
+        )
+    };
+    let text = "+++\ntitle = \"Ashford Manor\"\naliases = []\n+++\n\nThe house has nine rooms.\n";
+    assert_eq!(
+        set("no frontmatter", Some(&base)).unwrap_err().code,
+        RpcError::REFUSED
+    );
+    assert_eq!(set(text, Some("0000")).unwrap_err().code, RpcError::STALE);
+    let written = set(text, Some(&base)).unwrap();
+    assert_eq!(
+        set(text, Some(&base)).unwrap_err().code,
+        RpcError::STALE,
+        "stale base"
+    );
+    assert!(set(text, written["hash"].as_str()).is_ok());
+
+    // A stub starts from what `lore new` writes, and its hash is an empty
+    // file's: a save after someone created the entry is stale.
+    let mut stub = Line::new(Kind::Stub, &nova, "Nova", 500);
+    stub.text = "The tower".into();
+    lore.append("ashford/tower", &[stub], None).unwrap();
+    let shown = ok(&m, "lore.show", json!({ "entry": "ashford/tower" }));
+    assert_eq!(shown["stub"], true);
+    let from_stub = shown["file"]["text"].as_str().unwrap().to_owned();
+    assert!(from_stub.starts_with("+++\ntitle = \"The tower\"\n"));
+    let stub_base = shown["file"]["hash"].as_str().unwrap().to_owned();
+    ok(
+        &m,
+        "lore.new",
+        json!({ "entry": "ashford/tower", "title": "Someone else's" }),
+    );
+    let late = ask(
+        &m,
+        "lore.set",
+        json!({ "entry": "ashford/tower", "text": from_stub, "base": stub_base }),
+    );
+    assert_eq!(late.unwrap_err().code, RpcError::STALE);
+
+    // Two lines Nova added, an hour apart.
+    let mut early = Line::new(Kind::Deed, &nova, "Nova", 1_000);
+    early.text = "Nova locked the east wing".into();
+    early.provenance = Some(Provenance::Claimed);
+    let mut late = Line::new(Kind::Note, &nova, "Nova", 3_600_000);
+    late.text = "The cellar floods in spring".into();
+    late.provenance = Some(Provenance::WorkedOut);
+    lore.append("ashford/manor", &[early.clone(), late.clone()], None)
+        .unwrap();
+
+    let listed = ok(&m, "lore.list", json!({}));
+    assert_eq!(listed["entries"][0]["id"], "ashford/manor");
+    assert_eq!(listed["entries"][0]["title"], "Ashford Manor");
+    assert_eq!(listed["entries"][0]["standing"], 2);
+    let shown = ok(&m, "lore.show", json!({ "entry": "ashford/manor" }));
+    assert_eq!(shown["text"], "The house has nine rooms.");
+    assert_eq!(
+        shown["lines"][0]["kind"], "deed",
+        "claimed is stronger than worked out"
+    );
+    assert_eq!(shown["lines"][1]["provenance"], "worked_out");
+
+    let struck = ok(
+        &m,
+        "lore.strike",
+        json!({ "entry": "ashford/manor", "line": early.short() }),
+    );
+    assert_eq!(struck["line"]["text"], "Nova locked the east wing");
+    assert_eq!(
+        code(
+            &m,
+            "lore.strike",
+            json!({ "entry": "ashford/manor", "line": "zzzz" })
+        )
+        .0,
+        RpcError::REFUSED
+    );
+    // Only what Nova added at or after an hour in: the note.
+    let by = json!({ "companion": c.id(), "since": 3_600_000 });
+    let dry = json!({ "companion": c.id(), "since": 3_600_000, "dry_run": true });
+    // A dry run counts what would go and strikes nothing, twice over.
+    assert_eq!(
+        ok(&m, "lore.strike_by", dry.clone()),
+        json!({ "struck": 1 })
+    );
+    assert_eq!(
+        ok(&m, "lore.strike_by", dry.clone()),
+        json!({ "struck": 1 })
+    );
+    assert_eq!(ok(&m, "lore.strike_by", by.clone()), json!({ "struck": 1 }));
+    assert_eq!(ok(&m, "lore.strike_by", dry), json!({ "struck": 0 }));
+    assert_eq!(ok(&m, "lore.strike_by", by), json!({ "struck": 0 }));
+    // A missing `since` is no request to strike everything.
+    for since in [
+        json!({ "companion": c.id() }),
+        json!({ "companion": c.id(), "since": null }),
+    ] {
+        assert_eq!(
+            code(&m, "lore.strike_by", since).0,
+            RpcError::INVALID_PARAMS
+        );
+    }
+    let shown = ok(&m, "lore.show", json!({ "entry": "ashford/manor" }));
+    assert_eq!((&shown["lines"], &shown["struck"]), (&json!([]), &json!(2)));
+
+    let lint = ok(&m, "lore.lint", json!({}));
+    // ashford/manor, and ashford/tower from the stub.
+    assert_eq!((&lint["errors"], &lint["entries"]), (&json!([]), &json!(2)));
+    assert_eq!(
+        ok(
+            &m,
+            "lore.notes",
+            json!({ "companion": c.id(), "entry": null })
+        ),
+        json!([])
+    );
+    assert_eq!(
+        code(&m, "lore.show", json!({ "entry": "moonrot" })).0,
+        RpcError::NOT_FOUND
+    );
+}

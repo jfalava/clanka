@@ -30,7 +30,11 @@ from a copy downloaded with a browser: macOS refuses to open that one.
   can't be reached; click it to open
   [Settings › Machines](/app/settings/#machines).
 - **A companion's page** opens when you pick one, headed by its machine and
-  its name, with [five tabs](/app/companions/).
+  its name, with [seven tabs](/app/companions/).
+- **Lore**, under each machine that answers, opens that machine's
+  [lore](/app/lore/), which its companions share.
+- **+**, beside a machine's name, [drafts a companion](#draft-a-companion)
+  there.
 - **Doctor**, at the top right, turns the [repairs](/app/doctor/) on for the
   companion you are looking at. **Refresh**, beside it, reads everything
   again.
@@ -61,3 +65,19 @@ a US keyboard ⌘= works too.
 
 [`clanka rpc`](/cli/rpc/) covers how the app talks to each machine's
 `clanka`.
+
+## Draft a companion
+
+![Drafting a companion](/app/draft.png)
+
+The **+** beside a machine's name drafts a new companion there, as
+[`clanka soul draft`](/cli/soul/#draft) does: the machine's model writes a
+`soul.md` from your **Brief** and the guide, and the lint's warnings go back
+to it up to **Rewrites** times (2 unless you choose). The dialog shows each
+round as it goes. Nothing is made until the last round is in, so **Stop**
+before then leaves nothing, and a draft that fails keeps your name and
+brief to try again. When it is done the app opens the new companion's Soul
+tab. It is a draft: read the persona before anyone talks to it.
+
+`--writer`, which has a command of your own write the body, is only in the
+command line.

@@ -13,7 +13,7 @@ use jfalava_ui_rune::{KbdGroup, SettingsGroup, SettingsRow, Tabs, display};
 use rune::{Cx, El, SharedWindowSpec, col, row};
 use rune_kit::{
     Badge, Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit,
-    SegmentedControl, Switch, glyphs,
+    SegmentedControl, Switch, TextInput, glyphs,
 };
 
 const SITE: &str = "https://clanka.jfa.dev";
@@ -143,6 +143,28 @@ fn general(s: &App, k: &Kit) -> El {
                              Zoom Out step through the same sizes.",
                         )
                         .control(size),
+                )
+                .build(k),
+        )
+        .child(
+            SettingsGroup::titled("Editing")
+                .row(
+                    SettingsRow::new("Editor")
+                        .description(
+                            "The command a soul.md or a lore entry opens in, such as zed --wait or \
+                             code --wait; the file goes after it. Empty: your shell's VISUAL, \
+                             else EDITOR in Terminal.",
+                        )
+                        .control(
+                            TextInput::new(&s.editor_field)
+                                .label("Editor")
+                                .placeholder("$VISUAL")
+                                .width(Some(200.0))
+                                .on_edit(|s: &mut App| &mut s.editor_field)
+                                .on_change(|s: &mut App, _| actions::set_editor(s))
+                                .build(k)
+                                .key("editor"),
+                        ),
                 )
                 .build(k),
         )

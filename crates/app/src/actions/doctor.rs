@@ -5,11 +5,13 @@ use super::{client_of, parse, send};
 use crate::state::{App, Asking, Data, Purpose, Repair, RepairKind};
 use crate::text;
 use clanka_protocol::model::{
-    Deletion, Ended as EndedSession, Frozen, Reread, Rollback, WriteEntry,
+    Deletion, Ended as EndedSession, Forked, Frozen, LoreNote, Reread, Rollback, Settled, StruckBy,
+    Updated, WriteEntry,
 };
 use clanka_protocol::{
-    Companion, Delete, DeletePlan, DoRollback, EndSession, Freeze, MemoriesOf, Method,
-    PlanRollback, Reinterpret, RollbackOrder, RollbackTo, RpcError, Unfreeze,
+    Companion, Delete, DeletePlan, DoRollback, EndSession, Freeze, LoreForget, LoreStrikeBy,
+    MemoriesOf, Method, NoteOf, PlanRollback, Reinterpret, RollbackOrder, RollbackTo, RpcError,
+    SoulContinue, SoulFork, SoulUpdate, StrikeBy, Unfreeze,
 };
 use serde_json::Value;
 
@@ -29,14 +31,21 @@ pub fn toggle_doctor(app: &mut App) {
 
 /// Sends a repair, unless repairs are off or one is already at work.
 fn repair<M: Method>(app: &mut App, params: M::Params, kind: RepairKind, label: &str) {
-    if !app.doctor_on() {
-        return;
+    if app.doctor_on() {
+        settle::<M>(app, params, kind, label);
     }
+}
+
+/// Sends a repair, a persona choice or a change to the companion's lore,
+/// unless one is already at work.
+pub(super) fn settle<M: Method>(app: &mut App, params: M::Params, kind: RepairKind, label: &str) {
     let Some(open) = app.open.as_ref().filter(|o| !o.repairing()) else {
         return;
     };
     let (machine, companion) = (open.key.machine.clone(), open.key.companion);
-    let cancellable = matches!(kind, RepairKind::Reread(_));
+    // Both run on the model, and stop when cancelled before the first change.
+    let cancellable = matches!(kind, RepairKind::Reread(_) | RepairKind::Update);
+    let failed = kind.failed();
     let sent = send::<M>(app, &machine, &params, Purpose::Repair(companion, kind));
     if let Some(open) = app.open.as_mut() {
         open.asking = None;
@@ -46,9 +55,22 @@ fn repair<M: Method>(app: &mut App, params: M::Params, kind: RepairKind, label: 
                 id,
                 cancellable,
             },
-            Err(why) => Repair::Failed(why),
+            Err(why) => Repair::failed(failed, why),
         };
     }
+}
+
+/// The questions asked without the doctor: the persona choices, which leave
+/// the memory as it is until one is made, and the Lore tab's.
+fn unguarded(asking: &Asking) -> bool {
+    matches!(
+        asking,
+        Asking::Continue
+            | Asking::Update
+            | Asking::Fork { .. }
+            | Asking::Forget { .. }
+            | Asking::StrikeBy { .. }
+    )
 }
 
 pub fn freeze(app: &mut App, on: bool) {
@@ -65,9 +87,28 @@ pub fn freeze(app: &mut App, on: bool) {
     }
 }
 
+/// Asks before a persona choice: Continue, Update or Fork. Not behind the
+/// doctor, since nothing talks to the companion until one is made, and only
+/// for a companion with a memory to settle.
+pub fn ask_soul(app: &mut App, asking: Asking) {
+    let Some(open) = app.open.as_ref().filter(|o| !o.repairing()) else {
+        return;
+    };
+    if !matches!(
+        asking,
+        Asking::Continue | Asking::Update | Asking::Fork { .. }
+    ) || !app.ever_opened(&open.key)
+    {
+        return;
+    }
+    if let Some(open) = app.open.as_mut() {
+        open.asking = Some(asking);
+    }
+}
+
 /// Asks before a repair. Only with repairs on, and not while one is at work.
 pub fn ask(app: &mut App, asking: Asking) {
-    if !app.doctor_on() {
+    if !app.doctor_on() || unguarded(&asking) {
         return;
     }
     let Some(open) = app.open.as_mut().filter(|o| !o.repairing()) else {
@@ -137,6 +178,7 @@ pub fn dismiss(app: &mut App) {
     let pending = match open.asking.take() {
         Some(Asking::Delete { plan, .. }) => plan.loading,
         Some(Asking::Rollback { plan, .. }) => plan.loading,
+        Some(Asking::StrikeBy { plan, .. }) => plan.loading,
         _ => None,
     };
     if let (Some(id), Some(client)) = (pending, client_of(app, &machine)) {
@@ -201,6 +243,43 @@ pub fn confirm(app: &mut App) {
                 RepairKind::Rollback(to),
                 &label,
             );
+        }
+        Some(Asking::Continue) => settle::<SoulContinue>(
+            app,
+            Companion { companion },
+            RepairKind::Continue,
+            "Continuing under the new persona",
+        ),
+        Some(Asking::Update) => settle::<SoulUpdate>(
+            app,
+            Companion { companion },
+            RepairKind::Update,
+            "Re-reading the memories under the new persona",
+        ),
+        Some(Asking::Fork { .. }) => {
+            settle::<SoulFork>(app, Companion { companion }, RepairKind::Fork, "Forking")
+        }
+        Some(Asking::Forget { note }) => {
+            let note = note.id;
+            settle::<LoreForget>(
+                app,
+                NoteOf { companion, note },
+                RepairKind::Forget,
+                &format!("Forgetting note {note}"),
+            )
+        }
+        Some(Asking::StrikeBy { since, .. }) => {
+            let since = *since;
+            settle::<LoreStrikeBy>(
+                app,
+                StrikeBy {
+                    companion,
+                    since,
+                    dry_run: false,
+                },
+                RepairKind::StrikeBy,
+                "Striking the lines it added",
+            )
         }
         None => {}
     }
@@ -273,6 +352,71 @@ pub(super) fn repaired(kind: &RepairKind, outcome: Result<Value, RpcError>) -> R
                 notes,
             )
         }),
+        RepairKind::Continue => parse::<Settled>(outcome).map(|s| {
+            done(
+                if s.changed {
+                    "Continued under the new persona: the memories stay as they were felt. \
+                     Anything that has it open takes up the new persona on its next turn."
+                        .into()
+                } else {
+                    "The persona had not changed; nothing to do.".into()
+                },
+                Vec::new(),
+            )
+        }),
+        RepairKind::Update => parse::<Updated>(outcome).map(|u| {
+            let notes = if u.frozen {
+                vec!["It is still frozen, as it was before the update.".into()]
+            } else {
+                Vec::new()
+            };
+            done(
+                if u.changed {
+                    format!(
+                        "Updated: {} re-read under the new persona in {}.",
+                        text::plural(u.rewritten, "memory", "memories"),
+                        text::plural(u.model_calls, "model call", "model calls")
+                    )
+                } else {
+                    "The persona had not changed; nothing to do.".into()
+                },
+                notes,
+            )
+        }),
+        RepairKind::Forget => parse::<LoreNote>(outcome).map(|n| {
+            let notes = match &n.released {
+                Some(line) => vec![format!(
+                    "It was released: its line [{}] stays in {}'s ledger. Strike it on the \
+                     machine's Lore page.",
+                    text::short_id(line),
+                    n.entry
+                )],
+                None => Vec::new(),
+            };
+            done(
+                format!("Forgot note {} on {}: {}", n.id, n.entry, n.text),
+                notes,
+            )
+        }),
+        RepairKind::StrikeBy => parse::<StruckBy>(outcome).map(|s| {
+            done(
+                format!(
+                    "Struck {} from the lore. Each stays in its ledger with your strike after it.",
+                    text::plural(s.struck, "line", "lines")
+                ),
+                Vec::new(),
+            )
+        }),
+        RepairKind::Fork => parse::<Forked>(outcome).map(|f| {
+            done(
+                format!(
+                    "Forked: {} is archived and read-only, and the soul.md now starts this \
+                     companion with no memories. Restart anything that has it open.",
+                    f.archived
+                ),
+                Vec::new(),
+            )
+        }),
     };
-    result.unwrap_or_else(Repair::Failed)
+    result.unwrap_or_else(|why| Repair::failed(kind.failed(), why))
 }

@@ -1,12 +1,12 @@
 ---
 title: Companions
-description: A companion's page in the clanka app, tab by tab - Overview, Memories, Recall, Log and Doctor.
+description: A companion's page in the clanka app, tab by tab - Overview, Memories, Recall, Log, Soul, Lore and Doctor.
 ---
 
 Pick a companion in the sidebar to open its page. Its head names the
 machine and the companion, says whether a conversation or a dream is open
 and how many nights wait to be slept on, and gives the path of its
-`soul.md`. Five tabs follow.
+`soul.md`. Seven tabs follow.
 
 ## Overview
 
@@ -69,6 +69,75 @@ as `clanka doctor rollback --to` takes them.
 
 With the doctor on and the memory frozen, each write offers a
 [roll back](/app/doctor/#roll-back) to it.
+
+## Soul
+
+![The Soul tab, after the persona changed](/app/soul.png)
+
+The `soul.md`: what [`clanka soul lint`](/cli/soul/#lint) says of it, and
+the **Persona** the chat model gets, which is the file without its
+frontmatter, ending with the paragraph clanka adds to every persona.
+**Guide** shows [`clanka soul guide`](/cli/soul/#guide), on how to write
+one. The tab reads the file, not the memory, so it also works for a
+companion that was never opened.
+
+### Edit soul.md…
+
+Opens the `soul.md` in your own editor, and writes each save back. The
+editor is, in this order:
+
+1. the command in [Settings › General](/app/settings/#editing), such as
+   `zed --wait`;
+2. your login shell's `VISUAL`, with its `PATH`. The app asks an
+   interactive login shell once, so it finds what `~/.zshrc` sets as well
+   as `~/.zprofile`;
+3. `EDITOR`, else `vi`, in a new Terminal window.
+
+The app edits a private copy in
+`~/Library/Application Support/clanka/app/edits/`, which only you can read:
+a `soul.md` holds the doctor token. Each save is checked before it is
+written back. One that is not a `soul.md`, or names another companion, is
+refused and the file on the machine stays as it was; fix the edit and save
+again, or press **Open Again** if you quit the editor with the save. A save
+over a file that changed on the machine since the edit started can never be
+written, so the edit ends there. In both cases the copy with your edit is
+kept in `edits/`, and its path is shown. The app never deletes a kept copy;
+remove it yourself once you have what you need from it.
+
+The edit ends with **Done**, or when an editor that waited for the file,
+such as `zed --wait` or `vi`, quits.
+
+### The persona changed
+
+When the persona in the `soul.md` changed since the memories were written,
+nothing talks to the companion until you choose what its memories do, as
+[`clanka soul`](/cli/soul/) does:
+
+- **Continue:** every memory stays as it was felt; new ones are written
+  under the new persona. Instant.
+- **Update:** the companion's model re-reads every memory under the new
+  persona, a batch at a time, with the memory frozen meanwhile. If it stops
+  partway, the memory stays frozen and **Update** can run again; unfreeze
+  in the Doctor tab to keep the memories as they are.
+- **Fork:** archives the memory, read-only for good, and starts a new
+  companion from the `soul.md` with no memories. It is offered at any time,
+  under **Start over**, and needs the companion's name typed.
+
+Each asks first. None needs the doctor, and a companion that was never
+opened has no memory to settle, so it is offered none.
+
+## Lore
+
+![The Lore tab](/app/lore-tab.png)
+
+The companion's part in the machine's [lore](/app/lore/):
+
+- **Notes:** what it keeps for itself about entries, newest first. **Forget…**
+  deletes a note for good. A note it released is also a line in the
+  entry's ledger, which stays: strike it on the [Lore page](/app/lore/).
+- **Strike what it added:** every line it added to the lore in the last 24
+  hours, 7 days, 30 days or ever, in every entry. The question says how
+  many lines that is before you strike them.
 
 ## Doctor
 

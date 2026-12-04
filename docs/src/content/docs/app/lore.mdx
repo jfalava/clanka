@@ -1,0 +1,43 @@
+---
+title: Lore
+description: A machine's lore in the clanka app - its entries and their ledgers, striking lines, new entries, edits and digests.
+---
+
+The lore is what every companion on a machine may know of the world: you
+write the entries, and companions add lines to their ledgers as they talk,
+which you can strike. See [`clanka lore`](/cli/lore/). Pick **Lore** under a
+machine in the sidebar to open its lore.
+
+![A machine's lore, with an entry open](/app/lore.png)
+
+The page heads with the lore's directory and what
+[`clanka lore lint`](/cli/lore/#lint) finds: an error keeps companions from
+reading the lore, and a warning names a grant or an `opens` with no entry.
+The table lists every entry with how many lines stand in its ledger, and
+marks a **stub** (a companion named it and nobody wrote it yet), a
+**sealed** entry and one that does not read. Files in the directory whose
+names are not entry IDs are not read, and are listed under the table.
+
+## An entry
+
+Pick an entry to open it beside the table; on a narrow window it takes the
+table's place, and the close button brings the table back. It shows the
+entry's text, its digest, the lines that make a sentence of the text untrue,
+and every line standing in its ledger, with who wrote it, how they know it
+and when.
+
+- **Strike…** on a line hides it from every reader. The line stays in the
+  ledger with your strike after it. It asks first.
+- **Edit…** opens the entry's file in your editor, as
+  [Edit soul.md…](/app/companions/#edit-soulmd) does, with the same checks
+  and the same kept copies. A stub starts from the frontmatter
+  [`clanka lore new`](/cli/lore/#new) writes.
+- **Redigest…** folds the entry's lines into a new digest on the model of a
+  companion you pick on that machine. Only companions that were opened have
+  one to run.
+
+## New entry…
+
+Creates an entry from its ID: lowercase words joined by `-`, with `/` for a
+directory, such as `ashford/manor`. The title is the ID's last word unless
+you give one. The app opens it; **Edit…** writes its text.

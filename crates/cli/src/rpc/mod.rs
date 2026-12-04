@@ -21,16 +21,19 @@ use clanka_core::Companion;
 use clanka_core::diagnostics::{Event, ms_since};
 use clanka_core::doctor::REINTERPRET_BATCH;
 use clanka_core::soul::Soul;
-use clanka_protocol::model::{Frozen, Reread};
+use clanka_protocol::model::{Frozen, Redigested, Reread, Updated};
 use clanka_protocol::{
     CANCEL, Cancel, CheckFacts, Delete, DeletePlan, DoRollback, EndSession, Freeze, GetDetail,
-    GetOverview, Greeting, Hello, Id, List, Log, Memories, Message, Method, PROGRESS, PROTOCOL,
-    PlanRollback, Progress, Recall, Reinterpret, RpcError, Unfreeze,
+    GetOverview, Greeting, Hello, Id, List, Log, LoreForget, LoreLintAll, LoreList, LoreNew,
+    LoreNotes, LoreRedigest, LoreSet, LoreShow, LoreStrike, LoreStrikeBy, Memories, Message,
+    Method, PROGRESS, PROTOCOL, PlanRollback, Progress, Recall, Reinterpret, RpcError,
+    SoulContinue, SoulDraft, SoulFork, SoulGuide, SoulLint, SoulPersona, SoulRead, SoulUpdate,
+    SoulWrite, Unfreeze,
 };
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use uuid::Uuid;
@@ -57,6 +60,8 @@ pub struct Machine {
     /// so a read never waits behind a call to the model.
     on_model: Open,
     rereaders: Handles,
+    /// Where what no companion does is noted: lore writes and drafts.
+    log: clanka::diagnostics::Log,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -116,7 +121,20 @@ impl Machine {
             model,
             on_model,
             rereaders: Mutex::default(),
+            log: clanka::diagnostics::Log::off(),
         }
+    }
+
+    /// The soul.md of companion `id`, loaded; opens no database.
+    fn soul_of(&self, id: Uuid) -> Result<(PathBuf, Soul)> {
+        self.paths
+            .soul_files()?
+            .into_iter()
+            .find_map(|path| {
+                let soul = Soul::load(&path).ok()?;
+                (soul.traits.id == id).then_some((path, soul))
+            })
+            .ok_or_else(|| missing(format!("no companion {id} here")))
     }
 
     /// The handle to a companion from `kept`, or one `open` makes and `kept`
@@ -129,18 +147,17 @@ impl Machine {
         open: &Open,
         request: &Request,
     ) -> Result<Arc<Mutex<Companion>>> {
-        if let Some(handle) = lock(kept).get(&id) {
-            return Ok(handle.clone());
+        let held = lock(kept).get(&id).cloned();
+        if let Some(handle) = held {
+            if !stale(&lock(&handle)) {
+                return Ok(handle);
+            }
+            // Its persona was edited: `refresh` keeps the soul it opened
+            // with, so a new handle sees the edit as one to settle.
+            lock(kept).remove(&id);
         }
-        let (soul, name) = self
-            .paths
-            .soul_files()?
-            .into_iter()
-            .find_map(|path| {
-                let soul = Soul::load(&path).ok()?;
-                (soul.traits.id == id).then_some((path, soul.traits.name))
-            })
-            .ok_or_else(|| missing(format!("no companion {id} here")))?;
+        let (soul, loaded) = self.soul_of(id)?;
+        let name = loaded.traits.name;
         if !self.paths.data.join(format!("{id}.db")).exists() {
             return Err(missing(format!(
                 "{name} has never been opened, so it has no memory yet"
@@ -182,15 +199,20 @@ impl Machine {
         noted(&mut companion, command, work)
     }
 
+    /// The name of the model the companion re-reads memories on, or the
+    /// refusal that says where to put one.
+    fn model_of(&self, id: Uuid, what: &str) -> Result<String> {
+        (self.model)(id).ok_or_else(|| {
+            actions::refused(format!(
+                "no companion model configured to {what}; add a [model] section to {}",
+                self.paths.config_file().display()
+            ))
+        })
+    }
+
     /// Has the companion re-read these memories on its model.
     fn reread(&self, id: Uuid, ids: &[i64], request: &Request) -> Result<Reread> {
-        let Some(model) = (self.model)(id) else {
-            return Err(actions::refused(format!(
-                "no companion model configured to re-read the memories; add a [model] section \
-                 to {}",
-                self.paths.config_file().display()
-            )));
-        };
+        let model = self.model_of(id, "re-read the memories")?;
         if ids.is_empty() || ids.len() > REINTERPRET_BATCH {
             return Err(actions::refused(format!(
                 "between 1 and {REINTERPRET_BATCH} memories are re-read at a time"
@@ -202,6 +224,54 @@ impl Machine {
         request.progress(format!("Asking {model} to re-read {} memories", ids.len()));
         noted(&mut companion, "doctor reinterpret", |c| {
             actions::reinterpret(c, ids)
+        })
+    }
+
+    /// `soul update`: accepts the persona and has the companion re-read its
+    /// memories under it, with progress per batch.
+    fn update(&self, id: Uuid, request: &Request) -> Result<Updated> {
+        let model = self.model_of(id, "re-read the memories")?;
+        let handle = self.handle(id, &self.rereaders, &self.on_model, request)?;
+        let mut companion = caught_up(id, &handle, &self.rereaders)?;
+        request.check()?;
+        noted(&mut companion, "soul update", |c| {
+            actions::persona_update(c, &mut |done, of| {
+                request.progress(format!("{model} re-read {done} of {of} memories"));
+            })
+        })
+    }
+
+    /// Runs `work`, which no companion does, and notes it as `command`.
+    fn noted<T>(&self, command: &'static str, work: impl FnOnce() -> Result<T>) -> Result<T> {
+        use clanka_core::diagnostics::Recorder;
+        let started = std::time::Instant::now();
+        let done = work();
+        self.log.record(
+            None,
+            &Event::Command {
+                name: command,
+                ms: ms_since(started),
+                outcome: if done.is_ok() { "ok" } else { "error" },
+                error: done.as_ref().err().map(error_code),
+            },
+        );
+        done
+    }
+
+    /// The world's lore on this machine, as config.toml places it now.
+    fn lore(&self) -> Result<clanka_core::Lore> {
+        Ok(Config::load(&self.paths)?.lore(&self.paths))
+    }
+
+    /// `lore redigest` on the companion's model.
+    fn redigest(&self, id: Uuid, entry: &str, request: &Request) -> Result<Redigested> {
+        let model = self.model_of(id, "write the digest")?;
+        let handle = self.handle(id, &self.rereaders, &self.on_model, request)?;
+        let mut companion = caught_up(id, &handle, &self.rereaders)?;
+        request.check()?;
+        request.progress(format!("Asking {model} to digest {entry}"));
+        noted(&mut companion, "lore redigest", |c| {
+            actions::lore_redigest(c, entry)
         })
     }
 
@@ -280,6 +350,108 @@ impl Machine {
             Reinterpret::NAME => {
                 call::<Reinterpret>(params, |p| self.reread(p.companion, &p.ids, r))
             }
+            SoulLint::NAME => call::<SoulLint>(params, |p| {
+                Ok(actions::soul_lint(
+                    &self.paths,
+                    &self.soul_of(p.companion)?.1,
+                ))
+            }),
+            SoulRead::NAME => call::<SoulRead>(params, |p| {
+                actions::file_text(&self.soul_of(p.companion)?.0)
+            }),
+            SoulWrite::NAME => call::<SoulWrite>(params, |p| {
+                let (soul, _) = self.soul_of(p.companion)?;
+                actions::soul_write(&self.paths, &soul, p.companion, &p.text, &p.base)
+            }),
+            SoulPersona::NAME => {
+                call::<SoulPersona>(params, |p| Ok(self.soul_of(p.companion)?.1.persona()))
+            }
+            SoulGuide::NAME => call::<SoulGuide>(params, |_| Ok(crate::soul::guide().into())),
+            SoulContinue::NAME => call::<SoulContinue>(params, |p| {
+                self.repair(p.companion, r, "soul continue", actions::persona_continue)
+            }),
+            SoulUpdate::NAME => call::<SoulUpdate>(params, |p| self.update(p.companion, r)),
+            SoulFork::NAME => call::<SoulFork>(params, |p| {
+                let forked = self.repair(p.companion, r, "soul fork", |c| {
+                    actions::fork(&self.paths, c)
+                });
+                // Archived, or half forked: either way the next request opens
+                // what is on disk.
+                lock(&self.opened).remove(&p.companion);
+                lock(&self.rereaders).remove(&p.companion);
+                forked
+            }),
+            LoreList::NAME => call::<LoreList>(params, |_| actions::lore_list(&self.lore()?)),
+            LoreShow::NAME => {
+                call::<LoreShow>(params, |p| actions::lore_show(&self.lore()?, &p.entry))
+            }
+            LoreNew::NAME => call::<LoreNew>(params, |p| {
+                self.noted("lore new", || {
+                    actions::lore_new(&self.lore()?, &p.entry, p.title)
+                })
+            }),
+            LoreSet::NAME => call::<LoreSet>(params, |p| {
+                self.noted("lore set", || {
+                    actions::lore_set(&self.lore()?, &p.entry, &p.text, p.base.as_deref())
+                })
+            }),
+            LoreLintAll::NAME => {
+                call::<LoreLintAll>(params, |_| actions::lore_lint(&self.paths, &self.lore()?))
+            }
+            LoreStrike::NAME => call::<LoreStrike>(params, |p| {
+                self.noted("lore strike", || {
+                    actions::lore_strike(&self.lore()?, &p.entry, &p.line, now())
+                })
+            }),
+            LoreStrikeBy::NAME => call::<LoreStrikeBy>(params, |p| {
+                let (_, soul) = self.soul_of(p.companion)?;
+                let strike =
+                    || actions::lore_strike_by(&self.lore()?, &soul, p.since, now(), p.dry_run);
+                if p.dry_run {
+                    strike()
+                } else {
+                    self.noted("lore strike", strike)
+                }
+            }),
+            LoreNotes::NAME => call::<LoreNotes>(params, |p| {
+                self.read(p.companion, r, |c| {
+                    actions::lore_notes(c, p.entry.as_deref())
+                })
+            }),
+            LoreForget::NAME => call::<LoreForget>(params, |p| {
+                self.repair(p.companion, r, "lore forget", |c| {
+                    actions::lore_forget(c, p.note)
+                })
+            }),
+            LoreRedigest::NAME => {
+                call::<LoreRedigest>(params, |p| self.redigest(p.companion, &p.entry, r))
+            }
+            SoulDraft::NAME => call::<SoulDraft>(params, |p| {
+                self.noted("soul draft", || {
+                    actions::draft(
+                        &self.paths,
+                        &p.name,
+                        &p.brief,
+                        p.rounds,
+                        None,
+                        &mut |round| {
+                            // Nothing is made until the last round is in.
+                            r.check()?;
+                            r.progress(match round {
+                                actions::Round::Writing { round, of } => {
+                                    format!("Writing {}, round {round} of at most {of}", p.name)
+                                }
+                                actions::Round::Written {
+                                    round,
+                                    words,
+                                    warnings,
+                                } => format!("Round {round}: {words} words, {warnings} warnings"),
+                            });
+                            Ok(())
+                        },
+                    )
+                })
+            }),
             _ => Err(RpcError::new(RpcError::NO_METHOD, format!("no method {method:?}")).into()),
         }
     }
@@ -299,6 +471,18 @@ fn caught_up<'a>(
         return Err(e.into());
     }
     Ok(companion)
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// Whether a kept handle's persona is not the soul.md's on disk any more.
+fn stale(companion: &Companion) -> bool {
+    Soul::load(companion.soul_path())
+        .is_ok_and(|soul| soul.traits.id == companion.id() && soul.hash != companion.soul().hash)
 }
 
 /// Runs `work` and notes it as a `command` event, as a run of the command
@@ -333,6 +517,7 @@ fn rpc_error(error: &anyhow::Error) -> RpcError {
             | clanka_core::Error::PersonaUnresolved
             | clanka_core::Error::SessionClosed(_)
             | clanka_core::Error::Seared(_)
+            | clanka_core::Error::Lore(_)
             | clanka_core::Error::Invalid(_),
         ) => RpcError::REFUSED,
         _ => RpcError::INTERNAL,
@@ -422,7 +607,13 @@ pub fn serve(paths: Paths) -> Result<()> {
     let named = Paths::get()?;
     let model: ModelName =
         Box::new(move |id| Config::load(&named).ok()?.model_for(id).map(|m| m.model));
-    let machine = Machine::new(paths, opener(false)?, model, opener(true)?);
+    let mut machine = Machine::new(paths, opener(false)?, model, opener(true)?);
+    // A config.toml that doesn't load is for each request to report, as
+    // `main` leaves it to the command.
+    machine.log = Config::load(&machine.paths).map_or_else(
+        |_| clanka::diagnostics::Log::off(),
+        |config| clanka::diagnostics::Log::open(&machine.paths, &config),
+    );
     serve_on(
         Arc::new(machine),
         std::io::stdin().lock(),

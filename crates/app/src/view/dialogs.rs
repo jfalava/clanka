@@ -3,12 +3,12 @@
 
 use super::parts::{meta, para};
 use crate::actions;
-use crate::state::{App, Asking, Data, Open};
+use crate::state::{App, Asking, Data, LoreAsking, MAX_ROUNDS, Open, Period};
 use crate::text;
 use clanka_protocol::model::{Level, Memory};
 use jfalava_ui_rune::{Callout, Tone};
 use rune::{El, col, row, text as label};
-use rune_kit::{Button, ButtonVariant, Dialog, Kit, Spinner, TextInput};
+use rune_kit::{Button, ButtonVariant, Dialog, Kit, Spinner, TextArea, TextInput};
 
 /// How many of the memories a question names it also quotes.
 const QUOTED: usize = 4;
@@ -230,16 +230,220 @@ fn question(open: &Open, k: &Kit) -> Option<Question> {
                 danger: true,
             }
         }
+        Asking::Continue => Question {
+            title: format!("Continue {} under its new persona?", o.name),
+            description: "Every memory stays as it was felt under the old persona; what it \
+                          writes from now on is written under the new one. Instant, and no \
+                          model is asked."
+                .into(),
+            body: Vec::new(),
+            action: "Continue".into(),
+            danger: false,
+        },
+        Asking::Update => {
+            let model = o.model.clone().unwrap_or_else(|| "The model".into());
+            Question {
+                title: format!("Have {model} re-read {}'s memories?", o.name),
+                description: format!(
+                    "The new persona is accepted and the memory frozen while {model} re-reads \
+                     every memory that cites what was said, a batch at a time, from the \
+                     transcript. Seared memories never change, and the old text stays in each \
+                     memory's history. It unfreezes when done, unless it was frozen before. If \
+                     it stops partway, it stays frozen and Update can run again. Cancel stops \
+                     it only before the first batch."
+                ),
+                body: Vec::new(),
+                action: "Update".into(),
+                danger: false,
+            }
+        }
+        Asking::Fork { typed } => {
+            let field = TextInput::new(typed)
+                .label(format!("Type {} to fork", open.name))
+                .placeholder(open.name.clone())
+                .width(None)
+                .on_edit(
+                    |s: &mut App| match s.open.as_mut().and_then(|o| o.asking.as_mut()) {
+                        Some(Asking::Fork { typed }) => typed,
+                        _ => &mut s.scratch,
+                    },
+                )
+                .on_submit(|s: &mut App, _| actions::confirm(s))
+                .build(k)
+                .key("typed-name");
+            Question {
+                title: format!("Start over from {}'s soul.md?", open.name),
+                description: format!(
+                    "{}'s memory is archived: kept, and read-only for good. The soul.md gets a \
+                     new ID and a new database key, so the next conversation starts a companion \
+                     with no memories, under the soul.md as it is now. There is no undo.",
+                    open.name
+                ),
+                body: vec![
+                    col()
+                        .w_full()
+                        .gap(6.0)
+                        .child(para(k, format!("Type {} to fork", open.name)))
+                        .child(field),
+                ],
+                action: "Fork".into(),
+                danger: true,
+            }
+        }
+        Asking::Forget { note } => {
+            let mut body = vec![
+                Callout::new(Tone::Neutral)
+                    .build(k)
+                    .child(para(k, note.text.clone())),
+            ];
+            if let Some(line) = &note.released {
+                body.push(
+                    Callout::new(Tone::Warning)
+                        .text(
+                            k,
+                            format!(
+                                "It was released into {}'s ledger as line [{}], and that line \
+                                 stays. Strike it on the machine's Lore page too.",
+                                note.entry,
+                                text::short_id(line)
+                            ),
+                        )
+                        .build(k),
+                );
+            }
+            Question {
+                title: format!("Forget note {} on {}?", note.id, note.entry),
+                description: format!(
+                    "{} no longer knows it. There is no undo: a note goes only this way.",
+                    o.name
+                ),
+                body,
+                action: "Forget".into(),
+                danger: true,
+            }
+        }
+        Asking::StrikeBy {
+            period, plan: p, ..
+        } => {
+            let when = match period {
+                Period::Everything => "ever".to_owned(),
+                p => format!("in the {}", p.label().to_lowercase()),
+            };
+            let name = o.name.clone();
+            Question {
+                title: format!("Strike what {} added to the lore?", o.name),
+                description: format!(
+                    "Every line {} added {when}, in every entry, is hidden from every reader. \
+                     Each stays in its ledger with your strike after it.",
+                    o.name
+                ),
+                body: vec![plan(k, p, |plan| {
+                    Callout::new(Tone::Neutral).build(k).child(para(
+                        k,
+                        match plan.struck {
+                            0 => format!("{name} added no lines {when}: nothing to strike."),
+                            n => format!("{} would be struck.", text::plural(n, "line", "lines")),
+                        },
+                    ))
+                })],
+                action: match p.value {
+                    Some(plan) if plan.struck > 0 => {
+                        format!("Strike {}", text::plural(plan.struck, "line", "lines"))
+                    }
+                    _ => "Strike".into(),
+                },
+                danger: true,
+            }
+        }
     })
 }
 
+/// `clanka soul guide`, to read beside the soul.md.
+pub fn guide(s: &App, k: &Kit, layer: &mut Vec<El>) {
+    let Some(guide) = &s.guide else {
+        return;
+    };
+    let body = match (&guide.value, &guide.error) {
+        (_, Some(error)) => para(k, format!("The guide could not be read: {error}")),
+        (Some(text), None) => {
+            let mut c = col().w_full().gap(10.0);
+            for block in text.split("\n\n") {
+                let block = block.trim();
+                c = c.child(match block.strip_prefix('#') {
+                    Some(heading) => {
+                        jfalava_ui_rune::label(k, heading.trim_start_matches('#').trim())
+                    }
+                    None if block.starts_with("```") || block.starts_with("    ") => {
+                        jfalava_ui_rune::code(k, block.trim_matches('`').trim())
+                    }
+                    None => para(k, block.to_owned()),
+                });
+            }
+            c
+        }
+        (None, None) => row()
+            .gap(8.0)
+            .center_y()
+            .child(Spinner::new().size(12.0).build(k))
+            .child(meta(k, "Reading…")),
+    };
+    let close = |s: &mut App| s.guide = None;
+    Dialog::new("guide", "Writing a soul")
+        .description("The same guide as `clanka soul guide`.")
+        .width(640.0)
+        .open(true)
+        .close_button(false)
+        .on_close(close)
+        .child(
+            col()
+                .w_full()
+                .h_full()
+                .min_h(0.0)
+                .padding(16.0)
+                .pt(0.0)
+                .gap(12.0)
+                .child(super::parts::scroll("guide-text", body))
+                .child(
+                    row().w_full().justify_end().child(
+                        Button::new("Close")
+                            .on_press(close)
+                            .build(k)
+                            .key("guide-close"),
+                    ),
+                ),
+        )
+        .build(k, layer);
+}
+
 pub fn confirm(s: &App, k: &Kit, layer: &mut Vec<El>) {
+    // A question is asked over the page it belongs to.
+    if !matches!(s.selected, Some(crate::state::Selected::Companion(_))) {
+        return;
+    }
     let Some(open) = &s.open else {
         return;
     };
     let Some(q) = question(open, k) else {
         return;
     };
+    ask_dialog(
+        k,
+        layer,
+        q,
+        open.confirmable(),
+        actions::dismiss,
+        actions::confirm,
+    );
+}
+
+fn ask_dialog(
+    k: &Kit,
+    layer: &mut Vec<El>,
+    q: Question,
+    confirmable: bool,
+    dismiss: fn(&mut App),
+    confirm: fn(&mut App),
+) {
     let actions_row = row()
         .w_full()
         .gap(8.0)
@@ -247,7 +451,7 @@ pub fn confirm(s: &App, k: &Kit, layer: &mut Vec<El>) {
         .child(
             Button::new("Cancel")
                 .variant(ButtonVariant::Ghost)
-                .on_press(actions::dismiss)
+                .on_press(dismiss)
                 .build(k)
                 .key("dismiss"),
         )
@@ -258,8 +462,8 @@ pub fn confirm(s: &App, k: &Kit, layer: &mut Vec<El>) {
                 } else {
                     ButtonVariant::Contrast
                 })
-                .disabled(!open.confirmable())
-                .on_press(actions::confirm)
+                .disabled(!confirmable)
+                .on_press(confirm)
                 .build(k)
                 .key("confirm"),
         );
@@ -269,7 +473,7 @@ pub fn confirm(s: &App, k: &Kit, layer: &mut Vec<El>) {
         .fit()
         .open(true)
         .close_button(false)
-        .on_close(actions::dismiss)
+        .on_close(dismiss)
         .child(
             col()
                 .w_full()
@@ -279,6 +483,266 @@ pub fn confirm(s: &App, k: &Kit, layer: &mut Vec<El>) {
                 .children(q.body)
                 .child(actions_row),
         )
+        .build(k, layer);
+}
+
+/// The Lore page's question before a change.
+pub fn lore_confirm(s: &App, k: &Kit, layer: &mut Vec<El>) {
+    if !matches!(s.selected, Some(crate::state::Selected::Lore(_))) {
+        return;
+    }
+    let Some(page) = &s.lore else {
+        return;
+    };
+    let q = match page.asking.as_ref() {
+        None => return,
+        Some(LoreAsking::Strike { entry, line }) => Question {
+            title: format!("Strike this line from {entry}?"),
+            description: "No companion reads it again. It stays in the ledger with your strike \
+                          after it, and git keeps the change on record where the lore is a \
+                          repository."
+                .into(),
+            body: vec![
+                Callout::new(Tone::Neutral)
+                    .build(k)
+                    .child(meta(k, super::lore::byline(line)))
+                    .child(para(k, line.text.clone())),
+            ],
+            action: "Strike".into(),
+            danger: true,
+        },
+        Some(LoreAsking::New { id, title }) => {
+            let id_field = TextInput::new(id)
+                .label("ID")
+                .placeholder("ashford/manor")
+                .width(None)
+                .on_edit(
+                    |s: &mut App| match s.lore.as_mut().and_then(|p| p.asking.as_mut()) {
+                        Some(LoreAsking::New { id, .. }) => id,
+                        _ => &mut s.scratch,
+                    },
+                )
+                .on_submit(|s: &mut App, _| actions::confirm_lore(s))
+                .build(k)
+                .key("new-id");
+            let title_field = TextInput::new(title)
+                .label("Title")
+                .placeholder("The ID's last word, unless you give one")
+                .width(None)
+                .on_edit(
+                    |s: &mut App| match s.lore.as_mut().and_then(|p| p.asking.as_mut()) {
+                        Some(LoreAsking::New { title, .. }) => title,
+                        _ => &mut s.scratch,
+                    },
+                )
+                .on_submit(|s: &mut App, _| actions::confirm_lore(s))
+                .build(k)
+                .key("new-title");
+            Question {
+                title: "New lore entry".into(),
+                description: "An entry is a file in the lore, named by its ID: lowercase words \
+                              joined by -, with / for a directory. Edit… on it writes its text."
+                    .into(),
+                body: vec![
+                    col().w_full().gap(6.0).child(para(k, "ID")).child(id_field),
+                    col()
+                        .w_full()
+                        .gap(6.0)
+                        .child(para(k, "Title"))
+                        .child(title_field),
+                ],
+                action: "Create".into(),
+                danger: false,
+            }
+        }
+        Some(LoreAsking::Redigest { entry, companion }) => {
+            let choices = super::lore::opened_companions(s);
+            let body =
+                if choices.is_empty() {
+                    para(
+                        k,
+                        format!(
+                            "No companion on {} has been opened, so none has a model to run it.",
+                            page.machine
+                        ),
+                    )
+                } else {
+                    col()
+                        .w_full()
+                        .gap(6.0)
+                        .child(meta(k, "On whose model:"))
+                        .child(row().w_full().gap(6.0).flex_wrap().children(
+                            choices.into_iter().map(|(id, name)| {
+                                Button::new(name)
+                                    .variant(if *companion == Some(id) {
+                                        ButtonVariant::Contrast
+                                    } else {
+                                        ButtonVariant::Outline
+                                    })
+                                    .on_press(move |s: &mut App| {
+                                        if let Some(LoreAsking::Redigest { companion, .. }) =
+                                            s.lore.as_mut().and_then(|p| p.asking.as_mut())
+                                        {
+                                            *companion = Some(id);
+                                        }
+                                    })
+                                    .build(k)
+                                    .key(format!("redigest-on/{id}"))
+                            }),
+                        ))
+                };
+            Question {
+                title: format!("Write a new digest of {entry}?"),
+                description: "The model folds the entry's lines into one digest, in no \
+                              companion's voice, checked as the keeper's is: every name and \
+                              number in it must be in the entry or a line it cites."
+                    .into(),
+                body: vec![body],
+                action: "Redigest".into(),
+                danger: false,
+            }
+        }
+    };
+    ask_dialog(
+        k,
+        layer,
+        q,
+        page.confirmable(),
+        actions::dismiss_lore,
+        actions::confirm_lore,
+    );
+}
+
+/// Draft: a new companion on a machine, written by its model from a brief.
+pub fn draft(s: &App, k: &Kit, layer: &mut Vec<El>) {
+    let Some(d) = &s.drafting else {
+        return;
+    };
+    let running = d.running.is_some();
+    let name = TextInput::new(&d.name)
+        .label("Name")
+        .placeholder("Mara")
+        .width(None)
+        .on_edit(|s: &mut App| match s.drafting.as_mut() {
+            Some(d) => &mut d.name,
+            None => &mut s.scratch,
+        })
+        .build(k)
+        .key("draft-name");
+    let brief = TextArea::new(&d.brief)
+        .label("Brief")
+        .placeholder(
+            "Who they are, in a sentence or a paragraph: age, look, situation, how they talk.",
+        )
+        .width(None)
+        .rows(5)
+        .on_edit(|s: &mut App| match s.drafting.as_mut() {
+            Some(d) => &mut d.brief,
+            None => &mut s.scratch,
+        })
+        .build(k)
+        .key("draft-brief");
+    let rounds = row()
+        .gap(6.0)
+        .center_y()
+        .children((0..=MAX_ROUNDS).map(|n| {
+            Button::new(n.to_string())
+                .variant(if d.rounds == n {
+                    ButtonVariant::Contrast
+                } else {
+                    ButtonVariant::Outline
+                })
+                .disabled(running)
+                .on_press(move |s: &mut App| actions::set_rounds(s, n))
+                .build(k)
+                .key(format!("rounds/{n}"))
+        }));
+    let mut body = col()
+        .w_full()
+        .padding(16.0)
+        .pt(0.0)
+        .gap(12.0)
+        .child(col().w_full().gap(6.0).child(para(k, "Name")).child(name))
+        .child(col().w_full().gap(6.0).child(para(k, "Brief")).child(brief))
+        .child(
+            col()
+                .w_full()
+                .gap(6.0)
+                .child(para(k, "Rewrites"))
+                .child(rounds)
+                .child(meta(
+                    k,
+                    "Most times the lint's warnings go back to the model for another try.",
+                )),
+        );
+    if running {
+        let progress = s
+            .machine(&d.machine)
+            .and_then(|m| m.client.as_ref())
+            .and_then(|c| {
+                c.all_pending()
+                    .find(|(id, _)| Some(*id) == d.running)
+                    .and_then(|(_, p)| p.progress.clone())
+            })
+            .unwrap_or_else(|| "Asking the model…".into());
+        body = body.child(
+            Callout::new(Tone::Neutral)
+                .build(k)
+                .key("draft-progress")
+                .child(
+                    row()
+                        .gap(8.0)
+                        .center_y()
+                        .child(Spinner::new().size(12.0).build(k))
+                        .child(meta(k, progress)),
+                ),
+        );
+    }
+    if let Some(error) = &d.error {
+        body = body.child(
+            Callout::new(Tone::Danger)
+                .text(k, format!("No companion was made: {error}"))
+                .build(k)
+                .key("draft-error"),
+        );
+    }
+    body = body.child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .justify_end()
+            .child(
+                Button::new(if running { "Stop" } else { "Cancel" })
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(actions::cancel_draft)
+                    .build(k)
+                    .key("cancel-draft"),
+            )
+            .child(
+                Button::new("Draft")
+                    .variant(ButtonVariant::Contrast)
+                    .disabled(!d.ready())
+                    .on_press(actions::draft)
+                    .build(k)
+                    .key("start-draft"),
+            ),
+    );
+    Dialog::new("drafting", format!("Draft a companion on {}", d.machine))
+        .description(
+            "The machine's model writes a soul.md from your brief and the guide, and the lint's \
+             warnings go back to it. Nothing is made until the last round is in. It is a draft: \
+             read the persona before anyone talks to it.",
+        )
+        .width(560.0)
+        .fit()
+        .open(true)
+        .close_button(false)
+        .on_close(|s: &mut App| {
+            if s.drafting.as_ref().is_some_and(|d| d.running.is_none()) {
+                s.drafting = None;
+            }
+        })
+        .child(body)
         .build(k, layer);
 }
 

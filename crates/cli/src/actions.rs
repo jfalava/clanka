@@ -6,18 +6,23 @@
 //! protocol's refuse a field they don't know, so a change to one that the
 //! other lacks fails the first test that runs the action.
 
-use anyhow::Result;
-use clanka::setup::Paths;
+use anyhow::{Context, Result};
+use clanka::setup::{self, Config, Keys, Paths};
+use clanka_core::deps::LlmRequest;
+use clanka_core::lore::{Kind, Line, Note, parse_entry, valid_id};
 use clanka_core::model::{Section, SessionEnd};
 use clanka_core::soul::Soul;
-use clanka_core::{Companion, PersonaStatus};
+use clanka_core::{Companion, Lore, PersonaStatus};
 use clanka_protocol::RpcError;
 use clanka_protocol::model::{
-    Deletion, Detail, Ended, FactIssue, Found, Listed, Memory, Mood, Overview, Reread, Rollback,
-    RollbackPlan, SectionHistory, Session, WriteEntry,
+    Anchored, Deletion, Detail, Drafted, Ended, FactIssue, FileText, Forked, Found, Lint, Listed,
+    LoreCreated, LoreEntry, LoreIndex, LoreLine, LoreLint, LoreListed, LoreNote, LoreWritten,
+    Memory, Mood, Overview, Redigested, Reread, Rollback, RollbackPlan, SectionHistory, Session,
+    Settled, SoulWritten, Struck, StruckBy, Updated, WriteEntry,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use std::path::Path;
 
 /// A core value as the protocol declares it.
 pub fn wire<T: Serialize, U: DeserializeOwned>(value: &T) -> Result<U> {
@@ -27,6 +32,15 @@ pub fn wire<T: Serialize, U: DeserializeOwned>(value: &T) -> Result<U> {
 /// A refusal the CLI prints and `clanka rpc` answers with its own code.
 pub fn refused(message: impl Into<String>) -> anyhow::Error {
     RpcError::new(RpcError::REFUSED, message).into()
+}
+
+/// The file an edit started from changed since.
+fn stale(what: &str) -> anyhow::Error {
+    RpcError::new(
+        RpcError::STALE,
+        format!("{what} changed since this edit started; your edit is kept, but read the file again before saving it"),
+    )
+    .into()
 }
 
 /// `clanka list`: every soul.md here, without opening a database.
@@ -200,4 +214,589 @@ pub fn reinterpret(c: &mut Companion, ids: &[i64]) -> Result<Reread> {
             .map(|call| format!("{}: {}", call.name, call.result))
             .collect(),
     })
+}
+
+/// `clanka soul lint`: the soul's report, with the lore grants that name no
+/// entry here as warnings, since the entry may be on another machine.
+pub fn soul_lint(paths: &Paths, soul: &Soul) -> Lint {
+    let mut report = crate::soul::lint(soul);
+    if let Ok(ids) = Config::load(paths).and_then(|c| Ok(c.lore(paths).ids()?)) {
+        report
+            .warnings
+            .extend(crate::lore::missing_grants(soul, &ids));
+    }
+    report
+}
+
+/// Refuses a persona choice on an archived companion: only a fork finishes it.
+fn refuse_archived(c: &Companion) -> Result<()> {
+    if c.is_archived()? {
+        return Err(refused(format!(
+            "{} points at an archived companion; fork it again to finish forking it",
+            c.soul_path().display()
+        )));
+    }
+    Ok(())
+}
+
+/// `clanka soul continue`: accepts the edited persona and keeps every memory
+/// as it was felt. Changes nothing when the persona did not change.
+pub fn persona_continue(c: &mut Companion) -> Result<Settled> {
+    refuse_archived(c)?;
+    if !matches!(c.persona_status(), PersonaStatus::Changed { .. }) {
+        return Ok(Settled { changed: false });
+    }
+    c.continue_with_persona()?;
+    Ok(Settled { changed: true })
+}
+
+/// `clanka soul update`, on a companion opened on its model. `progress` hears
+/// how many memories are re-read, of how many, before the first batch and
+/// after each. A failed update has already accepted the persona and left it
+/// frozen, the one way to need an update with the persona unchanged.
+pub fn persona_update(
+    c: &mut Companion,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<Updated> {
+    refuse_archived(c)?;
+    if !matches!(c.persona_status(), PersonaStatus::Changed { .. }) && !c.is_frozen()? {
+        return Ok(Updated {
+            changed: false,
+            rewritten: 0,
+            model_calls: 0,
+            frozen: false,
+        });
+    }
+    let reflections = c.update_persona(progress)?;
+    Ok(Updated {
+        changed: true,
+        rewritten: reflections
+            .iter()
+            .flat_map(|r| &r.calls)
+            .filter(|call| call.ok && call.name == "reinterpret")
+            .count(),
+        model_calls: reflections.iter().map(|r| r.rounds).sum(),
+        frozen: c.is_frozen()?,
+    })
+}
+
+/// `clanka soul fork`: archives the companion, then moves its soul.md to a new
+/// ID and key. The key is stored first and the file replaced last, so stopping
+/// anywhere leaves either the old companion or an archived one that another
+/// fork finishes.
+pub fn fork(paths: &Paths, c: &mut Companion) -> Result<Forked> {
+    let soul = c.soul_path().to_owned();
+    let text =
+        std::fs::read_to_string(&soul).with_context(|| format!("reading {}", soul.display()))?;
+    let old = Soul::parse(&text)?.traits.id;
+    let new = uuid::Uuid::now_v7();
+    let forked = crate::soul::with_id(&text, old, new)?;
+    Keys::new(paths, &Config::load(paths)?).store(new, &setup::random_hex(32))?;
+    c.archive()?;
+    replace(&soul, &forked)?;
+    Ok(Forked {
+        archived: old,
+        id: new,
+    })
+}
+
+/// Replaces a file whole: a `.part` beside it with the same permissions,
+/// renamed over it, so a reader never sees half of it.
+pub fn replace(path: &Path, text: &str) -> Result<()> {
+    // A symlinked soul.md stays a link to the file it names.
+    let path = &std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let partial = path.with_extension("md.part");
+    std::fs::write(&partial, text).with_context(|| format!("writing {}", partial.display()))?;
+    if let Ok(meta) = std::fs::metadata(path) {
+        std::fs::set_permissions(&partial, meta.permissions())?;
+    }
+    std::fs::rename(&partial, path).with_context(|| format!("replacing {}", path.display()))?;
+    Ok(())
+}
+
+/// The SHA-256 of a text, as lowercase hex: what an edit sends back to say
+/// which file it started from.
+pub fn hash(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// A file to edit, a soul.md or a lore entry: its whole text and its hash.
+pub fn file_text(path: &Path) -> Result<FileText> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    Ok(FileText {
+        path: path.display().to_string(),
+        hash: hash(&text),
+        text,
+    })
+}
+
+/// Replaces the soul.md of companion `id` with an edit of it. Refused when the
+/// text is no soul.md, names another companion, or the file is no longer the
+/// one the edit started from (`base`), so the edit can be kept and nothing is
+/// broken or overwritten.
+pub fn soul_write(
+    paths: &Paths,
+    soul: &Path,
+    id: uuid::Uuid,
+    text: &str,
+    base: &str,
+) -> Result<SoulWritten> {
+    let parsed = Soul::parse(text).map_err(|e| refused(format!("not a valid soul.md: {e}")))?;
+    if parsed.traits.id != id {
+        return Err(refused(format!(
+            "the edit's id is {}, not this companion's {id}; fork it to start another",
+            parsed.traits.id
+        )));
+    }
+    let now =
+        std::fs::read_to_string(soul).with_context(|| format!("reading {}", soul.display()))?;
+    if hash(&now) != base {
+        return Err(stale("the soul.md"));
+    }
+    replace(soul, text)?;
+    Ok(SoulWritten {
+        hash: hash(text),
+        lint: soul_lint(paths, &parsed),
+    })
+}
+
+/// Where a draft is.
+pub enum Round {
+    /// The model is writing round `round` of at most `of`.
+    Writing { round: usize, of: usize },
+    /// Round `round` came back with this many words and warnings.
+    Written {
+        round: usize,
+        words: usize,
+        warnings: usize,
+    },
+}
+
+/// `clanka soul draft`: the configured model, or the `writer` command, writes
+/// a body from the brief (see [`draft_body`]), and the result becomes a
+/// companion.
+pub fn draft(
+    paths: &Paths,
+    name: &str,
+    brief: &str,
+    rounds: usize,
+    writer: Option<&str>,
+    progress: &mut dyn FnMut(Round) -> Result<()>,
+) -> Result<Drafted> {
+    use clanka_core::deps::Llm;
+    let llm = match writer {
+        Some(_) => None,
+        None => match Config::load(paths)?.model {
+            Some(model) => Some(clanka::llm::OpenAiModel::new(model)),
+            None => {
+                return Err(refused(format!(
+                    "no model configured to write the soul; add a [model] section to {}, pass \
+                     --writer with a command that runs one, or write the body with any model \
+                     from `clanka soul guide` and pass it to `clanka init --from`",
+                    paths.config_file().display()
+                )));
+            }
+        },
+    };
+    let mut write = |request: &LlmRequest| match (writer, &llm) {
+        (Some(command), _) => crate::soul::write_through(command, request),
+        (None, Some(llm)) => Ok(llm.complete(request)?.text),
+        (None, None) => unreachable!("a writer or a model was chosen above"),
+    };
+    let (body, lint, used) = draft_body(&mut write, name, brief, rounds, progress)?;
+    let (soul, id) = crate::soul::create(paths, name, &body)?;
+    Ok(Drafted {
+        soul: soul.display().to_string(),
+        id,
+        rounds: used,
+        lint,
+    })
+}
+
+/// The draft's rounds: `write` answers a request with a body, which hears the
+/// lint's warnings back up to `rounds` times. `progress` hears each round, and
+/// an error from it stops the draft. Answers the body, its lint and how many
+/// rounds it took.
+pub fn draft_body(
+    write: &mut dyn FnMut(&LlmRequest) -> Result<String>,
+    name: &str,
+    brief: &str,
+    rounds: usize,
+    progress: &mut dyn FnMut(Round) -> Result<()>,
+) -> Result<(String, Lint, usize)> {
+    use clanka_core::deps::LlmMessage;
+    let mut request = LlmRequest {
+        system: format!(
+            "{}\n\nYou are writing the soul.md body for a new companion named {name}. Reply with \
+             the Markdown body only: it starts with the line `# {name}`, has no frontmatter and \
+             no code fence, and follows the guide above.",
+            crate::soul::guide()
+        ),
+        messages: vec![LlmMessage::user(format!("The brief: {brief}"))],
+        tools: Vec::new(),
+        temperature: 0.8,
+    };
+    // A `rounds` of usize::MAX from a request must not overflow.
+    let last = rounds.saturating_add(1);
+    for round in 1..=last {
+        progress(Round::Writing { round, of: last })?;
+        let body = crate::soul::unfenced(&write(&request)?);
+        let lint = crate::soul::lint_draft(name, &body);
+        progress(Round::Written {
+            round,
+            words: body.split_whitespace().count(),
+            warnings: lint.warnings.len(),
+        })?;
+        if lint.warnings.is_empty() || round == last {
+            return Ok((body, lint, round));
+        }
+        request.messages.push(LlmMessage::assistant(body));
+        request.messages.push(LlmMessage::user(format!(
+            "`clanka soul lint` says:\n- {}\n\nReply with the whole corrected body.",
+            lint.warnings.join("\n- ")
+        )));
+    }
+    unreachable!("the last round returns")
+}
+
+/// A ledger line as the protocol sends it.
+fn lore_line(line: &Line) -> Result<LoreLine> {
+    Ok(LoreLine {
+        id: line.id,
+        short: line.short(),
+        kind: wire(&line.kind)?,
+        by: line.by.clone(),
+        name: line.name.clone(),
+        provenance: line.provenance.as_ref().map(wire).transpose()?,
+        at: line.at,
+        text: line.text.clone(),
+    })
+}
+
+/// `clanka lore list`: every entry, or why it can't be read, and the files
+/// whose name is no entry ID.
+pub fn lore_list(lore: &Lore) -> Result<LoreIndex> {
+    let mut entries = Vec::new();
+    for id in lore.ids()? {
+        let listed = match lore.entry(&id) {
+            Ok(Some(entry)) => LoreListed {
+                title: Some(entry.front.title.clone()),
+                standing: entry.unfolded(),
+                stub: entry.stub,
+                sealed: entry.front.sealed,
+                error: None,
+                id,
+            },
+            Ok(None) => continue,
+            Err(e) => LoreListed {
+                id,
+                title: None,
+                standing: 0,
+                stub: false,
+                sealed: false,
+                error: Some(e.to_string()),
+            },
+        };
+        entries.push(listed);
+    }
+    let unread = lore
+        .files()?
+        .into_iter()
+        .filter(|path| !lore.id_of(path).is_some_and(|id| valid_id(&id)))
+        .map(|path| path.display().to_string())
+        .collect();
+    Ok(LoreIndex {
+        dir: lore.dir.display().to_string(),
+        entries,
+        unread,
+    })
+}
+
+/// `clanka lore show`: an entry, what stands in its ledger, and its file to edit.
+pub fn lore_show(lore: &Lore, id: &str) -> Result<LoreEntry> {
+    let Some(entry) = lore.entry(id)? else {
+        return Err(RpcError::new(
+            RpcError::NOT_FOUND,
+            format!("there is no entry {id:?} in {}", lore.dir.display()),
+        )
+        .into());
+    };
+    let view = entry.view();
+    let file = match entry.stub {
+        true => FileText {
+            path: lore.entry_path(id).display().to_string(),
+            text: new_entry_text(&entry.front.title),
+            hash: hash(""),
+        },
+        false => file_text(&lore.entry_path(id))?,
+    };
+    Ok(LoreEntry {
+        id: entry.id.clone(),
+        title: entry.front.title.clone(),
+        text: entry.text.clone(),
+        stub: entry.stub,
+        sealed: entry.front.sealed,
+        digest: view.digest.map(lore_line).transpose()?,
+        anchored: view
+            .anchored
+            .iter()
+            .map(|(deed, quote)| {
+                Ok(Anchored {
+                    line: lore_line(deed)?,
+                    quote: (*quote).to_owned(),
+                })
+            })
+            .collect::<Result<_>>()?,
+        lines: view
+            .lines
+            .iter()
+            .map(|l| lore_line(l))
+            .collect::<Result<_>>()?,
+        struck: entry
+            .lines
+            .iter()
+            .filter(|l| l.kind == Kind::Strike)
+            .count(),
+        unreadable: entry.bad_lines,
+        file,
+    })
+}
+
+fn entry_id(id: &str) -> Result<()> {
+    if !valid_id(id) {
+        return Err(refused(format!(
+            "{id:?} is not an entry ID: segments of a-z, 0-9 and -, separated by /"
+        )));
+    }
+    Ok(())
+}
+
+/// What `lore new` writes: the frontmatter, to fill in.
+fn new_entry_text(title: &str) -> String {
+    let title = toml::Value::String(title.to_owned()).to_string();
+    format!("+++\ntitle = {title}\naliases = []\n+++\n\n")
+}
+
+/// `clanka lore new`: an entry's file with its frontmatter, to fill in. Makes
+/// the directory a git repository when git is installed and it isn't one.
+pub fn lore_new(lore: &Lore, id: &str, title: Option<String>) -> Result<LoreCreated> {
+    entry_id(id)?;
+    let path = lore.entry_path(id);
+    if path.exists() {
+        return Err(refused(format!("{} exists already", path.display())));
+    }
+    // A stub a companion made keeps its title.
+    let title = match title {
+        Some(title) => title,
+        None => match lore.entry(id)? {
+            Some(stub) => stub.front.title,
+            None => id.rsplit('/').next().unwrap_or(id).replace('-', " "),
+        },
+    };
+    std::fs::create_dir_all(&lore.dir)?;
+    let git = lore.git_init();
+    lore.write_entry(id, &new_entry_text(&title))?;
+    Ok(LoreCreated {
+        path: path.display().to_string(),
+        git,
+    })
+}
+
+/// `clanka lore set`: replaces an entry's whole file. Refused when the text
+/// does not parse, or, with `base`, when the file is no longer the one the
+/// edit started from.
+pub fn lore_set(lore: &Lore, id: &str, text: &str, base: Option<&str>) -> Result<LoreWritten> {
+    entry_id(id)?;
+    parse_entry(text).map_err(|e| refused(format!("{e}; the entry is unchanged")))?;
+    if let Some(base) = base {
+        let now = std::fs::read_to_string(lore.entry_path(id)).unwrap_or_default();
+        if hash(&now) != base {
+            return Err(stale("the entry"));
+        }
+    }
+    lore.write_entry(id, text)?;
+    Ok(LoreWritten { hash: hash(text) })
+}
+
+/// `clanka lore lint`: every problem in the lore and the souls' grants.
+pub fn lore_lint(paths: &Paths, lore: &Lore) -> Result<LoreLint> {
+    let mut errors: Vec<String> = lore.problems()?.into_iter().map(|p| p.text).collect();
+    let mut warnings = Vec::new();
+    let ids = lore.ids()?;
+    for id in &ids {
+        if let Ok(Some(entry)) = lore.entry(id) {
+            for open in entry.front.opens.iter().filter(|o| !ids.contains(o)) {
+                warnings.push(format!("{id}: opens {open:?}, which is no entry"));
+            }
+        }
+    }
+    for soul in paths.soul_files()? {
+        match Soul::load(&soul) {
+            Ok(s) => warnings.extend(
+                crate::lore::missing_grants(&s, &ids)
+                    .into_iter()
+                    .map(|w| format!("{}: {w}", soul.display())),
+            ),
+            Err(e) => errors.push(format!("{}: {e}", soul.display())),
+        }
+    }
+    if !lore.dir.exists() {
+        warnings.push(format!("{} does not exist yet", lore.dir.display()));
+    } else if !lore.has_git() {
+        warnings.push(format!(
+            "{} is not a git repository, or git is not installed: changes to the lore are not \
+             kept on record",
+            lore.dir.display()
+        ));
+    }
+    Ok(LoreLint {
+        errors,
+        warnings,
+        entries: ids.len(),
+    })
+}
+
+/// `clanka lore strike <id> <line>`: hides a companion's line from every reader.
+pub fn lore_strike(lore: &Lore, id: &str, reference: &str, now: i64) -> Result<Struck> {
+    Ok(Struck {
+        line: lore_line(&lore.strike(id, reference, now)?)?,
+    })
+}
+
+/// `clanka lore strike --by --since`: every line `soul`'s companion added at
+/// or after `from`, in every entry. A `dry_run` counts them and strikes none.
+pub fn lore_strike_by(
+    lore: &Lore,
+    soul: &Soul,
+    from: i64,
+    now: i64,
+    dry_run: bool,
+) -> Result<StruckBy> {
+    let me = soul.traits.id.to_string();
+    let mut struck = 0;
+    for id in lore.ids()? {
+        let Some(entry) = lore.entry(&id)? else {
+            continue;
+        };
+        let view = entry.view();
+        let strikes: Vec<Line> = view
+            .lines
+            .iter()
+            .copied()
+            .chain(view.digest)
+            .filter(|l| l.by == me && l.at >= from)
+            .map(|l| {
+                let mut strike = Line::new(Kind::Strike, "user", "", now);
+                strike.line = Some(l.id);
+                strike
+            })
+            .collect();
+        if !dry_run {
+            lore.append(&id, &strikes, None)?;
+        }
+        struck += strikes.len();
+    }
+    Ok(StruckBy { struck })
+}
+
+fn lore_note(note: Note) -> Result<LoreNote> {
+    Ok(LoreNote {
+        id: note.id,
+        entry: note.entry,
+        text: note.text,
+        provenance: wire(&note.provenance)?,
+        released: note.released,
+        created_at: note.created_at,
+    })
+}
+
+/// `clanka lore notes`: a companion's notes on the lore, newest first.
+pub fn lore_notes(c: &Companion, entry: Option<&str>) -> Result<Vec<LoreNote>> {
+    c.lore_notes(entry)?.into_iter().map(lore_note).collect()
+}
+
+/// `clanka lore forget`: deletes one of a companion's notes.
+pub fn lore_forget(c: &mut Companion, note: i64) -> Result<LoreNote> {
+    lore_note(c.forget_lore_note(note)?)
+}
+
+/// `clanka lore redigest`, on a companion opened on its model.
+pub fn lore_redigest(c: &mut Companion, id: &str) -> Result<Redigested> {
+    Ok(Redigested {
+        digest: c.redigest(id)?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Round, draft_body};
+    use clanka_core::deps::LlmRequest;
+
+    const CLEAN: &str = "# Mara\n\nYou are Mara, a night-shift radiographer.\n\n## Core values\n\n\
+                         - You say what the film shows, plainly.\n";
+
+    #[test]
+    fn a_draft_hears_its_warnings_back_until_it_is_clean() {
+        let mut asked: Vec<LlmRequest> = Vec::new();
+        let mut write = |request: &LlmRequest| {
+            asked.push(request.clone());
+            Ok(match asked.len() {
+                1 => format!("{CLEAN}- TODO\n"),
+                _ => format!("```markdown\n{CLEAN}```"),
+            })
+        };
+        let mut heard = Vec::new();
+        let (body, lint, used) = draft_body(&mut write, "Mara", "dry, kind", 2, &mut |round| {
+            heard.push(match round {
+                Round::Writing { round, of } => format!("writing {round}/{of}"),
+                Round::Written {
+                    round, warnings, ..
+                } => format!("{round}: {warnings}"),
+            });
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(used, 2, "the clean second round ends it before the third");
+        assert_eq!(body, CLEAN.trim());
+        assert!(lint.valid && lint.warnings.is_empty(), "{lint:?}");
+        assert_eq!(heard, ["writing 1/3", "1: 2", "writing 2/3", "2: 0"]);
+        // The second request carries the first body and what the lint said of it.
+        let second = &asked[1].messages;
+        assert_eq!(second.len(), 3);
+        assert!(
+            second[1].content.ends_with("- TODO"),
+            "{:?}",
+            second[1].content
+        );
+        assert!(second[2].content.contains("still to fill in: \"- TODO\""));
+
+        // An error from progress stops the draft before the model is asked again.
+        let mut calls = 0;
+        let mut write = |_: &LlmRequest| {
+            calls += 1;
+            Ok(format!("{CLEAN}- TODO\n"))
+        };
+        let stopped = draft_body(
+            &mut write,
+            "Mara",
+            "dry, kind",
+            2,
+            &mut |round| match round {
+                Round::Writing { round: 2, .. } => anyhow::bail!("cancelled"),
+                _ => Ok(()),
+            },
+        );
+        assert_eq!(stopped.unwrap_err().to_string(), "cancelled");
+        assert_eq!(calls, 1);
+
+        // The last round is kept whatever its warnings.
+        let mut write = |_: &LlmRequest| Ok(format!("{CLEAN}- TODO\n"));
+        let (_, lint, used) = draft_body(&mut write, "Mara", "b", 1, &mut |_| Ok(())).unwrap();
+        assert_eq!((used, lint.warnings.len()), (2, 2));
+    }
 }
