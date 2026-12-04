@@ -18,8 +18,8 @@ use clanka_protocol::model::{
     Anchored, Check, Created, Deletion, Detail, Drafted, Ended, ExportRemoved, Exported, FactIssue,
     FileText, Forked, Found, Imported, Lint, Listed, LoreCreated, LoreEntry, LoreIndex, LoreLine,
     LoreLint, LoreListed, LoreNote, LoreWritten, Memory, ModelFetched, ModelState, Mood, Overview,
-    Redigested, Reembedded, Reread, Rollback, RollbackPlan, SectionHistory, Session, Settled,
-    SoulWritten, Struck, StruckBy, Updated, WriteEntry,
+    Redigested, Reembedded, ReplyTics, Reread, Rollback, RollbackPlan, SectionHistory, Session,
+    Settled, SoulWritten, Struck, StruckBy, Tic, TicKind, TidyReport, Updated, WriteEntry,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -1021,10 +1021,16 @@ pub fn import(
             Some(clanka_core::Error::EmbedderChanged { stored, .. }) => Check::Reembed {
                 stored: stored.clone(),
             },
-            // The embedding model failed, not the import.
+            // The embedding model failed, or a file that is not the
+            // import's: not the import.
             Some(clanka_core::Error::Embedder(_)) | None => Check::Unchecked {
                 why: format!("{e:#}"),
             },
+            Some(clanka_core::Error::Io { path, .. }) if !files.contains(path) => {
+                Check::Unchecked {
+                    why: format!("{e:#}"),
+                }
+            }
             // Wrong key, a broken copy, a database newer than this clanka.
             Some(_) => {
                 remove();
@@ -1036,10 +1042,12 @@ pub fn import(
             }
         },
     };
+    // The import happened: a lore that does not read only names no grant.
     let lore = config.lore(paths);
+    let ids = lore.ids().unwrap_or_default();
     Ok(Imported {
         soul: soul_path.display().to_string(),
-        missing_lore: crate::lore::missing_grants(&soul, &lore.ids()?),
+        missing_lore: crate::lore::missing_grants(&soul, &ids),
         lore_dir: lore.dir.display().to_string(),
         name: soul.traits.name,
         id,
@@ -1078,6 +1086,52 @@ pub fn export_remove(dir: &Path) -> Result<ExportRemoved> {
         std::fs::remove_dir(dir)?;
     }
     Ok(ExportRemoved { left })
+}
+
+/// `clanka tidy`: the chores over `asked.soul`, or every companion and the
+/// lore, run where `host` says. The passes are `crate::tidy`'s.
+pub fn tidy(
+    paths: &Paths,
+    asked: &crate::tidy::Asked,
+    host: &dyn crate::tidy::Host,
+    log: &dyn clanka_core::diagnostics::Recorder,
+) -> Result<TidyReport> {
+    crate::tidy::report(paths, asked, host, log)
+}
+
+/// `clanka tics`: the prose tics in each reply.
+pub fn tics(replies: &[&str]) -> Vec<ReplyTics> {
+    use clanka_core::tics::Kind;
+    let kind = |kind: Kind| match kind {
+        Kind::Negation => TicKind::Negation,
+        Kind::Label => TicKind::Label,
+        Kind::Fragments => TicKind::Fragments,
+        Kind::Maxim => TicKind::Maxim,
+    };
+    replies
+        .iter()
+        .map(|text| ReplyTics {
+            tics: clanka_core::tics::in_prose(text)
+                .into_iter()
+                .map(|t| Tic {
+                    kind: kind(t.kind),
+                    quote: t.quote,
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+/// A tic's kind as `clanka tics` names it.
+pub fn tic_name(kind: TicKind) -> &'static str {
+    use clanka_core::tics::Kind;
+    match kind {
+        TicKind::Negation => Kind::Negation,
+        TicKind::Label => Kind::Label,
+        TicKind::Fragments => Kind::Fragments,
+        TicKind::Maxim => Kind::Maxim,
+    }
+    .name()
 }
 
 #[cfg(test)]

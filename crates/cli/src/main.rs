@@ -66,11 +66,11 @@ struct Cli {
 enum Command {
     /// Create a new companion: a soul.md to edit, its database key and the embedding model.
     ///
-    /// Writes a soul.md template under ~/.config/clanka/souls/ with a fresh ID and doctor
-    /// token, stores a random database key in the Secret Service (service "clanka") and
-    /// downloads the embedding model if it is missing. The database itself is created the
-    /// first time the companion opens. Prints the soul.md path that every other command
-    /// takes.
+    /// Downloads the embedding model if it is missing, then stores a random database key
+    /// in the Secret Service (service "clanka") and writes a soul.md template under
+    /// ~/.config/clanka/souls/ with a fresh ID and doctor token. A download that fails makes
+    /// nothing. The database itself is created the first time the companion opens. Prints
+    /// the soul.md path that every other command takes.
     ///
     /// On a machine with no Secret Service, put `[keys]` and `store = "file"` in
     /// ~/.config/clanka/config.toml first: the key then goes in a file only you can read,
@@ -1283,17 +1283,22 @@ fn tics(replies: &[PathBuf], json: bool) -> Result<()> {
             std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         texts.push((path.display().to_string(), text));
     }
+    let bodies: Vec<&str> = texts.iter().map(|(_, text)| text.as_str()).collect();
     let found: Vec<_> = texts
         .iter()
-        .map(|(name, text)| (name, clanka_core::tics::in_prose(text)))
+        .map(|(name, _)| name)
+        .zip(actions::tics(&bodies))
         .collect();
     if json {
         let all: Vec<_> = found
             .iter()
-            .map(|(name, tics)| {
-                let tics: Vec<_> = tics
+            .map(|(name, reply)| {
+                let tics: Vec<_> = reply
+                    .tics
                     .iter()
-                    .map(|t| serde_json::json!({"kind": t.kind.name(), "quote": t.quote}))
+                    .map(|t| {
+                        serde_json::json!({"kind": actions::tic_name(t.kind), "quote": t.quote})
+                    })
                     .collect();
                 serde_json::json!({"reply": name, "tics": tics})
             })
@@ -1301,13 +1306,17 @@ fn tics(replies: &[PathBuf], json: bool) -> Result<()> {
         clanka::ui::print(&serde_json::to_string_pretty(&all)?);
         return Ok(());
     }
-    for (name, tics) in &found {
-        for t in tics {
-            clanka::ui::print(&format!("{name}: {}: \"{}\"", t.kind.name(), t.quote));
+    for (name, reply) in &found {
+        for t in &reply.tics {
+            clanka::ui::print(&format!(
+                "{name}: {}: \"{}\"",
+                actions::tic_name(t.kind),
+                t.quote
+            ));
         }
     }
-    let total: usize = found.iter().map(|(_, t)| t.len()).sum();
-    let with = found.iter().filter(|(_, t)| !t.is_empty()).count();
+    let total: usize = found.iter().map(|(_, r)| r.tics.len()).sum();
+    let with = found.iter().filter(|(_, r)| !r.tics.is_empty()).count();
     clanka::ui::print(&format!(
         "{total} tics in {with} of {} replies",
         found.len()
@@ -1452,6 +1461,13 @@ mod tests {
         ("lore forget", "lore.forget"),
         ("lore strike", "lore.strike"),
         ("lore redigest", "lore.redigest"),
+        ("init", "init"),
+        ("embedding", "embedding.download"),
+        ("doctor reembed", "doctor.reembed"),
+        ("import", "import"),
+        ("export", "export"),
+        ("tidy", "tidy"),
+        ("tics", "tics"),
     ];
 
     /// The commands that stay in the terminal, with everything under them.
@@ -1468,17 +1484,7 @@ mod tests {
 
     /// The commands a later release brings to the app, with that release.
     /// Each leaves this list for `IN_THE_APP` with its rpc method.
-    const LATER: &[(&str, u8)] = &[
-        ("init", 3),
-        ("embedding", 3),
-        ("doctor reembed", 3),
-        ("import", 3),
-        ("export", 3),
-        ("tidy", 3),
-        ("tics", 3),
-        ("upgrade", 4),
-        ("hermes", 5),
-    ];
+    const LATER: &[(&str, u8)] = &[("upgrade", 4), ("hermes", 5)];
 
     /// Every command that runs something, as `parent child`.
     fn leaves(command: &clap::Command, prefix: &str, into: &mut Vec<String>) {

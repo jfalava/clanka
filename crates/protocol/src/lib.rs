@@ -19,7 +19,8 @@ use model::{
     Created, Deletion, Detail, Drafted, Ended, ExportRemoved, Exported, FactIssue, FileText,
     Forked, Found, Frozen, Imported, Lint, Listed, LoreCreated, LoreEntry, LoreIndex, LoreLint,
     LoreNote, LoreWritten, Memory, ModelFetched, ModelState, Overview, Redigested, Reembedded,
-    Reread, Rollback, RollbackPlan, Settled, SoulWritten, Struck, StruckBy, Updated, WriteEntry,
+    ReplyTics, Reread, Rollback, RollbackPlan, Settled, SoulWritten, Struck, StruckBy, TidyReport,
+    Updated, WriteEntry,
 };
 
 /// The version of these messages. Both ends must speak the same one: any
@@ -149,6 +150,12 @@ methods! {
     /// Deletes what an export wrote: its three files, then the directory if
     /// that left it empty. Refuses a directory that is no export.
     ExportRemove = "export.remove" (Directory) -> ExportRemoved;
+    /// `clanka tidy`: reports by default; each flag does its chores. Progress
+    /// per companion and chore; a cancel after some chore ran answers the
+    /// report so far.
+    Tidy = "tidy" (TidyOrder) -> TidyReport;
+    /// `clanka tics` over texts: each reply's tics, in the order given.
+    Tics = "tics" (Replies) -> Vec<ReplyTics>;
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -222,6 +229,24 @@ pub struct ExportTo {
     pub companion: Uuid,
     /// A directory that does not exist yet: absolute, or starting with `~/`.
     pub dir: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Replies {
+    /// Each a whole reply.
+    pub replies: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TidyOrder {
+    /// One companion, or every one and the lore.
+    pub companion: Option<Uuid>,
+    /// Writes queued lore lines, rebuilds stale vectors, compacts.
+    pub apply: bool,
+    /// Sleeps on the nights left, on each companion's model.
+    pub sleep: bool,
+    /// Strikes the ledger lines that repeat their writer's own.
+    pub strike_repeats: bool,
 }
 
 /// A directory on the machine that answers: absolute, or starting with `~/`.

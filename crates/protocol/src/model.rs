@@ -417,6 +417,218 @@ pub struct ExportRemoved {
     pub left: Vec<String>,
 }
 
+/// What `clanka tidy` found and did, section by section.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TidyReport {
+    pub sections: Vec<TidySection>,
+    /// The chores still left for the owner.
+    pub left: usize,
+    /// Cancelled after some chore ran: the sections are what it got to.
+    pub stopped: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TidySection {
+    pub head: TidyHead,
+    pub chores: Vec<Chore>,
+}
+
+/// What a section of the report is about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TidyHead {
+    Companion {
+        id: Uuid,
+        name: String,
+        soul: String,
+    },
+    /// A soul.md that does not load.
+    Unloaded { soul: String },
+    /// The world's lore.
+    Lore { dir: String },
+}
+
+/// One thing tidy found or did. Sizes are bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "chore", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Chore {
+    DoesNotLoad {
+        error: String,
+    },
+    SoulLint {
+        warning: String,
+    },
+    /// A lore grant that names no entry here.
+    MissingGrant {
+        grant: String,
+    },
+    NeverOpened,
+    /// Its vectors are from another embedding model.
+    StaleVectors,
+    Rebuilt {
+        memories: usize,
+    },
+    /// A step that did not run: `error` is `None` when another process was
+    /// writing to the database.
+    Skipped {
+        step: TidyStep,
+        error: Option<String>,
+    },
+    DoesNotOpen {
+        error: String,
+    },
+    PersonaChanged,
+    Frozen,
+    /// Facts never said in the turns they cite.
+    UnsaidFacts {
+        facts: usize,
+    },
+    OpenConversation {
+        days: i64,
+    },
+    /// Nights ended but never slept on.
+    Unslept {
+        nights: usize,
+    },
+    /// Nights to sleep on, with no `[model]` to sleep with.
+    NoModelToSleep {
+        nights: usize,
+    },
+    Slept {
+        nights: usize,
+    },
+    SleepFailed {
+        error: String,
+    },
+    QueuedLore {
+        lines: usize,
+    },
+    Flushed {
+        lines: usize,
+    },
+    FlushFailed {
+        lines: usize,
+        error: String,
+    },
+    Size {
+        bytes: u64,
+    },
+    FreeSpace {
+        bytes: u64,
+    },
+    Compacted {
+        before: u64,
+        after: u64,
+    },
+    LoreLint {
+        problem: String,
+    },
+    /// A ledger line that repeats an earlier one by the same writer.
+    Repeated {
+        entry: String,
+        name: String,
+        line: String,
+        earlier: String,
+    },
+    StruckRepeats {
+        lines: usize,
+    },
+    /// An entry a companion started and nobody wrote.
+    Stub {
+        entry: String,
+    },
+    DigestDue {
+        entry: String,
+        lines: usize,
+    },
+    /// Lines by a writer not on this machine.
+    Strangers {
+        entry: String,
+        name: String,
+        lines: usize,
+    },
+}
+
+words! {
+    /// A tidy step that can be skipped.
+    TidyStep {
+        Rebuilding = "rebuilding",
+        Opening = "opening",
+        Compacting = "compacting",
+    }
+}
+
+words! {
+    /// Whether a chore still needs the owner, was done, or only says something.
+    ChoreState {
+        Left = "left",
+        Done = "done",
+        Note = "note",
+    }
+}
+
+impl Chore {
+    pub fn state(&self) -> ChoreState {
+        match self {
+            Chore::MissingGrant { .. }
+            | Chore::NeverOpened
+            | Chore::Size { .. }
+            | Chore::Strangers { .. } => ChoreState::Note,
+            Chore::Rebuilt { .. }
+            | Chore::Slept { .. }
+            | Chore::Flushed { .. }
+            | Chore::Compacted { .. }
+            | Chore::StruckRepeats { .. } => ChoreState::Done,
+            Chore::DoesNotLoad { .. }
+            | Chore::SoulLint { .. }
+            | Chore::StaleVectors
+            | Chore::Skipped { .. }
+            | Chore::DoesNotOpen { .. }
+            | Chore::PersonaChanged
+            | Chore::Frozen
+            | Chore::UnsaidFacts { .. }
+            | Chore::OpenConversation { .. }
+            | Chore::Unslept { .. }
+            | Chore::NoModelToSleep { .. }
+            | Chore::SleepFailed { .. }
+            | Chore::QueuedLore { .. }
+            | Chore::FlushFailed { .. }
+            | Chore::FreeSpace { .. }
+            | Chore::LoreLint { .. }
+            | Chore::Repeated { .. }
+            | Chore::Stub { .. }
+            | Chore::DigestDue { .. } => ChoreState::Left,
+        }
+    }
+}
+
+/// The prose tics in one reply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReplyTics {
+    pub tics: Vec<Tic>,
+}
+
+/// A shape of sentence a model repeats, and the words that carry it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tic {
+    pub kind: TicKind,
+    pub quote: String,
+}
+
+words! {
+    /// Which tic: `clanka tics` names each in words.
+    TicKind {
+        Negation = "negation",
+        Label = "label",
+        Fragments = "fragments",
+        Maxim = "maxim",
+    }
+}
+
 /// The embedding model config.toml names, and whether it is here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

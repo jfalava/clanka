@@ -78,6 +78,15 @@ version, and the machine's OS and architecture.
 | `lore.notes`           | [`clanka lore notes`](/cli/lore/#notes)                      |
 | `lore.forget`          | [`clanka lore forget`](/cli/lore/#forget)                    |
 | `lore.redigest`        | [`clanka lore redigest`](/cli/lore/#redigest)                |
+| `init`                 | [`clanka init`](/cli/init/), with the persona as text        |
+| `embedding.state`      | The model config.toml names and its files not here           |
+| `embedding.download`   | [`clanka embedding`](/cli/embedding/)                        |
+| `doctor.reembed`       | [`clanka doctor reembed`](/cli/doctor/#reembed)              |
+| `export`               | [`clanka export`](/cli/export/)                              |
+| `import`               | [`clanka import`](/cli/import/)                              |
+| `export.remove`        | Deletes what an export wrote                                 |
+| `tidy`                 | [`clanka tidy`](/cli/tidy/), without `--unattended`          |
+| `tics`                 | [`clanka tics`](/cli/tics/) over texts                       |
 
 Each method runs what its command runs and answers with the data the
 command prints. A repair is written to the log, and noted in
@@ -97,17 +106,47 @@ companion that was never opened. `soul.update`, `soul.draft` and
 memories, and per round of the draft. `lore.strike_by` with `dry_run`
 counts the lines it would strike and strikes none.
 
+`init`, `soul.draft` and `embedding.download` make sure of the embedding
+model first, and `init` and `soul.draft` make nothing until it is here.
+`embedding.state` only checks that the model's files exist; a download
+checks their checksums. `doctor.reembed` and `tidy` with `apply` rebuild
+vectors on the model config.toml names now, and a companion the server
+already had open on another model is opened again on its next request.
+`import` opens what it placed to check it, and answers how that went:
+`opened`, `unchecked` with why (the model is not here, say), or `reembed`
+with the model the vectors came from; a companion that does not open for a
+reason of its own is removed again. `export.remove` deletes an export's
+`soul.md`, `companion.db` and `key`, then the directory if that left it
+empty, and refuses a directory that is no export. `tidy` answers its report
+as data, a chore at a time, and the app words each one.
+
+A directory given to `export`, `import` or `export.remove` is absolute, or
+starts with `~/` for the home of the user running `clanka rpc`; anything else
+is refused, since the server's working directory means nothing to the app.
+
+Some flags stay in the terminal: `init --from` is the `body` text instead,
+`soul draft --writer` and `tidy --unattended` have no method, and `tics`
+takes the replies' texts rather than files.
+
 Requests run side by side. While one runs, `clanka rpc` may send
 `$/progress` notifications about it (`{ "id", "message" }`), such as
-`Opening Nova` while a companion's database opens. Send
-`$/cancelRequest` with a request's `id` to stop it: a request that has not
-changed anything yet answers with error `-32800`.
+`Opening Nova` while a companion's database opens. A step that knows how far
+along it is adds `done` and `total`: bytes of a download, memories of a
+rebuild. Send `$/cancelRequest` with a request's `id` to stop it: a request
+that has not changed anything yet answers with error `-32800`. A download
+stops within the file it is fetching, keeping the files already whole, and
+`init` makes nothing until its download is through. A rebuild can be
+stopped until its new vectors are swapped in, and keeps the old ones. An
+import stops only before it stores the key; an export does not stop once
+started. `tidy` stops between companions and inside a rebuild, and answers
+the report so far with `stopped` once any chore has run.
 
 | Error code          | Means                                                                 |
 | ------------------- | --------------------------------------------------------------------- |
 | `-32001`            | No such companion or memory, or it was never opened                   |
 | `-32002`            | Refused as things stand: not frozen, seared, no `[model]`, a bad edit |
 | `-32003`            | The file changed since the edit started from it                       |
+| `-32004`            | The companion's vectors come from another embedding model: rebuild    |
 | `-32800`            | Cancelled                                                             |
 | `-32700` … `-32603` | JSON-RPC's own: not JSON, no such method, bad parameters              |
 

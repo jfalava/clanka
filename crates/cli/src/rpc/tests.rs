@@ -1303,13 +1303,26 @@ fn a_companion_moves_through_an_export() {
     let (code_, why) = code(&from, "export", export(&to));
     assert_eq!(code_, RpcError::REFUSED);
     assert!(why.contains("already exists"), "{why}");
-    // One never opened has no memory to export, and gets no database.
+    // One never opened exports too, and imports whole.
     let (never, fresh) = root("dummy");
     std::fs::copy(a.path().join("soul.md"), never.path().join("soul.md")).unwrap();
-    let elsewhere = out.path().join("never");
-    let never_opened = json!({ "companion": id, "dir": elsewhere });
-    assert_eq!(code(&fresh, "export", never_opened).0, RpcError::NOT_FOUND);
-    assert!(!elsewhere.exists());
+    std::fs::copy(
+        a.path().join("config.toml"),
+        never.path().join("config.toml"),
+    )
+    .unwrap();
+    let keys = never.path().join("keys");
+    clanka::setup::write_private(
+        &keys,
+        &keys.join(format!("{}.key", id.as_str().unwrap())),
+        "k",
+    )
+    .unwrap();
+    let blank = out.path().join("never");
+    ok(&fresh, "export", json!({ "companion": id, "dir": blank }));
+    let (_, landing) = root("dummy");
+    let imported = ok(&landing, "import", json!({ "dir": blank }));
+    assert_eq!(imported["check"], json!({ "state": "opened" }));
 
     let (_b, there) = root("dummy");
     let import = json!({ "dir": to });
@@ -1360,6 +1373,22 @@ fn a_companion_moves_through_an_export() {
             .exists()
     );
 
+    // A file that is not the import's fails the open: the import stays.
+    let (e, _) = root("dummy");
+    let open: Open = Box::new(|_| {
+        let path = std::path::PathBuf::from("/models/model.onnx");
+        let source = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        Err(clanka_core::Error::Io { path, source }.into())
+    });
+    let unreadable = Machine::new(all_in(e.path()), open, no_model(), plain());
+    let imported = ok(&unreadable, "import", import.clone());
+    assert_eq!(imported["check"]["state"], "unchecked");
+    assert!(
+        e.path()
+            .join(format!("{}.md", id.as_str().unwrap()))
+            .exists()
+    );
+
     // A companion that does not open for a reason of its own goes again.
     let (d, _) = root("dummy");
     let open: Open = Box::new(|_| Err(clanka_core::Error::Key("not this one".into()).into()));
@@ -1404,4 +1433,309 @@ fn an_export_is_deleted_only_as_it_was_written() {
     assert!(out.path().join("kept/notes.txt").exists());
     let relative = json!({ "dir": "kept" });
     assert_eq!(code(&from, "export.remove", relative).0, RpcError::REFUSED);
+}
+
+/// A machine on `dir` whose opener and rebuild embed with the model the
+/// returned setting names, as config.toml's would; `before_rebuild` runs as
+/// each rebuild starts.
+fn on_setting(
+    dir: &Path,
+    before_rebuild: impl Fn() + Send + Sync + 'static,
+) -> (Machine, Arc<Mutex<&'static str>>) {
+    let setting = Arc::new(Mutex::new("dummy"));
+    let open: Open = {
+        let setting = setting.clone();
+        Box::new(move |soul: &Path| {
+            let embedder = common::Named(*setting.lock().unwrap());
+            Ok(Companion::open(
+                beside(soul),
+                soul,
+                common::deps_on(embedder),
+            )?)
+        })
+    };
+    let mut m = Machine::new(all_in(dir), open, no_model(), plain());
+    m.embedder = {
+        let setting = setting.clone();
+        Box::new(move || Some((*setting.lock().unwrap()).to_owned()))
+    };
+    m.reembed = {
+        let setting = setting.clone();
+        Box::new(move |soul, progress| {
+            before_rebuild();
+            let deps = common::deps_on(common::Named(*setting.lock().unwrap()));
+            Ok(Companion::reembed(beside(soul), soul, deps, progress)?)
+        })
+    };
+    (m, setting)
+}
+
+/// A second soul.md beside `dir`'s, named `name`, never opened.
+fn another(dir: &Path, name: &str) -> uuid::Uuid {
+    let text = std::fs::read_to_string(dir.join("soul.md")).unwrap();
+    let old = clanka_core::soul::Soul::parse(&text).unwrap().traits.id;
+    let id = uuid::Uuid::now_v7();
+    let text = text
+        .replace(&old.to_string(), &id.to_string())
+        .replace("name = \"Nova\"", &format!("name = \"{name}\""));
+    std::fs::write(dir.join(format!("{}.md", name.to_lowercase())), text).unwrap();
+    id
+}
+
+/// The chores of the section headed `name` (`Lore` for the lore's).
+fn chores_of(report: &Value, name: &str) -> Option<Vec<String>> {
+    let section =
+        report["sections"].as_array().unwrap().iter().find(|s| {
+            s["head"]["name"] == name || (name == "Lore" && s["head"]["kind"] == "lore")
+        })?;
+    let chores = section["chores"].as_array().unwrap();
+    Some(
+        chores
+            .iter()
+            .map(|c| c["chore"].as_str().unwrap().to_owned())
+            .collect(),
+    )
+}
+
+#[test]
+fn tidy_over_rpc_reports_and_does_only_what_it_is_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = common::open(dir.path());
+    seed(&mut c);
+    let nova = c.id();
+    c.set_frozen(true).unwrap();
+    drop(c);
+    edit_persona(
+        dir.path(),
+        "# Nova\n\nYou are Nova, who keeps a lighthouse.\n",
+    );
+    let ora = another(dir.path(), "Ora");
+    // A lore with a line repeating its writer's own, and a stub.
+    let lore = dir.path().join("lore");
+    std::fs::create_dir(&lore).unwrap();
+    let line = |kind: &str, at: i64, text: &str| {
+        format!(
+            "{{\"id\":\"{}\",\"kind\":\"{kind}\",\"by\":\"{nova}\",\"name\":\"Nova\",\"at\":{at},\"text\":\"{text}\"}}\n",
+            uuid::Uuid::now_v7()
+        )
+    };
+    let harbor = line("deed", 1, "Nova mended the harbour nets before dawn")
+        + &line("deed", 2, "Nova mended the harbour nets again before dawn");
+    std::fs::write(lore.join("harbor.ledger.jsonl"), harbor).unwrap();
+    std::fs::write(
+        lore.join("lighthouse.ledger.jsonl"),
+        line("stub", 3, "The lighthouse"),
+    )
+    .unwrap();
+
+    let (m, setting) = on_setting(dir.path(), || {});
+    ok(&m, "lore.new", json!({ "entry": "harbor", "title": null }));
+    let tidy = |order: Value| ok(&m, "tidy", order);
+    let every = |apply: bool, strike: bool| json!({ "companion": null, "apply": apply, "sleep": false, "strike_repeats": strike });
+    let report = tidy(every(false, false));
+    let nova_chores = chores_of(&report, "Nova").unwrap();
+    for chore in ["persona_changed", "frozen", "size"] {
+        assert!(nova_chores.contains(&chore.to_owned()), "{nova_chores:?}");
+    }
+    assert_eq!(
+        chores_of(&report, "Ora").unwrap().last().unwrap(),
+        "never_opened"
+    );
+    assert!(!dir.path().join(format!("{ora}.db")).exists());
+    let lore_chores = chores_of(&report, "Lore").unwrap();
+    assert_eq!(lore_chores, ["repeated", "stub"]);
+    let left = report["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|s| s["chores"].as_array().unwrap())
+        .filter(|c| {
+            !["size", "never_opened", "missing_grant"].contains(&c["chore"].as_str().unwrap())
+        })
+        .count();
+    assert_eq!(report["left"], left);
+    assert_eq!(report["stopped"], false);
+
+    // Another model in config.toml: reported, and rebuilt only with apply.
+    *setting.lock().unwrap() = "other";
+    let report = tidy(every(false, false));
+    assert!(
+        chores_of(&report, "Nova")
+            .unwrap()
+            .contains(&"stale_vectors".to_owned())
+    );
+    // Opened on the model its vectors are from, or refused.
+    let stored = |model| {
+        let deps = common::deps_on(common::Named(model));
+        let soul = dir.path().join("soul.md");
+        let c = Companion::open(dir.path(), &soul, deps).unwrap();
+        c.stored_embedder().unwrap().unwrap()
+    };
+    assert_eq!(stored("dummy"), "dummy");
+    let (answer, progress) = heard(&m, "tidy", every(true, false), false);
+    let report = answer.unwrap();
+    let section = report["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["head"]["name"] == "Nova")
+        .unwrap();
+    assert!(
+        section["chores"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({ "chore": "rebuilt", "memories": 2 }))
+    );
+    assert!(
+        chores_of(&report, "Nova")
+            .unwrap()
+            .contains(&"frozen".to_owned()),
+        "opened after it"
+    );
+    assert_eq!(stored("other"), "other");
+    let rebuilding = progress
+        .iter()
+        .find(|p| p.message == "Rebuilding the vectors of Nova" && p.done.is_some());
+    assert_eq!(rebuilding.unwrap().total, Some(2));
+
+    // Repeats are struck when asked, and then gone.
+    let report = tidy(every(false, true));
+    assert_eq!(
+        chores_of(&report, "Lore").unwrap(),
+        ["struck_repeats", "stub"]
+    );
+    assert_eq!(
+        chores_of(&tidy(every(false, false)), "Lore").unwrap(),
+        ["stub"]
+    );
+
+    // One companion named: no other section, and no lore.
+    let one = json!({ "companion": nova, "apply": false, "sleep": false, "strike_repeats": false });
+    let report = tidy(one);
+    assert_eq!(report["sections"].as_array().unwrap().len(), 1);
+    assert!(chores_of(&report, "Lore").is_none());
+}
+
+#[test]
+fn a_cancelled_tidy_answers_what_it_did() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["Nova", "Ora"] {
+        let mut c = match name {
+            "Nova" => common::open(dir.path()),
+            _ => {
+                let id = another(dir.path(), name);
+                let soul = dir.path().join("ora.md");
+                let c = Companion::open(dir.path(), &soul, common::deps_on(common::Dummy)).unwrap();
+                assert_eq!(c.id(), id);
+                c
+            }
+        };
+        seed(&mut c);
+    }
+    let apply =
+        json!({ "companion": null, "apply": true, "sleep": false, "strike_repeats": false });
+
+    let (m, _) = on_setting(dir.path(), || {});
+    assert_eq!(
+        code_of(heard(&m, "tidy", apply.clone(), true).0),
+        RpcError::CANCELLED
+    );
+
+    // Stopped inside the first rebuild: nothing ran, nothing changed.
+    let flag = Arc::new(AtomicBool::new(false));
+    let (m, setting) = {
+        let flag = flag.clone();
+        on_setting(dir.path(), move || flag.store(true, Ordering::SeqCst))
+    };
+    *setting.lock().unwrap() = "other";
+    let (answer, _) = heard_on(&m, "tidy", apply.clone(), &flag);
+    assert_eq!(code_of(answer), RpcError::CANCELLED);
+    assert_eq!(
+        common::open(dir.path())
+            .stored_embedder()
+            .unwrap()
+            .as_deref(),
+        Some("dummy")
+    );
+
+    // Stopped once the first rebuild is done: the report so far.
+    let flag = Arc::new(AtomicBool::new(false));
+    let rebuilds = Arc::new(AtomicUsize::new(0));
+    let (m, setting) = {
+        let (flag, rebuilds) = (flag.clone(), rebuilds.clone());
+        on_setting(dir.path(), move || {
+            // The second rebuild never starts.
+            assert_eq!(rebuilds.fetch_add(1, Ordering::SeqCst), 0);
+            flag.store(false, Ordering::SeqCst);
+        })
+    };
+    *setting.lock().unwrap() = "other";
+    let stop_after = flag.clone();
+    let mut m = m;
+    let rebuild = std::mem::replace(&mut m.reembed, Box::new(|_, _| unreachable!()));
+    m.reembed = Box::new(move |soul, progress| {
+        let rebuilt = rebuild(soul, progress);
+        stop_after.store(true, Ordering::SeqCst);
+        rebuilt
+    });
+    let (answer, _) = heard_on(&m, "tidy", apply, &flag);
+    let report = answer.unwrap();
+    assert_eq!(report["stopped"], true);
+    assert_eq!(report["sections"].as_array().unwrap().len(), 1);
+    let chores = &report["sections"][0]["chores"];
+    assert!(
+        chores
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["chore"] == "rebuilt"),
+        "{chores}"
+    );
+}
+
+fn code_of(answer: Result<Value, RpcError>) -> i64 {
+    answer.unwrap_err().code
+}
+
+#[test]
+fn tidy_compacts_through_the_handle_it_keeps() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = common::open(dir.path());
+    let session = c.open_session().unwrap();
+    let long = "the tide came in ".repeat(64 * 1024);
+    for _ in 0..3 {
+        c.record_turn(session, Speaker::User, &long).unwrap();
+    }
+    c.set_frozen(true).unwrap();
+    c.delete_all_memory().unwrap();
+    let companion = json!({ "companion": c.id() });
+    drop(c);
+    let (m, _) = on_setting(dir.path(), || {});
+    ok(&m, "overview", companion);
+    let apply =
+        json!({ "companion": null, "apply": true, "sleep": false, "strike_repeats": false });
+    let report = ok(&m, "tidy", apply);
+    assert!(
+        chores_of(&report, "Nova")
+            .unwrap()
+            .contains(&"compacted".to_owned()),
+        "{report}"
+    );
+}
+
+#[test]
+fn tics_are_found_in_each_reply_given() {
+    let dir = tempfile::tempdir().unwrap();
+    let m = machine(dir.path());
+    let replies = json!({ "replies": [
+        "That isn't courage. That's the current.",
+        "I went to the shop and bought bread.",
+    ] });
+    assert_eq!(
+        ok(&m, "tics", replies),
+        json!([
+            { "tics": [{ "kind": "negation", "quote": "That isn't courage. That's the current." }] },
+            { "tics": [] },
+        ])
+    );
 }

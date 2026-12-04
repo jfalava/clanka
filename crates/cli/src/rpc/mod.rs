@@ -21,16 +21,20 @@ use clanka_core::Companion;
 use clanka_core::diagnostics::{Event, ms_since};
 use clanka_core::doctor::REINTERPRET_BATCH;
 use clanka_core::soul::Soul;
-use clanka_protocol::model::{Frozen, ModelFetched, Redigested, Reembedded, Reread, Updated};
+use clanka_protocol::model::{
+    Frozen, ModelFetched, Redigested, Reembedded, Reread, TidyReport, Updated,
+};
 use clanka_protocol::{
     CANCEL, Cancel, CheckFacts, Delete, DeletePlan, DoRollback, EmbeddingDownload, EmbeddingState,
     EndSession, Export, ExportRemove, Freeze, GetDetail, GetOverview, Greeting, Hello, Id, Import,
     Init, List, Log, LoreForget, LoreLintAll, LoreList, LoreNew, LoreNotes, LoreRedigest, LoreSet,
     LoreShow, LoreStrike, LoreStrikeBy, Memories, Message, Method, PROGRESS, PROTOCOL,
     PlanRollback, Progress, Recall, Reembed, Reinterpret, RpcError, SoulContinue, SoulDraft,
-    SoulFork, SoulGuide, SoulLint, SoulPersona, SoulRead, SoulUpdate, SoulWrite, Unfreeze,
+    SoulFork, SoulGuide, SoulLint, SoulPersona, SoulRead, SoulUpdate, SoulWrite, Tics, Tidy,
+    TidyOrder, Unfreeze,
 };
 use serde_json::Value;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -249,6 +253,29 @@ impl Machine {
                     true
                 },
             )
+        })
+    }
+
+    /// `clanka tidy` without `--unattended`, through the kept handles.
+    fn tidy(&self, order: &TidyOrder, request: &Request) -> Result<TidyReport> {
+        let soul = match order.companion {
+            Some(id) => Some(self.soul_of(id)?.0),
+            None => None,
+        };
+        let asked = crate::tidy::Asked {
+            soul,
+            apply: order.apply,
+            sleep: order.sleep,
+            strike_repeats: order.strike_repeats,
+            unattended: false,
+        };
+        let host = Tidying {
+            machine: self,
+            request,
+            phase: RefCell::default(),
+        };
+        self.noted(order.companion, "tidy", || {
+            actions::tidy(&self.paths, &asked, &host, &self.log)
         })
     }
 
@@ -554,10 +581,12 @@ impl Machine {
                 })
             }),
             Export::NAME => call::<Export>(params, |p| {
-                let (soul, name) = self.opened_soul(p.companion)?;
+                // Asked for, not a look: one never opened exports too, as
+                // `clanka export` does, making its empty database.
+                let (soul, loaded) = self.soul_of(p.companion)?;
                 let dir = directory(&p.dir)?;
                 r.check()?;
-                r.progress(format!("Exporting {name}"));
+                r.progress(format!("Exporting {}", loaded.traits.name));
                 self.noted(Some(p.companion), "export", || {
                     actions::export(&self.paths, &soul, &dir)
                 })
@@ -576,6 +605,11 @@ impl Machine {
             ExportRemove::NAME => {
                 call::<ExportRemove>(params, |p| actions::export_remove(&directory(&p.dir)?))
             }
+            Tidy::NAME => call::<Tidy>(params, |p| self.tidy(&p, r)),
+            Tics::NAME => call::<Tics>(params, |p| {
+                let replies: Vec<&str> = p.replies.iter().map(String::as_str).collect();
+                Ok(actions::tics(&replies))
+            }),
             _ => Err(RpcError::new(RpcError::NO_METHOD, format!("no method {method:?}")).into()),
         }
     }
@@ -594,6 +628,51 @@ fn directory(dir: &str) -> Result<PathBuf> {
         false => Err(actions::refused(format!(
             "{dir:?} is not a directory here: give an absolute path, or one under ~/"
         ))),
+    }
+}
+
+/// Tidy as `clanka rpc` runs it: opens through the kept handles, so the
+/// stale rules apply, rebuilds on the one loaded model, and sends its
+/// progress to the request.
+struct Tidying<'a> {
+    machine: &'a Machine,
+    request: &'a Request<'a>,
+    /// What the rebuild's numbers are progress of.
+    phase: RefCell<String>,
+}
+
+impl crate::tidy::Host for Tidying<'_> {
+    fn has_model(&self, _: &Path, id: Uuid) -> Result<bool> {
+        Ok((self.machine.model)(id).is_some())
+    }
+
+    fn open(&self, _: &Path, id: Uuid, on_model: bool) -> Result<Arc<Mutex<Companion>>> {
+        let m = self.machine;
+        let (kept, open) = match on_model {
+            true => (&m.rereaders, &m.on_model),
+            false => (&m.opened, &m.open),
+        };
+        let handle = m.handle(id, kept, open, self.request)?;
+        drop(caught_up(id, &handle, kept)?);
+        Ok(handle)
+    }
+
+    fn reembed(&self, soul: &Path, progress: &mut dyn FnMut(usize, usize) -> bool) -> Result<()> {
+        (self.machine.reembed)(soul, progress).map(drop)
+    }
+
+    fn going(&self) -> bool {
+        self.request.check().is_ok()
+    }
+
+    fn phase(&self, doing: &str) {
+        doing.clone_into(&mut self.phase.borrow_mut());
+        self.request.progress(doing);
+    }
+
+    fn progress(&self, done: usize, total: usize) {
+        let phase = self.phase.borrow().clone();
+        self.request.progress_of(phase, Some((done, total)));
     }
 }
 
