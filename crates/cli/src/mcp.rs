@@ -199,7 +199,9 @@ impl Server {
         // Reflection calls the companion's model and can take seconds: never on the hot path.
         tokio::task::spawn_blocking(move || {
             if let Err(e) = lock(&writer).reflect(user_turn, companion_turn) {
-                eprintln!("clanka: reflection on turns {user_turn}–{companion_turn} failed: {e}");
+                crate::ui::log(&format!(
+                    "clanka: reflection on turns {user_turn}–{companion_turn} failed: {e}"
+                ));
             }
         });
         Ok("Saved.".into())
@@ -337,20 +339,22 @@ fn settle_behind(writer: Option<Arc<Mutex<Companion>>>) {
         Ok(done) => {
             for c in done {
                 match c {
-                    Consolidated::Slept(r) => eprintln!(
+                    Consolidated::Slept(r) => crate::ui::log(&format!(
                         "clanka: asleep; {} memories shifted, {} unresolved things weigh more",
                         r.drifted.len(),
                         r.escalated.len()
-                    ),
-                    Consolidated::Woke(r) => eprintln!(
+                    )),
+                    Consolidated::Woke(r) => crate::ui::log(&format!(
                         "clanka: awake; {} fragments linger, {} memories shifted",
                         r.fragments.len(),
                         r.drifted.len()
-                    ),
+                    )),
                 }
             }
         }
-        Err(e) => eprintln!("clanka: the night is not settled yet ({e}); it is tried again later"),
+        Err(e) => crate::ui::log(&format!(
+            "clanka: the night is not settled yet ({e}); it is tried again later"
+        )),
     });
 }
 

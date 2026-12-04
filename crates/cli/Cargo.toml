@@ -32,7 +32,7 @@ tokio = { version = "1", features = ["macros", "rt", "io-std", "sync"] }
 ureq = "3.5"
 uuid.workspace = true
 # The terminal UI clanka shares with jfalava's other CLIs.
-jfalava-ui-clap = { version = "0.1.0", features = ["serde"] }
+jfalava-ui-clap = { version = "0.1.2", features = ["serde"] }
 signal-hook = { version = "0.4.6", default-features = false, features = ["iterator"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]

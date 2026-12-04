@@ -145,11 +145,11 @@ pub fn run(paths: &Paths, asked: &Asked) -> Result<bool> {
         .with_context(|| format!("writing {}", file.display()))?;
         return Ok(true);
     }
-    print!("{}", found.out);
+    clanka::ui::print_lines(&found.out);
     if found.left == 0 {
         clanka::ui::success(&left);
     } else {
-        println!("{left}");
+        clanka::ui::print(&left);
     }
     Ok(found.left == 0)
 }

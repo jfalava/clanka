@@ -200,7 +200,9 @@ pub fn run(paths: &Paths, command: DoctorCommand) -> Result<()> {
                     "Ended the open conversation of {}. The next message starts a new one.",
                     soul.display()
                 )),
-                Session::None => println!("{} has no conversation open.", soul.display()),
+                Session::None => {
+                    clanka::ui::print(&format!("{} has no conversation open.", soul.display()))
+                }
             }
         }
         DoctorCommand::Log { soul, since } => {
@@ -211,15 +213,19 @@ pub fn run(paths: &Paths, command: DoctorCommand) -> Result<()> {
                     Some(id) => format!("{} #{id}", e.target),
                     None => e.target.clone(),
                 };
-                println!(
+                clanka::ui::print(&format!(
                     "{}  {}  {}  {target}  {}",
                     date_time(e.created_at),
                     e.actor,
                     e.action,
                     e.payload
-                );
+                ));
             }
-            println!("{} writes since {} UTC.", entries.len(), date_time(since));
+            clanka::ui::print(&format!(
+                "{} writes since {} UTC.",
+                entries.len(),
+                date_time(since)
+            ));
         }
         DoctorCommand::Rollback { soul, to } => {
             let to = when(&to, now())?;
@@ -235,25 +241,28 @@ pub fn run(paths: &Paths, command: DoctorCommand) -> Result<()> {
                 report.state_rows
             ));
             if !report.kept_seared.is_empty() {
-                println!(
+                clanka::ui::print(&format!(
                     "Seared memories are never rolled back; left as they are: {}.",
                     ids(&report.kept_seared)
-                );
+                ));
             }
         }
         DoctorCommand::CheckFacts { soul } => {
             let issues = actions::check_facts(&open(&soul)?)?;
             for issue in &issues {
                 match &issue.fact {
-                    Some((key, value)) => println!(
+                    Some((key, value)) => clanka::ui::print(&format!(
                         "#{}: {key} = {value:?} was not said in the turns it cites",
                         issue.memory
-                    ),
-                    None => println!("#{}: has facts but cites no turns", issue.memory),
+                    )),
+                    None => clanka::ui::print(&format!(
+                        "#{}: has facts but cites no turns",
+                        issue.memory
+                    )),
                 }
             }
             if issues.is_empty() {
-                println!("Every fact was said in the turns its memory cites.");
+                clanka::ui::print("Every fact was said in the turns its memory cites.");
             }
         }
         DoctorCommand::Reinterpret { soul, ids } => {
@@ -272,14 +281,14 @@ pub fn run(paths: &Paths, command: DoctorCommand) -> Result<()> {
             let reread = actions::reinterpret(&mut companion, &ids)?;
             status::quiet();
             for refused in &reread.refused {
-                println!("  {refused}");
+                clanka::ui::print(&format!("  {refused}"));
             }
             let (done, failed) = (reread.rewritten, reread.refused.len());
-            println!(
+            clanka::ui::print(&format!(
                 "Re-read {done} of {} memories in {} model calls.",
                 ids.len(),
                 reread.model_calls
-            );
+            ));
             status::summary(&format!("Re-read {done} of {} memories", ids.len()));
             if done < ids.len() {
                 bail!(
@@ -346,14 +355,14 @@ fn delete_all(mut companion: clanka_core::Companion, soul: &Path) -> Result<()> 
         ));
         return Ok(());
     }
-    println!(
+    clanka::ui::print(&format!(
         "Deleted {} memories and {} turns from {}.",
         report.memories,
         report.turns,
         soul.display()
-    );
+    ));
     for (id, why) in &report.failed {
-        println!("  #{id}: {why}");
+        clanka::ui::print(&format!("  #{id}: {why}"));
     }
     bail!(
         "{} memories failed to delete, so the transcript and sessions were kept; \

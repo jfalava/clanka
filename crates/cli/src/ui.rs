@@ -41,6 +41,15 @@ pub fn lines(paint: Paint) -> Option<Ui> {
     paint.marks.then(|| jfalava_ui_clap::look::ui(paint))
 }
 
+/// Whole lines, each ending in `\n`, on stdout: `print` adds the last one.
+pub fn print_lines(text: &str) {
+    match text.strip_suffix('\n') {
+        Some(lines) => print(lines),
+        None if text.is_empty() => {}
+        None => print(text),
+    }
+}
+
 /// What a command did, on stdout.
 pub fn success(message: &str) {
     print(&marked(lines(look().out), Mark::Success, "", message));

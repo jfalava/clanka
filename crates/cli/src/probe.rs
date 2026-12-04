@@ -17,7 +17,7 @@ fn open(paths: &Paths, soul: &Path) -> Result<Companion> {
 pub fn recall(paths: &Paths, soul: &Path, query: &str) -> Result<()> {
     let found = crate::actions::recall(&open(paths, soul)?, query)?;
     for r in &found.found {
-        println!(
+        clanka::ui::print(&format!(
             "{:.2} relevance, {:.2} score  #{} [{}, {}] {}",
             r.relevance,
             r.score,
@@ -25,15 +25,15 @@ pub fn recall(paths: &Paths, soul: &Path, query: &str) -> Result<()> {
             r.memory.kind.as_str(),
             r.memory.level.as_str(),
             r.memory.interpretation
-        );
+        ));
     }
-    println!(
+    clanka::ui::print(&format!(
         "{} of at most {} memories (min_relevance {}, min_score {}).",
         found.found.len(),
         found.limit,
         found.min_relevance,
         found.min_score
-    );
+    ));
     Ok(())
 }
 
@@ -183,9 +183,9 @@ pub fn eval(paths: &Paths, soul: &Path, cases: &Path) -> Result<bool> {
             &mut lines,
             ui::lines(ui::look().out),
         );
-        println!("{:?}: {} recalled", case.query, found.len());
+        clanka::ui::print(&format!("{:?}: {} recalled", case.query, found.len()));
         for line in lines {
-            println!("{line}");
+            clanka::ui::print(&line);
         }
     }
     let mean = if total.found == 0 {
@@ -193,10 +193,10 @@ pub fn eval(paths: &Paths, soul: &Path, cases: &Path) -> Result<bool> {
     } else {
         total.reciprocal_ranks / total.expected as f64
     };
-    println!(
+    clanka::ui::print(&format!(
         "\n{} of {} expected memories came up (mean reciprocal rank {mean:.2}); {} unwanted.",
         total.found, total.expected, total.unwanted
-    );
+    ));
     Ok(total.found == total.expected && total.unwanted == 0)
 }
 

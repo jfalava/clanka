@@ -70,7 +70,14 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .pb(0.0)
         .gap(20.0)
         .child(tabs)
-        .child(parts::scroll("settings-page", content));
+        .child(
+            // The tabpanel the selected tab names as what it controls; each page keeps its
+            // own scroll.
+            parts::scroll(&format!("settings-tabs-panel-{current}"), content)
+                .role("tabpanel")
+                .labelled_by(format!("settings-tabs-tab-{current}"))
+                .label(SettingsTab::ALL[current].label()),
+        );
     rune_kit::root(body, layer)
 }
 

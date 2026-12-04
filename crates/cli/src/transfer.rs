@@ -17,23 +17,23 @@ const KEY_FILE: &str = "key";
 pub fn list(paths: &Paths) -> Result<()> {
     let souls = crate::actions::list(paths)?;
     if souls.is_empty() {
-        println!(
+        clanka::ui::print(&format!(
             "No companions in {}. Make one with `clanka init <name>`.",
             paths.souls.display()
-        );
+        ));
         return Ok(());
     }
     for listed in souls {
         let (Some(name), Some(id)) = (&listed.name, listed.id) else {
             let why = listed.error.as_deref().unwrap_or_default();
-            println!("?  {}\n   does not load: {why}", listed.soul);
+            clanka::ui::print(&format!("?  {}\n   does not load: {why}", listed.soul));
             continue;
         };
         let memory = match listed.db_bytes {
             Some(bytes) => format!("{:.1} MB of memory", bytes as f64 / 1_048_576.0),
             None => "never opened".into(),
         };
-        println!("{name}  {}\n   {id}, {memory}", listed.soul);
+        clanka::ui::print(&format!("{name}  {}\n   {id}, {memory}", listed.soul));
     }
     Ok(())
 }
@@ -77,12 +77,12 @@ pub fn export(paths: &Paths, soul_path: &Path, dir: &Path) -> Result<()> {
     ));
     if !soul.traits.lore.is_empty() {
         let lore = Config::load(paths)?.lore(paths);
-        println!(
+        clanka::ui::print(&format!(
             "Its lore ({}) is not in the export: copy {} too, or clone it if it is a git \
              repository.",
             soul.traits.lore.join(", "),
             lore.dir.display()
-        );
+        ));
     }
     Ok(())
 }
@@ -195,10 +195,10 @@ pub fn import(paths: &Paths, dir: &Path) -> Result<()> {
     ));
     let lore = Config::load(paths)?.lore(paths);
     for missing in crate::lore::missing_grants(&soul, &lore.ids()?) {
-        println!(
+        clanka::ui::print(&format!(
             "Its {missing}: copy the lore from the other machine into {}.",
             lore.dir.display()
-        );
+        ));
     }
     Ok(())
 }

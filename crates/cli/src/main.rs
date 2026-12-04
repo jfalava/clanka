@@ -914,8 +914,8 @@ fn run(command: Command) -> Result<bool> {
                     .with_context(|| format!("reading {}", path.display()))?,
             };
             let soul = create(&paths, &name, &body)?;
-            println!("Edit the persona: {}", soul.display());
-            println!("Then try it: clanka chat {}", soul.display());
+            clanka::ui::print(&format!("Edit the persona: {}", soul.display()));
+            clanka::ui::print(&format!("Then try it: clanka chat {}", soul.display()));
             Ok(())
         }
         Command::Soul {
@@ -930,11 +930,10 @@ fn run(command: Command) -> Result<bool> {
                     .extend(lore::missing_grants(&soul_file, &ids));
             }
             if json {
-                println!("{}", serde_json::to_string_pretty(&report)?);
+                clanka::ui::print(&serde_json::to_string_pretty(&report)?);
             } else {
-                print!(
-                    "{}",
-                    report.text(&soul, clanka::ui::lines(clanka::ui::look().out))
+                clanka::ui::print_lines(
+                    &report.text(&soul, clanka::ui::lines(clanka::ui::look().out)),
                 );
             }
             if strict && !report.warnings.is_empty() {
@@ -945,7 +944,7 @@ fn run(command: Command) -> Result<bool> {
         Command::Soul {
             command: SoulCommand::Guide,
         } => {
-            println!("{}", guide());
+            clanka::ui::print(guide());
             Ok(())
         }
         Command::Soul {
@@ -960,7 +959,7 @@ fn run(command: Command) -> Result<bool> {
         Command::Soul {
             command: SoulCommand::Persona { soul },
         } => {
-            println!("{}", Soul::load(&soul)?.persona());
+            clanka::ui::print(&Soul::load(&soul)?.persona());
             Ok(())
         }
         Command::Soul {
@@ -1000,11 +999,11 @@ fn run(command: Command) -> Result<bool> {
         Command::Embedding => {
             let embedding = Config::load(&paths)?.embedding.model;
             download_model(&paths, embedding)?;
-            println!(
+            clanka::ui::print(&format!(
                 "The embedding model is {} in {}.",
                 embedding.id(),
                 embedding.dir(&paths).display()
-            );
+            ));
             Ok(())
         }
         Command::Memories { soul } => memories(&paths, &soul),
@@ -1068,16 +1067,16 @@ fn run(command: Command) -> Result<bool> {
             let config = Config::load(&paths)?;
             match &config.model_of(&soul)? {
                 // stdout is the MCP channel; notes go to stderr.
-                Some(m) => eprintln!(
+                Some(m) => clanka::ui::log(&format!(
                     "clanka: memory is written by {} at {}. Set your MCP host to chat with the \
                      same model; clanka can't see which one it uses.",
                     m.model, m.base_url
-                ),
-                None => eprintln!(
+                )),
+                None => clanka::ui::log(&format!(
                     "clanka: no [model] in {}, so turns are recorded but never reflected on and \
                      sleep is unavailable.",
                     paths.config_file().display()
-                ),
+                )),
             }
             let (chat, writer) = open_pair(&paths, &soul, &config, session_tokens)?;
             let served = clanka::mcp::serve(chat, writer, budget);
@@ -1177,21 +1176,25 @@ fn report(paths: &Paths, since: Option<&str>, json: bool) -> Result<()> {
             "unsent": unsent,
             "report": report,
         });
-        println!("{}", serde_json::to_string_pretty(&all)?);
+        clanka::ui::print(&serde_json::to_string_pretty(&all)?);
         return Ok(());
     }
-    println!(
+    clanka::ui::print(&format!(
         "clanka {} on {os} {arch}. Diagnostics are {}.",
         env!("CARGO_PKG_VERSION"),
         if enabled { "on" } else { "off" }
-    );
-    println!("Log: {}", file.display());
+    ));
+    clanka::ui::print(&format!("Log: {}", file.display()));
     match (upload, unsent) {
-        (Some(url), Some(1)) => println!("Sends to {url}: 1 event not sent yet."),
-        (Some(url), Some(unsent)) => println!("Sends to {url}: {unsent} events not sent yet."),
-        _ => println!("Sent nowhere: there is no [diagnostics.upload] in config.toml."),
+        (Some(url), Some(1)) => {
+            clanka::ui::print(&format!("Sends to {url}: 1 event not sent yet."))
+        }
+        (Some(url), Some(unsent)) => {
+            clanka::ui::print(&format!("Sends to {url}: {unsent} events not sent yet."))
+        }
+        _ => clanka::ui::print("Sent nowhere: there is no [diagnostics.upload] in config.toml."),
     }
-    print!("{}", report.text());
+    clanka::ui::print_lines(&report.text());
     Ok(())
 }
 
@@ -1236,8 +1239,8 @@ fn token(paths: &Paths, new: bool, clear: bool) -> Result<()> {
     } else {
         let stdin = std::io::stdin();
         if stdin.is_terminal() {
-            eprint!("Token: ");
-            std::io::stderr().flush()?;
+            // Fallible, where `eprint!` would panic on a closed stderr.
+            std::io::stderr().write_all(b"Token: ")?;
         }
         let mut line = String::new();
         stdin.lock().read_line(&mut line)?;
@@ -1253,7 +1256,7 @@ fn token(paths: &Paths, new: bool, clear: bool) -> Result<()> {
         clanka::ui::success(&format!("Stored a new upload token in {place}."));
         clanka::ui::note("Its hash, to give to whoever runs the endpoint (it is not the token):");
         // Alone on stdout's last line, for a script to take.
-        println!("{}", clanka::diagnostics::token_hash(&token));
+        clanka::ui::print(&clanka::diagnostics::token_hash(&token));
     } else {
         clanka::ui::success(&format!("Stored the upload token in {place}."));
     }
@@ -1298,17 +1301,20 @@ fn tics(replies: &[PathBuf], json: bool) -> Result<()> {
                 serde_json::json!({"reply": name, "tics": tics})
             })
             .collect();
-        println!("{}", serde_json::to_string_pretty(&all)?);
+        clanka::ui::print(&serde_json::to_string_pretty(&all)?);
         return Ok(());
     }
     for (name, tics) in &found {
         for t in tics {
-            println!("{name}: {}: \"{}\"", t.kind.name(), t.quote);
+            clanka::ui::print(&format!("{name}: {}: \"{}\"", t.kind.name(), t.quote));
         }
     }
     let total: usize = found.iter().map(|(_, t)| t.len()).sum();
     let with = found.iter().filter(|(_, t)| !t.is_empty()).count();
-    println!("{total} tics in {with} of {} replies", found.len());
+    clanka::ui::print(&format!(
+        "{total} tics in {with} of {} replies",
+        found.len()
+    ));
     Ok(())
 }
 
@@ -1317,17 +1323,17 @@ fn memories(paths: &Paths, soul: &Path) -> Result<()> {
     let companion = setup::open(paths, soul, SharedEmbedder::load(paths)?, None)?;
     let overview = actions::overview(&companion, None)?;
     match &overview.mood {
-        Some(m) => println!(
+        Some(m) => clanka::ui::print(&format!(
             "Mood: valence {:+.1}, energy {:+.1}, warmth {:+.1}. Why: {}",
             m.valence, m.energy, m.warmth, m.cause
-        ),
-        None => println!("Mood: not set yet."),
+        )),
+        None => clanka::ui::print("Mood: not set yet."),
     }
     if let Some(note) = &overview.note {
-        println!("Note for the next reply: {note}");
+        clanka::ui::print(&format!("Note for the next reply: {note}"));
     }
     for section in &overview.sections {
-        println!(
+        clanka::ui::print(&format!(
             "\n{}:\n{}",
             section.name.as_str(),
             section
@@ -1336,25 +1342,25 @@ fn memories(paths: &Paths, soul: &Path) -> Result<()> {
                 .map(|v| v.content.as_str())
                 .filter(|c| !c.trim().is_empty())
                 .unwrap_or("(empty)")
-        );
+        ));
     }
     let all: Vec<_> = actions::memories(&companion)?
         .into_iter()
         .filter(|m| m.status == Status::Active)
         .collect();
     let (threads, memories): (Vec<_>, Vec<_>) = all.iter().partition(|m| m.is_open_thread());
-    println!("\nOpen threads ({}):", threads.len());
+    clanka::ui::print(&format!("\nOpen threads ({}):", threads.len()));
     for m in threads {
         let urgency = m.urgency.map(|u| u.as_str()).unwrap_or("?");
-        println!(
+        clanka::ui::print(&format!(
             "#{} [{urgency}, {}, {}] {}",
             m.id,
             m.level.as_str(),
             clanka_core::context::date(m.created_at),
             m.interpretation
-        );
+        ));
     }
-    println!("\nMemories ({}):", memories.len());
+    clanka::ui::print(&format!("\nMemories ({}):", memories.len()));
     for m in memories {
         let valence = m.valence.map(|v| format!(", {v:+.1}")).unwrap_or_default();
         let facts = if m.facts.is_empty() {
@@ -1368,14 +1374,14 @@ fn memories(paths: &Paths, soul: &Path) -> Result<()> {
             ""
         };
         let dreamt = if m.dreamt { ", dreamt" } else { "" };
-        println!(
+        clanka::ui::print(&format!(
             "#{} [{}{closed}{dreamt}, {}{valence}, {}] {}{facts}",
             m.id,
             m.kind.as_str(),
             m.level.as_str(),
             clanka_core::context::date(m.created_at),
             m.interpretation
-        );
+        ));
     }
     Ok(())
 }

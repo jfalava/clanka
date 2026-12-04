@@ -140,7 +140,7 @@ pub fn run(paths: &Paths, command: LoreCommand) -> Result<bool> {
                     .with_context(|| format!("reading {}", file.display()))?
             };
             lore.write_entry(&id, &text)?;
-            println!("Wrote {}.", lore.entry_path(&id).display());
+            clanka::ui::print(&format!("Wrote {}.", lore.entry_path(&id).display()));
         }
         LoreCommand::List => list(&lore)?,
         LoreCommand::Show { id } => show(&lore, &id)?,
@@ -149,39 +149,49 @@ pub fn run(paths: &Paths, command: LoreCommand) -> Result<bool> {
             let companion = setup::open(paths, &soul, SharedEmbedder::load(paths)?, None)?;
             let notes = companion.lore_notes(id.as_deref())?;
             if notes.is_empty() {
-                println!("{} keeps no notes on that.", companion.soul().traits.name);
+                clanka::ui::print(&format!(
+                    "{} keeps no notes on that.",
+                    companion.soul().traits.name
+                ));
             }
             for note in notes {
                 let released = match &note.released {
                     Some(line) => format!(", released as [{}]", &line[line.len() - 8..]),
                     None => String::new(),
                 };
-                println!(
+                clanka::ui::print(&format!(
                     "{:>4}  {}  {} ({}{released})",
                     note.id,
                     note.entry,
                     note.text,
                     note.provenance.as_str()
-                );
+                ));
             }
         }
         LoreCommand::Forget { soul, note } => {
             let mut companion = setup::open(paths, &soul, SharedEmbedder::load(paths)?, None)?;
             let gone = companion.forget_lore_note(note)?;
-            println!("Forgot note {note} on {}: {}", gone.entry, gone.text);
+            clanka::ui::print(&format!(
+                "Forgot note {note} on {}: {}",
+                gone.entry, gone.text
+            ));
             if let Some(line) = gone.released {
-                println!(
+                clanka::ui::print(&format!(
                     "It was released; strike it from the ledger too: clanka lore strike {} {}",
                     gone.entry,
                     &line[line.len() - 8..]
-                );
+                ));
             }
         }
         LoreCommand::Strike { line, by, since } => match (by, &line[..]) {
             (Some(soul), _) => strike_by(&lore, &soul, since.as_deref().unwrap_or_default())?,
             (None, [id, reference]) => {
                 let struck = lore.strike(id, reference, now())?;
-                println!("Struck [{}] from {id}: {}", struck.short(), struck.text);
+                clanka::ui::print(&format!(
+                    "Struck [{}] from {id}: {}",
+                    struck.short(),
+                    struck.text
+                ));
             }
             _ => bail!("give the entry and the line (clanka lore strike <id> <line>), or --by"),
         },
@@ -195,11 +205,11 @@ pub fn run(paths: &Paths, command: LoreCommand) -> Result<bool> {
             let mut companion =
                 setup::open(paths, &soul, SharedEmbedder::load(paths)?, Some(model))?;
             if companion.redigest(&id)? {
-                println!("{id} has a new digest.");
+                clanka::ui::print(&format!("{id} has a new digest."));
             } else {
-                println!(
+                clanka::ui::print(&format!(
                     "No digest: {id} has no lines to fold, is sealed, or the digest was refused."
-                );
+                ));
             }
         }
     }
@@ -235,10 +245,12 @@ fn new(lore: &Lore, id: &str, title: Option<String>) -> Result<()> {
     let git = lore.git_init();
     let title = toml::Value::String(title).to_string();
     lore.write_entry(id, &format!("+++\ntitle = {title}\naliases = []\n+++\n\n"))?;
-    println!("Write the entry: {}", path.display());
-    println!("Then grant it in a soul.md's frontmatter: lore = [\"{id}\"]");
+    clanka::ui::print(&format!("Write the entry: {}", path.display()));
+    clanka::ui::print(&format!(
+        "Then grant it in a soul.md's frontmatter: lore = [\"{id}\"]"
+    ));
     if !git {
-        println!("git is not installed, so changes to the lore are not kept on record.");
+        clanka::ui::print("git is not installed, so changes to the lore are not kept on record.");
     }
     Ok(())
 }
@@ -281,11 +293,11 @@ fn edit(lore: &Lore, id: &str) -> Result<()> {
     }
     let _ = std::fs::remove_file(&scratch);
     if edited == text {
-        println!("No change.");
+        clanka::ui::print("No change.");
         return Ok(());
     }
     lore.write_entry(id, &edited)?;
-    println!("Wrote {}.", path.display());
+    clanka::ui::print(&format!("Wrote {}.", path.display()));
     Ok(())
 }
 
@@ -297,31 +309,31 @@ fn list(lore: &Lore) -> Result<()> {
         .filter(|path| !lore.id_of(path).is_some_and(|id| valid_id(&id)))
         .collect();
     if ids.is_empty() && unread.is_empty() {
-        println!(
+        clanka::ui::print(&format!(
             "No lore in {}. Start an entry with `clanka lore new <id>`.",
             lore.dir.display()
-        );
+        ));
     }
     for id in ids {
         match lore.entry(&id) {
             Ok(Some(entry)) => {
                 let stub = if entry.stub { ", a stub" } else { "" };
                 let sealed = if entry.front.sealed { ", sealed" } else { "" };
-                println!(
+                clanka::ui::print(&format!(
                     "{id}: {} ({} lines standing{stub}{sealed})",
                     entry.front.title,
                     entry.unfolded()
-                );
+                ));
             }
             Ok(None) => {}
-            Err(e) => println!("{id}: {e}"),
+            Err(e) => clanka::ui::print(&format!("{id}: {e}")),
         }
     }
     for path in unread {
-        println!(
+        clanka::ui::print(&format!(
             "{}: not read: the name is no entry ID (segments of a-z, 0-9 and -)",
             path.display()
-        );
+        ));
     }
     Ok(())
 }
@@ -334,40 +346,42 @@ fn show(lore: &Lore, id: &str) -> Result<()> {
     let Some(entry) = lore.entry(id)? else {
         bail!("there is no entry {id:?} in {}", lore.dir.display());
     };
-    println!("# {} ({id})", entry.front.title);
+    clanka::ui::print(&format!("# {} ({id})", entry.front.title));
     if entry.stub {
-        println!("A stub: nobody has written it yet. `clanka lore new {id}` starts it.");
+        clanka::ui::print(&format!(
+            "A stub: nobody has written it yet. `clanka lore new {id}` starts it."
+        ));
     } else {
-        println!("{}", entry.text);
+        clanka::ui::print(&entry.text);
     }
     let view = entry.view();
     for (deed, quote) in &view.anchored {
-        println!(
+        clanka::ui::print(&format!(
             "\nNo longer so: \"{quote}\" [{}] {}",
             deed.short(),
             deed.text
-        );
+        ));
     }
     if let Some(digest) = view.digest {
-        println!(
+        clanka::ui::print(&format!(
             "\nDigest [{}] ({}): {}",
             digest.short(),
             label(digest),
             digest.text
-        );
+        ));
     }
     if !view.lines.is_empty() {
-        println!("\nLines:");
+        clanka::ui::print("\nLines:");
     }
     for line in &view.lines {
-        println!(
+        clanka::ui::print(&format!(
             "[{}] {:?} by {} ({}): {}",
             line.short(),
             line.kind,
             line.name,
             label(line),
             line.text
-        );
+        ));
     }
     let struck = entry
         .lines
@@ -375,10 +389,10 @@ fn show(lore: &Lore, id: &str) -> Result<()> {
         .filter(|l| l.kind == Kind::Strike)
         .count();
     if struck > 0 || entry.bad_lines > 0 {
-        println!(
+        clanka::ui::print(&format!(
             "\n{struck} struck, {} unreadable ledger lines.",
             entry.bad_lines
-        );
+        ));
     }
     Ok(())
 }
@@ -411,7 +425,10 @@ fn strike_by(lore: &Lore, soul: &Path, since: &str) -> Result<()> {
         lore.append(&id, &strikes, None)?;
         struck += strikes.len();
     }
-    println!("Struck {struck} lines {} added.", soul.traits.name);
+    clanka::ui::print(&format!(
+        "Struck {struck} lines {} added.",
+        soul.traits.name
+    ));
     Ok(())
 }
 
@@ -447,13 +464,13 @@ fn lint(paths: &Paths, lore: &Lore) -> Result<bool> {
         ));
     }
     for e in &errors {
-        println!("error: {e}");
+        clanka::ui::print(&format!("error: {e}"));
     }
     for w in &warnings {
-        println!("warning: {w}");
+        clanka::ui::print(&format!("warning: {w}"));
     }
     if errors.is_empty() && warnings.is_empty() {
-        println!("{} entries, all well.", ids.len());
+        clanka::ui::print(&format!("{} entries, all well.", ids.len()));
     }
     Ok(errors.is_empty())
 }

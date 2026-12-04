@@ -660,7 +660,11 @@ fn companion(s: &App, open: &Open, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     c.child(tabs).child(
         col()
-            .key("tab")
+            // The tabpanel the selected tab names as what it controls.
+            .key(format!("tabs-panel-{current}"))
+            .role("tabpanel")
+            .labelled_by(format!("tabs-tab-{current}"))
+            .label(Tab::ALL[current].label())
             .w_full()
             .grow(1.0)
             .min_h(0.0)

@@ -15,10 +15,10 @@ pub fn persona_continue(paths: &Paths, soul: &Path) -> Result<()> {
     let mut companion = setup::open(paths, soul, SharedEmbedder::load(paths)?, None)?;
     refuse_archived(&companion, soul)?;
     if !matches!(companion.persona_status(), PersonaStatus::Changed { .. }) {
-        println!(
+        clanka::ui::print(&format!(
             "{}: the persona has not changed; nothing to do.",
             soul.display()
-        );
+        ));
         return Ok(());
     }
     companion.continue_with_persona()?;
@@ -46,10 +46,10 @@ pub fn persona_update(paths: &Paths, soul: &Path) -> Result<()> {
     if !matches!(companion.persona_status(), PersonaStatus::Changed { .. })
         && !companion.is_frozen()?
     {
-        println!(
+        clanka::ui::print(&format!(
             "{}: the persona has not changed; nothing to do.",
             soul.display()
-        );
+        ));
         return Ok(());
     }
     status::phase("Re-reading memories");
@@ -71,10 +71,10 @@ pub fn persona_update(paths: &Paths, soul: &Path) -> Result<()> {
         "{reinterpreted} memories re-read under the new persona"
     ));
     if companion.is_frozen()? {
-        println!(
+        clanka::ui::print(&format!(
             "It is still frozen, as it was before; run `clanka doctor unfreeze {}` when ready.",
             soul.display()
-        );
+        ));
     }
     Ok(())
 }
@@ -230,13 +230,15 @@ pub fn draft(
     }
     status::quiet();
     let soul = create(paths, name, &body)?;
-    print!(
-        "{}",
-        report
+    clanka::ui::print_lines(
+        &report
             .expect("the loop ran at least once")
-            .text(&soul, clanka::ui::lines(clanka::ui::look().out))
+            .text(&soul, clanka::ui::lines(clanka::ui::look().out)),
     );
-    println!("Read it before anyone talks to it: {}", soul.display());
+    clanka::ui::print(&format!(
+        "Read it before anyone talks to it: {}",
+        soul.display()
+    ));
     Ok(())
 }
 

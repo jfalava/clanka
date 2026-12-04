@@ -36,9 +36,11 @@ pub fn run(restart: bool) -> Result<()> {
     if !newer(latest, current)? {
         status::quiet();
         if latest == current {
-            println!("clanka {current} is the latest release.");
+            clanka::ui::print(&format!("clanka {current} is the latest release."));
         } else {
-            println!("clanka {current} is newer than the latest release, {latest}.");
+            clanka::ui::print(&format!(
+                "clanka {current} is newer than the latest release, {latest}."
+            ));
         }
         return Ok(());
     }

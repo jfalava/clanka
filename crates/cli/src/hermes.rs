@@ -691,15 +691,17 @@ pub fn refresh(restart: bool) -> Result<()> {
     }
     status::quiet();
     if refreshed == 0 && failed.is_empty() {
-        println!(
+        clanka::ui::print(&format!(
             "No profile under {} was set up by clanka; \
              `clanka hermes profile <profile> <soul.md>` makes one.",
             profiles.display()
-        );
+        ));
     } else if refreshed > 0 && restart {
         restart_gateway(&home)?;
     } else if refreshed > 0 {
-        println!("A gateway that already loaded clanka runs the old build until it restarts.");
+        clanka::ui::print(
+            "A gateway that already loaded clanka runs the old build until it restarts.",
+        );
     }
     if !failed.is_empty() {
         bail!("could not refresh {}", failed.join(", "));
@@ -746,14 +748,14 @@ fn restart_gateway(home: &Path) -> Result<()> {
     // `hermes gateway restart` has the terminal, and may ask before it goes on.
     status::quiet();
     let mut command = if units.is_empty() {
-        println!("Restarting the gateway: hermes gateway restart");
+        clanka::ui::print("Restarting the gateway: hermes gateway restart");
         let mut command = Command::new(program());
         command
             .args(["gateway", "restart"])
             .env("HERMES_HOME", home);
         command
     } else {
-        println!("Restarting {}", units.join(" and "));
+        clanka::ui::print(&format!("Restarting {}", units.join(" and ")));
         let mut command = Command::new("systemctl");
         command.args(["--user", "restart"]).args(&units);
         command
