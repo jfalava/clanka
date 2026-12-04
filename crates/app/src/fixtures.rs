@@ -10,7 +10,7 @@ use crate::state::{
     Adding, App, Asking, CompanionKey, Data, Drafting, Link, LoreAsking, LorePage, Machine, Open,
     Period, Repair, Selected, SettingsTab, Tab,
 };
-use crate::update::{Checked, Update};
+use crate::update::{Checked, Step, Update};
 use clanka_protocol::Greeting;
 use clanka_protocol::model::{
     Anchored, Deletion, Detail, FactIssue, FileText, Found, Level, LineKind, Lint, Listed,
@@ -824,10 +824,47 @@ pub const SCENES: &[Scene] = &[
         app.hermes = false;
     }),
     ("update-updating", |app| {
-        update(app, Update::Updating("0.7.0".into()));
+        update(
+            app,
+            Update::Updating {
+                latest: "0.7.0".into(),
+                step: Step::Installing,
+            },
+        );
+    }),
+    // Installed; the Hermes profiles take minutes after it.
+    ("update-refreshing", |app| {
+        update(
+            app,
+            Update::Updating {
+                latest: "0.7.0".into(),
+                step: Step::Refreshing,
+            },
+        );
+    }),
+    // Installed, but Hermes refused to restart its gateway without a terminal.
+    ("update-done-note", |app| {
+        update(
+            app,
+            Update::Done {
+                latest: "0.7.0".into(),
+                note: Some(
+                    "Restarting the gateway: hermes gateway restart\n\
+                     Error: the gateway was not restarted (exit status: 1); it still runs the \
+                     old build"
+                        .into(),
+                ),
+            },
+        );
     }),
     ("update-done", |app| {
-        update(app, Update::Done("0.7.0".into()));
+        update(
+            app,
+            Update::Done {
+                latest: "0.7.0".into(),
+                note: None,
+            },
+        );
     }),
     ("update-failed", |app| {
         update(app, failed());

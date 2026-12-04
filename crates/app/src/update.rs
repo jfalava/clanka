@@ -11,9 +11,11 @@
 //! not ask; the one at launch stays quiet.
 
 use crate::state::App;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
 use std::thread::JoinHandle;
 
 const LATEST: &str = "https://api.github.com/repos/jfalava/clanka/releases/latest";
@@ -26,12 +28,49 @@ const LINES: usize = 12;
 pub enum Update {
     /// This release is newer than the app.
     Available(String),
-    Updating(String),
-    Done(String),
+    Updating {
+        latest: String,
+        step: Step,
+    },
+    /// Installed. `note` is what `clanka upgrade` said when a step after
+    /// the install failed, such as Hermes' gateway refusing a restart without
+    /// a terminal while a session was live.
+    Done {
+        latest: String,
+        note: Option<String>,
+    },
     Failed {
         latest: String,
         why: String,
     },
+}
+
+/// What `clanka upgrade` is doing. Where the Hermes plugin is, the profiles'
+/// refresh after the install takes minutes, so the badge names each step.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Step {
+    /// Downloading the release and putting it in place.
+    Installing,
+    /// Installed; bringing the Hermes profiles up to the new plugin.
+    Refreshing,
+    /// Restarting Hermes' gateway, which runs the plugin it loaded until then.
+    Restarting,
+}
+
+impl Step {
+    /// The step a line `clanka upgrade` printed begins, from the lines
+    /// `crates/cli/src/upgrade.rs` and `restart_gateway` in
+    /// `crates/cli/src/hermes.rs` print to a pipe: `clanka 0.8.3 is now
+    /// 0.9.0: <path>` once installed, then `Restarting …`.
+    pub fn after(line: &str) -> Option<Step> {
+        if line.starts_with("Restarting ") {
+            Some(Step::Restarting)
+        } else if line.starts_with("clanka ") && line.contains(" is now ") {
+            Some(Step::Refreshing)
+        } else {
+            None
+        }
+    }
 }
 
 /// What a check asked for from the menu found, when there is no update to offer.
@@ -46,7 +85,12 @@ pub enum Task {
     /// The latest release, when it is newer than the app; true when the
     /// menu asked, so the answer is shown even when there is nothing newer.
     Check(bool, JoinHandle<Result<Option<String>, String>>),
-    Run(String, JoinHandle<Result<(), String>>),
+    /// The release, the upgrade, and the steps it began.
+    Run(
+        String,
+        JoinHandle<Result<Option<String>, String>>,
+        Receiver<Step>,
+    ),
 }
 
 /// The bundle the app runs from, when it runs from one.
@@ -90,24 +134,51 @@ fn latest_newer() -> Result<Option<String>, String> {
 }
 
 /// Runs the bundle's `clanka upgrade`. Its last lines say why it failed.
-fn upgrade(bundle: &Path) -> Result<(), String> {
-    let output = Command::new(bundle.join("Contents/MacOS/clanka"))
+/// It puts the new bundle in place before it refreshes the Hermes profiles
+/// and restarts the gateway, so when one of those fails the update is
+/// installed all the same: then the answer is Ok, with what it said.
+/// `step` hears each step as its line arrives.
+pub(crate) fn upgrade(
+    bundle: &Path,
+    latest: &str,
+    step: impl Fn(Step),
+) -> Result<Option<String>, String> {
+    let clanka = bundle.join("Contents/MacOS/clanka");
+    let mut child = Command::new(&clanka)
         .arg("upgrade")
         .env("CLANKA_PROGRAM_STATUS", "0")
         .env("NO_COLOR", "1")
         .stdin(Stdio::null())
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| format!("Could not run clanka upgrade: {e}"))?;
-    if output.status.success() {
-        return Ok(());
+    let stderr = child.stderr.take().expect("piped");
+    let errors = std::thread::spawn(move || std::io::read_to_string(stderr).unwrap_or_default());
+    let mut said = String::new();
+    let stdout = BufReader::new(child.stdout.take().expect("piped"));
+    for line in stdout.lines().map_while(Result::ok) {
+        if let Some(next) = Step::after(&line) {
+            step(next);
+        }
+        said.push_str(&line);
+        said.push('\n');
     }
-    let said = [output.stdout, output.stderr]
-        .iter()
-        .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
-        .collect::<Vec<_>>()
-        .join("\n");
+    let status = child
+        .wait()
+        .map_err(|e| format!("Could not wait for clanka upgrade: {e}"))?;
+    said.push_str(&errors.join().unwrap_or_default());
+    if status.success() {
+        return Ok(None);
+    }
     let lines: Vec<&str> = said.lines().filter(|l| !l.trim().is_empty()).collect();
-    Err(lines[lines.len().saturating_sub(LINES)..].join("\n"))
+    let why = lines[lines.len().saturating_sub(LINES)..].join("\n");
+    let installed = Command::new(&clanka)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .output()
+        .is_ok_and(|v| String::from_utf8_lossy(&v.stdout).trim() == format!("clanka {latest}"));
+    if installed { Ok(Some(why)) } else { Err(why) }
 }
 
 /// Whether `clanka upgrade` will replace the Hermes plugin and restart the
@@ -192,8 +263,8 @@ pub fn menu_entry(app: &App, bundled: bool) -> (String, Option<fn(&mut App, &mut
         Some(Update::Available(latest)) => {
             (format!("Update to clanka {latest}"), Some(|s, _| start(s)))
         }
-        Some(Update::Updating(latest)) => (format!("Updating to clanka {latest}…"), None),
-        Some(Update::Done(_)) => ("Update Ready: Relaunch".into(), Some(relaunch)),
+        Some(Update::Updating { latest, .. }) => (format!("Updating to clanka {latest}…"), None),
+        Some(Update::Done { .. }) => ("Update Ready: Relaunch".into(), Some(relaunch)),
         Some(Update::Failed { .. }) => ("Update Failed: Try Again".into(), Some(|s, _| start(s))),
         None if matches!(app.update_task, Some(Task::Check(..))) => {
             ("Checking for Updates…".into(), None)
@@ -215,14 +286,28 @@ pub fn start(app: &mut App) {
     else {
         return;
     };
-    app.update = Some(Update::Updating(latest.clone()));
+    app.update = Some(Update::Updating {
+        latest: latest.clone(),
+        step: Step::Installing,
+    });
     app.update_details = false;
-    app.update_task = Some(Task::Run(latest, spawn(app, move || upgrade(&bundle))));
+    let version = latest.clone();
+    let (steps, heard) = channel();
+    let wake = app.waker.clone();
+    let run = spawn(app, move || {
+        upgrade(&bundle, &version, |step| {
+            let _ = steps.send(step);
+            if let Some(wake) = &wake {
+                wake();
+            }
+        })
+    });
+    app.update_task = Some(Task::Run(latest, run, heard));
 }
 
 /// The badge's Relaunch: opens the new bundle as a new process and quits this one.
 pub fn relaunch(app: &mut App, tx: &mut rune::Tx) {
-    let (Some(Update::Done(latest)), Some(bundle)) = (app.update.clone(), bundle()) else {
+    let (Some(Update::Done { latest, .. }), Some(bundle)) = (app.update.clone(), bundle()) else {
         return;
     };
     match Command::new("/usr/bin/open")
@@ -245,13 +330,23 @@ pub fn relaunch(app: &mut App, tx: &mut rune::Tx) {
 
 /// Takes in a finished check or upgrade. True when the badge changed.
 pub fn poll(app: &mut App) -> bool {
+    let mut stepped = false;
+    if let Some(Task::Run(latest, _, heard)) = &app.update_task
+        && let Some(step) = heard.try_iter().last()
+    {
+        app.update = Some(Update::Updating {
+            latest: latest.clone(),
+            step,
+        });
+        stepped = true;
+    }
     let finished = match &app.update_task {
         Some(Task::Check(_, h)) => h.is_finished(),
-        Some(Task::Run(_, h)) => h.is_finished(),
+        Some(Task::Run(_, h, _)) => h.is_finished(),
         None => false,
     };
     if !finished {
-        return false;
+        return stepped;
     }
     app.update = match app.update_task.take().expect("finished") {
         Task::Check(asked, h) => {
@@ -269,8 +364,8 @@ pub fn poll(app: &mut App) -> bool {
             }
             found.ok().flatten().map(Update::Available)
         }
-        Task::Run(latest, h) => Some(match h.join() {
-            Ok(Ok(())) => Update::Done(latest),
+        Task::Run(latest, h, _) => Some(match h.join() {
+            Ok(Ok(note)) => Update::Done { latest, note },
             Ok(Err(why)) => Update::Failed { latest, why },
             Err(_) => Update::Failed {
                 latest,

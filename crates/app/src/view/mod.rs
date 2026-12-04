@@ -15,7 +15,7 @@ mod soul;
 use crate::actions;
 use crate::state::{App, CompanionKey, Link, Machine, Open, Repair, Selected, Tab};
 use crate::text;
-use crate::update::{Checked, Update};
+use crate::update::{Checked, Step, Update};
 use clanka_protocol::model::{Listed, Session};
 use jfalava_ui_rune::{
     Callout, KbdGroup, KbdSize, SERIF, Tabs, Tone, UpdateBadge, UpdateState, code, display,
@@ -105,17 +105,28 @@ fn update_badge(s: &App, k: &Kit, reduced_motion: bool) -> Option<El> {
         Update::Available(latest) => UpdateState::Available {
             version: latest.clone(),
         },
-        // `clanka upgrade` reports no progress to the app yet, so a spinner.
-        Update::Updating(_) => UpdateState::Installing,
-        Update::Done(latest) => UpdateState::Done {
+        // `clanka upgrade` reports steps, not a percentage, so a spinner.
+        Update::Updating { .. } => UpdateState::Installing,
+        Update::Done { latest, .. } => UpdateState::Done {
             version: latest.clone(),
         },
         Update::Failed { .. } => UpdateState::Failed,
     };
+    let note = match s.update.as_ref()? {
+        Update::Done {
+            note: Some(note), ..
+        } => Some(format!(
+            "Updated, but clanka upgrade did not finish everything after the install:\n{note}"
+        )),
+        Update::Done { note: None, .. } => None,
+        // Updating restarts the gateway only where the Hermes plugin is.
+        _ => s
+            .hermes
+            .then(|| "This will restart Hermes' gateway".to_owned()),
+    };
     let mut badge = UpdateBadge::new("update", state)
         .app("clanka")
-        // Updating restarts the gateway only where the Hermes plugin is.
-        .help(s.hermes.then_some("This will restart Hermes' gateway"))
+        .help(note.as_deref())
         // 16 points inside the panel SplitView insets 8 from the window.
         .inset(24.0)
         .reduced_motion(reduced_motion)
@@ -123,8 +134,12 @@ fn update_badge(s: &App, k: &Kit, reduced_motion: bool) -> Option<El> {
         .on_relaunch(crate::update::relaunch)
         .on_details(|s: &mut App, _| s.update_details = true)
         .on_close(|s: &mut App, _| s.update = None);
-    if let Some(Update::Updating(latest)) = &s.update {
-        badge = badge.title(format!("Updating to {latest}…"));
+    if let Some(Update::Updating { latest, step }) = &s.update {
+        badge = badge.title(match step {
+            Step::Installing => format!("Updating to {latest}…"),
+            Step::Refreshing => "Refreshing Hermes' profiles…".to_owned(),
+            Step::Restarting => "Restarting Hermes' gateway…".to_owned(),
+        });
     }
     Some(badge.build(k))
 }
@@ -329,7 +344,6 @@ fn machine_header(m: &Machine, k: &Kit, collapsed: bool, actions: Vec<El>) -> El
         .description(status_line(m, k))
         .w_full()
         .h(28.0)
-        .pt(4.0)
         .px(8.0)
         .center_y()
         .radius(k.radius.md)
@@ -382,6 +396,9 @@ fn sidebar(s: &App, k: &Kit) -> El {
             .role("group")
             .label(m.name.clone())
             .w_full()
+            // Above the header, as a sidebar section's own: inside it the
+            // header's + and − would sit below its middle.
+            .pt(4.0)
             .gap(2.0)
             .motion(k.motion.disclosure)
             .child(machine_header(m, k, collapsed, buttons));

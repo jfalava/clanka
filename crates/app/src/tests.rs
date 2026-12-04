@@ -426,6 +426,53 @@ fn an_update_is_offered_only_to_a_bundled_app_and_later_puts_it_away() {
 }
 
 #[test]
+fn an_upgrade_names_its_steps_and_is_done_once_installed_whatever_hermes_says() {
+    use crate::update::{Step, upgrade};
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("clanka-app-upgrade-{}", std::process::id()));
+    // A bundle whose clanka prints what `clanka upgrade` prints to a pipe when
+    // Hermes refuses to restart its gateway without a terminal, and whose
+    // --version says `version` afterwards.
+    let bundle = |name: &str, version: &str| {
+        let bundle = dir.join(name);
+        let clanka = bundle.join("Contents/MacOS/clanka");
+        std::fs::create_dir_all(clanka.parent().unwrap()).unwrap();
+        std::fs::write(
+            &clanka,
+            format!(
+                "#!/bin/sh\n\
+                 [ \"$1\" = --version ] && {{ echo 'clanka {version}'; exit 0; }}\n\
+                 echo 'clanka 0.6.0 is now 0.7.0: /Users/me/.local/bin/clanka'\n\
+                 echo 'Restarting the gateway: hermes gateway restart'\n\
+                 echo 'Error: the gateway was not restarted (exit status: 1); it still runs the old build' >&2\n\
+                 exit 1\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&clanka, std::fs::Permissions::from_mode(0o755)).unwrap();
+        bundle
+    };
+    let heard = std::cell::RefCell::new(Vec::new());
+    let installed = upgrade(&bundle("installed", "0.7.0"), "0.7.0", |step| {
+        heard.borrow_mut().push(step)
+    });
+    assert_eq!(*heard.borrow(), [Step::Refreshing, Step::Restarting]);
+    let note = installed
+        .expect("installed: done, not failed")
+        .expect("with a note");
+    assert!(note.contains("gateway was not restarted"), "{note}");
+
+    let not = upgrade(&bundle("not-installed", "0.6.0"), "0.7.0", |_| {});
+    assert!(not.is_err_and(|why| why.contains("gateway was not restarted")));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let mut rt = runtime(scene("update-refreshing"));
+    assert!(says(&rt, "Refreshing Hermes' profiles…"));
+    rt = runtime(scene("update-done-note"));
+    assert!(says(&rt, "Relaunch"), "installed: offered as done");
+}
+
+#[test]
 fn the_app_menu_follows_the_update_and_a_check_from_it_answers() {
     let item = |app: &App, bundled| {
         let (title, action) = crate::update::menu_entry(app, bundled);
@@ -1462,6 +1509,10 @@ fn a_machines_name_collapses_its_rows_and_says_its_status_on_hover() {
         help(&rt, &head).as_deref(),
         Some("clanka 0.6.0 on macos aarch64 · 4 companions")
     );
+    // The + sits in the middle of the header's height, as the name does.
+    let (_, middle) = rt.find(&head).unwrap();
+    let (_, plus) = rt.find(&format!("draft/{THIS_MAC}")).unwrap();
+    assert!((middle - plus).abs() < 0.5, "{middle} vs {plus}");
     press(&mut rt, &head);
     assert!(!shown(&rt, &kestrel) && !shown(&rt, &format!("lore/{THIS_MAC}")));
     assert!(

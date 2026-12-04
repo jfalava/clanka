@@ -53,6 +53,8 @@ pub fn run(restart: bool) -> Result<()> {
     let installed = install(&tag, target, &staging, &exe);
     let _ = std::fs::remove_dir_all(&staging);
     let plugin = installed?;
+    // The app's update badge reads this line as the install done (`Step::after`
+    // in crates/app/src/update.rs), and gateway restarts' `Restarting …`.
     clanka::ui::success(&format!(
         "clanka {current} is now {latest}: {}",
         exe.display()
