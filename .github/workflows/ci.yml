@@ -68,6 +68,28 @@ jobs:
               - "skills/**"
               - ".github/workflows/**"
 
+  # clanka: where `app` runs: the owner's Mac, a self-hosted runner labelled clanka-mac,
+  # when it is online, else GitHub's macos-15. Seeing a repository's runners needs a token
+  # that can read its Administration, the RUNNERS_TOKEN secret; without it, as on a fork's
+  # pull request, which gets no secrets, GitHub's. release.yml picks the same way.
+  mac:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        env:
+          GH_TOKEN: ${{ secrets.RUNNERS_TOKEN }}
+        run: |
+          runner=macos-15
+          if [ -n "$GH_TOKEN" ] && gh api "repos/$GITHUB_REPOSITORY/actions/runners" \
+              --jq '.runners[] | select(.status == "online") | .labels[].name' | grep -qx clanka-mac; then
+            runner=clanka-mac
+          fi
+          echo "runner=$runner" >> "$GITHUB_OUTPUT"
+          echo "::notice::app runs on $runner"
+
   check:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
@@ -126,9 +148,9 @@ jobs:
   # The app (crates/app, on Rune), on the platform it is for. Its tests render headless, with no
   # window and no `clanka rpc`. Gated as `rust` is; `rust` checks its formatting.
   app:
-    needs: [changes, advisories]
+    needs: [changes, advisories, mac]
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
-    runs-on: macos-15
+    runs-on: ${{ needs.mac.outputs.runner || 'macos-15' }}
     timeout-minutes: 45
     steps:
       - name: The advisories passed
@@ -140,6 +162,12 @@ jobs:
       - name: Install Rust
         run: |
           version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          # The owner's Mac has no rustup: its Rust (from Nix) must be this version.
+          if ! command -v rustup >/dev/null; then
+            rustc --version | grep -q "^rustc $version[. ]" && exit 0
+            echo "::error::$(rustc --version) is not $version and there is no rustup"
+            exit 1
+          fi
           rustup toolchain install "$version" --profile minimal --component clippy
           rustup default "$version"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

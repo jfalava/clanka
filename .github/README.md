@@ -137,7 +137,12 @@ cargo test -p clanka-app            # headless: no window, no clanka rpc
 target/debug/clanka-app --snap app.png --scene overview --size 1100x720
 ```
 
-CI's `app` job builds, lints and tests it on a macOS runner.
+CI's `app` job builds, lints and tests it on a macOS runner: the owner's Mac,
+a self-hosted runner labelled `clanka-mac`, when it is online, else GitHub's
+`macos-15`. The `mac` job picks, with the `RUNNERS_TOKEN` secret, a
+fine-grained token that can read this repository's Administration; without
+it every macOS job runs on GitHub. The release's macOS build picks the same
+way.
 `crates/app/bundle.sh target/release <dir>` makes `<dir>/Clanka.app` from a
 release build, as the release workflow does; `hermes/install.sh --source`
 installs one from the checkout.
