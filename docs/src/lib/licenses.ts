@@ -51,7 +51,7 @@ export const crates = [
   },
   {
     "name": "jfalava-ui-clap",
-    "version": "0.1.2",
+    "version": "0.1.3",
     "license": "MIT",
     "licenseUrl": "https://github.com/jfalava/ui/blob/main/clap/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2026 Jorge Fernando Álava\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
@@ -60,7 +60,7 @@ export const crates = [
     "name": "jfalava-ui-rune",
     "version": "0.1.0",
     "license": "MIT AND OFL-1.1",
-    "licenseUrl": "https://github.com/jfalava/ui/blob/2bc97d20c40ff0c49dc5079ee97094284626682d/rune/LICENSE",
+    "licenseUrl": "https://github.com/jfalava/ui/blob/1ad0356b4a1c12a191c9265e17111d36a15c21bb/rune/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2026 Jorge Fernando Álava\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
   },
   {
@@ -334,21 +334,21 @@ export const packages = [
   },
   {
     "name": "@jfalava/ui-astro",
-    "version": "0.5.0",
+    "version": "0.5.1",
     "license": "MIT",
     "licenseUrl": "https://github.com/jfalava/ui/blob/main/astro/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2026 Jorge Fernando Álava\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
   },
   {
     "name": "@jfalava/ui-brand",
-    "version": "0.4.0",
+    "version": "0.4.1",
     "license": "MIT AND OFL-1.1",
     "licenseUrl": "https://github.com/jfalava/ui/blob/main/brand/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2026 Jorge Fernando Álava\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
   },
   {
     "name": "@jfalava/ui-og",
-    "version": "0.3.0",
+    "version": "0.3.1",
     "license": "MIT",
     "licenseUrl": "https://github.com/jfalava/ui/blob/main/og/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2026 Jorge Fernando Álava\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
