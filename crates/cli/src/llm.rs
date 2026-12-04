@@ -548,17 +548,20 @@ mod tests {
 
     #[test]
     fn retries_stop_when_the_next_wait_would_pass_the_time_limit() {
-        // Two responses: a third try would fail to connect, not with a 500.
-        // The limit leaves the first try 900ms before its wait would pass it:
-        // a test process's first request takes about 250ms on macOS.
+        // One response: a second try would fail to connect, not with a 500.
+        // The first wait is as long as the limit, so it passes the limit
+        // however long the first try took: a test process's first connection
+        // takes anywhere from 250ms to 3s on macOS.
+        let limit = Duration::from_secs(30);
         let busy = http("500 Internal Server Error", "", "down");
         let model = OpenAiModel {
-            backoff: Duration::from_millis(500),
-            timeout: Duration::from_millis(1400),
-            ..model(provider(vec![busy; 2]))
+            backoff: limit,
+            timeout: limit,
+            ..model(provider(vec![busy]))
         };
         let error = model.complete(&hello()).unwrap_err().to_string();
-        assert!(error.contains("500"), "{error}");
+        // Not just "500": the provider's port can hold those digits.
+        assert!(error.contains("HTTP 500"), "{error}");
     }
 
     #[test]
