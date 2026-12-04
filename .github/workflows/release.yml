@@ -93,11 +93,23 @@ jobs:
           fi
           rustup toolchain install "$version" --profile minimal
           rustup default "$version"
-      # The extension is abi3: built against 3.11, it loads in any later Python.
+      # The extension is abi3 from 3.11 (pyo3's abi3-py311 in crates/py), so it loads in any
+      # later Python whichever Python 3.11 or later builds it.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        id: python
+        if: matrix.runner != 'clanka-mac'
+        id: setup
         with:
           python-version: "3.11"
+      # The owner's Mac can't run setup-python, whose macOS Python installs a .pkg with sudo;
+      # it builds with its own python3.
+      - name: Python
+        id: python
+        env:
+          SET_UP: ${{ steps.setup.outputs.python-path }}
+        run: |
+          python=${SET_UP:-$(command -v python3)}
+          "$python" -c 'import sys; assert sys.version_info >= (3, 11), sys.version'
+          echo "python-path=$python" >> "$GITHUB_OUTPUT"
       - name: Build
         env:
           TARGET: ${{ matrix.target }}
