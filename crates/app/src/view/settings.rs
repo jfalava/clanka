@@ -161,9 +161,9 @@ fn general(s: &App, k: &Kit) -> El {
                 .row(
                     SettingsRow::new("Editor")
                         .description(
-                            "The command a soul.md or a lore entry opens in, such as zed --wait or \
-                             code --wait; the file goes after it. Empty: your shell's VISUAL, \
-                             else EDITOR in Terminal.",
+                            "The command a soul.md or a lore entry opens in, such as `zed --wait` or \
+                             `code --wait`; the file goes after it. Empty: your shell's \
+                             `$VISUAL`, else `$EDITOR` in Terminal.",
                         )
                         .control(
                             TextInput::new(&s.editor_field)
@@ -422,8 +422,7 @@ fn about(s: &App, k: &Kit) -> El {
             col()
                 .w_full()
                 .gap(4.0)
-                // The brand's page title, at the size the Settings window was laid out for.
-                .child(jfalava_ui_rune::page_title(k, "Clanka"))
+                .child(parts::title(k, "Clanka"))
                 .child(
                     rune::text(format!("Version {}", env!("CARGO_PKG_VERSION")))
                         .font(k.ty.ui)

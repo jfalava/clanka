@@ -6,36 +6,10 @@
 
 use clanka_protocol::model::{Level, Memory};
 use jfalava_ui_rune::{Callout, Mark, Tone, label};
-use rune::{Color, El, ScrollSpec, Span, TextStyle, Tx, col, el, rich, row};
+use rune::{Color, El, ScrollSpec, Span, Tx, col, el, rich, row};
 use rune_kit::Kit;
 
-/// `t` in `style` and `ink`, wrapping, with each `` `span` `` drawn as inline code.
-pub fn words(k: &Kit, t: impl Into<String>, style: TextStyle, ink: Color) -> El {
-    let quoted = t.into();
-    let mut plain = String::with_capacity(quoted.len());
-    let mut spans = Vec::new();
-    let mut code_from = None;
-    for c in quoted.chars() {
-        if c != '`' {
-            plain.push(c);
-            continue;
-        }
-        match code_from.take() {
-            None => code_from = Some(plain.len()),
-            Some(start) if start < plain.len() => spans.push(Span {
-                bg: Some(k.c.layer_02),
-                bg_pad: 2.0,
-                ..Span::new(start, plain.len()).mono()
-            }),
-            Some(_) => {}
-        }
-    }
-    // An unmatched backtick is text after all.
-    if let Some(start) = code_from {
-        plain.insert(start, '`');
-    }
-    rich(plain, spans).font(style).color(ink).w_full()
-}
+pub use jfalava_ui_rune::words;
 
 pub fn para(k: &Kit, t: impl Into<String>) -> El {
     words(k, t, k.ty.ui, k.c.text_base)
