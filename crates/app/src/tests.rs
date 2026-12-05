@@ -108,6 +108,25 @@ fn type_text(rt: &mut Runtime<App>, text: &str) {
     settle(rt);
 }
 
+/// The Settings window alone, as `--window settings` renders it.
+fn settings_runtime(state: App) -> Runtime<App> {
+    let spec = rune::AppSpec {
+        fonts: jfalava_ui_rune::FONTS,
+        families: jfalava_ui_rune::FAMILIES,
+        ..rune::AppSpec::new(
+            "settings",
+            (640.0, 700.0),
+            App::new,
+            crate::view::settings::view,
+        )
+    };
+    let mut rt = rune::App::new(spec)
+        .init(move || state)
+        .headless_runtime((640.0, 700.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    rt
+}
+
 fn scene(name: &str) -> App {
     let mut app = App::new();
     let (_, apply) = fixtures::SCENES
@@ -247,10 +266,18 @@ fn a_rollback_runs_only_with_the_name_typed_exactly() {
 
 #[test]
 fn a_protocol_mismatch_is_reported_and_nothing_else_is_asked() {
-    for (theirs, advice) in [
-        (PROTOCOL + 1, "newer than this app. Update the app"),
+    for (theirs, advice, word) in [
+        (
+            PROTOCOL + 1,
+            "newer than this app. Update the app with Check for Updates…",
+            "app too old",
+        ),
         // The command is set as inline code, so the text has no backticks.
-        (PROTOCOL - 1, "Run clanka upgrade on this Mac"),
+        (
+            PROTOCOL - 1,
+            "Run clanka upgrade on this Mac",
+            "clanka too old",
+        ),
     ] {
         let (client, asked) = fake(move |m, send| {
             if let Message::Request { id, .. } = m {
@@ -265,8 +292,11 @@ fn a_protocol_mismatch_is_reported_and_nothing_else_is_asked() {
         });
         settle(&mut rt);
         // The sidebar's tooltip and Settings › Machines both give the advice.
-        let line = crate::view::status_line(&rt.state.machines[0], jfalava_ui_rune::kit(true));
+        let k = jfalava_ui_rune::kit(true);
+        let line = crate::view::status_line(&rt.state.machines[0], k);
         assert!(line.contains(advice), "{line}");
+        // The word beside its name says which end to update.
+        assert_eq!(crate::view::link_word(&rt.state.machines[0], k).0, word);
         assert!(
             rt.state.machines[0].client.is_none(),
             "the connection is closed"
@@ -324,16 +354,20 @@ fn answers_progress_and_errors_come_through_to_the_window() {
         says(rt, "This companion could not be opened: no companion here")
     });
     assert!(!shown(&rt, "progress"), "progress stays after the answer");
-    // A companion that does not open has the machine asked whether the
-    // embedding model is there, the one cause the app can mend.
-    until(&mut rt, "the model's state", |rt| {
-        rt.state.machines[0].model.error.is_some()
+    // The model's state is asked at connect, for Home, and again when a companion
+    // does not open, since the model is the one cause the app can mend.
+    let seen = std::cell::RefCell::new(Vec::new());
+    until(&mut rt, "the model's state again", |_| {
+        let mut seen = seen.borrow_mut();
+        seen.extend(methods(&asked));
+        seen.iter().filter(|m| *m == "embedding.state").count() == 2
     });
     assert_eq!(
-        methods(&asked),
+        seen.into_inner(),
         [
             "hello",
             "list",
+            "embedding.state",
             "overview",
             "memories",
             "doctor.check_facts",
@@ -583,6 +617,7 @@ fn settings_are_kept_and_a_missing_or_broken_file_keeps_the_defaults() {
         theme: Theme::Light,
         zoom: 1.25,
         check_at_launch: false,
+        chores_at_launch: true,
         editor: Some("zed --wait".into()),
         collapsed: ["oci-box".to_owned()].into(),
     };
@@ -596,6 +631,10 @@ fn settings_are_kept_and_a_missing_or_broken_file_keeps_the_defaults() {
     assert!(prefs::load(&file).check_at_launch);
     assert_eq!(prefs::load(&file).editor, None);
     assert!(prefs::load(&file).collapsed.is_empty());
+    assert!(
+        !prefs::load(&file).chores_at_launch,
+        "an older file looks for no chores"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -2728,4 +2767,273 @@ fn check_recall_runs_the_cases_on_the_companions_machine() {
     );
     assert!(says(&rt, "1 of 2 expected memories came up"));
     assert!(says(&rt, "“January”") && says(&rt, "“dentist” at 2"));
+}
+
+/// Settings › Machines: More Info opens one machine's details at a time, and Remove,
+/// which only they hold, removes that machine and forgets it was open.
+#[test]
+fn more_info_opens_one_machine_and_its_remove_removes_it() {
+    let mut rt = settings_runtime(scene("settings-machines"));
+    assert!(!shown(&rt, "machine-details/oci-box"));
+    press(&mut rt, "more/oci-box");
+    assert!(shown(&rt, "machine-details/oci-box"));
+    press(&mut rt, "more/nas");
+    assert!(shown(&rt, "machine-details/nas"));
+    assert!(!shown(&rt, "machine-details/oci-box"), "one at a time");
+    press(&mut rt, "settings-remove/nas");
+    assert!(rt.state.machine("nas").is_none());
+    assert_eq!(rt.state.machine_open, None);
+    assert!(!shown(&rt, "machine-row/nas"));
+}
+
+/// An "Official docs" link asks the system to open its page once.
+#[test]
+fn an_official_docs_link_opens_its_page_once() {
+    let mut rt = runtime(scene("log"));
+    rt.take_url_requests();
+    press(&mut rt, "log-docs");
+    assert_eq!(
+        rt.take_url_requests(),
+        ["https://clanka.jfa.dev/app/companions/#log"]
+    );
+}
+
+/// A fake This Mac for Home: `hello`, `list` (or its failure), the model, and a
+/// tidy look that waits for `release` when one is given.
+fn home_machine(
+    list_fails: bool,
+    release: Option<Receiver<()>>,
+) -> (Client<Purpose>, Receiver<Message>) {
+    fake(move |m, send| {
+        let Message::Request { id, method, .. } = m else {
+            return;
+        };
+        let outcome = match method.as_str() {
+            "hello" => return send(hello(id, PROTOCOL)),
+            "list" if list_fails => Err(RpcError::new(RpcError::NOT_FOUND, "no clanka home")),
+            "list" => Ok(serde_json::to_value(fixtures::listed()).unwrap()),
+            "embedding.state" => Ok(serde_json::to_value(fixtures::model_state(&[])).unwrap()),
+            "tidy" => {
+                if let Some(release) = &release {
+                    let _ = release.recv();
+                }
+                Ok(serde_json::to_value(fixtures::tidy_report()).unwrap())
+            }
+            _ => Ok(json!([])),
+        };
+        send(Message::Response {
+            id: id.clone(),
+            outcome,
+        });
+    })
+}
+
+/// The requests sent so far, method and params.
+fn requests(asked: &Receiver<Message>) -> Vec<(String, Value)> {
+    asked
+        .try_iter()
+        .filter_map(|m| match m {
+            Message::Request { method, params, .. } => Some((method, params)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn launch_asks_for_the_list_and_the_model_and_looks_for_chores_only_with_the_switch_on() {
+    for on in [false, true] {
+        let (client, asked) = home_machine(false, None);
+        let mut app = App::new();
+        app.prefs.chores_at_launch = on;
+        actions::attach(&mut app, THIS_MAC, client);
+        let mut rt = runtime(app);
+        until(&mut rt, "the list and the model", |rt| {
+            let m = &rt.state.machines[0];
+            m.companions.value.is_some()
+                && m.model.value.is_some()
+                && (!on || m.chores.value.is_some())
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        let asked = requests(&asked);
+        let names: Vec<&str> = asked.iter().map(|(m, _)| m.as_str()).collect();
+        if on {
+            assert_eq!(names, ["hello", "list", "embedding.state", "tidy"]);
+            let look = &asked[3].1;
+            assert_eq!(look["companion"], Value::Null);
+            assert_eq!(flags(look), [false; 3], "a look, never a run");
+            assert!(says(&rt, "11 chores left:"));
+        } else {
+            assert_eq!(names, ["hello", "list", "embedding.state"]);
+            assert!(says(&rt, "Open Tidy to look for chores."));
+        }
+    }
+}
+
+#[test]
+fn start_here_shows_only_while_this_mac_answers_with_no_companion() {
+    assert!(!shown(&runtime(scene("home")), "home-start"));
+    assert!(
+        !shown(&runtime(scene("start")), "home-start"),
+        "still connecting"
+    );
+    assert!(!shown(&runtime(scene("home-failed")), "home-start"));
+    let mut rt = runtime(scene("home-first"));
+    assert!(shown(&rt, "home-start"));
+    press(&mut rt, "home-new");
+    let creating = rt.state.creating.as_ref().expect("New companion… opened");
+    assert_eq!(creating.machine, THIS_MAC);
+}
+
+#[test]
+fn homes_buttons_go_where_they_say() {
+    let mut rt = runtime(scene("home"));
+    press(&mut rt, "home-more/nas");
+    assert_eq!(rt.state.settings_tab, crate::state::SettingsTab::Machines);
+    assert_eq!(rt.state.machine_open.as_deref(), Some("nas"));
+
+    let mut rt = runtime(scene("home"));
+    press(&mut rt, "home-add-machine");
+    assert_eq!(rt.state.settings_tab, crate::state::SettingsTab::Machines);
+    assert!(rt.state.adding.is_some(), "Add a machine is open");
+
+    // The link sits in a head that moves the window, and still opens its page once.
+    rt.take_url_requests();
+    press(&mut rt, "home-docs");
+    assert_eq!(rt.take_url_requests(), ["https://clanka.jfa.dev/app/"]);
+
+    let (client, asked) = home_machine(false, None);
+    let mut app = scene("home");
+    app.machines[0].client = Some(client);
+    let mut rt = runtime(app);
+    press(&mut rt, &format!("home-tidy/{THIS_MAC}"));
+    assert_eq!(
+        rt.state.selected,
+        Some(crate::state::Selected::Tidy(THIS_MAC.into()))
+    );
+    until(&mut rt, "the Tidy page's report", |rt| {
+        rt.state.tidy.as_ref().unwrap().report.value.is_some()
+    });
+    assert_eq!(sent(&asked, "tidy").len(), 1);
+}
+
+#[test]
+fn home_names_one_chore_per_companion_first_and_counts_the_rest() {
+    let rt = runtime(scene("home-chores"));
+    assert!(says(&rt, "11 chores left:"));
+    assert!(says(&rt, "Kestrel: Its soul.md's lint warns"));
+    assert!(says(
+        &rt,
+        "Wren: Its vectors are from another embedding model"
+    ));
+    assert!(says(&rt, "Mira: "));
+    assert!(
+        !says(&rt, "Kestrel: 2 nights"),
+        "a second of Kestrel's first"
+    );
+    assert!(says(&rt, "and 8 more."));
+}
+
+#[test]
+fn a_look_still_out_stops_when_a_page_is_chosen_and_the_reports_go() {
+    let (release, released) = channel::<()>();
+    let (client, asked) = home_machine(false, Some(released));
+    let mut app = App::new();
+    app.prefs.chores_at_launch = true;
+    actions::attach(&mut app, THIS_MAC, client);
+    let mut rt = runtime(app);
+    until(&mut rt, "the look", |rt| {
+        rt.state.machines[0].chores.loading.is_some()
+    });
+    assert!(says(&rt, "Looking for chores…"));
+    press(&mut rt, &format!("companion/{THIS_MAC}/{KESTREL}"));
+    assert!(rt.state.machines[0].chores.loading.is_none());
+    release.send(()).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    settle(&mut rt);
+    assert!(
+        rt.state.machines[0].chores.value.is_none(),
+        "the late answer changed what Home has"
+    );
+    let cancelled = asked
+        .try_iter()
+        .any(|m| matches!(m, Message::Notification { method, .. } if method == "$/cancelRequest"));
+    assert!(cancelled, "the look was not stopped");
+
+    // A report already in goes too: it would be stale if Home came back.
+    let mut rt = runtime(scene("home-chores"));
+    rt.update(|s, _| actions::open_toolbox(s));
+    assert!(rt.state.machines[0].chores.value.is_none());
+}
+
+#[test]
+fn a_list_that_fails_leaves_no_spinner_on_home() {
+    let (client, asked) = home_machine(true, None);
+    let mut app = App::new();
+    app.prefs.chores_at_launch = true;
+    actions::attach(&mut app, THIS_MAC, client);
+    let mut rt = runtime(app);
+    until(&mut rt, "the failed list", |rt| {
+        rt.state.machines[0].companions.error.is_some()
+    });
+    settle(&mut rt);
+    assert!(!says(&rt, "Looking for chores…"));
+    assert!(says(&rt, "Open Tidy to look for chores."));
+    assert!(sent(&asked, "tidy").is_empty());
+}
+
+#[test]
+fn home_come_back_to_looks_again_only_on_refresh() {
+    let (client, asked) = home_machine(false, None);
+    let mut app = scene("home");
+    app.prefs.chores_at_launch = true;
+    app.machines[0].client = Some(client);
+    let mut rt = runtime(app);
+    // The page shown is on oci-box, whose rows the sidebar hides while it fails.
+    rt.update(|s, _| actions::select_lore(s, "oci-box".into()));
+    rt.update(|s, _| actions::remove_machine(s, "oci-box"));
+    settle(&mut rt);
+    assert_eq!(rt.state.selected, None, "Home is back");
+    assert!(shown(&rt, &format!("home-machine/{THIS_MAC}")));
+    assert!(!says(&rt, "Looking for chores…"));
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(sent(&asked, "tidy").is_empty());
+
+    // Chores or a download at work on This Mac's Tidy page: a look beside it would race it.
+    rt.update(|s, _| {
+        let mut page = crate::state::TidyPage::new(THIS_MAC);
+        page.status = crate::state::Repair::running("Doing the chores", 9, true);
+        s.tidy = Some(page);
+    });
+    press(&mut rt, "refresh");
+    until(&mut rt, "the list again", |rt| {
+        rt.state.machines[0].companions.loading.is_none()
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    settle(&mut rt);
+    assert!(sent(&asked, "tidy").is_empty(), "a look beside a run");
+    assert!(!says(&rt, "Looking for chores…"));
+
+    // The page idle, Refresh looks.
+    rt.update(|s, _| s.tidy.as_mut().unwrap().status = crate::state::Repair::Idle);
+    press(&mut rt, "refresh");
+    until(&mut rt, "the report", |rt| {
+        rt.state.machines[0].chores.value.is_some()
+    });
+    assert_eq!(sent(&asked, "tidy").len(), 1);
+    assert!(says(&rt, "11 chores left:"));
+}
+
+#[test]
+fn a_failed_this_mac_says_what_to_do_and_try_again_starts_nothing_in_a_test() {
+    let mut rt = runtime(scene("home-failed"));
+    let advice = crate::view::advice(&rt.state.machines[0])
+        .unwrap()
+        .to_owned();
+    let first = advice.split('`').next().unwrap();
+    assert!(says(&rt, first.trim_end()), "{first}");
+    assert!(shown(&rt, &format!("home-more/{THIS_MAC}")));
+    press(&mut rt, &format!("home-retry/{THIS_MAC}"));
+    let mac = &rt.state.machines[0];
+    assert!(mac.client.is_none(), "a test's app started clanka rpc");
+    assert!(matches!(mac.link, Link::Failed(_)));
 }

@@ -52,6 +52,9 @@ pub struct Prefs {
     /// How large the windows draw everything, 1 as designed: one of [`ZOOMS`].
     pub zoom: f32,
     pub check_at_launch: bool,
+    /// Whether Home asks each connected machine for a tidy report, which opens every
+    /// companion there.
+    pub chores_at_launch: bool,
     /// The command a soul.md or lore entry opens in, as a shell runs it with the file after
     /// it; unset, the login shell's VISUAL, then EDITOR in Terminal.
     pub editor: Option<String>,
@@ -75,6 +78,7 @@ impl Default for Prefs {
             theme: Theme::System,
             zoom: 1.0,
             check_at_launch: true,
+            chores_at_launch: false,
             editor: None,
             collapsed: Default::default(),
         }

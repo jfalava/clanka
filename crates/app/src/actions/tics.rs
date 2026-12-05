@@ -12,6 +12,7 @@ use serde_json::Value;
 /// The Toolbox page, from the sidebar's footer or the Clanka menu, as it was left.
 pub fn open_toolbox(app: &mut App) {
     app.menu = None;
+    super::leave_home(app);
     app.selected = Some(Selected::Toolbox);
     if app.tics.is_none() {
         app.tics = Some(Tics {

@@ -30,6 +30,11 @@ enum Go {
     Lore(Option<String>),
 }
 
+/// A chore's title as this page gives it, for Home.
+pub(super) fn chore_title(chore: &Chore, model_missing: bool) -> String {
+    worded(chore, model_missing).0
+}
+
 /// A chore in the app's words: what it is, what to do about it, and where.
 fn worded(chore: &Chore, model_missing: bool) -> (String, String, Go) {
     let n = |count: usize, one: &str, many: &str| text::plural(count, one, many);

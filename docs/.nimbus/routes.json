@@ -21,6 +21,7 @@
     "/app/doctor/index.mdx",
     "/app/draft.png",
     "/app/exported.png",
+    "/app/home.png",
     "/app/imported.png",
     "/app/index.md",
     "/app/index.mdx",
@@ -249,5 +250,5 @@
     "docs": ""
   },
   "opaqueNamespaces": [],
-  "builtAt": "2026-12-05T02:57:29.161Z"
+  "builtAt": "2026-12-05T12:44:18.367Z"
 }

@@ -1065,6 +1065,39 @@ pub const SCENES: &[Scene] = &[
     ("start", |app| {
         app.machines[0].link = Link::Connecting;
     }),
+    // Home, the page the app opens on: the fixture's four machines, the switch off.
+    ("home", machines),
+    // Settings' Look for chores at launch on: This Mac's report in.
+    ("home-chores", |app| {
+        machines(app);
+        app.prefs.chores_at_launch = true;
+        app.machines[0].chores = Data::ready(tidy_report());
+    }),
+    ("home-looking", |app| {
+        machines(app);
+        app.prefs.chores_at_launch = true;
+        app.machines[0].chores.loading = Some(9);
+    }),
+    // This Mac alone, with no companion yet.
+    ("home-first", |app| {
+        let mac = &mut app.machines[0];
+        mac.link = Link::Connected(greeting(clanka_protocol::PROTOCOL, "0.6.0"));
+        mac.companions = Data::ready(Vec::new());
+        mac.model = Data::ready(model_state(&[]));
+    }),
+    ("home-model", |app| {
+        machines(app);
+        app.machines[0].model = Data::ready(model_state(&["model.onnx", "tokenizer.json"]));
+    }),
+    // This Mac's clanka did not start.
+    ("home-failed", |app| {
+        let ended = Ended {
+            status: Some(127),
+            stderr: vec!["env: clanka: No such file or directory".into()],
+        };
+        app.machines[0].link =
+            Link::Failed(actions::failure(crate::machines::THIS_MAC, &ended, false));
+    }),
     ("update-available", |app| {
         update(app, Update::Available("0.7.0".into()));
     }),

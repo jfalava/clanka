@@ -28,11 +28,16 @@ Clanka › Settings… (⌘,) opens Settings in its own window, as do the
 The [shortcuts](/app/#keyboard): Settings (⌘,), Toggle sidebar (⌘B), and
 Zoom larger, smaller and actual size (⌘+, ⌘−, ⌘0).
 
-### Updates
+### At launch
 
 - **Check for updates at launch:** asks GitHub for a newer release when
   Clanka opens. Check for Updates… in the Clanka menu asks whenever you pick
   it. See [Updates](/app/updates/).
+- **Look for chores at launch:** off unless you turn it on. On,
+  [Home](/app/#home) lists what [Tidy](/app/tidy/) finds on each connected
+  machine. Each look opens every companion on the machine, which loads its
+  embedding model there, so it takes longer and more memory than the
+  connection alone.
 
 ## Machines
 
@@ -45,7 +50,8 @@ what to do and what its `clanka` said. **Try Again** connects again, and
 **Remove** forgets a machine you added.
 
 **Add Machine…** offers the hosts in your `~/.ssh/config`, or takes any SSH
-target such as `user@host`.
+target such as `user@host`. [Home](/app/#home)'s **More Info** and **Add
+Machine…** open this tab too.
 
 The app reaches another machine by running `clanka rpc` there over `ssh`, so
 the machine needs SSH with a key that works without a password or a

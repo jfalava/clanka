@@ -13,6 +13,7 @@ use uuid::Uuid;
 /// Shows a machine's Tidy page, read again unless it is the one shown.
 pub fn select_tidy(app: &mut App, machine: String) {
     app.menu = None;
+    super::leave_home(app);
     let shown = Some(Selected::Tidy(machine.clone()));
     let came_back = app.selected != shown;
     app.selected = shown;

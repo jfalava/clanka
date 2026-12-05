@@ -5,6 +5,7 @@
 mod companions;
 mod dialogs;
 mod doctor;
+mod home;
 mod lists;
 mod lore;
 mod memories;
@@ -23,7 +24,7 @@ use clanka_protocol::model::{Listed, Session};
 use jfalava_ui_rune::{
     Callout, KbdGroup, KbdSize, SERIF, Tabs, Tone, UpdateBadge, UpdateState, code, display,
 };
-use parts::{dot, meta, nothing, notice, para};
+use parts::{dot, meta, notice, para};
 use rune::{Color, Cx, El, TextStyle, col, row, text as label};
 use rune_kit::shell::SplitView;
 use rune_kit::{
@@ -52,7 +53,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         }
         Some(Selected::Tidy(_)) if s.tidy.is_some() => tidy::page(s, k, &mut layer),
         Some(Selected::Toolbox) => toolbox::page(s, k, &mut layer),
-        _ => welcome(k),
+        _ => home::page(s, k),
     };
     // A closed sidebar's toggle floats in the bottom left: the page ends above it.
     let main = if s.sidebar.is_open() {
@@ -589,29 +590,6 @@ fn toolbar(s: &App, k: &Kit) -> Toolbar {
         .h(28.0)
         .key("refresh"),
     )
-}
-
-// PAGES
-
-fn page(content: El) -> El {
-    col()
-        .key("page")
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .padding(20.0)
-        .gap(16.0)
-        .child(content)
-}
-
-fn welcome(k: &Kit) -> El {
-    // Nothing on it takes a press, so all of it moves the window.
-    page(nothing(
-        k,
-        "Choose a companion in the sidebar. This Mac's are listed first; add another machine \
-         in Settings › Machines to reach its companions over SSH.",
-    ))
-    .window_drag()
 }
 
 // THE COMPANION

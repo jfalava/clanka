@@ -103,11 +103,14 @@ pub fn scroll(key: &str, content: El) -> El {
         .child(content.pb(20.0))
 }
 
-/// A page's title when the app names the page itself (Lore, Tidy, Toolbox,
-/// Settings' Clanka): the brand's page title, uppercase sans. The serif display
-/// is kept for what people wrote, such as a companion's name.
+/// A page's title when the app names the page itself (Home, Lore, Tidy, Toolbox): the
+/// brand's page title, uppercase sans, at the size of the serif display a companion's
+/// name takes, so every page's head is the same height. The serif is kept for what
+/// people wrote.
 pub fn title(k: &Kit, t: impl Into<String>) -> El {
+    // `DISPLAY`'s size and leading, `PAGE_TITLE`'s tracking of −0.05em.
     jfalava_ui_rune::page_title(k, t)
+        .font(rune::TextStyle::new(34.0, 600.0).tracking(-1.7).lh(38.0))
 }
 
 /// The docs' site, which the app links to rather than quoting the CLI.

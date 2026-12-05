@@ -126,6 +126,16 @@ fn general(s: &App, k: &Kit) -> El {
         })
         .build(k)
         .key("check-at-launch");
+    let chores = Switch::new(s.prefs.chores_at_launch)
+        .label("Look for chores at launch")
+        .hide_label()
+        .standard()
+        .on_toggle(|s: &mut App| {
+            let on = !s.prefs.chores_at_launch;
+            actions::set_chores_at_launch(s, on)
+        })
+        .build(k)
+        .key("chores-at-launch");
     col()
         .w_full()
         .gap(24.0)
@@ -170,7 +180,8 @@ fn general(s: &App, k: &Kit) -> El {
         )
         .child(keyboard(k))
         .child(
-            SettingsGroup::titled("Updates")
+            // Both switches act when the app opens.
+            SettingsGroup::titled("At launch")
                 .row(
                     SettingsRow::new("Check for updates at launch")
                         .description(
@@ -178,6 +189,14 @@ fn general(s: &App, k: &Kit) -> El {
                              Updates… in the Clanka menu asks whenever you pick it.",
                         )
                         .control(check),
+                )
+                .row(
+                    SettingsRow::new("Look for chores at launch")
+                        .description(
+                            "Home lists what Tidy finds on each connected machine. Each look \
+                             opens every companion there, which loads its embedding model.",
+                        )
+                        .control(chores),
                 )
                 .build(k),
         )
@@ -264,16 +283,8 @@ fn machines(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
 fn machine_row(s: &App, m: &Machine, k: &Kit) -> El {
     let (word, ink) = link_word(m, k);
     let open = s.machine_open.as_deref() == Some(m.name.as_str());
-    let summary = match m.link {
-        Link::Connected(_) => word,
-        _ => {
-            let mut w = word;
-            if let Some(first) = w.get_mut(..1) {
-                first.make_ascii_uppercase();
-            }
-            w
-        }
-    };
+    // In lower case, as the sidebar says it: "Clanka" is the app, "clanka" the CLI.
+    let summary = word;
     let name = m.name.clone();
     let more = Button::new(if open { "Less Info" } else { "More Info" })
         .variant(ButtonVariant::Ghost)
@@ -411,7 +422,8 @@ fn about(s: &App, k: &Kit) -> El {
             col()
                 .w_full()
                 .gap(4.0)
-                .child(super::parts::title(k, "Clanka"))
+                // The brand's page title, at the size the Settings window was laid out for.
+                .child(jfalava_ui_rune::page_title(k, "Clanka"))
                 .child(
                     rune::text(format!("Version {}", env!("CARGO_PKG_VERSION")))
                         .font(k.ty.ui)

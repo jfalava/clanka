@@ -69,6 +69,8 @@ pub enum Purpose {
     TidyRun(Chores),
     /// The Tidy page's Download.
     Download,
+    /// The report Home shows a machine's chores from: a look, never a run.
+    HomeChores,
     /// New companion's `init`, Export's `export`, Import's `import` and its
     /// Delete the export's `export.remove`, and Find Tics' `tics`.
     Init,
@@ -247,6 +249,8 @@ pub struct Machine {
     pub companions: Data<Vec<Listed>>,
     /// The embedding model its config.toml names, and the files of it not there.
     pub model: Data<ModelState>,
+    /// What Home lists, while Settings' Look for chores at launch is on.
+    pub chores: Data<TidyReport>,
 }
 
 impl Machine {
@@ -258,6 +262,7 @@ impl Machine {
             client: None,
             companions: Data::default(),
             model: Data::default(),
+            chores: Data::default(),
         }
     }
 

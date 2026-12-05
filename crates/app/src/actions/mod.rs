@@ -14,7 +14,7 @@ use clanka_protocol::model::Forked;
 use clanka_protocol::{
     CheckFacts, Companion, EmbeddingState, Empty, GetDetail, GetOverview, Greeting, Hello, List,
     Log, Memories, MemoryOf, Method, PROTOCOL, Query, Recall, RpcError, Since, SoulGuide, SoulLint,
-    SoulPersona,
+    SoulPersona, Tidy, TidyOrder,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -70,8 +70,11 @@ pub fn start(app: &mut App) {
 }
 
 /// Starts `clanka rpc` for a machine, on this Mac or over SSH, replacing any
-/// connection it had.
+/// connection it had. Only a live app does: a scene's or a test's starts nothing.
 pub fn connect(app: &mut App, name: &str) {
+    if !app.live {
+        return;
+    }
     let waker = app.waker.clone().unwrap_or_else(|| Arc::new(|| {}));
     let Some(machine) = app.machine_mut(name) else {
         return;
@@ -142,7 +145,10 @@ pub fn mismatch(name: &str, greeting: &Greeting) -> String {
              then Try Again."
         )
     } else {
-        format!("Its clanka ({version}) is newer than this app. Update the app, then Try Again.")
+        format!(
+            "Its clanka ({version}) is newer than this app. Update the app with Check for \
+             Updates… in the Clanka menu."
+        )
     }
 }
 
@@ -253,10 +259,14 @@ fn answer(app: &mut App, name: &str, event: Event<Purpose>) {
                 }
                 Ok(greeting) => {
                     machine.link = Link::Connected(greeting);
+                    // An id of the process that ended means nothing to this one.
+                    machine.chores.loading = None;
                     let sent = send::<List>(app, name, &Empty {}, Purpose::List);
                     if let Some(machine) = app.machine_mut(name) {
                         machine.companions.asked(sent);
                     }
+                    // Home says when the model is missing, without opening anything.
+                    load_model(app, name);
                 }
                 Err(why) => {
                     machine.link = Link::Failed(why);
@@ -265,8 +275,17 @@ fn answer(app: &mut App, name: &str, event: Event<Purpose>) {
             }
         }
         Purpose::List => {
+            let listed = outcome.is_ok();
             if let Some(machine) = app.machine_mut(name) {
                 take(&mut machine.companions, id, outcome);
+            }
+            if listed {
+                look_for_chores(app, name);
+            }
+        }
+        Purpose::HomeChores => {
+            if let Some(machine) = app.machine_mut(name) {
+                take(&mut machine.chores, id, outcome);
             }
         }
         Purpose::Overview(c) => {
@@ -694,7 +713,9 @@ pub fn refresh(app: &mut App) {
         .collect();
     for (name, connected) in names {
         if connected {
+            // Its answer looks for chores again while Home shows.
             list_machine(app, &name);
+            load_model(app, &name);
         } else if app.live
             && app
                 .machine(&name)
@@ -711,10 +732,57 @@ pub fn refresh(app: &mut App) {
     }
 }
 
+// HOME
+
+/// Asks a connected machine for the tidy report Home lists its chores from: a
+/// look, never a run, only while Home shows and Settings' switch is on. A look
+/// still out is replaced. Not beside chores or a download at work on that
+/// machine's Tidy page: a look beside a run would race it.
+fn look_for_chores(app: &mut App, name: &str) {
+    let busy = app
+        .tidy
+        .as_ref()
+        .is_some_and(|p| p.machine == name && p.busy());
+    if !app.prefs.chores_at_launch || app.selected.is_some() || busy {
+        return;
+    }
+    let old = app.machine_mut(name).and_then(|m| m.chores.loading.take());
+    if let (Some(old), Some(client)) = (old, client_of(app, name)) {
+        client.abandon(old);
+    }
+    let order = TidyOrder {
+        companion: None,
+        apply: false,
+        sleep: false,
+        strike_repeats: false,
+    };
+    let sent = send::<Tidy>(app, name, &order, Purpose::HomeChores);
+    if let Some(m) = app.machine_mut(name) {
+        m.chores.asked(sent);
+    }
+}
+
+/// Another page is chosen: a look still out is stopped, so it never runs beside
+/// the Tidy page's own, and the reports go. Home comes back only when the page
+/// shown was on a machine that is removed, and by then they may be stale.
+pub(crate) fn leave_home(app: &mut App) {
+    let names: Vec<String> = app.machines.iter().map(|m| m.name.clone()).collect();
+    for name in names {
+        let old = app.machine_mut(&name).and_then(|m| m.chores.loading.take());
+        if let (Some(old), Some(client)) = (old, client_of(app, &name)) {
+            client.abandon(old);
+        }
+        if let Some(m) = app.machine_mut(&name) {
+            m.chores = Data::default();
+        }
+    }
+}
+
 // CHOOSING
 
 pub fn select_companion(app: &mut App, key: CompanionKey, name: String) {
     app.menu = None;
+    leave_home(app);
     app.selected = Some(Selected::Companion(key.clone()));
     if app.open.as_ref().is_some_and(|o| o.key == key) {
         return;
@@ -874,6 +942,9 @@ pub fn remove_machine(app: &mut App, name: &str) {
     if app.tidy.as_ref().is_some_and(|p| p.machine == name) {
         app.tidy = None;
     }
+    if app.machine_open.as_deref() == Some(name) {
+        app.machine_open = None;
+    }
     if app.drafting.as_ref().is_some_and(|d| d.machine == name) {
         app.drafting = None;
     }
@@ -963,6 +1034,26 @@ pub fn toggle_machine(app: &mut App, name: &str) {
 pub fn set_check_at_launch(app: &mut App, on: bool) {
     app.prefs.check_at_launch = on;
     save_prefs(app);
+}
+
+/// Settings' Look for chores at launch: on while Home shows, every connected
+/// machine is looked at now; off, what Home lists goes, and a look still out stops.
+pub fn set_chores_at_launch(app: &mut App, on: bool) {
+    app.prefs.chores_at_launch = on;
+    save_prefs(app);
+    if on {
+        let connected: Vec<String> = app
+            .machines
+            .iter()
+            .filter(|m| matches!(m.link, Link::Connected(_)))
+            .map(|m| m.name.clone())
+            .collect();
+        for name in connected {
+            look_for_chores(app, &name);
+        }
+    } else {
+        leave_home(app);
+    }
 }
 
 fn save_prefs(app: &App) {

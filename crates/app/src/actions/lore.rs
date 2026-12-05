@@ -20,6 +20,7 @@ const FAILED: &str = "The change did not go through";
 /// Shows a machine's lore, read again unless it is the one shown.
 pub fn select_lore(app: &mut App, machine: String) {
     app.menu = None;
+    super::leave_home(app);
     app.selected = Some(Selected::Lore(machine.clone()));
     if app.lore.as_ref().is_some_and(|p| p.machine == machine) {
         return;
