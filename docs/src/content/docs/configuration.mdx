@@ -23,7 +23,9 @@ On Linux:
 | `~/.local/share/clanka/snapshots/<id>/`   | Each companion's [snapshots](/cli/doctor/#snapshot).                                        |
 
 On macOS, config and data both live in
-`~/Library/Application Support/clanka`.
+`~/Library/Application Support/clanka`. On Windows, config is in
+`%LOCALAPPDATA%\clanka\config` and data in `%LOCALAPPDATA%\clanka\data`; see
+[Windows](/windows/#files). [`CLANKA_HOME`](#clanka_home) moves both.
 
 ## `[model]`
 
@@ -314,11 +316,14 @@ store = "file"
 
 ### `store`
 
-`secret-service` puts the key in the Secret Service (the login keychain on
-macOS), under the service `clanka`. `file` puts it in
+`secret-service` puts the key in the system's key store, under the service
+`clanka`: the Secret Service on Linux, the login keychain on macOS, and
+Windows Credential Manager on Windows. `file` puts it in
 `~/.config/clanka/keys/<id>.key`, a file only you can read, for a machine
-with no Secret Service. The upload token goes to the same place, as
-`diagnostics-upload-token` or `keys/diagnostics.token`.
+with no key store. On Windows the file has your profile's permissions and
+clanka does not check them; see [Windows](/windows/#keys). The upload token
+goes to the same place, as `diagnostics-upload-token` or
+`keys/diagnostics.token`.
 
 - Default: `secret-service`
 
@@ -427,4 +432,16 @@ title. The [progress row](/cli/#progress) stays.
 
 ```sh
 CLANKA_PROGRAM_STATUS=0 clanka chat ~/.config/clanka/souls/<id>.md
+```
+
+### `CLANKA_HOME`
+
+A directory to keep everything in, on every system: config goes in
+`<dir>/config` and data in `<dir>/data`, in place of the [files](#files)
+above. An empty value counts as unset.
+
+- Default: unset
+
+```sh
+CLANKA_HOME=/tmp/clanka-try clanka init Nova
 ```

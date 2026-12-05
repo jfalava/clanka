@@ -75,8 +75,9 @@ model = "some-model"
 api_key_env = "CLANKA_MODEL_API_KEY" # the environment variable holding the key
 ```
 
-The database key goes in the Secret Service (the login keychain on macOS). On a
-machine without one, add `[keys]` with `store = "file"` before `clanka init`.
+The database key goes in the Secret Service (the login keychain on macOS,
+Windows Credential Manager on Windows). On a machine without one, add `[keys]`
+with `store = "file"` before `clanka init`.
 
 Every command explains itself: `clanka help <command>`.
 
@@ -135,9 +136,10 @@ cargo test --workspace --exclude clanka-app
 
 The tests need no model provider, keyring, Hermes or network. CI's `rust` job
 runs the same three commands on Linux, and its `windows` job the lint and
-tests on Windows (`windows-2025`), from the runner's PowerShell: the vendored
-OpenSSL needs Strawberry Perl, not Git Bash's. Building on Windows needs
-Visual Studio Build Tools with the C++ workload, Strawberry Perl and a Python
+tests on Windows (`windows-2025`), from the runner's PowerShell: under Git
+Bash `perl` is MSYS's, which fails the vendored OpenSSL's Configure. Building
+on Windows needs Visual Studio Build Tools with the C++ workload, Strawberry
+Perl (or another Perl that OpenSSL accepts) with NASM on `PATH`, and a Python
 3.11 or later for `crates/py` (`PYO3_PYTHON` names it when `python` is not on
 `PATH`).
 

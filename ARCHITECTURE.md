@@ -248,7 +248,7 @@ The Bun workspace is the root `package.json`. One Alchemy stack deploys all of i
 ## State
 
 - The companion database: one file per companion in clanka's data directory, named by the companion's ID. Only `crates/core` reads or writes it, from every process that holds a `Companion`: the Hermes plugin, `clanka chat`, `clanka mcp`, `clanka rpc` and the CLI commands, several at once. State they must agree on (the doctor's freeze, the accepted persona) is read from the database on each call, never cached. The transcript is append-only, and every change to mood, notes and soul sections is a new row, so the doctor can roll back.
-- The database key: an entry `clanka` / `<companion id>` in the Secret Service or the macOS keychain, or a key file when config.toml sets `store = "file"`. Written by `clanka init` and `clanka import`, read by `crates/cli/src/setup.rs`.
+- The database key: an entry `clanka` / `<companion id>` in the Secret Service, the macOS keychain or Windows Credential Manager (a generic credential named `<companion id>.clanka`), or a key file when config.toml sets `store = "file"`. Written by `clanka init` and `clanka import`, read by `crates/cli/src/setup.rs`.
 - soul.md: written by the person. `clanka init` writes the template once; the core only reads and hashes it.
 - Lore: one directory for every companion on the machine. The person writes each entry's Markdown; companions append to its ledger beside it (`crates/core/src/lore.rs`).
 - config.toml and the embedding model files: read by `crates/cli/src/setup.rs`; `clanka init` and `clanka embedding` download the model.

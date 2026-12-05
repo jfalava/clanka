@@ -50,6 +50,7 @@
     "src/content/docs/plugins/mcp.mdx",
     "src/content/docs/souls/creating-a-soul.mdx",
     "src/content/docs/souls/traits.mdx",
-    "src/content/docs/souls/writing-a-persona.mdx"
+    "src/content/docs/souls/writing-a-persona.mdx",
+    "src/content/docs/windows.mdx"
   ]
 }

@@ -8,16 +8,19 @@ clanka init [--from <file>] <name>
 ```
 
 Downloads the embedding model if it is missing, then stores a random
-database key in the Secret Service (service `clanka`) and writes a `soul.md`
-template under `~/.config/clanka/souls/` with a fresh ID and doctor token. A
-download that fails makes nothing, so running it again makes no second
-companion. The database itself is created the first time the companion
+database key in the system's key store (the Secret Service on Linux, the login
+keychain on macOS, Windows Credential Manager on Windows) and writes a
+`soul.md` template under `~/.config/clanka/souls/` with a fresh ID and
+doctor token. A download that fails makes nothing, so running it again makes
+no second companion. The database itself is created the first time the companion
 opens.
 
 Prints the `soul.md` path that every other command takes.
 
-On a machine with no Secret Service, set
-[`[keys] store = "file"`](/configuration/#keys) in `config.toml` first.
+On a machine with no key store, set
+[`[keys] store = "file"`](/configuration/#keys) in `config.toml` first: the
+key then goes in `~/.config/clanka/keys/<id>.key`, a file only you can read
+(mode 0600; on Windows it has your profile's permissions).
 
 ## Arguments
 

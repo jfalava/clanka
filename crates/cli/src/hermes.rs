@@ -424,8 +424,13 @@ pub fn profile(profile: &str, soul_path: &Path, runs: Runs) -> Result<()> {
     let home = home()?;
     let source = home.join("plugins").join("clanka");
     if !source.join(EXTENSION).is_file() {
+        let installer = if cfg!(windows) {
+            r"hermes\install.ps1"
+        } else {
+            "hermes/install.sh"
+        };
         bail!(
-            "no clanka plugin at {}; run hermes/install.sh first",
+            "no clanka plugin at {}; run {installer} first",
             source.display()
         );
     }

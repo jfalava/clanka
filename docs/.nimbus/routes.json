@@ -252,6 +252,7 @@
     "/og/souls/creating-a-soul.png",
     "/og/souls/traits.png",
     "/og/souls/writing-a-persona.png",
+    "/og/windows.png",
     "/plugins/hermes",
     "/plugins/hermes/index.md",
     "/plugins/hermes/index.mdx",
@@ -270,7 +271,10 @@
     "/souls/traits/index.mdx",
     "/souls/writing-a-persona",
     "/souls/writing-a-persona/index.md",
-    "/souls/writing-a-persona/index.mdx"
+    "/souls/writing-a-persona/index.mdx",
+    "/windows",
+    "/windows/index.md",
+    "/windows/index.mdx"
   ],
   "redirects": [],
   "redirectPages": [],
@@ -279,5 +283,5 @@
     "docs": ""
   },
   "opaqueNamespaces": [],
-  "builtAt": "2026-12-05T21:10:48.946Z"
+  "builtAt": "2026-12-05T21:52:42.100Z"
 }
