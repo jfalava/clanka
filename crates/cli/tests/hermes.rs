@@ -43,11 +43,10 @@ fn compiled_stand_in() -> &'static Path {
     })
 }
 
-/// Puts the stand-in in `dir/bin` as `name`; a `hermes` behaves as `flavour`
+/// Puts the stand-in in `bin` as `name`; a `hermes` behaves as `flavour`
 /// says (see `tests/hermes/stand_in.rs`).
-fn stand_in(dir: &Path, name: &str, flavour: Option<&str>) {
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
+fn stand_in(bin: &Path, name: &str, flavour: Option<&str>) {
+    std::fs::create_dir_all(bin).unwrap();
     let program = bin.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     std::fs::copy(compiled_stand_in(), &program).unwrap();
     if let Some(flavour) = flavour {
@@ -90,7 +89,7 @@ fn clanka_hermes(dir: &Path, home: &Path, args: &[&str]) -> Output {
 fn hermes_profile_that_fails_removes_only_a_profile_it_made() {
     let dir = tempfile::tempdir().unwrap();
     let home = hermes_home(dir.path());
-    stand_in(dir.path(), "hermes", Some("plain"));
+    stand_in(&dir.path().join("bin"), "hermes", Some("plain"));
     let soul = soul(dir.path());
     let run = || {
         let output = clanka_hermes(
@@ -119,11 +118,36 @@ fn hermes_profile_that_fails_removes_only_a_profile_it_made() {
 }
 
 #[test]
+fn hermes_off_path_is_run_from_where_its_installer_puts_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = hermes_home(dir.path());
+    let installed = if cfg!(windows) {
+        home.join("bin")
+    } else {
+        dir.path().join(".local").join("bin")
+    };
+    stand_in(&installed, "hermes", Some("plain"));
+    // PATH is an empty directory.
+    std::fs::create_dir_all(dir.path().join("bin")).unwrap();
+    let soul = soul(dir.path());
+
+    let output = clanka_hermes(
+        dir.path(),
+        &home,
+        &["profile", "nova", soul.to_str().unwrap()],
+    );
+    // Only the stand-in answers this way: it made the profile and refused the plugin.
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains("no uv.lock"), "{error}");
+    assert!(error.contains("removed again"), "{error}");
+}
+
+#[test]
 fn hermes_refresh_updates_the_profiles_clanka_made_and_restarts_what_runs_them() {
     let dir = tempfile::tempdir().unwrap();
     let home = hermes_home(dir.path());
-    stand_in(dir.path(), "hermes", Some("settled"));
-    stand_in(dir.path(), "systemctl", None);
+    stand_in(&dir.path().join("bin"), "hermes", Some("settled"));
+    stand_in(&dir.path().join("bin"), "systemctl", None);
     let soul = soul(dir.path());
     let read = |path: &Path| std::fs::read_to_string(path).unwrap();
     let profile = |name: &str| {
@@ -193,7 +217,7 @@ fn hermes_refresh_gives_the_memory_task_the_reply_effort_unless_it_has_one() {
     const MEMORY: &str = "auxiliary.clanka_memory.reasoning_effort";
     let dir = tempfile::tempdir().unwrap();
     let home = hermes_home(dir.path());
-    stand_in(dir.path(), "hermes", Some("settled"));
+    stand_in(&dir.path().join("bin"), "hermes", Some("settled"));
     let soul = soul(dir.path());
     // A companion's profile whose config has these keys, as `config get` prints them.
     let profile = |name: &str, config: &[(&str, &str)]| {

@@ -694,18 +694,19 @@ fn set_up_nightshade(
 }
 
 /// This binary's path as the agent types it in its terminal, a POSIX shell
-/// everywhere (Git's bash on Windows): forward slashes, quoted when it has a
-/// space.
+/// everywhere (Git's bash on Windows): forward slashes, quoted as Python's
+/// `shlex.quote` does, which Hermes uses for paths.
 fn shell_word(path: &str) -> String {
     let path = if cfg!(windows) {
         path.replace('\\', "/")
     } else {
         path.to_owned()
     };
-    if path.contains(' ') {
-        format!("\"{path}\"")
-    } else {
+    let safe = |c: char| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c);
+    if !path.is_empty() && path.chars().all(safe) {
         path
+    } else {
+        format!("'{}'", path.replace('\'', r#"'"'"'"#))
     }
 }
 
@@ -1012,15 +1013,26 @@ mod tests {
 
     #[test]
     fn the_agent_gets_a_path_its_shell_runs_whole() {
-        assert_eq!(shell_word("/usr/local/bin/clanka"), "/usr/local/bin/clanka");
         assert_eq!(
-            shell_word("/Users/a b/.local/bin/clanka"),
-            "\"/Users/a b/.local/bin/clanka\""
+            shell_word("/home/a_b/.local/bin/clanka-1.0+x@y=z,w%"),
+            "/home/a_b/.local/bin/clanka-1.0+x@y=z,w%"
+        );
+        assert_eq!(shell_word("/Users/a b/clanka"), "'/Users/a b/clanka'");
+        assert_eq!(shell_word("/Users/a(b)/clanka"), "'/Users/a(b)/clanka'");
+        assert_eq!(shell_word("/Users/$b/clanka"), "'/Users/$b/clanka'");
+        assert_eq!(
+            shell_word("/Users/o'neil/clanka"),
+            r#"'/Users/o'"'"'neil/clanka'"#
         );
         #[cfg(windows)]
         assert_eq!(
             shell_word(r"C:\Program Files\clanka\clanka.exe"),
-            "\"C:/Program Files/clanka/clanka.exe\""
+            "'C:/Program Files/clanka/clanka.exe'"
+        );
+        #[cfg(windows)]
+        assert_eq!(
+            shell_word(r"C:\Users\ab\clanka.exe"),
+            "C:/Users/ab/clanka.exe"
         );
     }
 }
