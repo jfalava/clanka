@@ -1351,11 +1351,12 @@ mod tests {
         assert!(err.contains("chmod 600"), "{err}");
     }
 
-    /// The access entries of `file` as `icacls /save` writes them, in a form
-    /// that does not depend on the system's language: `(A;ID;FA;;;SY)` and
-    /// the like. Read by another means than the code that set them.
+    /// The access list of `file` as `icacls /save` writes it, in a form that
+    /// does not depend on the system's language: its flags (`P` when nothing
+    /// is inherited, `AI` and the like) and its entries, such as
+    /// `A;ID;FA;;;SY`. Read by another means than the code that set them.
     #[cfg(windows)]
-    fn access_entries(file: &Path) -> Vec<String> {
+    fn access_list(file: &Path) -> (String, Vec<String>) {
         let out = file.with_extension("acl");
         let status = std::process::Command::new("icacls")
             .arg(file)
@@ -1375,14 +1376,17 @@ mod tests {
             .collect();
         let saved = String::from_utf16(&utf16).unwrap();
         let dacl = saved.lines().nth(1).unwrap().trim().to_owned();
-        assert!(dacl.starts_with("D:"), "{saved}");
-        let mut entries: Vec<String> = dacl
+        let (flags, list) = dacl
+            .strip_prefix("D:")
+            .and_then(|dacl| dacl.split_once('('))
+            .unwrap_or_else(|| panic!("{saved}"));
+        let mut entries: Vec<String> = format!("({list}")
             .split('(')
             .skip(1)
             .map(|entry| entry.trim_end_matches(')').to_owned())
             .collect();
         entries.sort();
-        entries
+        (flags.to_owned(), entries)
     }
 
     #[cfg(windows)]
@@ -1395,10 +1399,17 @@ mod tests {
         let line = String::from_utf8(output.stdout).unwrap();
         let sid = line.trim().rsplit(',').next().unwrap().trim_matches('"');
         assert!(sid.starts_with("S-1-"), "{line}");
+        // The list text names this machine's built-in Administrator and Guest
+        // accounts by alias, as on a CI runner, which runs as the former.
+        let user = match sid.rsplit('-').next() {
+            Some("500") => "LA",
+            Some("501") => "LG",
+            _ => sid,
+        };
         let mut own = vec![
             "A;;FA;;;BA".to_owned(),
             "A;;FA;;;SY".to_owned(),
-            format!("A;;FA;;;{sid}"),
+            format!("A;;FA;;;{user}"),
         ];
         own.sort();
 
@@ -1409,20 +1420,25 @@ mod tests {
         let id = Uuid::from_u128(7);
         let file = paths.config.join("keys").join(format!("{id}.key"));
 
-        // The control: a file written plainly beside it inherits the folder's.
+        // The control: a file written plainly beside it has an unprotected
+        // list, which takes what its folder passes on (here nothing may be
+        // passed on, and it gets the process's default list instead).
         let plain = paths.config.join("keys").join("plain.txt");
         keys.store(id, "abc123").unwrap();
         std::fs::write(&plain, "x").unwrap();
-        let inherited = access_entries(&plain);
-        assert!(
-            inherited.iter().any(|entry| entry.contains(";ID;")),
-            "{inherited:?}"
-        );
+        let (flags, entries) = access_list(&plain);
+        assert!(!flags.contains('P'), "{flags} {entries:?}");
 
-        assert_eq!(access_entries(&file), own);
+        // Protected, so nothing is inherited now or later, and exactly the three.
+        let protected = |file: &Path| {
+            let (flags, entries) = access_list(file);
+            assert!(flags.contains('P'), "{flags} {entries:?}");
+            entries
+        };
+        assert_eq!(protected(&file), own);
         // Replacing it keeps an access list of its own.
         keys.store(id, "def456").unwrap();
-        assert_eq!(access_entries(&file), own);
+        assert_eq!(protected(&file), own);
         assert_eq!(keys.key(id).unwrap(), "def456");
     }
 
