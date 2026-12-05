@@ -225,6 +225,13 @@ export const crates = [
     "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
   },
   {
+    "name": "windows-sys",
+    "version": "0.61.2",
+    "license": "MIT OR Apache-2.0",
+    "licenseUrl": "https://github.com/microsoft/windows-rs/blob/master/crates/libs/sys/license-apache-2.0",
+    "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
+  },
+  {
     "name": "zbus-secret-service-keyring-store",
     "version": "1.0.1",
     "license": "MIT OR Apache-2.0",

@@ -84,11 +84,19 @@ token is `diagnostics-upload-token.clanka`. Both show in
 
 With `[keys] store = "file"`, the key goes in
 `%LOCALAPPDATA%\clanka\config\keys\<id>.key` instead. On Linux and macOS
-that file is mode 0600 and clanka refuses one that others can read. Windows
-has no such mode: the file takes the permissions of its folder, which on a
-default profile only you, administrators and the system can read. A program
-that has granted another group access to `%LOCALAPPDATA%` gives that group
-the key files too, and clanka checks nothing.
+that file is mode 0600 and clanka refuses one that others can read. On
+Windows clanka writes the file with permissions of its own: only you,
+administrators and the system can read it, whatever its folder allows. It
+does not check them when it reads the file, so a key file you copied in or
+whose permissions you changed is read as it is. The diagnostics upload token
+and the key in a [`clanka export`](/cli/export/) directory are written the
+same way.
+
+The other files clanka writes take the permissions of their folder, which on
+a default profile only you, administrators and the system can read: the
+databases and their snapshots, each `soul.md`, the diagnostics log and the
+`.env` it writes into a Hermes profile. A program that grants another group
+access to `%LOCALAPPDATA%` gives that group those files too.
 
 A program that runs without you logged on, such as a scheduled task set to
 run whether or not you are, may not reach Credential Manager. Keep the keys

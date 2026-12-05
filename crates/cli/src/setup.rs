@@ -390,8 +390,8 @@ pub enum KeyStore {
     /// A file only you can read, `keys/<id>.key` beside config.toml, for a
     /// machine with no Secret Service. Whoever can read your files can then
     /// read the database too: the key no longer waits on your login. On
-    /// Windows the file has no mode of its own: it inherits the access list of
-    /// your profile, which keeps other users out.
+    /// Windows it is written with an access list of its own (you, administrators
+    /// and the system), which reading does not check.
     File,
 }
 
@@ -602,8 +602,8 @@ impl Keys {
     }
 
     /// The secret in `path`, if the file is there. On Unix a file others can
-    /// read is refused; Windows has no mode bits to check, and the file is as
-    /// private as the profile directory whose access list it inherits.
+    /// read is refused. On Windows nothing is checked: [`write_private`] gives
+    /// the file an access list of its own, and one changed since is read as is.
     fn read_file(path: &Path) -> Result<Option<String>> {
         let key = match std::fs::read_to_string(path) {
             Ok(key) => key,
@@ -731,29 +731,170 @@ impl Keys {
 }
 
 /// Writes a file only its owner can read, in a directory only they can enter.
-/// Replaces an existing file. On Windows both inherit the access list of the
-/// directory they are made in, which under the user's profile keeps other
-/// users out.
+/// Replaces an existing file. On Windows the file gets an access list of its
+/// own (see [`create_new_private`]); the directory keeps the one it inherits,
+/// which shows the files' names but not their content.
 pub fn write_private(dir: &Path, path: &Path, content: &str) -> std::io::Result<()> {
     use std::io::Write;
     let mut dir_options = std::fs::DirBuilder::new();
     dir_options.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        dir_options.mode(0o700);
+    }
+    dir_options.create(dir)?;
+    // Written whole and renamed: a key is never half there. The rename keeps
+    // the file's permissions, on Windows its own access list too.
+    let partial = path.with_extension("part");
+    let _ = std::fs::remove_file(&partial);
+    let mut file = create_new_private(&partial)?;
+    file.write_all(content.as_bytes())?;
+    file.sync_all()?;
+    std::fs::rename(&partial, path)
+}
+
+/// Creates `path`, which must not exist yet, for writing, with mode 0600.
+#[cfg(not(windows))]
+fn create_new_private(path: &Path) -> std::io::Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-        dir_options.mode(0o700);
+        use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    dir_options.create(dir)?;
-    // Written whole and renamed: a key is never half there.
-    let partial = path.with_extension("part");
-    let _ = std::fs::remove_file(&partial);
-    let mut file = options.open(&partial)?;
-    file.write_all(content.as_bytes())?;
-    file.sync_all()?;
-    std::fs::rename(&partial, path)
+    options.open(path)
+}
+
+/// Creates `path`, which must not exist yet, for writing, with an access list
+/// of its own: full control for the current user, administrators and the
+/// system, and nothing inherited from the directory. The list is set in the
+/// call that creates the file, because a handle opened on the empty file
+/// before a later change would keep its access and read what is written.
+///
+/// The path goes to `CreateFileW` as it is, without the `\\?\` prefix std
+/// adds for long paths, so a path over 260 characters fails here, loudly and
+/// with nothing written. Key paths that long need a `CLANKA_HOME` of about
+/// 200 characters; this is a known limit, not an oversight.
+#[cfg(windows)]
+fn create_new_private(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::{FromRawHandle, RawHandle};
+    use windows_sys::Win32::Foundation::{GENERIC_WRITE, INVALID_HANDLE_VALUE, LocalFree};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+    use windows_sys::Win32::Storage::FileSystem::{
+        CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE,
+    };
+
+    let wide = |s: &std::ffi::OsStr| s.encode_wide().chain([0]).collect::<Vec<u16>>();
+    // P: protected, so nothing is inherited; FA: full access.
+    let sddl = format!(
+        "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;{})",
+        current_user_sid()?
+    );
+    let sddl = wide(sddl.as_ref());
+    let path = wide(path.as_os_str());
+    let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    // SAFETY: `sddl` is a NUL-terminated UTF-16 string that outlives the
+    // call, and `descriptor` is a valid place for the result.
+    let ok = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut descriptor,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: descriptor,
+        bInheritHandle: 0,
+    };
+    // SAFETY: `path` is NUL-terminated UTF-16, `attributes` points at the
+    // descriptor converted above, which is still allocated, and the template
+    // handle may be null. The sharing is what std's `OpenOptions` asks for.
+    let handle = unsafe {
+        CreateFileW(
+            path.as_ptr(),
+            GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            &attributes,
+            CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL,
+            std::ptr::null_mut(),
+        )
+    };
+    let created = if handle == INVALID_HANDLE_VALUE {
+        Err(std::io::Error::last_os_error())
+    } else {
+        // SAFETY: `handle` was just opened and nothing else owns it.
+        Ok(unsafe { std::fs::File::from_raw_handle(handle as RawHandle) })
+    };
+    // SAFETY: the system allocated `descriptor` with LocalAlloc, and the file
+    // holds a copy of it, so it is freed once and not used again.
+    unsafe { LocalFree(descriptor) };
+    created
+}
+
+/// The current user's security identifier, as in `S-1-5-21-…`.
+#[cfg(windows)]
+fn current_user_sid() -> std::io::Result<String> {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    let mut token: HANDLE = std::ptr::null_mut();
+    // SAFETY: the pseudo-handle of the current process needs no closing, and
+    // `token` is a valid place for the new handle.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let sid = (|| {
+        let mut len = 0u32;
+        // SAFETY: a null buffer of length 0 asks only for the length needed;
+        // the call fails, as expected, and sets `len`.
+        unsafe { GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut len) };
+        // u64s, so the buffer is aligned for TOKEN_USER and the pointers in it.
+        let mut buffer = vec![0u64; (len as usize).div_ceil(8)];
+        // SAFETY: `buffer` holds at least `len` bytes and is aligned for
+        // TOKEN_USER.
+        let ok = unsafe {
+            GetTokenInformation(token, TokenUser, buffer.as_mut_ptr().cast(), len, &mut len)
+        };
+        if ok == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: the call above wrote a TOKEN_USER at the start of `buffer`,
+        // whose SID points into `buffer`, which is alive until this returns.
+        let user = unsafe { &*buffer.as_ptr().cast::<TOKEN_USER>() };
+        let mut text: windows_sys::core::PWSTR = std::ptr::null_mut();
+        // SAFETY: `user.User.Sid` is a valid SID, and `text` a valid place
+        // for the string the system allocates.
+        if unsafe { ConvertSidToStringSidW(user.User.Sid, &mut text) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: `text` is a NUL-terminated UTF-16 string from the system;
+        // it is read up to the NUL, then freed with LocalFree once.
+        let sid = unsafe {
+            let len = (0..).take_while(|&i| *text.add(i) != 0).count();
+            let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
+            LocalFree(text.cast());
+            sid
+        };
+        Ok(sid)
+    })();
+    // SAFETY: `token` was opened above and is closed once.
+    unsafe { CloseHandle(token) };
+    sid
 }
 
 impl KeySource for Keys {
@@ -1208,6 +1349,81 @@ mod tests {
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
         let err = keys.key(id).unwrap_err().to_string();
         assert!(err.contains("chmod 600"), "{err}");
+    }
+
+    /// The access entries of `file` as `icacls /save` writes them, in a form
+    /// that does not depend on the system's language: `(A;ID;FA;;;SY)` and
+    /// the like. Read by another means than the code that set them.
+    #[cfg(windows)]
+    fn access_entries(file: &Path) -> Vec<String> {
+        let out = file.with_extension("acl");
+        let status = std::process::Command::new("icacls")
+            .arg(file)
+            .arg("/save")
+            .arg(&out)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let bytes = std::fs::read(&out).unwrap();
+        std::fs::remove_file(&out).unwrap();
+        let utf16: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| u16::from_le_bytes(*b))
+            .collect();
+        let saved = String::from_utf16(&utf16).unwrap();
+        let dacl = saved.lines().nth(1).unwrap().trim().to_owned();
+        assert!(dacl.starts_with("D:"), "{saved}");
+        let mut entries: Vec<String> = dacl
+            .split('(')
+            .skip(1)
+            .map(|entry| entry.trim_end_matches(')').to_owned())
+            .collect();
+        entries.sort();
+        entries
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_key_file_is_readable_by_its_user_administrators_and_the_system_only() {
+        let output = std::process::Command::new("whoami")
+            .args(["/user", "/fo", "csv", "/nh"])
+            .output()
+            .unwrap();
+        let line = String::from_utf8(output.stdout).unwrap();
+        let sid = line.trim().rsplit(',').next().unwrap().trim_matches('"');
+        assert!(sid.starts_with("S-1-"), "{line}");
+        let mut own = vec![
+            "A;;FA;;;BA".to_owned(),
+            "A;;FA;;;SY".to_owned(),
+            format!("A;;FA;;;{sid}"),
+        ];
+        own.sort();
+
+        let root = tempfile::tempdir().unwrap();
+        let paths = paths(root.path());
+        let config: Config = toml::from_str("[keys]\nstore = \"file\"\n").unwrap();
+        let keys = Keys::new(&paths, &config);
+        let id = Uuid::from_u128(7);
+        let file = paths.config.join("keys").join(format!("{id}.key"));
+
+        // The control: a file written plainly beside it inherits the folder's.
+        let plain = paths.config.join("keys").join("plain.txt");
+        keys.store(id, "abc123").unwrap();
+        std::fs::write(&plain, "x").unwrap();
+        let inherited = access_entries(&plain);
+        assert!(
+            inherited.iter().any(|entry| entry.contains(";ID;")),
+            "{inherited:?}"
+        );
+
+        assert_eq!(access_entries(&file), own);
+        // Replacing it keeps an access list of its own.
+        keys.store(id, "def456").unwrap();
+        assert_eq!(access_entries(&file), own);
+        assert_eq!(keys.key(id).unwrap(), "def456");
     }
 
     #[test]

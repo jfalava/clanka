@@ -320,8 +320,9 @@ store = "file"
 `clanka`: the Secret Service on Linux, the login keychain on macOS, and
 Windows Credential Manager on Windows. `file` puts it in
 `~/.config/clanka/keys/<id>.key`, a file only you can read, for a machine
-with no key store. On Windows the file has your profile's permissions and
-clanka does not check them; see [Windows](/windows/#keys). The upload token
+with no key store. On Windows only you, administrators and the system can
+read it, and clanka does not check that when it reads the file; see
+[Windows](/windows/#keys). The upload token
 goes to the same place, as `diagnostics-upload-token` or
 `keys/diagnostics.token`.
 

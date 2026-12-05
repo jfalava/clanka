@@ -80,7 +80,7 @@ enum Command {
     ///
     /// On a machine with no key store, put `[keys]` and `store = "file"` in
     /// ~/.config/clanka/config.toml first: the key then goes in ~/.config/clanka/keys/<id>.key,
-    /// a file only you can read (mode 0600; on Windows it has your profile's permissions).
+    /// a file only you can read (mode 0600; on Windows only you, administrators and the system).
     #[command(after_long_help = "Example:\n  clanka init Nova\n  \
         clanka init Nova --from body.md     # a persona you or a model already wrote")]
     Init {
