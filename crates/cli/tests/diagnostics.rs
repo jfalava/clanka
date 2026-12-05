@@ -64,7 +64,7 @@ fn an_evening_is_counted_and_nothing_said_is_kept() {
     let reply = "Reykjavik \u{2014} that far? It isn't a move. It's an escape.";
     let (user, companion) = turn::end(&mut c, pending, reply).unwrap();
     c.reflect(user, companion).unwrap();
-    assert!(turn::recall(&c, "Marisol").is_ok());
+    assert!(turn::recall(&mut c, "Marisol").is_ok());
     let session = c.session_in_progress().unwrap().unwrap();
     assert!(c.sleep(session).is_err());
 

@@ -484,10 +484,11 @@ pub fn end(c: &mut Companion, pending: Pending, reply: &str) -> Result<(i64, i64
 }
 
 /// What the reply model's own search of memory brings up (the recall tool a
-/// host offers it), on the handle's ranking.
-pub fn recall(c: &Companion, query: &str) -> Result<Vec<Recalled>> {
+/// host offers it), on the handle's ranking. Refused, like a turn, when the
+/// database was replaced or deleted since the handle opened.
+pub fn recall(c: &mut Companion, query: &str) -> Result<Vec<Recalled>> {
     let started = Instant::now();
-    let found = c.recall(query, c.ranking());
+    let found = c.refresh().and_then(|()| c.recall(query, c.ranking()));
     c.diagnose(&Event::Recall {
         ms: ms_since(started),
         found: found.as_ref().map_or(0, Vec::len),

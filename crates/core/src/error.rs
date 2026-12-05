@@ -20,8 +20,9 @@ pub enum Error {
     #[error("{path} is in journal mode {mode}; WAL is required so several processes can share it")]
     NoWal { path: PathBuf, mode: String },
     #[error(
-        "{0} was deleted or replaced while this companion was open; put it back, or restart \
-         whatever has the companion open to start it with an empty memory"
+        "{0} was replaced or deleted while this companion was open; restart whatever has the \
+         companion open to take up the file there now, such as a restored snapshot. If it was \
+         deleted, put it back first: a restart without it starts an empty memory"
     )]
     DatabaseGone(PathBuf),
     #[error("cannot read {path}: {source}")]

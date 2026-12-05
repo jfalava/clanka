@@ -310,6 +310,27 @@ fn an_open_handle_takes_up_a_persona_settled_elsewhere() {
     assert!(host.soul().body.contains("Now fond of tea."));
 }
 
+/// A restore swaps the database file under a host's open handle. The recall
+/// tool then refuses, as a turn does, instead of searching the file that was
+/// swapped out.
+#[cfg(unix)]
+#[test]
+fn recall_refuses_once_the_database_is_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = open(dir.path());
+    turn::recall(&mut host, "anything").unwrap();
+
+    let db = host.db_path().to_owned();
+    let swapped = db.with_extension("swap");
+    std::fs::copy(&db, &swapped).unwrap();
+    std::fs::rename(&swapped, &db).unwrap();
+
+    assert!(matches!(
+        turn::recall(&mut host, "anything"),
+        Err(clanka_core::Error::DatabaseGone(path)) if path == db
+    ));
+}
+
 /// A goodnight ends the night with its reply, before sleep runs: the next
 /// message starts a new conversation at once, and the night waits for the
 /// writer, which consolidates it whenever it gets to it.

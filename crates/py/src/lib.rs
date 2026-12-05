@@ -268,7 +268,7 @@ impl PyCompanion {
     /// Memories for a deliberate attempt to remember, as interpretations.
     fn recall(&self, py: Python<'_>, query: &str) -> PyResult<Vec<String>> {
         py.detach(|| {
-            let found = turn::recall(&lock(&self.chat), query).map_err(err)?;
+            let found = turn::recall(&mut lock(&self.chat), query).map_err(err)?;
             if let Some(p) = lock(&self.pending).as_mut() {
                 p.recalled.extend(found.iter().map(|r| r.memory.id));
             }
