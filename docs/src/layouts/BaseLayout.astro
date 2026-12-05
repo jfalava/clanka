@@ -121,6 +121,13 @@ const llmsUrl = Astro.site
       collection={collection}
       entryId={entryId}
     />
+    <style is:global>
+      /* An app screenshot and its light twin (src/lib/themed-screenshots.ts): one shows. */
+      html:not([data-mode="dark"]) .themed-dark,
+      html[data-mode="dark"] .themed-light {
+        display: none;
+      }
+    </style>
   </head>
   <body class="min-h-screen bg-background text-foreground antialiased">
     <a

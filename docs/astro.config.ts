@@ -3,6 +3,8 @@ import { tableScroll } from "@cloudflare/nimbus-docs/markdown";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "astro/config";
 
+import { themedScreenshots } from "./src/lib/themed-screenshots";
+
 const nimbusConfig = defineNimbusConfig({
   site: "https://clanka.jfa.dev",
   title: "CLANKA by JFA",
@@ -60,6 +62,8 @@ const nimbusConfig = defineNimbusConfig({
       },
       {
         label: "CLI",
+        // Long: closed until a page in it is open.
+        collapsed: true,
         items: [
           "cli",
           "cli/init",
@@ -123,9 +127,10 @@ export default defineConfig({
         "nimbus/internal-link": "error",
       },
       // Wrap wide tables so they scroll instead of overflowing the page
-      // (styled by `.nb-table-scroll` in @jfalava/ui-astro's prose styles).
+      // (styled by `.nb-table-scroll` in @jfalava/ui-astro's prose styles), and
+      // show each app screenshot in the site's theme.
       markdown: {
-        hastPlugins: [tableScroll()],
+        hastPlugins: [tableScroll(), themedScreenshots()],
       },
     }),
   ],

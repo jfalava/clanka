@@ -63,6 +63,8 @@ A schema change is a new file in `crates/core/src/migrations/`, added to `MIGRAT
 
 The CLI pages under `docs/src/content/docs/cli/` mirror `clanka help <command>`, and `configuration.mdx` mirrors the defaults in `crates/core`. Update them with the command or setting they describe.
 
+The App pages' screenshots (`docs/public/app/`) come in pairs, `<name>.png` dark and `<name>-light.png` light, and `docs/src/lib/themed-screenshots.ts` (a hast plugin in `docs/astro.config.ts`) shows the one that matches the site's theme. Take them all with `cargo build -p clanka-app && bun run --cwd docs screenshots` (`docs/scripts/app-screenshots.ts` lists each file's scene and size), after a UI change and after a version bump, since `home.png` shows the version.
+
 The Licenses page (`docs/src/content/docs/licenses.mdx`) lists every direct dependency of the Rust and Bun workspaces from `docs/src/lib/licenses.ts`. After adding, removing or upgrading a dependency, regenerate it with `bun run --cwd docs licenses` (it needs `cargo`, installed packages and network); `bun run --cwd docs licenses:check` fails when it is stale. It is not part of `check`, so neither CI nor Workers Builds runs it: the Workers Build has no `cargo`, and a check must not need the network.
 
 ## The app and `clanka rpc`

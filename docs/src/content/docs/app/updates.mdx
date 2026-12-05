@@ -1,13 +1,24 @@
 ---
 title: Updates
-description: How the clanka app finds a newer release and installs it.
+description: How Clanka Desktop finds a newer release and installs it.
 ---
 
 At launch the app asks GitHub for the latest release, unless
 [Check for updates at launch](/app/settings/#at-launch) is off. When the
 release is newer, a banner offers it.
 
-<img src="/app/update-banner.png" alt="The update banner" width="450" />
+<img
+  src="/app/update-banner-light.png"
+  alt="The update banner"
+  width="450"
+  class="themed-light"
+/>
+<img
+  src="/app/update-banner.png"
+  alt="The update banner"
+  width="450"
+  class="themed-dark"
+/>
 
 **Update** runs the app's own [`clanka upgrade`](/cli/upgrade/), which
 replaces the app, the `clanka` in `~/.local/bin` and the
