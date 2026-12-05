@@ -15,11 +15,23 @@ export const fmtBase: OxfmtConfig = {
   sortTailwindcss: true,
 };
 
+// Docs that a push can change without starting a Workers Builds build or the `check` job
+// (the excludes of the Workers Builds trigger and the `changes` filter in ci.yml), so
+// `check` must not read them: a mistake in one would fail the next unrelated build. Bare
+// names match at any depth, which a workspace config needs because oxfmt formats a file
+// with its nearest config and a config's patterns match only below its own directory.
+export const skippedDocs = [
+  "README.md",
+  // machine-memory init owns the managed block in AGENTS.md.
+  "AGENTS.md",
+  "CLAUDE.md",
+];
+
 // Workspace packages also sort package.json scripts, and leave built output alone.
 export const workspaceFmt: OxfmtConfig = {
   ...fmtBase,
   sortPackageJson: { sortScripts: true },
-  ignorePatterns: ["dist/**"],
+  ignorePatterns: ["dist/**", ...skippedDocs],
 };
 
 // The root formats only its own files; each workspace formats itself with its own
@@ -41,9 +53,16 @@ export default defineConfig({
     "skills/**",
     "target/**",
     "node_modules/**",
-    ".agents/**",
     ".amp/**",
-    // machine-memory init owns the managed block in this file.
-    "AGENTS.md",
+    ...skippedDocs,
+    // The rest of the skipped paths that are at the root (see skippedDocs). LICENSE* is
+    // not a format oxfmt reads.
+    "STANDARD.md",
+    ".agents/**",
+    ".zed/**",
+    ".vscode/**",
+    ".github/dependabot.yml",
+    "LICENSES/**",
+    "REUSE.toml",
   ],
 });
