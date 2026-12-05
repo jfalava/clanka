@@ -25,17 +25,27 @@ Documentation: <https://clanka.jfa.dev>
 
 ## Install
 
-Releases are built for Linux (x86_64, arm64) and macOS (Apple Silicon):
+Releases are built for Linux (x86_64, arm64), macOS (Apple Silicon) and Windows
+(x86_64):
 
 ```sh
 curl -fsSL https://clanka.jfa.dev/install.sh | sh
 clanka upgrade                      # later: the latest release
 ```
 
-The installer and `clanka upgrade` check the archive against the release's
+On Windows, in PowerShell:
+
+```powershell
+irm https://clanka.jfa.dev/install.ps1 | iex
+```
+
+The installers and `clanka upgrade` check the archive against the release's
 `SHA256SUMS` before installing anything. The installer puts `clanka` in
 `~/.local/bin`, the Hermes plugin in `~/.hermes/plugins/clanka` and, on a Mac,
-the app in `~/Applications/Clanka.app`.
+the app in `~/Applications/Clanka.app`. On Windows it puts `clanka.exe` in
+`%LOCALAPPDATA%\clanka\bin`, which it adds to your `PATH`, and the plugin in
+`%LOCALAPPDATA%\hermes\plugins\clanka`; it needs Windows 10 2004 or later and the
+Visual C++ runtime.
 
 ## Build
 
@@ -107,7 +117,7 @@ every change is a commit.
 
 `hermes/install.sh` installs the plugin from the latest release under
 `~/.hermes/plugins/clanka` (`hermes/install.sh --source` builds the checkout
-instead). Then `clanka hermes profile <profile> <soul.md>`
+instead; on Windows, `hermes\install.ps1` and `-Source`). Then `clanka hermes profile <profile> <soul.md>`
 makes a Hermes profile that is that companion, and `clanka hermes nightshade`
 makes an agent that interviews you and writes a soul.
 

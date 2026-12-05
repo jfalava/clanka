@@ -5,19 +5,21 @@
 use crate::hermes;
 use anyhow::{Context, Result, bail};
 use clanka::status;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const REPO: &str = "jfalava/clanka";
 
 /// The target the release archive for this machine is named after. Releases
-/// are built for these three only.
+/// are built for these four only.
 const TARGET: Option<&str> = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
     Some("x86_64-unknown-linux-gnu")
 } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
     Some("aarch64-unknown-linux-gnu")
 } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
     Some("aarch64-apple-darwin")
+} else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+    Some("x86_64-pc-windows-msvc")
 } else {
     None
 };
@@ -25,8 +27,8 @@ const TARGET: Option<&str> = if cfg!(all(target_os = "linux", target_arch = "x86
 pub fn run(restart: bool) -> Result<()> {
     let Some(target) = TARGET else {
         bail!(
-            "clanka is released for Linux on x86_64 or arm64 and macOS on Apple Silicon only; \
-             build it from source here"
+            "clanka is released for Linux on x86_64 or arm64, macOS on Apple Silicon and \
+             Windows on x86_64 only; build it from source here"
         );
     };
     let current = env!("CARGO_PKG_VERSION");
@@ -45,7 +47,7 @@ pub fn run(restart: bool) -> Result<()> {
         return Ok(());
     }
     let exe = std::env::current_exe()
-        .and_then(|exe| exe.canonicalize())
+        .and_then(dunce::canonicalize)
         .context("finding this binary's path")?;
     let staging =
         std::env::temp_dir().join(format!("clanka-upgrade-{}", uuid::Uuid::now_v7().simple()));
@@ -99,23 +101,65 @@ fn install(tag: &str, target: &str, staging: &Path, exe: &Path) -> Result<bool> 
     status::quiet();
     let files = staging.join("release");
     std::fs::create_dir(&files)?;
+    unpack(&archive, &files)?;
+    place(&files, exe, &Places::here()?)
+}
+
+/// Unpacks the `.tar.gz` at `archive` into `into`. On Windows `tar` is
+/// System32's bsdtar whatever PATH says: Rust looks in the child's PATH only
+/// when the `Command` sets one, then beside the running program, then in the
+/// system directories, and in the parent's PATH last. So this `Command` must
+/// not set PATH, or Git's GNU tar, which reads the `C:` of a path as a host,
+/// could be found first.
+fn unpack(archive: &Path, into: &Path) -> Result<()> {
     let unpacked = Command::new("tar")
         .arg("-xzf")
-        .arg(&archive)
+        .arg(archive)
         .arg("-C")
-        .arg(&files)
+        .arg(into)
         .status()
         .context("running tar")?;
     if !unpacked.success() {
-        bail!("tar could not unpack {name}");
+        bail!("tar could not unpack {}", archive.display());
     }
+    Ok(())
+}
 
-    let home = || -> Result<std::path::PathBuf> {
-        Ok(directories::BaseDirs::new()
+/// Where `place` puts what it does not put at the binary's own path.
+struct Places {
+    /// The installed CLI's directory, replaced with the app it came with.
+    bin: PathBuf,
+    /// Where Clanka.app is installed.
+    apps: PathBuf,
+    /// The Hermes plugin's directory.
+    plugin: PathBuf,
+    /// Where agent skills are installed.
+    skills: PathBuf,
+}
+
+impl Places {
+    /// This machine's, as the installers choose them. `bin` and `apps` matter
+    /// only to the macOS app.
+    fn here() -> Result<Self> {
+        let home = directories::BaseDirs::new()
             .context("no home directory")?
             .home_dir()
-            .to_owned())
-    };
+            .to_owned();
+        let var = |name: &str, default: PathBuf| std::env::var_os(name).map_or(default, Into::into);
+        Ok(Self {
+            bin: var("CLANKA_BIN_DIR", home.join(".local/bin")),
+            apps: var("CLANKA_APP_DIR", home.join("Applications")),
+            plugin: hermes::home()?.join("plugins").join("clanka"),
+            skills: var("AGENT_SKILLS_HOME", home.join(".agents/skills")),
+        })
+    }
+}
+
+/// Puts the unpacked release in `files` in place: the binary at `exe`, then
+/// the app, the Hermes plugin and the soul-writer skill where they are
+/// installed. Says whether the plugin was.
+fn place(files: &Path, exe: &Path, places: &Places) -> Result<bool> {
+    let new_exe = files.join(format!("clanka{}", std::env::consts::EXE_SUFFIX));
     let new_app = files.join("Clanka.app");
     let app_is_new = |app: &Path| {
         clanka::ui::success(&format!(
@@ -129,35 +173,27 @@ fn install(tag: &str, target: &str, staging: &Path, exe: &Path) -> Result<bool> 
         // in ~/.local/bin with it, so one upgrade leaves no older clanka.
         Some(app) if replace_app(&new_app, &app)? => {
             app_is_new(&app);
-            let bin = match std::env::var_os("CLANKA_BIN_DIR") {
-                Some(bin) => bin.into(),
-                None => home()?.join(".local/bin"),
-            };
-            let cli = bin.join("clanka");
+            let cli = places.bin.join("clanka");
             if cli.is_file() {
-                replace(&files.join("clanka"), &cli)?;
+                replace(&new_exe, &cli)?;
                 clanka::ui::success(&format!("{} is new", cli.display()));
             }
         }
         _ => {
-            replace(&files.join("clanka"), exe).with_context(|| {
+            replace(&new_exe, exe).with_context(|| {
                 format!(
                     "replacing {}; if something else installed it there, upgrade it that way",
                     exe.display()
                 )
             })?;
-            let apps = match std::env::var_os("CLANKA_APP_DIR") {
-                Some(apps) => apps.into(),
-                None => home()?.join("Applications"),
-            };
-            let app = apps.join("Clanka.app");
+            let app = places.apps.join("Clanka.app");
             if replace_app(&new_app, &app)? {
                 app_is_new(&app);
             }
         }
     }
 
-    let plugin = hermes::home()?.join("plugins").join("clanka");
+    let plugin = &places.plugin;
     let has_plugin = plugin.join(hermes::EXTENSION).is_file();
     if has_plugin {
         for file in ["plugin.yaml", "__init__.py", hermes::EXTENSION] {
@@ -165,11 +201,7 @@ fn install(tag: &str, target: &str, staging: &Path, exe: &Path) -> Result<bool> 
         }
         clanka::ui::success(&format!("The Hermes plugin in {} is new", plugin.display()));
     }
-    let skills = match std::env::var_os("AGENT_SKILLS_HOME") {
-        Some(skills) => skills.into(),
-        None => home()?.join(".agents/skills"),
-    };
-    let skill = skills.join("clanka-soul-writer/SKILL.md");
+    let skill = places.skills.join("clanka-soul-writer/SKILL.md");
     if skill.is_file() {
         replace(&files.join("skills/soul-writer/SKILL.md"), &skill)?;
     }
@@ -399,6 +431,106 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    /// The files of a release archive for this platform, as `release.yml`
+    /// packages them, each holding "new".
+    fn release(files: &Path) {
+        let (exe, extension) = if cfg!(windows) {
+            ("clanka.exe", "_clanka.pyd")
+        } else {
+            ("clanka", "_clanka.abi3.so")
+        };
+        for file in [
+            exe,
+            "hermes/clanka/plugin.yaml",
+            "hermes/clanka/__init__.py",
+            &format!("hermes/clanka/{extension}"),
+            "skills/soul-writer/SKILL.md",
+        ] {
+            let file = files.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "new").unwrap();
+        }
+    }
+
+    #[test]
+    fn an_archive_under_a_path_with_a_space_is_unpacked() {
+        let dir = tempfile::tempdir().unwrap();
+        let (source, archive, into) = (
+            dir.path().join("the source"),
+            dir.path().join("a download").join("clanka.tar.gz"),
+            dir.path().join("the release"),
+        );
+        release(&source);
+        std::fs::create_dir_all(archive.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&into).unwrap();
+        let packed = Command::new("tar")
+            .arg("-czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&source)
+            .args(["hermes", "skills"])
+            .status()
+            .unwrap();
+        assert!(packed.success());
+
+        unpack(&archive, &into).unwrap();
+        let skill = into.join("skills").join("soul-writer").join("SKILL.md");
+        assert_eq!(std::fs::read_to_string(skill).unwrap(), "new");
+        assert!(
+            into.join("hermes")
+                .join("clanka")
+                .join("__init__.py")
+                .is_file()
+        );
+    }
+
+    fn places(dir: &Path) -> Places {
+        Places {
+            bin: dir.join("bin"),
+            apps: dir.join("Applications"),
+            plugin: dir.join("hermes").join("plugins").join("clanka"),
+            skills: dir.join("skills"),
+        }
+    }
+
+    #[test]
+    fn a_release_replaces_the_binary_and_only_what_is_installed() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = dir.path().join("release");
+        release(&files);
+        let exe = dir.path().join("installed").join("clanka");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, "old").unwrap();
+        let places = places(dir.path());
+
+        // Neither the plugin nor the skill is installed: both stay so.
+        assert!(!place(&files, &exe, &places).unwrap());
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new");
+        assert!(!places.plugin.exists());
+        assert!(!places.skills.exists());
+
+        // Both installed: every file of each is replaced.
+        let plugin_files = ["plugin.yaml", "__init__.py", hermes::EXTENSION];
+        std::fs::create_dir_all(&places.plugin).unwrap();
+        for file in plugin_files {
+            std::fs::write(places.plugin.join(file), "old").unwrap();
+        }
+        let skill = places.skills.join("clanka-soul-writer").join("SKILL.md");
+        std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+        std::fs::write(&skill, "old").unwrap();
+        std::fs::write(&exe, "old").unwrap();
+        assert!(place(&files, &exe, &places).unwrap());
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new");
+        for file in plugin_files {
+            assert_eq!(
+                std::fs::read_to_string(places.plugin.join(file)).unwrap(),
+                "new",
+                "{file}"
+            );
+        }
+        assert_eq!(std::fs::read_to_string(&skill).unwrap(), "new");
     }
 
     #[test]

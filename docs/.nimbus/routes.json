@@ -177,6 +177,7 @@
     "/getting-started/index.md",
     "/getting-started/index.mdx",
     "/index.md",
+    "/install.ps1",
     "/install.sh",
     "/licenses",
     "/licenses/index.md",
@@ -278,5 +279,5 @@
     "docs": ""
   },
   "opaqueNamespaces": [],
-  "builtAt": "2026-12-05T13:20:43.110Z"
+  "builtAt": "2026-12-05T21:10:48.946Z"
 }

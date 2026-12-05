@@ -225,7 +225,7 @@ hermes/clanka     the Hermes Agent plugin
 - `crates/protocol` (`clanka-protocol`): the JSON-RPC methods between `clanka rpc` and the app, each a type implementing `Method`, and `PROTOCOL`, which both ends compare in `Hello` on connect. Depends on no crate here.
 - `crates/py` (`_clanka`, PyO3): a companion for Python host plugins. The host's model comes in as a Python callable, and each method releases the GIL while the core works. Depends on `crates/core` and the `crates/cli` library.
 - `crates/app` (`clanka-app`): the macOS app, on Rune. It links only `crates/protocol` and reaches companions by starting `clanka rpc`, as a child for this Mac or over SSH for another machine (`crates/app/src/machines.rs`). `crates/app/bundle.sh` builds `Clanka.app`. Linux never builds it.
-- `hermes/clanka/`: the Hermes Agent plugin, Python over `_clanka`, wired through Hermes's hooks (`pre_llm_call`, `post_llm_call`, session finalize) and tools (`recall_memory`, `go_to_sleep`, `wake_up`). `hermes/nightshade/SOUL.md` is the persona of the agent that interviews a person and makes a companion; `hermes/install.sh` installs a release; `hermes/bench.sh` runs a scripted evening on a profile. `skills/soul-writer/SKILL.md` ships in the release archive.
+- `hermes/clanka/`: the Hermes Agent plugin, Python over `_clanka`, wired through Hermes's hooks (`pre_llm_call`, `post_llm_call`, session finalize) and tools (`recall_memory`, `go_to_sleep`, `wake_up`). `hermes/nightshade/SOUL.md` is the persona of the agent that interviews a person and makes a companion; `hermes/install.sh` installs a release, `hermes/install.ps1` on Windows; `hermes/bench.sh` runs a scripted evening on a profile. `skills/soul-writer/SKILL.md` ships in the release archive.
 
 The Bun workspace is the root `package.json`. One Alchemy stack deploys all of it:
 
@@ -233,7 +233,7 @@ The Bun workspace is the root `package.json`. One Alchemy stack deploys all of i
 - `router`: `router/src/index.ts`, the only Worker with a hostname. It sends `/ingest` to `ingest`, `/admin` to `admin` and everything else to the docs, over service bindings.
 - `ingest`: `ingest/src/index.ts`, the diagnostics endpoint. It checks the sender's token and keeps events in D1 (schema in `ingest/migrations/`).
 - `admin`: the telemetry console. `admin/src/worker.ts` serves the page (`admin/src/main.ts`) and its read API (`admin/src/api.ts`) after the Access check in `admin/src/server/access.ts`.
-- `docs`: the Nimbus (Astro) site. The CLI pages in `docs/src/content/docs/cli/` mirror `clanka help`, `docs/src/content/docs/cli/rpc.mdx` documents the protocol, and `docs/src/pages/install.sh.ts` serves `hermes/install.sh`.
+- `docs`: the Nimbus (Astro) site. The CLI pages in `docs/src/content/docs/cli/` mirror `clanka help`, `docs/src/content/docs/cli/rpc.mdx` documents the protocol, and `docs/src/pages/install.sh.ts` and `install.ps1.ts` serve `hermes/install.sh` and `hermes/install.ps1`.
 
 ## One exchange through Hermes
 
@@ -261,7 +261,7 @@ The Bun workspace is the root `package.json`. One Alchemy stack deploys all of i
 - The Hermes plugin (`hermes/clanka/`), loaded by each Hermes profile that `clanka hermes profile` sets up.
 - `Clanka.app` (`crates/app`), installed by `hermes/install.sh` on macOS.
 - `.github/workflows/ci.yml` runs `bun run check` and the Rust jobs; `.github/workflows/advisories.yml` checks `Cargo.lock` against advisories first.
-- `.github/workflows/release.yml` runs on `v*` tags and publishes per-target archives with their `SHA256SUMS`, which `hermes/install.sh` and `clanka upgrade` (`crates/cli/src/upgrade.rs`) verify before installing.
+- `.github/workflows/release.yml` runs on `v*` tags and publishes per-target archives with their `SHA256SUMS`, which `hermes/install.sh`, `hermes/install.ps1` and `clanka upgrade` (`crates/cli/src/upgrade.rs`) verify before installing.
 - Cloudflare Workers Builds on the `clanka-router` Worker runs `bun run ci:deploy`, which deploys the whole `iac/alchemy.run.ts` stack.
 
 ## Invariants

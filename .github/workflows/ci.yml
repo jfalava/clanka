@@ -173,6 +173,34 @@ jobs:
         id: python
         with:
           python-version: "3.11"
+      # hermes/install.ps1 runs in Windows PowerShell 5.1 and PowerShell 7, and 5.1 reads a file
+      # without a byte order mark as ANSI: it must parse in both and be ASCII.
+      - name: install.ps1 parses in both PowerShells
+        run: |
+          $script = (Resolve-Path hermes/install.ps1).Path
+          foreach ($shell in 'powershell', 'pwsh') {
+            & $shell -NoProfile -Command "`$e = `$null; [void][System.Management.Automation.Language.Parser]::ParseFile('$script', [ref]`$null, [ref]`$e); `$e | ForEach-Object { `$_.ToString() }; exit `$e.Count"
+            if ($LASTEXITCODE -ne 0) {
+              Write-Output "::error::hermes/install.ps1 does not parse in $shell"
+              exit 1
+            }
+          }
+          $high = @([IO.File]::ReadAllBytes($script) | Where-Object { $_ -gt 127 }).Count
+          if ($high -gt 0) {
+            Write-Output "::error::hermes/install.ps1 has $high bytes above 127, which Windows PowerShell 5.1 reads as ANSI"
+            exit 1
+          }
+      # Without NASM on PATH the vendored OpenSSL builds with no assembly, and says nothing, so the
+      # job fails without it. Checked here as in release.yml's build, so what is tested is what ships.
+      - name: NASM is on PATH
+        run: |
+          $nasm = Get-Command nasm -ErrorAction SilentlyContinue
+          if (-not $nasm) {
+            Write-Output "::error::nasm is not on PATH; the vendored OpenSSL would build without assembly"
+            exit 1
+          }
+          $nasm.Source
+          nasm -v
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo clippy --workspace --exclude clanka-app --all-targets --locked -- -D warnings
         env:
