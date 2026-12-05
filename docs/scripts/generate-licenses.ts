@@ -14,7 +14,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile, readdir, realpath, writeFile } from "node:fs/promises";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 
 const root = resolve(import.meta.dirname, "../..");
 const destination = join(root, "docs/src/lib/licenses.ts");
@@ -172,7 +172,8 @@ async function crates(only?: string): Promise<License[]> {
         for (const at of [directory, checkout]) {
           const { file, excerpt } = await licenseFile(at);
           if (file !== undefined) {
-            const path = relative(checkout, join(at, file));
+            // A URL path: forward slashes, whatever separator this system uses.
+            const path = relative(checkout, join(at, file)).split(sep).join("/");
             const licenseUrl = `${githubUrl(git[1])}/blob/${git[2]}/${path}`;
             return {
               name: pkg.name,
