@@ -1493,6 +1493,19 @@ fn an_export_is_deleted_only_as_it_was_written() {
     let snapshots = ok(&from, "doctor.snapshots", json!({ "companion": id }));
     assert_eq!(snapshots.as_array().unwrap().len(), 2, "the two kept above");
 
+    // Set up here, but its database cannot be kept: nothing goes.
+    let broken = export("broken");
+    std::fs::write(out.path().join("broken/companion.db"), "not a database").unwrap();
+    assert_eq!(code(&from, "export.remove", broken).0, RpcError::REFUSED);
+    for name in ["soul.md", "companion.db", "key"] {
+        assert!(
+            out.path().join("broken").join(name).exists(),
+            "{name} stays"
+        );
+    }
+    let snapshots = ok(&from, "doctor.snapshots", json!({ "companion": id }));
+    assert_eq!(snapshots.as_array().unwrap().len(), 2, "still the two");
+
     // No key here: not an export, so nothing goes.
     let other = json!({ "dir": out.path().join("kept") });
     assert_eq!(code(&from, "export.remove", other).0, RpcError::REFUSED);

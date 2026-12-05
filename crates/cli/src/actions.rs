@@ -1110,10 +1110,11 @@ pub fn import(
 
 /// Deletes what an export wrote in `dir`: its soul.md, database and key,
 /// then the directory if that left it empty. Refuses, touching nothing, a
-/// directory without a key or whose soul.md does not parse. The database is
-/// kept as a snapshot first, when `keep` asks, the companion is set up on this
-/// machine and its key here opens it, under `[snapshots] keep`. Answers the
-/// names it left, and the snapshot it kept.
+/// directory without a key or whose soul.md does not parse. When `keep` asks
+/// and the companion is set up on this machine, the database is kept as a
+/// snapshot first, under `[snapshots] keep`, and a snapshot that fails
+/// refuses too, touching nothing. Answers the names it left, and the snapshot
+/// it kept.
 pub fn export_remove(paths: &Paths, dir: &Path, keep: bool) -> Result<ExportRemoved> {
     let soul = std::fs::read_to_string(dir.join(SOUL_FILE))
         .ok()
@@ -1125,9 +1126,15 @@ pub fn export_remove(paths: &Paths, dir: &Path, keep: bool) -> Result<ExportRemo
             dir.display()
         )));
     };
-    let kept = keep
-        .then(|| keep_export(paths, soul.traits.id, &dir.join(DB_FILE)))
-        .flatten();
+    let kept = match keep {
+        true => keep_export(paths, soul.traits.id, &dir.join(DB_FILE)).map_err(|e| {
+            refused(format!(
+                "the export's database could not be kept as a snapshot ({e:#}), so \
+                 nothing was deleted"
+            ))
+        })?,
+        false => None,
+    };
     for name in [SOUL_FILE, DB_FILE, KEY_FILE] {
         match std::fs::remove_file(dir.join(name)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
@@ -1147,18 +1154,19 @@ pub fn export_remove(paths: &Paths, dir: &Path, keep: bool) -> Result<ExportRemo
     Ok(ExportRemoved { left, kept })
 }
 
-/// An export's database moved into the companion's snapshots, if it is set
-/// up here and opens with its key. Anything else keeps nothing: the export is
-/// deleted all the same, as the question asked.
-fn keep_export(paths: &Paths, id: Uuid, db: &Path) -> Option<Snapshot> {
+/// An export's database moved into the companion's snapshots. Nothing is
+/// kept, and nothing failed, when the export has no database, the companion is
+/// not set up here or `[snapshots] keep` is 0; any other way it is not kept is
+/// an error.
+fn keep_export(paths: &Paths, id: Uuid, db: &Path) -> Result<Option<Snapshot>> {
     use clanka_core::deps::KeySource;
     if !db.is_file() || !paths.data.join(format!("{id}.db")).is_file() {
-        return None;
+        return Ok(None);
     }
-    let config = Config::load(paths).ok()?;
-    let key = Keys::new(paths, &config).key(id).ok()?;
-    let kept = clanka_core::snapshot::adopt(&paths.data, id, &key, db, config.snapshots.keep);
-    wire(&kept.ok()??).ok()
+    let config = Config::load(paths)?;
+    let key = Keys::new(paths, &config).key(id)?;
+    let kept = clanka_core::snapshot::adopt(&paths.data, id, &key, db, config.snapshots.keep)?;
+    kept.as_ref().map(wire).transpose()
 }
 
 /// `clanka hermes restart`: `restart` restarts the Hermes gateway, and the
