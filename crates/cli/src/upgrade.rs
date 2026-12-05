@@ -223,12 +223,52 @@ fn replace_app(new: &Path, app: &Path) -> Result<bool> {
 /// Puts a copy of `new` at `path` by renaming it over the old file. Whatever
 /// runs the old one keeps it: a binary or extension rewritten in place
 /// crashes what has it mapped, and on macOS fails its code signature.
-fn replace(new: &Path, path: &Path) -> Result<()> {
+///
+/// Windows refuses to rename over a file a process runs or has loaded, but
+/// lets it be renamed: the old file is moved aside to `.<name>.<id>.old`
+/// beside it, which no import or PATH lookup takes for it, and deleted by a
+/// later replacement once nothing has it open.
+pub(crate) fn replace(new: &Path, path: &Path) -> Result<()> {
     let file_name = path.file_name().context("no file name")?.to_string_lossy();
     let staged = path.with_file_name(format!(".{file_name}.new"));
+    #[cfg(windows)]
+    remove_moved_aside(path, &file_name);
     std::fs::copy(new, &staged).with_context(|| format!("writing {}", staged.display()))?;
-    std::fs::rename(&staged, path).with_context(|| format!("replacing {}", path.display()))?;
-    Ok(())
+    let replaced = std::fs::rename(&staged, path);
+    #[cfg(windows)]
+    let replaced = match replaced {
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && path.is_file() => {
+            let aside = path.with_file_name(format!(
+                ".{file_name}.{}.old",
+                uuid::Uuid::now_v7().simple()
+            ));
+            std::fs::rename(path, &aside)
+                .with_context(|| format!("moving {} aside", path.display()))?;
+            std::fs::rename(&staged, path).inspect_err(|_| {
+                let _ = std::fs::rename(&aside, path);
+            })
+        }
+        replaced => replaced,
+    };
+    replaced.with_context(|| format!("replacing {}", path.display()))
+}
+
+/// Deletes what earlier replacements of `path` moved aside; one still in use
+/// stays for the next.
+#[cfg(windows)]
+fn remove_moved_aside(path: &Path, file_name: &str) {
+    let Some(dir) = path.parent() else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let prefix = format!(".{file_name}.");
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(&prefix) && name.ends_with(".old") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// The tag of the latest release, such as `v0.2.0`.
@@ -291,6 +331,8 @@ mod tests {
         assert!(newer("v0.2.0", "0.1.0").is_err());
     }
 
+    // Unix only: the bundle is copied with `cp -R`, and Windows has no app.
+    #[cfg(unix)]
     #[test]
     fn the_app_is_replaced_only_where_it_is_installed() {
         let dir = tempfile::tempdir().unwrap();
@@ -347,6 +389,63 @@ mod tests {
             bundle_of(Path::new("/x.app/Contents/Resources/clanka")),
             None
         );
+    }
+
+    /// The names in `dir`, sorted.
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_file_is_replaced_whole_with_nothing_left_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (new, path) = (dir.path().join("new"), dir.path().join("lib").join("x.so"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&new, "new").unwrap();
+        std::fs::write(&path, "old").unwrap();
+        replace(&new, &path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+        assert_eq!(names(path.parent().unwrap()), ["x.so"]);
+    }
+
+    /// Windows will not rename over a running program: it goes aside, and the
+    /// next replacement deletes it once the program has exited.
+    #[cfg(windows)]
+    #[test]
+    fn a_running_program_is_moved_aside_and_removed_once_it_has_exited() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("bin").join("ping.exe");
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::copy(r"C:\Windows\System32\PING.EXE", &program).unwrap();
+        let mut running = Command::new(&program)
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let new = dir.path().join("new");
+        std::fs::write(&new, "new").unwrap();
+
+        let replaced = replace(&new, &program);
+        let left = names(program.parent().unwrap());
+        running.kill().unwrap();
+        running.wait().unwrap();
+        replaced.unwrap();
+        assert_eq!(std::fs::read_to_string(&program).unwrap(), "new");
+        assert_eq!(left.len(), 2, "{left:?}");
+        assert!(
+            left[0].starts_with(".ping.exe.") && left[0].ends_with(".old"),
+            "{left:?}"
+        );
+
+        std::fs::write(&new, "newer").unwrap();
+        replace(&new, &program).unwrap();
+        assert_eq!(std::fs::read_to_string(&program).unwrap(), "newer");
+        assert_eq!(names(program.parent().unwrap()), ["ping.exe"]);
     }
 
     #[test]

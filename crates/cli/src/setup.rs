@@ -16,7 +16,9 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 /// Secret Service entries are `clanka` / `<companion id>`, and `clanka` /
-/// [`UPLOAD_TOKEN_ENTRY`] for the diagnostics upload token.
+/// [`UPLOAD_TOKEN_ENTRY`] for the diagnostics upload token; in Windows
+/// Credential Manager they are `<companion id>.clanka` and
+/// `diagnostics-upload-token.clanka`.
 const KEYRING_SERVICE: &str = "clanka";
 const UPLOAD_TOKEN_ENTRY: &str = "diagnostics-upload-token";
 
@@ -147,11 +149,30 @@ pub struct Paths {
 }
 
 impl Paths {
+    /// Under `$CLANKA_HOME` when it is set, else the platform's places.
     pub fn get() -> Result<Self> {
-        let dirs = directories::ProjectDirs::from("", "", "clanka")
-            .context("no home directory to put clanka's files in")?;
-        let config = dirs.config_dir().to_owned();
-        let data = dirs.data_dir().to_owned();
+        Self::under(std::env::var_os("CLANKA_HOME"))
+    }
+
+    /// `home` is `$CLANKA_HOME`: its `config` and `data`, when it is set and
+    /// not empty. Otherwise the platform's local directories, which are the
+    /// usual ones on Linux and macOS and keep clanka out of the roaming
+    /// profile on Windows.
+    fn under(home: Option<std::ffi::OsString>) -> Result<Self> {
+        let (config, data) = match home.filter(|home| !home.is_empty()) {
+            Some(home) => {
+                let home = PathBuf::from(home);
+                (home.join("config"), home.join("data"))
+            }
+            None => {
+                let dirs = directories::ProjectDirs::from("", "", "clanka")
+                    .context("no home directory to put clanka's files in")?;
+                (
+                    dirs.config_local_dir().to_owned(),
+                    dirs.data_local_dir().to_owned(),
+                )
+            }
+        };
         Ok(Self {
             souls: config.join("souls"),
             models: data.join("models"),
@@ -362,12 +383,15 @@ pub struct KeysConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum KeyStore {
-    /// The Secret Service (the login keychain on macOS).
+    /// The Secret Service (the login keychain on macOS, Windows Credential
+    /// Manager on Windows).
     #[default]
     SecretService,
     /// A file only you can read, `keys/<id>.key` beside config.toml, for a
     /// machine with no Secret Service. Whoever can read your files can then
-    /// read the database too: the key no longer waits on your login.
+    /// read the database too: the key no longer waits on your login. On
+    /// Windows the file has no mode of its own: it inherits the access list of
+    /// your profile, which keeps other users out.
     File,
 }
 
@@ -512,8 +536,9 @@ impl Config {
     }
 }
 
-/// The Secret Service on Linux; macOS has none, so its login keychain there.
-#[cfg(not(target_os = "macos"))]
+/// The Secret Service on Linux; macOS has none, so its login keychain there,
+/// and Windows Credential Manager on Windows.
+#[cfg(all(unix, not(target_os = "macos")))]
 fn os_store() -> keyring_core::Result<std::sync::Arc<keyring_core::CredentialStore>> {
     Ok(zbus_secret_service_keyring_store::Store::new()?)
 }
@@ -522,6 +547,19 @@ fn os_store() -> keyring_core::Result<std::sync::Arc<keyring_core::CredentialSto
 fn os_store() -> keyring_core::Result<std::sync::Arc<keyring_core::CredentialStore>> {
     Ok(apple_native_keyring_store::keychain::Store::new()?)
 }
+
+/// Entries are generic credentials named `<entry>.clanka`.
+#[cfg(windows)]
+fn os_store() -> keyring_core::Result<std::sync::Arc<keyring_core::CredentialStore>> {
+    Ok(windows_native_keyring_store::Store::new()?)
+}
+
+/// The OS store `store = "secret-service"` means, as messages name it.
+const OS_STORE: &str = if cfg!(windows) {
+    "Windows Credential Manager"
+} else {
+    "Secret Service"
+};
 
 /// Where database keys are kept: the Secret Service, or a key file when you
 /// chose that in config.toml. A companion's key file wins when it exists,
@@ -558,12 +596,14 @@ impl Keys {
             }
         });
         if let Some(e) = FAILED.get() {
-            bail!("Secret Service unavailable: {e}");
+            bail!("{OS_STORE} unavailable: {e}");
         }
         Ok(keyring_core::Entry::new(KEYRING_SERVICE, name)?)
     }
 
-    /// The secret in `path`, if the file is there.
+    /// The secret in `path`, if the file is there. On Unix a file others can
+    /// read is refused; Windows has no mode bits to check, and the file is as
+    /// private as the profile directory whose access list it inherits.
     fn read_file(path: &Path) -> Result<Option<String>> {
         let key = match std::fs::read_to_string(path) {
             Ok(key) => key,
@@ -588,10 +628,12 @@ impl Keys {
         match self.store {
             KeyStore::SecretService => Self::entry(&companion.to_string())
                 .and_then(|entry| Ok(entry.set_password(key)?))
-                .context(
-                    "storing the database key in the Secret Service; on a machine without one, \
-                     put `[keys]` and `store = \"file\"` in config.toml",
-                ),
+                .with_context(|| {
+                    format!(
+                        "storing the database key in the {OS_STORE}; on a machine without one, \
+                         put `[keys]` and `store = \"file\"` in config.toml"
+                    )
+                }),
             KeyStore::File => {
                 let path = self.file(companion);
                 write_private(&self.dir, &path, key)
@@ -626,10 +668,12 @@ impl Keys {
                     Err(keyring_core::Error::NoEntry) => Ok(None),
                     Err(e) => Err(e.into()),
                 })
-                .context(
-                    "reading the diagnostics upload token from the Secret Service; on a \
-                     machine without one, put `[keys]` and `store = \"file\"` in config.toml",
-                ),
+                .with_context(|| {
+                    format!(
+                        "reading the diagnostics upload token from the {OS_STORE}; on a \
+                         machine without one, put `[keys]` and `store = \"file\"` in config.toml"
+                    )
+                }),
             KeyStore::File => Self::read_file(&self.upload_token_file()),
         }
     }
@@ -639,10 +683,12 @@ impl Keys {
         match self.store {
             KeyStore::SecretService => Self::entry(UPLOAD_TOKEN_ENTRY)
                 .and_then(|entry| Ok(entry.set_password(token)?))
-                .context(
-                    "storing the diagnostics upload token in the Secret Service; on a \
-                     machine without one, put `[keys]` and `store = \"file\"` in config.toml",
-                ),
+                .with_context(|| {
+                    format!(
+                        "storing the diagnostics upload token in the {OS_STORE}; on a \
+                         machine without one, put `[keys]` and `store = \"file\"` in config.toml"
+                    )
+                }),
             KeyStore::File => {
                 let path = self.upload_token_file();
                 write_private(&self.dir, &path, token)
@@ -660,7 +706,9 @@ impl Keys {
                     Err(keyring_core::Error::NoEntry) => Ok(false),
                     Err(e) => Err(e.into()),
                 })
-                .context("dropping the diagnostics upload token from the Secret Service"),
+                .with_context(|| {
+                    format!("dropping the diagnostics upload token from the {OS_STORE}")
+                }),
             KeyStore::File => {
                 let path = self.upload_token_file();
                 match std::fs::remove_file(&path) {
@@ -676,14 +724,16 @@ impl Keys {
     pub fn upload_token_place(&self) -> String {
         match self.store {
             KeyStore::SecretService if cfg!(target_os = "macos") => "the login keychain".to_owned(),
-            KeyStore::SecretService => "the Secret Service".to_owned(),
+            KeyStore::SecretService => format!("the {OS_STORE}"),
             KeyStore::File => self.upload_token_file().display().to_string(),
         }
     }
 }
 
 /// Writes a file only its owner can read, in a directory only they can enter.
-/// Replaces an existing file.
+/// Replaces an existing file. On Windows both inherit the access list of the
+/// directory they are made in, which under the user's profile keeps other
+/// users out.
 pub fn write_private(dir: &Path, path: &Path, content: &str) -> std::io::Result<()> {
     use std::io::Write;
     let mut dir_options = std::fs::DirBuilder::new();
@@ -718,7 +768,7 @@ impl KeySource for Keys {
             .and_then(|entry| Ok(entry.get_password()?))
             .map_err(|e| {
                 err(format!(
-                    "no key for {companion} in the Secret Service ({e:#}) or in {}",
+                    "no key for {companion} in the {OS_STORE} ({e:#}) or in {}",
                     self.file(companion).display()
                 ))
             })
@@ -965,6 +1015,33 @@ mod tests {
     }
 
     #[test]
+    fn clanka_home_holds_everything_unless_it_is_empty() {
+        let home = Path::new("somewhere").join("clanka");
+        let set = Paths::under(Some(home.clone().into())).unwrap();
+        assert_eq!(set.config, home.join("config"));
+        assert_eq!(set.souls, home.join("config").join("souls"));
+        assert_eq!(set.data, home.join("data"));
+        assert_eq!(set.models, home.join("data").join("models"));
+
+        let dirs = directories::ProjectDirs::from("", "", "clanka").unwrap();
+        for unset in [None, Some("".into())] {
+            let paths = Paths::under(unset).unwrap();
+            // Linux and macOS keep the files where they always were.
+            #[cfg(not(windows))]
+            {
+                assert_eq!(paths.config, dirs.config_dir());
+                assert_eq!(paths.data, dirs.data_dir());
+            }
+            // Windows keeps them out of the roaming profile.
+            #[cfg(windows)]
+            {
+                assert_ne!(paths.config, dirs.config_dir());
+                assert_ne!(paths.data, dirs.data_dir());
+            }
+        }
+    }
+
+    #[test]
     fn config_reads_the_optional_sections() {
         let config: Config = toml::from_str(
             "[embedding]\nmodel = \"multilingual\"\nduplicate_similarity = 0.9\n\
@@ -1084,6 +1161,33 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_key_file_is_written_wins_over_the_setting_and_is_replaced() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = paths(root.path());
+        let config: Config = toml::from_str("[keys]\nstore = \"file\"\n").unwrap();
+        let keys = Keys::new(&paths, &config);
+        let id = Uuid::from_u128(7);
+
+        keys.store(id, "abc123").unwrap();
+        assert!(
+            paths
+                .config
+                .join("keys")
+                .join(format!("{id}.key"))
+                .is_file()
+        );
+        assert_eq!(keys.key(id).unwrap(), "abc123");
+
+        // The file wins whatever config.toml says, so the OS store is never asked.
+        let keyring = Keys::new(&paths, &Config::default());
+        assert_eq!(keyring.key(id).unwrap(), "abc123");
+
+        // Storing again replaces the key.
+        keys.store(id, "def456").unwrap();
+        assert_eq!(keys.key(id).unwrap(), "def456");
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_key_file_is_private_and_refused_once_others_can_read_it() {
@@ -1100,25 +1204,14 @@ mod tests {
             std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
             0o600
         );
-        assert_eq!(keys.key(id).unwrap(), "abc123");
-
-        // The file wins whatever config.toml says, so the Secret Service is never asked.
-        let keyring = Keys::new(&paths, &Config::default());
-        assert_eq!(keyring.key(id).unwrap(), "abc123");
-
-        // Storing again replaces the key.
-        keys.store(id, "def456").unwrap();
-        assert_eq!(keys.key(id).unwrap(), "def456");
 
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
         let err = keys.key(id).unwrap_err().to_string();
         assert!(err.contains("chmod 600"), "{err}");
     }
 
-    #[cfg(unix)]
     #[test]
     fn the_upload_token_is_kept_with_the_keys() {
-        use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let paths = paths(root.path());
         let config: Config = toml::from_str("[keys]\nstore = \"file\"\n").unwrap();
@@ -1127,12 +1220,16 @@ mod tests {
         assert!(!keys.forget_upload_token().unwrap());
 
         keys.store_upload_token("t0ken").unwrap();
-        let file = paths.config.join("keys/diagnostics.token");
+        let file = paths.config.join("keys").join("diagnostics.token");
         assert_eq!(keys.upload_token_place(), file.display().to_string());
-        assert_eq!(
-            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
         assert_eq!(keys.upload_token().unwrap().as_deref(), Some("t0ken"));
         keys.store_upload_token("an0ther").unwrap();
         assert_eq!(keys.upload_token().unwrap().as_deref(), Some("an0ther"));

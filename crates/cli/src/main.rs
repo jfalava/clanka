@@ -52,6 +52,7 @@ const HELP: Styles = jfalava_ui_clap::HELP;
         ~/.local/share/clanka/           the databases, the embedding model and the\n\
         \x20                                  diagnostics log\n\n\
         Environment:\n  \
+        CLANKA_HOME=<dir>                <dir>/config and <dir>/data in place of the above\n  \
         CLANKA_PROGRAM_STATUS=0          don't send program status to the terminal (OSC 7501)\n  \
         NO_COLOR=1                       no colors\n\n\
         Every command explains itself: `clanka help <command>`, `clanka <command> help` or \
@@ -897,16 +898,16 @@ fn main() -> ExitCode {
 /// the shell's next prompt would show clanka at work for good. It also takes
 /// the live row off the screen, which would be left under the prompt.
 fn stop_on_interrupt(session: status::Session) {
-    use signal_hook::consts::SIGINT;
-    let Ok(mut signals) = signal_hook::iterator::Signals::new([SIGINT]) else {
-        return;
+    // What a shell reports for a command Ctrl-C ended: 128 + SIGINT on Unix,
+    // STATUS_CONTROL_C_EXIT on Windows.
+    const INTERRUPTED: i32 = if cfg!(windows) {
+        0xC000_013A_u32 as i32
+    } else {
+        130
     };
-    std::thread::spawn(move || {
-        if signals.forever().next().is_some() {
-            session.close(Outcome::Idle);
-            // What a shell reports for a command Ctrl-C ended.
-            std::process::exit(128 + SIGINT);
-        }
+    let _ = ctrlc::set_handler(move || {
+        session.close(Outcome::Idle);
+        std::process::exit(INTERRUPTED);
     });
 }
 

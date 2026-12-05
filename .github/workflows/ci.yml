@@ -54,9 +54,9 @@ jobs:
               - "!docs/AGENT.md"
               - "!LICENSES/**"
               - "!REUSE.toml"
-            # clanka: what cargo builds or tests reads, which `advisories` and `rust` run on: the
-            # crates and their config, the files outside crates/ that include_str!, build.rs and
-            # the tests read, and the workflows.
+            # clanka: what cargo builds or tests reads, which `advisories`, `rust` and `windows` run
+            # on: the crates and their config, the files outside crates/ that include_str!,
+            # build.rs and the tests read, and the workflows.
             rust:
               - "crates/**"
               - "Cargo.toml"
@@ -117,10 +117,10 @@ jobs:
     with:
       enabled: ${{ needs.changes.outputs.rust != 'false' }}
 
-  # The Rust workspace but the app, which is macOS only and has the `app` job. Cargo is its own task
-  # runner, so the steps stay inline. Skipped only when `changes` reports `rust` as false; it runs
-  # after `advisories` and stops when that did not pass, so no Rust is linted or tested on a
-  # lockfile with a known vulnerability.
+  # The Rust workspace but the app, on Linux; `windows` runs it on Windows, and the app, which is
+  # macOS only, has the `app` job. Cargo is its own task runner, so the steps stay inline. Skipped
+  # only when `changes` reports `rust` as false; it runs after `advisories` and stops when that did
+  # not pass, so no Rust is linted or tested on a lockfile with a known vulnerability.
   rust:
     needs: [changes, advisories]
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
@@ -144,6 +144,43 @@ jobs:
       - run: cargo clippy --workspace --exclude clanka-app --all-targets --locked -- -D warnings
       # The tests need no model provider, keyring, Hermes or network.
       - run: cargo test --workspace --exclude clanka-app --locked
+
+  # The same workspace as `rust`, on Windows (MSVC). Gated as `rust` is; `rust` checks its
+  # formatting. Only Install Rust runs under bash; the cargo steps keep the runner's PowerShell,
+  # because under Git Bash `perl` is MSYS's, which fails the vendored OpenSSL's Configure. No
+  # RUSTFLAGS: `-D warnings` there would fail on the linker's LNK4099 about the vendored
+  # OpenSSL's missing PDB.
+  windows:
+    needs: [changes, advisories]
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - name: The advisories passed
+        if: needs.advisories.result != 'success'
+        run: |
+          echo "::error::advisories ended with ${{ needs.advisories.result }}; see that job, or deny.toml for an advisory with no fix"
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust
+        shell: bash
+        run: |
+          version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$version" --profile minimal --component clippy
+          rustup default "$version"
+      # The Python the extension (crates/py) builds against, as release.yml has it.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: python
+        with:
+          python-version: "3.11"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo clippy --workspace --exclude clanka-app --all-targets --locked -- -D warnings
+        env:
+          PYO3_PYTHON: ${{ steps.python.outputs.python-path }}
+      # As on Linux: no model provider, keyring, Hermes or network.
+      - run: cargo test --workspace --exclude clanka-app --locked
+        env:
+          PYO3_PYTHON: ${{ steps.python.outputs.python-path }}
 
   # The app (crates/app, on Rune), on the platform it is for. Its tests render headless, with no
   # window and no `clanka rpc`. Gated as `rust` is; `rust` checks its formatting.

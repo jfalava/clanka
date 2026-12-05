@@ -124,7 +124,12 @@ cargo test --workspace --exclude clanka-app
 ```
 
 The tests need no model provider, keyring, Hermes or network. CI's `rust` job
-runs the same three commands on Linux.
+runs the same three commands on Linux, and its `windows` job the lint and
+tests on Windows (`windows-2025`), from the runner's PowerShell: the vendored
+OpenSSL needs Strawberry Perl, not Git Bash's. Building on Windows needs
+Visual Studio Build Tools with the C++ workload, Strawberry Perl and a Python
+3.11 or later for `crates/py` (`PYO3_PYTHON` names it when `python` is not on
+`PATH`).
 
 The app is macOS only. Build `clanka` beside it, which it runs as `clanka rpc`
 for the companions on this Mac:

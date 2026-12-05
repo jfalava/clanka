@@ -13,6 +13,8 @@ fn remember(c: &mut Companion, text: &str) -> i64 {
     .unwrap()
 }
 
+// Only the Unix-only test of an old connection closing late uses it.
+#[cfg(unix)]
 fn again_path(f: &common::Fixture) -> std::path::PathBuf {
     f.dir.path().join(format!("{}.db", f.id))
 }
@@ -21,6 +23,9 @@ fn memories(c: &Companion) -> i64 {
     count(&raw(c.db_path(), "k"), "SELECT count(*) FROM memories")
 }
 
+// Unix only: Windows will not swap a database another handle has open, and
+// refuses the restore (`a_restore_waits_until_no_other_handle_has_it_open`).
+#[cfg(unix)]
 #[test]
 fn a_handle_held_across_a_restore_is_refused_at_its_next_refresh() {
     let f = fixture();
@@ -42,6 +47,8 @@ fn a_handle_held_across_a_restore_is_refused_at_its_next_refresh() {
 /// A connection open on the old file closes after the new one is in use.
 /// SQLite removes `-wal` and `-shm` by name when its last connection closes;
 /// the new file's own must survive the old one's close.
+// Unix only: Windows refuses a restore while the old connection is open.
+#[cfg(unix)]
 #[test]
 fn an_old_connection_closing_late_leaves_the_restored_file_whole() {
     let f = fixture();
@@ -87,6 +94,47 @@ fn an_old_connection_closing_late_leaves_the_restored_file_whole() {
         .query_row("PRAGMA integrity_check", [], |r| r.get(0))
         .unwrap();
     assert_eq!(ok, "ok");
+}
+
+/// Windows will not replace a database another handle has open: the restore
+/// is refused with the database as it was, and goes through once that handle
+/// is gone.
+#[cfg(windows)]
+#[test]
+fn a_restore_waits_until_no_other_handle_has_it_open() {
+    let f = fixture();
+    let mut a = open(&f, "k").unwrap();
+    remember(&mut a, "Laura is Sam's sister");
+    let snap = a.snapshot(Reason::Manual, 3).unwrap().unwrap();
+    remember(&mut a, "Sam plays the cello");
+    let mut b = open(&f, "k").unwrap();
+    a.set_frozen(true).unwrap();
+    let refused = a.restore(&snap.name, 3);
+    assert!(
+        matches!(&refused, Err(Error::InUse(path)) if path == a.db_path()),
+        "{refused:?}"
+    );
+    assert!(!f.dir.path().join(format!("{}.db.restoring", f.id)).exists());
+    let taken = snapshot::list(f.dir.path(), f.id).unwrap().len();
+    assert_eq!(
+        taken, 1,
+        "only the one restored from: the present is still in place"
+    );
+
+    // Both handles go on with the database as it was.
+    b.refresh().unwrap();
+    assert_eq!(memories(&b), 2);
+    a.refresh().unwrap();
+    assert!(a.is_frozen().unwrap(), "still frozen");
+    assert_eq!(memories(&a), 2);
+
+    drop(b);
+    a.restore(&snap.name, 3).unwrap();
+    assert_eq!(
+        memories(&open(&f, "k").unwrap()),
+        1,
+        "the snapshot's memories"
+    );
 }
 
 #[test]

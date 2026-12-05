@@ -29,11 +29,25 @@ export const crates = [
     "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
   },
   {
+    "name": "ctrlc",
+    "version": "3.5.4",
+    "license": "MIT OR Apache-2.0",
+    "licenseUrl": "https://github.com/Detegr/rust-ctrlc/blob/master/LICENSE-APACHE",
+    "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
+  },
+  {
     "name": "directories",
     "version": "6.0.0",
     "license": "MIT OR Apache-2.0",
     "licenseUrl": "https://github.com/soc/directories-rs/blob/main/LICENSE-APACHE",
     "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
+  },
+  {
+    "name": "dunce",
+    "version": "1.0.5",
+    "license": "CC0-1.0 OR MIT-0 OR Apache-2.0",
+    "licenseUrl": "https://docs.rs/crate/dunce/1.0.5/source/LICENSE",
+    "excerpt": "Creative Commons Legal Code\nCC0 1.0 Universal\nCREATIVE COMMONS CORPORATION IS NOT A LAW FIRM AND DOES NOT PROVIDE\nLEGAL SERVICES. DISTRIBUTION OF THIS DOCUMENT DOES NOT CREATE AN\nATTORNEY-CLIENT RELATIONSHIP. CREATIVE COMMONS PROVIDES THIS"
   },
   {
     "name": "fastembed",
@@ -155,13 +169,6 @@ export const crates = [
     "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
   },
   {
-    "name": "signal-hook",
-    "version": "0.4.6",
-    "license": "MIT OR Apache-2.0",
-    "licenseUrl": "https://github.com/vorner/signal-hook/blob/master/LICENSE-APACHE",
-    "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
-  },
-  {
     "name": "sqlite-vec",
     "version": "0.1.9",
     "license": "MIT/Apache-2.0",
@@ -208,6 +215,13 @@ export const crates = [
     "version": "1.29.2",
     "license": "Apache-2.0 OR MIT",
     "licenseUrl": "https://github.com/uuid-rs/uuid/blob/main/LICENSE-APACHE",
+    "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
+  },
+  {
+    "name": "windows-native-keyring-store",
+    "version": "1.1.0",
+    "license": "MIT OR Apache-2.0",
+    "licenseUrl": "https://github.com/open-source-cooperative/windows-native-keyring-store/blob/main/LICENSE-APACHE",
     "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
   },
   {
