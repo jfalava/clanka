@@ -23,6 +23,7 @@ use std::sync::Arc;
 mod doctor;
 mod draft;
 mod lore;
+mod moving;
 mod tics;
 mod tidy;
 mod transfer;
@@ -30,6 +31,7 @@ use doctor::repaired;
 pub use doctor::*;
 pub use draft::*;
 pub use lore::*;
+pub use moving::*;
 pub use tics::*;
 pub use tidy::*;
 pub use transfer::*;
@@ -147,6 +149,7 @@ pub fn mismatch(name: &str, greeting: &Greeting) -> String {
 pub fn poll(app: &mut App) -> bool {
     let mut changed = crate::update::poll(app);
     changed |= crate::editor::poll(app);
+    changed |= moving::poll_move(app);
     crate::menu::sync(app);
     for i in 0..app.machines.len() {
         let Some(client) = app.machines[i].client.as_mut() else {
@@ -336,6 +339,25 @@ fn answer(app: &mut App, name: &str, event: Event<Purpose>) {
                 take(plan, id, outcome);
             }
         }
+        Purpose::Snapshots(c) => {
+            if let Some(open) = open_on(app, name, c) {
+                take(&mut open.snapshots, id, outcome);
+            }
+        }
+        Purpose::RestorePlan(c) => {
+            if let Some(Open {
+                asking: Some(Asking::Restore { plan, .. }),
+                ..
+            }) = open_on(app, name, c)
+            {
+                take(plan, id, outcome);
+            }
+        }
+        Purpose::GatewayRestart => {
+            if let Some(g) = app.gateway.as_mut().filter(|g| g.machine == name) {
+                take(&mut g.done, id, outcome);
+            }
+        }
         Purpose::Lint(c) => {
             if let Some(open) = open_on(app, name, c) {
                 take(&mut open.lint, id, outcome);
@@ -365,6 +387,8 @@ fn answer(app: &mut App, name: &str, event: Event<Purpose>) {
             transfer::answer(app, name, id, purpose, outcome)
         }
         Purpose::Tics => tics::answer(app, id, outcome),
+        Purpose::Eval => tics::checked(app, name, id, outcome),
+        Purpose::Move => moving::answer(app, name, id, outcome),
         Purpose::Notes(c) => {
             if let Some(open) = open_on(app, name, c) {
                 take(&mut open.notes, id, outcome);
@@ -380,6 +404,8 @@ fn answer(app: &mut App, name: &str, event: Event<Purpose>) {
             }
         }
         Purpose::Repair(c, kind) => {
+            // The gateway's restart is offered only where a gateway runs clanka.
+            let hermes = app.machine(name).is_some_and(Machine::hermes);
             let forked = match kind {
                 RepairKind::Fork => parse::<Forked>(outcome.clone()).ok(),
                 _ => None,
@@ -391,6 +417,9 @@ fn answer(app: &mut App, name: &str, event: Event<Purpose>) {
                 return;
             }
             open.repair = repaired(&kind, outcome);
+            if let Repair::Done { gateway, .. } = &mut open.repair {
+                *gateway &= hermes;
+            }
             match (&kind, &open.repair) {
                 (RepairKind::Update, repair) => {
                     open.update_failed = matches!(repair, Repair::Failed { .. })
@@ -423,6 +452,7 @@ fn answer(app: &mut App, name: &str, event: Event<Purpose>) {
                                       vectors… again."
                                 .into(),
                             notes: Vec::new(),
+                            gateway: false,
                         };
                     }
                     return;
@@ -446,6 +476,12 @@ fn answer(app: &mut App, name: &str, event: Event<Purpose>) {
             }
             // What a repair changed is read again, as Refresh does.
             load_companion(app);
+            if matches!(
+                kind,
+                RepairKind::Snapshot | RepairKind::Restore(_) | RepairKind::RemoveSnapshot(_)
+            ) {
+                load_snapshots(app);
+            }
         }
     }
 }
@@ -497,9 +533,12 @@ pub fn send<M: Method>(
     if !matches!(m.link, Link::Connected(_)) {
         return Err(format!("{machine} is not connected."));
     }
+    // A client whose stream ended in the drain being answered is still here
+    // until its `Closed` is taken in: a request sent to it would never answer.
     let client = m
         .client
         .as_mut()
+        .filter(|c| !c.is_closed())
         .ok_or_else(|| format!("{machine} is not connected."))?;
     Ok(client.send::<M>(params, purpose))
 }
@@ -510,7 +549,7 @@ fn client_of<'a>(app: &'a mut App, machine: &str) -> Option<&'a mut Client<Purpo
 
 /// Asks for something about the open companion, into the `Data` `pick`
 /// chooses. A request for it still out is cancelled: the newer one replaces it.
-fn load<M: Method, T>(
+pub(super) fn load<M: Method, T>(
     app: &mut App,
     params: M::Params,
     purpose: Purpose,
@@ -539,6 +578,7 @@ pub fn load_companion(app: &mut App) {
     let companion = open.key.companion;
     let (opened, log) = (open.opened, open.log.value.is_some());
     let (soul, notes) = (open.lint.value.is_some(), open.notes.value.is_some());
+    let snapshots = open.snapshots.value.is_some();
     let c = Companion { companion };
     load::<GetOverview, _>(app, c.clone(), Purpose::Overview(companion), |o| {
         &mut o.overview
@@ -558,6 +598,9 @@ pub fn load_companion(app: &mut App) {
     }
     if notes || app.tab == Tab::Lore {
         load_notes(app);
+    }
+    if snapshots || app.tab == Tab::Doctor && app.doctor_on() {
+        load_snapshots(app);
     }
 }
 
@@ -697,6 +740,15 @@ pub fn show_tab(app: &mut App, tab: Tab) {
             .is_some_and(|o| o.lint.value.is_none() && o.lint.loading.is_none())
     {
         load_soul(app);
+    }
+    if tab == Tab::Doctor
+        && app.doctor_on()
+        && app
+            .open
+            .as_ref()
+            .is_some_and(|o| o.snapshots.value.is_none() && o.snapshots.loading.is_none())
+    {
+        load_snapshots(app);
     }
     if tab == Tab::Lore
         && app

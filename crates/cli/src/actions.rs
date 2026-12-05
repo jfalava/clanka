@@ -15,15 +15,18 @@ use clanka_core::soul::Soul;
 use clanka_core::{Companion, Lore, PersonaStatus};
 use clanka_protocol::RpcError;
 use clanka_protocol::model::{
-    Anchored, Check, Created, Deletion, Detail, Drafted, Ended, ExportRemoved, Exported, FactIssue,
-    FileText, Forked, Found, Imported, Lint, Listed, LoreCreated, LoreEntry, LoreIndex, LoreLine,
-    LoreLint, LoreListed, LoreNote, LoreWritten, Memory, ModelFetched, ModelState, Mood, Overview,
-    Redigested, Reembedded, ReplyTics, Reread, Rollback, RollbackPlan, SectionHistory, Session,
-    Settled, SoulWritten, Struck, StruckBy, Tic, TicKind, TidyReport, Updated, WriteEntry,
+    Anchored, Check, Created, Deletion, Detail, Drafted, Ended, EvalCase, EvalReport, EvalText,
+    ExportRemoved, Exported, FactIssue, FileText, Forked, Found, GatewayRestarted, Imported, Lint,
+    Listed, LoreCreated, LoreEntry, LoreIndex, LoreLine, LoreLint, LoreListed, LoreNote,
+    LoreWritten, Memory, ModelFetched, ModelState, Mood, Overview, Redigested, Reembedded,
+    ReplyTics, Reread, RestorePlan, Restored, Rollback, RollbackPlan, SectionHistory, Session,
+    Settled, Snapshot, SoulWritten, Struck, StruckBy, Tic, TicKind, TidyReport, Updated,
+    WriteEntry,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::path::Path;
+use uuid::Uuid;
 
 /// A core value as the protocol declares it.
 pub fn wire<T: Serialize, U: DeserializeOwned>(value: &T) -> Result<U> {
@@ -843,6 +846,55 @@ pub fn fetch(
     Ok(())
 }
 
+/// `[snapshots] keep`: how many automatic snapshots each companion keeps.
+fn keep(paths: &Paths) -> Result<usize> {
+    Ok(Config::load(paths)?.snapshots.keep)
+}
+
+/// A snapshot of companion `id`'s database, taken without opening it, as an
+/// export's copy is. One taken by hand is always taken; an automatic one is
+/// not with `[snapshots] keep = 0`, and prunes the automatic ones to `keep`.
+pub fn take_snapshot(
+    paths: &Paths,
+    id: Uuid,
+    reason: clanka_core::snapshot::Reason,
+) -> Result<Option<Snapshot>> {
+    use clanka_core::deps::{Clock, KeySource, SystemClock};
+    let config = Config::load(paths)?;
+    let key = Keys::new(paths, &config).key(id)?;
+    let taken = clanka_core::snapshot::take(
+        &paths.data,
+        id,
+        &key,
+        reason,
+        SystemClock.now_ms(),
+        config.snapshots.keep,
+    )?;
+    taken.as_ref().map(wire).transpose()
+}
+
+/// `clanka doctor snapshots`: newest first, without opening the companion.
+pub fn snapshots(paths: &Paths, id: Uuid) -> Result<Vec<Snapshot>> {
+    wire(&clanka_core::snapshot::list(&paths.data, id)?)
+}
+
+/// `clanka doctor delete-snapshot`.
+pub fn snapshot_remove(paths: &Paths, id: Uuid, name: &str) -> Result<()> {
+    Ok(clanka_core::snapshot::remove(&paths.data, id, name)?)
+}
+
+/// What restoring snapshot `name` would undo; changes nothing.
+pub fn restore_plan(c: &Companion, name: &str) -> Result<RestorePlan> {
+    wire(&c.restore_plan(name)?)
+}
+
+/// `clanka doctor restore`: refused unless frozen. Every handle on the
+/// companion, `c` included, must be opened again afterwards.
+pub fn restore(paths: &Paths, c: &mut Companion, name: &str) -> Result<Restored> {
+    let keep = keep(paths)?;
+    wire(&c.restore(name, keep)?)
+}
+
 /// `clanka doctor reembed`: `rebuild` re-embeds the companion on the model
 /// config.toml names (`Companion::reembed`). `progress` hears the memories
 /// embedded of all of them and stops the rebuild by answering false, before
@@ -860,6 +912,7 @@ pub fn reembed(
     Ok(Reembedded {
         model: companion.deps().embedder.model_id().to_owned(),
         memories,
+        changed: companion.model_changed(),
     })
 }
 
@@ -1057,18 +1110,24 @@ pub fn import(
 
 /// Deletes what an export wrote in `dir`: its soul.md, database and key,
 /// then the directory if that left it empty. Refuses, touching nothing, a
-/// directory without a key or whose soul.md does not parse. Answers the
-/// names it left.
-pub fn export_remove(dir: &Path) -> Result<ExportRemoved> {
-    let is_export = dir.join(KEY_FILE).is_file()
-        && std::fs::read_to_string(dir.join(SOUL_FILE)).is_ok_and(|t| Soul::parse(&t).is_ok());
-    if !is_export {
+/// directory without a key or whose soul.md does not parse. The database is
+/// kept as a snapshot first, when `keep` asks, the companion is set up on this
+/// machine and its key here opens it, under `[snapshots] keep`. Answers the
+/// names it left, and the snapshot it kept.
+pub fn export_remove(paths: &Paths, dir: &Path, keep: bool) -> Result<ExportRemoved> {
+    let soul = std::fs::read_to_string(dir.join(SOUL_FILE))
+        .ok()
+        .and_then(|t| Soul::parse(&t).ok());
+    let Some(soul) = soul.filter(|_| dir.join(KEY_FILE).is_file()) else {
         return Err(refused(format!(
             "{} is no `clanka export` directory: it needs a {KEY_FILE} and a {SOUL_FILE} \
              that loads; nothing was deleted",
             dir.display()
         )));
-    }
+    };
+    let kept = keep
+        .then(|| keep_export(paths, soul.traits.id, &dir.join(DB_FILE)))
+        .flatten();
     for name in [SOUL_FILE, DB_FILE, KEY_FILE] {
         match std::fs::remove_file(dir.join(name)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
@@ -1085,7 +1144,39 @@ pub fn export_remove(dir: &Path) -> Result<ExportRemoved> {
     if left.is_empty() {
         std::fs::remove_dir(dir)?;
     }
-    Ok(ExportRemoved { left })
+    Ok(ExportRemoved { left, kept })
+}
+
+/// An export's database moved into the companion's snapshots, if it is set
+/// up here and opens with its key. Anything else keeps nothing: the export is
+/// deleted all the same, as the question asked.
+fn keep_export(paths: &Paths, id: Uuid, db: &Path) -> Option<Snapshot> {
+    use clanka_core::deps::KeySource;
+    if !db.is_file() || !paths.data.join(format!("{id}.db")).is_file() {
+        return None;
+    }
+    let config = Config::load(paths).ok()?;
+    let key = Keys::new(paths, &config).key(id).ok()?;
+    let kept = clanka_core::snapshot::adopt(&paths.data, id, &key, db, config.snapshots.keep);
+    wire(&kept.ok()??).ok()
+}
+
+/// `clanka hermes restart`: `restart` restarts the Hermes gateway, and the
+/// backend, so they open every companion again from what is on disk now.
+/// Refused where the plugin is not installed: no gateway there runs clanka.
+pub fn hermes_restart(
+    installed: bool,
+    restart: impl FnOnce() -> Result<Vec<String>>,
+) -> Result<GatewayRestarted> {
+    if !installed {
+        return Err(refused(
+            "the clanka plugin for Hermes is not installed on this machine, so no gateway \
+             here has a companion open; nothing was restarted",
+        ));
+    }
+    Ok(GatewayRestarted {
+        restarted: restart()?,
+    })
 }
 
 /// `clanka tidy`: the chores over `asked.soul`, or every companion and the
@@ -1097,6 +1188,150 @@ pub fn tidy(
     log: &dyn clanka_core::diagnostics::Recorder,
 ) -> Result<TidyReport> {
     crate::tidy::report(paths, asked, host, log)
+}
+
+/// A `clanka eval` cases file.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cases {
+    pub(crate) case: Vec<Case>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Case {
+    /// What the user would say.
+    query: String,
+    /// Texts that should come up: each must appear, in any letter case, in a
+    /// recalled memory's interpretation or facts.
+    #[serde(default)]
+    expect: Vec<String>,
+    /// Texts that should not come up at all.
+    #[serde(default)]
+    reject: Vec<String>,
+}
+
+/// A cases file's TOML, refused when it would pass whatever recall does: no
+/// case, a case that expects and rejects nothing, or an empty text, which
+/// every memory holds.
+pub fn eval_cases(toml_text: &str) -> Result<Cases> {
+    let cases: Cases = toml::from_str(toml_text).map_err(|e| refused(e.to_string()))?;
+    if cases.case.is_empty() {
+        return Err(refused("no cases"));
+    }
+    for case in &cases.case {
+        if case.expect.is_empty() && case.reject.is_empty() {
+            return Err(refused(format!(
+                "the case {:?} has neither `expect` nor `reject`",
+                case.query
+            )));
+        }
+        if case
+            .expect
+            .iter()
+            .chain(&case.reject)
+            .any(|t| t.trim().is_empty())
+        {
+            return Err(refused(format!(
+                "the case {:?} has an empty text in `expect` or `reject`",
+                case.query
+            )));
+        }
+    }
+    Ok(cases)
+}
+
+/// Each recalled memory as the text a case is matched against: its
+/// interpretation and the values of its facts, one per line, in lower case.
+/// The values only: as JSON, a brace or a fact's name would match too.
+fn recalled_texts(found: &[clanka_core::Recalled]) -> Vec<String> {
+    found
+        .iter()
+        .map(|r| {
+            let mut text = r.memory.interpretation.clone();
+            for value in r.memory.facts.values() {
+                text.push('\n');
+                match value.as_str() {
+                    Some(said) => text.push_str(said),
+                    None => text.push_str(&value.to_string()),
+                }
+            }
+            text.to_lowercase()
+        })
+        .collect()
+}
+
+/// One case over the texts of what its query recalled, best first: where
+/// each expected text came up, and each rejected one that did.
+pub fn score(case: &Case, found: &[String]) -> EvalCase {
+    let rank = |text: &str| {
+        let text = text.to_lowercase();
+        found.iter().position(|m| m.contains(&text)).map(|i| i + 1)
+    };
+    EvalCase {
+        query: case.query.clone(),
+        recalled: found.len(),
+        expected: case
+            .expect
+            .iter()
+            .map(|text| EvalText {
+                text: text.clone(),
+                rank: rank(text),
+            })
+            .collect(),
+        unwanted: case
+            .reject
+            .iter()
+            .filter_map(|text| {
+                rank(text).map(|rank| EvalText {
+                    text: text.clone(),
+                    rank: Some(rank),
+                })
+            })
+            .collect(),
+    }
+}
+
+/// The report over scored cases: the totals and the mean reciprocal rank.
+pub fn eval_report(cases: Vec<EvalCase>) -> EvalReport {
+    let hits = cases.iter().flat_map(|c| &c.expected);
+    let (mut found, mut expected, mut reciprocal) = (0, 0, 0.0);
+    for hit in hits {
+        expected += 1;
+        if let Some(rank) = hit.rank {
+            found += 1;
+            reciprocal += 1.0 / rank as f64;
+        }
+    }
+    let unwanted = cases.iter().map(|c| c.unwanted.len()).sum();
+    EvalReport {
+        cases,
+        found,
+        expected,
+        mean_rank: if found == 0 {
+            0.0
+        } else {
+            reciprocal / expected as f64
+        },
+        unwanted,
+    }
+}
+
+/// `clanka eval`: each case's query recalled as `clanka recall` does, and
+/// scored. `each` hears the 0-based case about to run and how many there
+/// are; an error from it stops before that case.
+pub fn eval(
+    c: &Companion,
+    cases: &Cases,
+    each: &mut dyn FnMut(usize, usize) -> Result<()>,
+) -> Result<EvalReport> {
+    let mut scored = Vec::with_capacity(cases.case.len());
+    for (i, case) in cases.case.iter().enumerate() {
+        each(i, cases.case.len())?;
+        let found = c.search(&case.query, c.ranking())?;
+        scored.push(score(case, &recalled_texts(&found)));
+    }
+    Ok(eval_report(scored))
 }
 
 /// `clanka tics`: the prose tics in each reply.

@@ -8,17 +8,18 @@ use crate::editor::{Edit, EditState, Target};
 use crate::rpc::Ended;
 use crate::state::{
     Adding, App, Asking, Chores, CompanionKey, Creating, Data, Drafting, Exporting, Importing,
-    Link, LoreAsking, LorePage, Machine, Open, Period, Removal, Repair, Selected, SettingsTab, Tab,
-    Tics, TidyPage,
+    Link, LoreAsking, LorePage, Machine, MoveStep, Moving, Open, Period, RecallCheck, Removal,
+    Repair, Selected, SettingsTab, Tab, Tics, TidyPage,
 };
 use crate::update::{Checked, Step, Update};
 use clanka_protocol::model::{
-    Anchored, Check, Chore, ChoreState, Deletion, Detail, Exported, FactIssue, FileText, Found,
-    Imported, Level, LineKind, Lint, Listed, LoreEntry, LoreIndex, LoreLine, LoreLint, LoreListed,
-    LoreNote, Memory, MemoryType, MemoryVersion, ModelState, Mood, Overview, Provenance, Recalled,
-    ReplyTics, Rollback, RollbackPlan, Section, SectionHistory, SectionVersion, Session,
-    SourceTurn, Speaker, Status, StruckBy, Tic, TicKind, TidyHead, TidyReport, TidySection,
-    TidyStep, Urgency, WriteEntry,
+    Anchored, Check, Chore, ChoreState, Deletion, Detail, EvalCase, EvalReport, EvalText,
+    ExportRemoved, Exported, FactIssue, FileText, Found, Imported, Level, LineKind, Lint, Listed,
+    LoreEntry, LoreIndex, LoreLine, LoreLint, LoreListed, LoreNote, Memory, MemoryType,
+    MemoryVersion, ModelState, Mood, Overview, Provenance, Recalled, ReplyTics, RestorePlan,
+    Rollback, RollbackPlan, Section, SectionHistory, SectionVersion, Session, Snapshot,
+    SnapshotReason, SourceTurn, Speaker, Status, StruckBy, Tic, TicKind, TidyHead, TidyReport,
+    TidySection, TidyStep, Urgency, WriteEntry,
 };
 use clanka_protocol::{Greeting, Progress};
 use rune::TextEdit;
@@ -42,6 +43,7 @@ pub fn greeting(protocol: u32, clanka: &str) -> Greeting {
         clanka: clanka.into(),
         os: "macos".into(),
         arch: "aarch64".into(),
+        hermes: true,
     }
 }
 
@@ -428,10 +430,35 @@ pub fn rollback_plan() -> RollbackPlan {
     }
 }
 
+/// Kestrel's snapshots, newest first.
+pub fn snapshots() -> Vec<Snapshot> {
+    let one = |at: i64, reason, bytes| Snapshot {
+        name: format!(
+            "{at}-{}.db",
+            match reason {
+                SnapshotReason::Manual => "manual",
+                SnapshotReason::Tidy => "tidy",
+                SnapshotReason::Restore => "restore",
+                SnapshotReason::Export => "export",
+            }
+        ),
+        taken_at: at,
+        reason,
+        bytes,
+    };
+    vec![
+        one(1_796_407_371_000, SnapshotReason::Restore, 4_718_592),
+        one(1_796_320_800_000, SnapshotReason::Tidy, 4_620_288),
+        one(1_796_247_612_000, SnapshotReason::Manual, 4_521_984),
+        one(1_795_600_000_000, SnapshotReason::Export, 3_801_088),
+    ]
+}
+
 pub fn deletion() -> Deletion {
     Deletion {
         turns: vec![30, 31],
         restored: vec![],
+        snapshots: vec![],
     }
 }
 
@@ -583,10 +610,51 @@ pub const SCENES: &[Scene] = &[
     ("doctor-frozen", |app| {
         doctor(app, true);
         app.tab = Tab::Doctor;
+        open(app).repair = Repair::done(
+            "Frozen: nothing writes to this memory until you unfreeze.",
+            Vec::new(),
+        );
+    }),
+    ("snapshots", |app| {
+        doctor(app, true);
+        app.tab = Tab::Doctor;
+        open(app).snapshots = Data::ready(snapshots());
         open(app).repair = Repair::Done {
-            summary: "Frozen: nothing writes to this memory until you unfreeze.".into(),
-            notes: Vec::new(),
+            summary: "Restored the snapshot of 2026-12-02T21:40:12 UTC. It stays frozen: \
+                      unfreeze when you are done."
+                .into(),
+            notes: vec![
+                "What it replaced is kept as the snapshot of 2026-12-04T18:02:51 UTC, to go \
+                 back to."
+                    .into(),
+            ],
+            gateway: true,
         };
+    }),
+    ("restore-ask", |app| {
+        doctor(app, true);
+        app.tab = Tab::Doctor;
+        let snapshot = snapshots()[2].clone();
+        open(app).snapshots = Data::ready(snapshots());
+        open(app).asking = Some(Asking::Restore {
+            plan: Data::ready(RestorePlan {
+                snapshot: snapshot.clone(),
+                memories: 6,
+                turns: 41,
+                writes: 19,
+            }),
+            snapshot,
+            typed: TextEdit::new("Kes"),
+        });
+    }),
+    ("gateway-ask", |app| {
+        doctor(app, true);
+        app.tab = Tab::Doctor;
+        open(app).snapshots = Data::ready(snapshots());
+        app.gateway = Some(crate::state::Restarting {
+            machine: crate::machines::THIS_MAC.into(),
+            done: Data::default(),
+        });
     }),
     ("ticked", |app| {
         doctor(app, true);
@@ -684,6 +752,7 @@ pub const SCENES: &[Scene] = &[
             dir: TextEdit::new("~/kestrel-export"),
             running: None,
             error: None,
+            to: None,
         });
     }),
     ("exported", |app| {
@@ -700,6 +769,54 @@ pub const SCENES: &[Scene] = &[
             },
         );
         open(app).repair = status;
+    }),
+    ("move-ask", |app| {
+        base(app);
+        oci_box_connected(app);
+        app.exporting = Some(Exporting {
+            key: kestrel(),
+            name: "Kestrel".into(),
+            dir: TextEdit::new("~/kestrel-export"),
+            running: None,
+            error: None,
+            to: Some("oci-box".into()),
+        });
+    }),
+    ("moving", |app| {
+        base(app);
+        oci_box_connected(app);
+        let mut m = moving();
+        m.at = 3;
+        app.moving = Some(m);
+    }),
+    ("moved", |app| {
+        base(app);
+        oci_box_connected(app);
+        let mut m = moving();
+        m.at = m.steps.len();
+        m.imported = Some(imported(Check::Opened));
+        m.thawed = Some(Ok(()));
+        let gone = || {
+            Ok(ExportRemoved {
+                left: Vec::new(),
+                kept: None,
+            })
+        };
+        m.removed = vec![
+            ("oci-box".into(), gone()),
+            (crate::machines::THIS_MAC.into(), gone()),
+        ];
+        app.moving = Some(m);
+    }),
+    ("move-failed", |app| {
+        base(app);
+        oci_box_connected(app);
+        let mut m = moving();
+        m.at = 4;
+        m.failed =
+            Some("It was not imported: oci-box already has a companion with this ID.".into());
+        m.unfroze = Some(Ok(()));
+        app.moving = Some(m);
     }),
     ("import", |app| {
         base(app);
@@ -746,6 +863,56 @@ pub const SCENES: &[Scene] = &[
                     },
                 ],
             }]),
+        });
+        // As the Toolbox opens on Kestrel: nothing checked yet.
+        app.recall_check = Some(RecallCheck {
+            machine: crate::machines::THIS_MAC.into(),
+            companion: Some(KESTREL),
+            cases: TextEdit::new(""),
+            report: Data::default(),
+            error: None,
+        });
+    }),
+    ("toolbox-eval", |app| {
+        base(app);
+        app.selected = Some(Selected::Toolbox);
+        app.tics = Some(Tics {
+            reply: TextEdit::new(""),
+            found: Data::default(),
+        });
+        let hit = |text: &str, rank| EvalText {
+            text: text.into(),
+            rank,
+        };
+        app.recall_check = Some(RecallCheck {
+            machine: crate::machines::THIS_MAC.into(),
+            companion: Some(KESTREL),
+            cases: TextEdit::new(
+                "[[case]]\nquery = \"how was the concert\"\nexpect = [\"Laura\", \"concert\"]\n\
+                 reject = [\"dentist\"]\n\n[[case]]\nquery = \"when is the move\"\n\
+                 expect = [\"Lisbon\", \"January\"]\n",
+            ),
+            report: Data::ready(EvalReport {
+                cases: vec![
+                    EvalCase {
+                        query: "how was the concert".into(),
+                        recalled: 6,
+                        expected: vec![hit("Laura", Some(1)), hit("concert", Some(2))],
+                        unwanted: vec![hit("dentist", Some(5))],
+                    },
+                    EvalCase {
+                        query: "when is the move".into(),
+                        recalled: 4,
+                        expected: vec![hit("Lisbon", Some(2)), hit("January", None)],
+                        unwanted: Vec::new(),
+                    },
+                ],
+                found: 3,
+                expected: 4,
+                mean_rank: 0.5,
+                unwanted: 1,
+            }),
+            error: None,
         });
     }),
     ("lore", |app| lore_page(app, None)),
@@ -1069,6 +1236,50 @@ pub const SCENES: &[Scene] = &[
         ));
     }),
 ];
+
+/// oci-box answering, with no companion and without the embedding model.
+fn oci_box_connected(app: &mut App) {
+    let greeted = app.machines[0].link.clone();
+    if let Some(oci) = app.machines.iter_mut().find(|m| m.name == "oci-box") {
+        oci.link = greeted;
+        oci.companions = Data::ready(Vec::new());
+        oci.model = Data::ready(model_state(&["model.onnx", "tokenizer.json"]));
+    }
+}
+
+/// Kestrel moved from this Mac to oci-box, after its export.
+fn moving() -> Moving {
+    Moving {
+        key: kestrel(),
+        name: "Kestrel".into(),
+        to: "oci-box".into(),
+        steps: vec![
+            MoveStep::Download,
+            MoveStep::Freeze,
+            MoveStep::Export,
+            MoveStep::Copy,
+            MoveStep::Import,
+            MoveStep::Unfreeze,
+            MoveStep::Remove,
+        ],
+        at: 0,
+        running: None,
+        copying: None,
+        cancelled: false,
+        froze: true,
+        frozen_before: false,
+        from_dir: Some("/Users/jfa/kestrel-move-20261205101112".into()),
+        to_dir: Some("~/kestrel-move-20261205101112".into()),
+        imported: None,
+        removed: Vec::new(),
+        failed: None,
+        unfreezing: None,
+        unfroze: None,
+        thawed: None,
+        asking_leftovers: false,
+        deleting: Vec::new(),
+    }
+}
 
 fn imported(check: Check) -> Imported {
     Imported {

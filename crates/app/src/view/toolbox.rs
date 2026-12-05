@@ -1,13 +1,17 @@
-//! The Toolbox: the app's own tools, which answer no one companion. Find tics
-//! is its first; Check recall comes last in release 3.
+//! The Toolbox: the app's own tools. Find tics reads a reply on This Mac;
+//! Check recall runs a cases file against a companion, as `clanka eval` does.
 
-use super::parts::{meta, para, scroll, section};
+use super::parts::{meta, para, said, scroll, section};
 use crate::actions;
 use crate::state::App;
-use clanka_protocol::model::TicKind;
+use clanka_protocol::model::{EvalCase, EvalReport, TicKind};
 use jfalava_ui_rune::{Callout, Tone};
-use rune::{El, col, row};
-use rune_kit::{Button, ButtonVariant, Kit, Spinner, TextArea};
+use rune::{El, FileDialogOptions, Tx, col, row};
+use rune_kit::{Button, ButtonVariant, Kit, Select, Spinner, TextArea};
+
+/// What a cases file looks like, as `clanka help eval` shows it.
+const EXAMPLE: &str = "[[case]]\nquery = \"how was the concert\"\nexpect = [\"Laura\", \"concert\"]\n\
+                       reject = [\"dentist\"]";
 
 /// A tic's kind in words, as `clanka tics` names it.
 fn tic_name(kind: TicKind) -> &'static str {
@@ -29,7 +33,7 @@ fn tic_instead(kind: TicKind) -> &'static str {
     }
 }
 
-pub fn page(s: &App, k: &Kit) -> El {
+pub fn page(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let head = col()
         .key("toolbox-head")
         .w_full()
@@ -38,12 +42,12 @@ pub fn page(s: &App, k: &Kit) -> El {
         .window_drag()
         .child(jfalava_ui_rune::label(k, "The app"))
         .child(super::parts::title(k, "Toolbox"));
-    let body =
-        col()
-            .key("toolbox-body")
-            .w_full()
-            .gap(24.0)
-            .child(section(k, "Find tics", tics(s, k)));
+    let body = col()
+        .key("toolbox-body")
+        .w_full()
+        .gap(24.0)
+        .child(section(k, "Find tics", tics(s, k)))
+        .child(section(k, "Check recall", check_recall(s, k, layer)));
     col()
         .key("toolbox-page")
         .w_full()
@@ -78,13 +82,17 @@ fn tics(s: &App, k: &Kit) -> El {
             .child(Spinner::new().size(12.0).build(k))
             .child(meta(k, "Reading…")),
         (_, Some(why), None) => Callout::new(Tone::Danger)
-            .text(k, format!("It could not be read: {why}"))
+            .child(said(
+                k,
+                Tone::Danger,
+                format!("It could not be read: {why}"),
+            ))
             .build(k),
         (Some(replies), None, None) => {
             let tics: Vec<_> = replies.iter().flat_map(|r| &r.tics).collect();
             if tics.is_empty() {
                 Callout::new(Tone::Success)
-                    .text(k, "No tics in this reply.")
+                    .child(said(k, Tone::Success, "No tics in this reply."))
                     .build(k)
             } else {
                 Callout::new(Tone::Neutral)
@@ -110,11 +118,11 @@ fn tics(s: &App, k: &Kit) -> El {
              read on this Mac.",
         ),
     };
+    // Under the field, as Check recall's: the result's length never moves it.
     col()
         .w_full()
         .gap(12.0)
         .child(field)
-        .child(found.key("tics-found"))
         .child(
             row().w_full().justify_end().child(
                 Button::new("Find tics")
@@ -125,4 +133,256 @@ fn tics(s: &App, k: &Kit) -> El {
                     .key("find-tics"),
             ),
         )
+        .child(found.key("tics-found"))
+}
+
+/// A picker of the Toolbox: its key and label, its choices and the one shown.
+fn picker(
+    s: &App,
+    k: &Kit,
+    (key, label): (&'static str, &str),
+    labels: &[String],
+    current: Option<&str>,
+    choose: impl Fn(&mut App, &str) + Clone + 'static,
+    layer: &mut Vec<El>,
+) -> El {
+    Select::new(key, labels)
+        .label(label)
+        .width(220.0)
+        .current(current)
+        .open(s.menu == Some(key))
+        .on_toggle(move |s: &mut App| s.menu = if s.menu == Some(key) { None } else { Some(key) })
+        .on_close(|s: &mut App| s.menu = None)
+        .on_choose(move |s: &mut App, v: &str, _| choose(s, v))
+        .build(k, layer)
+}
+
+fn check_recall(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
+    let Some(c) = &s.recall_check else {
+        return meta(k, "Open the Toolbox again to check recall.");
+    };
+    let machines: Vec<String> = s
+        .machines
+        .iter()
+        .filter(|m| matches!(m.link, crate::state::Link::Connected(_)))
+        .map(|m| m.name.clone())
+        .collect();
+    let companions = actions::recallable(s, &c.machine);
+    let names: Vec<String> = companions.iter().map(|(_, n)| n.clone()).collect();
+    let current = c
+        .companion
+        .and_then(|id| companions.iter().find(|(c, _)| *c == id))
+        .map(|(_, n)| n.as_str());
+    let pickers = row()
+        .w_full()
+        .gap(12.0)
+        .child(picker(
+            s,
+            k,
+            ("eval-machine", "Machine"),
+            &machines,
+            Some(c.machine.as_str()),
+            |s, v| actions::check_on(s, v.to_owned()),
+            layer,
+        ))
+        .child(picker(
+            s,
+            k,
+            ("eval-companion", "Companion"),
+            &names,
+            current,
+            move |s, v| {
+                let machine = s.recall_check.as_ref().map(|c| c.machine.clone());
+                let id = machine.and_then(|m| {
+                    actions::recallable(s, &m)
+                        .into_iter()
+                        .find(|(_, n)| n == v)
+                        .map(|(id, _)| id)
+                });
+                if let Some(id) = id {
+                    actions::check_companion(s, id);
+                }
+            },
+            layer,
+        ));
+    let field = TextArea::new(&c.cases)
+        .label("Cases")
+        .placeholder(EXAMPLE)
+        .width(None)
+        .rows(8)
+        .on_edit(|s: &mut App| match s.recall_check.as_mut() {
+            Some(c) => &mut c.cases,
+            None => &mut s.scratch,
+        })
+        .build(k)
+        .key("eval-cases");
+    let running = c.report.loading.is_some();
+    let found = match (&c.report.value, &c.report.error, c.report.loading) {
+        (_, _, Some(id)) => {
+            let said = s
+                .machine(&c.machine)
+                .and_then(|m| m.client.as_ref())
+                .and_then(|cl| cl.pending(id))
+                .and_then(|p| p.progress.as_ref())
+                .map_or_else(|| "Recalling…".to_owned(), |p| p.message.clone());
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(Spinner::new().size(12.0).build(k))
+                .child(meta(k, said))
+        }
+        (_, Some(why), None) => Callout::new(Tone::Danger)
+            .child(said(k, Tone::Danger, format!("It was not checked: {why}")))
+            .build(k),
+        (Some(report), None, None) => report_of(k, report),
+        (None, None, None) => meta(
+            k,
+            "Each case is a query the user might say, the texts that should come up and those \
+             that should not, matched against the memories it recalls. It only reads, on the \
+             companion's machine, so `[recall]` in config.toml can be tuned against a real \
+             memory.",
+        ),
+    };
+    // The file is read on this Mac and its text sent, so it serves a check
+    // on any machine.
+    let mut buttons = Vec::new();
+    if !c.machine.is_empty() {
+        buttons.push(
+            Button::new("Choose…")
+                .variant(ButtonVariant::Outline)
+                .disabled(running)
+                .on_press_tx(|_: &mut App, tx: &mut Tx| {
+                    let options = FileDialogOptions {
+                        title: "A cases file".into(),
+                        ..FileDialogOptions::new()
+                    };
+                    tx.open_file(options, |s: &mut App, result, _| match result {
+                        Ok(Some(path)) => actions::cases_from(s, &path),
+                        Ok(None) => {}
+                        Err(e) => {
+                            if let Some(c) = s.recall_check.as_mut() {
+                                c.error = Some(format!("The file dialog did not open: {e}"));
+                            }
+                        }
+                    });
+                })
+                .build(k)
+                .key("eval-choose"),
+        );
+    }
+    if running {
+        buttons.push(
+            Button::new("Stop")
+                .variant(ButtonVariant::Ghost)
+                .on_press(actions::stop_check)
+                .build(k)
+                .key("eval-stop"),
+        );
+    }
+    buttons.push(
+        Button::new("Check recall")
+            .variant(ButtonVariant::Contrast)
+            .disabled(running || c.companion.is_none() || c.cases.text.trim().is_empty())
+            .on_press(actions::check_recall)
+            .build(k)
+            .key("check-recall"),
+    );
+    let mut body = col().w_full().gap(12.0).child(pickers);
+    if companions.is_empty() {
+        body = body.child(meta(
+            k,
+            format!(
+                "No companion on {} has a memory yet: one is made the first time it opens.",
+                c.machine
+            ),
+        ));
+    }
+    // The buttons sit under the field, so the report growing case by case
+    // never pushes them down the page.
+    body = body
+        .child(field)
+        .child(row().w_full().gap(8.0).justify_end().children(buttons));
+    if let Some(why) = &c.error {
+        body = body.child(
+            Callout::new(Tone::Danger)
+                .child(said(k, Tone::Danger, why.clone()))
+                .build(k)
+                .key("eval-error"),
+        );
+    }
+    body.child(found.key("eval-found"))
+}
+
+/// The totals, then each case: what came up and where, what was missed and
+/// what came up that should not have.
+fn report_of(k: &Kit, r: &EvalReport) -> El {
+    let (tone, title) = if r.passed() {
+        (
+            Tone::Success,
+            "Everything expected came up, and nothing rejected.",
+        )
+    } else {
+        (
+            Tone::Warning,
+            "Some of it did not come up as the cases say.",
+        )
+    };
+    let totals = format!(
+        "{} of {} expected memories came up (mean reciprocal rank {:.2}); {} unwanted.",
+        r.found, r.expected, r.mean_rank, r.unwanted
+    );
+    col()
+        .w_full()
+        .gap(12.0)
+        .child(
+            Callout::new(tone)
+                .child(said(k, tone, title))
+                .child(meta(k, totals))
+                .build(k)
+                .key("eval-totals"),
+        )
+        .children(
+            r.cases
+                .iter()
+                .enumerate()
+                .map(|(i, case)| case_of(k, case).key(format!("eval-case/{i}"))),
+        )
+}
+
+fn case_of(k: &Kit, case: &EvalCase) -> El {
+    let line = |mark: El, text: String| {
+        row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(mark)
+            .child(para(k, text))
+    };
+    let mut c = col()
+        .w_full()
+        .gap(4.0)
+        .child(para(k, format!("“{}”", case.query)))
+        .child(meta(
+            k,
+            crate::text::plural(case.recalled, "memory recalled", "memories recalled"),
+        ));
+    for hit in &case.expected {
+        c = c.child(match hit.rank {
+            Some(rank) => line(
+                super::parts::mark(k, "came up", Tone::Success),
+                format!("“{}” at {rank}", hit.text),
+            ),
+            None => line(
+                super::parts::mark(k, "missed", Tone::Danger),
+                format!("“{}”", hit.text),
+            ),
+        });
+    }
+    for hit in &case.unwanted {
+        c = c.child(line(
+            super::parts::mark(k, "unwanted", Tone::Warning),
+            format!("“{}” at {}", hit.text, hit.rank.unwrap_or_default()),
+        ));
+    }
+    c
 }

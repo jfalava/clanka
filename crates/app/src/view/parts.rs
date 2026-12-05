@@ -46,8 +46,8 @@ pub fn meta(k: &Kit, t: impl Into<String>) -> El {
     words(k, t, k.ty.caption(), k.c.text_muted)
 }
 
-/// A callout of one paragraph, in the tone's ink.
-pub fn notice(k: &Kit, tone: Tone, t: impl Into<String>) -> El {
+/// A callout's paragraph in its tone's ink, as `Callout::text` sets it, with inline code.
+pub fn said(k: &Kit, tone: Tone, t: impl Into<String>) -> El {
     let ink = match tone {
         Tone::Warning => k.c.warning.fg,
         Tone::Danger => k.c.danger.fg,
@@ -55,7 +55,26 @@ pub fn notice(k: &Kit, tone: Tone, t: impl Into<String>) -> El {
         Tone::Accent => k.c.text_accent,
         Tone::Neutral | Tone::Subtle => k.c.text_base,
     };
-    Callout::new(tone).child(words(k, t, k.ty.ui, ink)).build(k)
+    words(k, t, k.ty.ui, ink)
+}
+
+/// A callout of one paragraph, in the tone's ink.
+pub fn notice(k: &Kit, tone: Tone, t: impl Into<String>) -> El {
+    Callout::new(tone).child(said(k, tone, t)).build(k)
+}
+
+/// A status note: a note that is one `` `command` `` and nothing else is a command to copy,
+/// any other a muted line.
+pub fn note(k: &Kit, t: &str) -> El {
+    match t.strip_prefix('`').and_then(|t| t.strip_suffix('`')) {
+        Some(line) if !line.contains('`') => command(k, line),
+        _ => meta(k, t),
+    }
+}
+
+/// A command to run, in mono with a button that copies it.
+pub fn command(k: &Kit, t: impl Into<String>) -> El {
+    jfalava_ui_rune::command::<crate::state::App>(k, t)
 }
 
 /// What stands in for something empty: a muted line, unboxed.

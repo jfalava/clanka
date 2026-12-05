@@ -126,6 +126,9 @@ pub struct Deletion {
     pub turns: Vec<i64>,
     /// Memories outside the set that one in it had superseded, current again.
     pub restored: Vec<i64>,
+    /// The snapshots taken since the first of them was written, which still
+    /// hold it: a delete leaves them as they are.
+    pub snapshots: Vec<String>,
 }
 
 /// The turns these memories cite that no other memory does: what deleting
@@ -621,7 +624,32 @@ impl Companion {
         Ok(Deletion {
             turns: turns_only_cited_by(&self.conn, ids)?,
             restored,
+            snapshots: self.snapshots_holding(ids)?,
         })
+    }
+
+    /// The snapshots taken at or after the first of these memories, or of the
+    /// turns only they cite, was written: a memory is written after the turns
+    /// it cites, and a delete takes those turns too.
+    fn snapshots_holding(&self, ids: &[i64]) -> Result<Vec<String>> {
+        let turns = turns_only_cited_by(&self.conn, ids)?;
+        let first: Option<i64> = self.conn.query_row(
+            "SELECT min(at) FROM (
+                 SELECT created_at AS at FROM memories
+                  WHERE id IN (SELECT value FROM json_each(?1))
+                 UNION ALL
+                 SELECT created_at FROM turns WHERE id IN (SELECT value FROM json_each(?2)))",
+            [json!(ids).to_string(), json!(turns).to_string()],
+            |r| r.get(0),
+        )?;
+        let Some(first) = first else {
+            return Ok(Vec::new());
+        };
+        Ok(crate::snapshot::list(self.data_dir(), self.id())?
+            .into_iter()
+            .filter(|s| s.taken_at >= first)
+            .map(|s| s.name)
+            .collect())
     }
 
     /// [`Companion::delete_memory`] for several, newest first, so a memory
@@ -631,7 +659,10 @@ impl Companion {
         let mut doomed = ids.to_vec();
         doomed.sort_unstable_by(|a, b| b.cmp(a));
         doomed.dedup();
-        let mut report = Deletion::default();
+        let mut report = Deletion {
+            snapshots: self.snapshots_holding(&doomed)?,
+            ..Deletion::default()
+        };
         for &id in &doomed {
             let deleted = self.delete_memory(id)?;
             report.turns.extend(deleted.turns);

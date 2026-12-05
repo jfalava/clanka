@@ -8,11 +8,13 @@
 //! until deleted.
 
 use crate::{Error, Result, db};
+use serde::Serialize;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 /// Why a snapshot was taken.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Reason {
     /// By hand, from the doctor: kept until deleted.
     Manual,
@@ -47,10 +49,12 @@ impl Reason {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Snapshot {
     /// The file's name, which says when and why: `<ms>-<reason>.db`.
     pub name: String,
+    /// Not sent: a path on the machine that holds it means nothing to the app.
+    #[serde(skip)]
     pub path: PathBuf,
     pub taken_at: i64,
     pub reason: Reason,

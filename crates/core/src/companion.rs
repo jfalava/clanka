@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 /// What a restore would do.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct RestorePlan {
     pub snapshot: Snapshot,
     /// Memories and turns written since the snapshot was taken, which go.
@@ -22,7 +22,7 @@ pub struct RestorePlan {
 }
 
 /// What a restore did: the snapshot restored, and the one taken of what it replaced.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Restored {
     pub from: Snapshot,
     pub kept: Snapshot,
@@ -56,6 +56,9 @@ pub struct Companion {
     pub(crate) dream: Option<i64>,
     /// Where the lore lives; `None` leaves it out (see [`crate::lore`]).
     pub(crate) lore: Option<crate::Lore>,
+    /// The model the vectors came from before [`Companion::reembed`] rebuilt
+    /// them on this handle.
+    rebuilt_from: Option<String>,
 }
 
 /// How the soul.md on disk relates to the one its memories were written under.
@@ -89,8 +92,18 @@ impl Companion {
         progress: &mut dyn FnMut(usize, usize) -> bool,
     ) -> Result<Self> {
         let mut companion = Self::open_inner(data_dir, soul_path, deps, true)?;
+        companion.rebuilt_from = companion.stored_embedder()?;
         companion.rebuild_vectors(progress)?;
         Ok(companion)
+    }
+
+    /// Whether [`Companion::reembed`] moved the vectors to another model, so
+    /// that a process still open on the old one must be restarted. False for a
+    /// rebuild on the same model, and on a handle that rebuilt nothing.
+    pub fn model_changed(&self) -> bool {
+        self.rebuilt_from
+            .as_deref()
+            .is_some_and(|from| from != self.deps.embedder.model_id())
     }
 
     fn open_inner(data_dir: &Path, soul_path: &Path, deps: Deps, reembed: bool) -> Result<Self> {
@@ -167,6 +180,7 @@ impl Companion {
             session_tokens: SESSION_TOKENS,
             dream: None,
             lore: None,
+            rebuilt_from: None,
         })
     }
 
@@ -255,7 +269,7 @@ impl Companion {
         &self.deps
     }
 
-    fn data_dir(&self) -> &Path {
+    pub(crate) fn data_dir(&self) -> &Path {
         self.db_path.parent().expect("a database in a directory")
     }
 

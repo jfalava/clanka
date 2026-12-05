@@ -1,5 +1,5 @@
 use super::common::{self, Scripted};
-use super::{Machine, ModelName, Open, Out, Request, serve_on};
+use super::{Machine, ModelName, Open, Out, Request, TakeOne, serve_on};
 use crate::actions::Fetch;
 use clanka::setup::Paths;
 use clanka_core::deps::{LlmRequest, LlmResponse, ToolCall};
@@ -36,7 +36,18 @@ fn plain() -> Open {
 
 /// The machine of the one companion `common::open` keeps in `dir`, with no model.
 fn machine(dir: &Path) -> Machine {
-    Machine::new(all_in(dir), plain(), no_model(), plain())
+    let mut m = Machine::new(all_in(dir), plain(), no_model(), plain());
+    m.snapshot = snapshots_in(dir);
+    m
+}
+
+/// Snapshots as `serve` takes them, with the tests' key, keeping 3.
+fn snapshots_in(dir: &Path) -> TakeOne {
+    let data = dir.to_owned();
+    Box::new(move |id, reason| {
+        let taken = clanka_core::snapshot::take(&data, id, "k", reason, super::now(), 3)?;
+        taken.as_ref().map(crate::actions::wire).transpose()
+    })
 }
 
 /// A shared buffer the server writes its lines to.
@@ -403,7 +414,10 @@ fn it_repairs_as_the_doctor_commands_do() {
 
     // Its plan is what it then answers and does.
     let planned = ok(&m, "doctor.delete_plan", ids(json!([fact, episode])));
-    assert_eq!(planned, json!({ "turns": [said], "restored": [] }));
+    assert_eq!(
+        planned,
+        json!({ "turns": [said], "restored": [], "snapshots": [] })
+    );
     assert_eq!(c.memories().unwrap().len(), 2, "a plan deletes nothing");
     assert_eq!(
         ok(&m, "doctor.delete", ids(json!([fact, episode]))),
@@ -1164,10 +1178,16 @@ fn vectors_are_rebuilt_over_rpc_and_kept_handles_follow() {
     stop.store(false, Ordering::SeqCst);
 
     let (answer, progress) = heard(&m, "doctor.reembed", companion.clone(), false);
-    assert_eq!(answer.unwrap(), json!({ "model": "other", "memories": 2 }));
+    assert_eq!(
+        answer.unwrap(),
+        json!({ "model": "other", "memories": 2, "changed": true })
+    );
     let last = progress.last().unwrap();
     assert_eq!((last.done, last.total), (Some(2), Some(2)));
     assert_eq!(last.message, "Embedding the memories of Nova");
+    // Again on the same model: nothing to restart for.
+    let again = ok(&m, "doctor.reembed", companion.clone());
+    assert_eq!(again["changed"], false);
     // The handle kept from before the rebuild is on the old model: the next
     // request opens the companion again, on the new one.
     ok(&m, "overview", companion.clone());
@@ -1244,7 +1264,8 @@ fn root(model: &'static str) -> (tempfile::TempDir, Machine) {
         let deps = common::deps_on(common::Named(model));
         Ok(Companion::open(beside(soul), soul, deps)?)
     });
-    let m = Machine::new(all_in(dir.path()), open, no_model(), plain());
+    let mut m = Machine::new(all_in(dir.path()), open, no_model(), plain());
+    m.snapshot = snapshots_in(dir.path());
     (dir, m)
 }
 
@@ -1409,6 +1430,22 @@ fn a_companion_moves_through_an_export() {
 }
 
 #[test]
+fn a_frozen_companion_arrives_frozen() {
+    let (_a, from, id) = nova_to_export();
+    let companion = json!({ "companion": id });
+    ok(&from, "doctor.freeze", companion.clone());
+    let out = tempfile::tempdir().unwrap();
+    let dir = out.path().join("nova");
+    ok(&from, "export", json!({ "companion": id, "dir": dir }));
+    let (_b, there) = root("dummy");
+    let imported = ok(&there, "import", json!({ "dir": dir }));
+    assert_eq!(imported["check"], json!({ "state": "opened" }));
+    assert_eq!(ok(&there, "overview", companion.clone())["frozen"], true);
+    ok(&there, "doctor.unfreeze", companion.clone());
+    assert_eq!(ok(&there, "overview", companion)["frozen"], false);
+}
+
+#[test]
 fn an_export_is_deleted_only_as_it_was_written() {
     let (_a, from, id) = nova_to_export();
     let out = tempfile::tempdir().unwrap();
@@ -1418,17 +1455,43 @@ fn an_export_is_deleted_only_as_it_was_written() {
         json!({ "dir": dir })
     };
 
+    // Nova is set up here and her key opens it: the database is kept.
     let whole = export("whole");
-    assert_eq!(ok(&from, "export.remove", whole), json!({ "left": [] }));
+    let removed = ok(&from, "export.remove", whole);
+    assert_eq!(removed["left"], json!([]));
+    assert_eq!(removed["kept"]["reason"], "export");
     assert!(!out.path().join("whole").exists());
+    let snapshots = ok(&from, "doctor.snapshots", json!({ "companion": id }));
+    assert_eq!(snapshots, json!([removed["kept"]]));
+    let plan = json!({ "companion": id, "snapshot": removed["kept"]["name"] });
+    assert_eq!(ok(&from, "doctor.restore_plan", plan)["memories"], 0);
+
+    // Not set up on this machine: nothing to keep it for, and it goes all the same.
+    let elsewhere = export("elsewhere");
+    let (_b, there) = root("dummy");
+    assert_eq!(
+        ok(&there, "export.remove", elsewhere),
+        json!({ "left": [], "kept": null })
+    );
+    assert!(!out.path().join("elsewhere").exists());
 
     let kept = export("kept");
     std::fs::write(out.path().join("kept/notes.txt"), "mine").unwrap();
-    assert_eq!(
-        ok(&from, "export.remove", kept),
-        json!({ "left": ["notes.txt"] })
-    );
+    let removed = ok(&from, "export.remove", kept);
+    assert_eq!(removed["left"], json!(["notes.txt"]));
+    assert!(removed["kept"].is_object());
     assert!(out.path().join("kept/notes.txt").exists());
+
+    // Asked not to keep it, as Move does: nothing is kept, and it goes.
+    let unkept = export("unkept");
+    let unkept = json!({ "dir": unkept["dir"], "keep": false });
+    assert_eq!(
+        ok(&from, "export.remove", unkept),
+        json!({ "left": [], "kept": null })
+    );
+    assert!(!out.path().join("unkept").exists());
+    let snapshots = ok(&from, "doctor.snapshots", json!({ "companion": id }));
+    assert_eq!(snapshots.as_array().unwrap().len(), 2, "the two kept above");
 
     // No key here: not an export, so nothing goes.
     let other = json!({ "dir": out.path().join("kept") });
@@ -1458,6 +1521,7 @@ fn on_setting(
         })
     };
     let mut m = Machine::new(all_in(dir), open, no_model(), plain());
+    m.snapshot = snapshots_in(dir);
     m.embedder = {
         let setting = setting.clone();
         Box::new(move || Some((*setting.lock().unwrap()).to_owned()))
@@ -1600,6 +1664,19 @@ fn tidy_over_rpc_reports_and_does_only_what_it_is_asked() {
         .iter()
         .find(|p| p.message == "Rebuilding the vectors of Nova" && p.done.is_some());
     assert_eq!(rebuilding.unwrap().total, Some(2));
+    // A snapshot first, once, named in the report; Ora was never rebuilt.
+    let chores = chores_of(&report, "Nova").unwrap();
+    let at = |name: &str| chores.iter().position(|c| c == name).unwrap();
+    assert!(at("snapshot") < at("rebuilt"), "{chores:?}");
+    assert_eq!(chores.iter().filter(|c| *c == "snapshot").count(), 1);
+    let taken = ok(&m, "doctor.snapshots", json!({ "companion": nova }));
+    assert_eq!(taken.as_array().unwrap().len(), 1);
+    assert_eq!(taken[0]["reason"], "tidy");
+    assert!(
+        !chores_of(&report, "Ora")
+            .unwrap()
+            .contains(&"snapshot".to_owned())
+    );
 
     // Repeats are struck when asked, and then gone.
     let report = tidy(every(false, true));
@@ -1741,4 +1818,158 @@ fn tics_are_found_in_each_reply_given() {
             { "tics": [] },
         ])
     );
+}
+
+#[test]
+fn a_snapshot_is_taken_listed_restored_and_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = common::open(dir.path());
+    seed(&mut c);
+    let id = c.id();
+    drop(c);
+    // On the clock snapshots are named by, as `serve`'s companions are.
+    let open: Open = Box::new(|soul| {
+        let mut deps = common::deps_on(common::Dummy);
+        deps.clock = Box::new(clanka_core::deps::SystemClock);
+        Ok(Companion::open(beside(soul), soul, deps)?)
+    });
+    let mut m = Machine::new(all_in(dir.path()), open, no_model(), plain());
+    m.snapshot = snapshots_in(dir.path());
+    let later = || std::thread::sleep(std::time::Duration::from_millis(2));
+    let companion = json!({ "companion": id });
+    let count = |m: &Machine| {
+        ok(m, "memories", companion.clone())
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    // Kept open across everything below, as the app keeps it.
+    assert_eq!(count(&m), 2);
+
+    let (taken, progress) = heard(&m, "doctor.snapshot", companion.clone(), false);
+    let taken = taken.unwrap();
+    assert_eq!(taken["reason"], "manual");
+    assert_eq!(progress[0].message, "Taking a snapshot of Nova");
+    let of = |snapshot: &Value| json!({ "companion": id, "snapshot": snapshot["name"] });
+
+    // Written after it: the plan counts what a restore takes away.
+    later();
+    ok(&m, "doctor.delete", json!({ "companion": id, "ids": [1] }));
+    let deletion = ok(
+        &m,
+        "doctor.delete_plan",
+        json!({ "companion": id, "ids": [2] }),
+    );
+    assert_eq!(deletion["snapshots"], json!([taken["name"]]));
+    let plan = ok(&m, "doctor.restore_plan", of(&taken));
+    assert_eq!(plan["snapshot"], taken);
+    assert!(plan["writes"].as_u64().unwrap() >= 1, "{plan}");
+
+    // Refused unfrozen, with nothing changed.
+    let (code_, _) = code(&m, "doctor.restore", of(&taken));
+    assert_eq!(code_, RpcError::REFUSED);
+    assert_eq!(count(&m), 1);
+
+    ok(&m, "doctor.freeze", companion.clone());
+    later();
+    let restored = ok(&m, "doctor.restore", of(&taken));
+    assert_eq!(restored["from"], taken);
+    assert_eq!(restored["kept"]["reason"], "restore");
+    // The kept handle was let go: the next request opens the restored file.
+    assert_eq!(count(&m), 2);
+    assert_eq!(ok(&m, "overview", companion.clone())["frozen"], true);
+
+    let listed = ok(&m, "doctor.snapshots", companion.clone());
+    assert_eq!(listed, json!([restored["kept"], taken]), "newest first");
+    let (code_, _) = code(
+        &m,
+        "doctor.restore",
+        json!({ "companion": id, "snapshot": "x.db" }),
+    );
+    assert_eq!(code_, RpcError::REFUSED);
+
+    ok(&m, "doctor.snapshot_remove", of(&taken));
+    let listed = ok(&m, "doctor.snapshots", companion);
+    assert_eq!(listed, json!([restored["kept"]]));
+    let (code_, _) = code(&m, "doctor.snapshot_remove", of(&taken));
+    assert_eq!(code_, RpcError::REFUSED);
+}
+
+#[test]
+fn the_gateway_restarts_only_where_the_plugin_is_installed() {
+    let dir = tempfile::tempdir().unwrap();
+    let restarts = Arc::new(AtomicUsize::new(0));
+    let restarting = |m: &mut Machine| {
+        let restarts = restarts.clone();
+        m.restart = Box::new(move || {
+            restarts.fetch_add(1, Ordering::SeqCst);
+            Ok(vec!["hermes-gateway.service".into()])
+        });
+    };
+
+    let mut without = machine(dir.path());
+    restarting(&mut without);
+    assert_eq!(ok(&without, "hello", json!({}))["hermes"], false);
+    let (code_, why) = code(&without, "hermes.restart", json!({}));
+    assert_eq!(code_, RpcError::REFUSED);
+    assert!(why.contains("not installed"), "{why}");
+    assert_eq!(restarts.load(Ordering::SeqCst), 0, "nothing restarted");
+
+    let mut with = machine(dir.path());
+    restarting(&mut with);
+    with.hermes = Box::new(|| true);
+    assert_eq!(ok(&with, "hello", json!({}))["hermes"], true);
+    assert_eq!(
+        ok(&with, "hermes.restart", json!({})),
+        json!({ "restarted": ["hermes-gateway.service"] })
+    );
+    assert_eq!(restarts.load(Ordering::SeqCst), 1);
+
+    // Hermes's own words when it does not.
+    with.restart = Box::new(|| anyhow::bail!("hermes gateway was not restarted: no gateway"));
+    let (code_, why) = code(&with, "hermes.restart", json!({}));
+    assert_eq!(code_, RpcError::INTERNAL);
+    assert!(why.contains("no gateway"), "{why}");
+}
+
+#[test]
+fn eval_scores_a_cases_file_over_the_wire() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = common::open(dir.path());
+    seed(&mut c);
+    let m = machine(dir.path());
+    let id = c.id();
+    drop(c);
+    let cases = "[[case]]\nquery = \"where is Marisol\"\nexpect = [\"OSLO\", \"Lisbon\"]\n\
+                 reject = [\"marisol\"]\n";
+    let order = json!({ "companion": id, "cases": cases });
+    let (answer, progress) = heard(&m, "eval", order.clone(), false);
+    let report = answer.unwrap();
+    // Oslo is a fact's value of the memory about Marisol; Lisbon is nowhere.
+    let case = &report["cases"][0];
+    assert_eq!(case["query"], "where is Marisol");
+    assert_eq!(case["expected"][0]["text"], "OSLO");
+    assert!(case["expected"][0]["rank"].as_u64().is_some(), "{report}");
+    assert_eq!(
+        case["expected"][1],
+        json!({ "text": "Lisbon", "rank": null })
+    );
+    assert_eq!(case["unwanted"][0]["text"], "marisol");
+    assert_eq!(
+        (&report["found"], &report["expected"]),
+        (&json!(1), &json!(2))
+    );
+    assert_eq!(report["unwanted"], 1);
+    let p = &progress[progress.len() - 1];
+    assert_eq!(
+        (p.message.as_str(), p.done, p.total),
+        ("Case 1 of 1", Some(0), Some(1))
+    );
+
+    // A file that cannot fail is refused, and a cancel answers -32800.
+    let pointless = json!({ "companion": id, "cases": "case = []\n" });
+    let (code_, why) = code(&m, "eval", pointless);
+    assert_eq!((code_, why.as_str()), (RpcError::REFUSED, "no cases"));
+    let (answer, _) = heard(&m, "eval", order, true);
+    assert_eq!(answer.unwrap_err().code, RpcError::CANCELLED);
 }

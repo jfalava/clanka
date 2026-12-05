@@ -5,9 +5,10 @@
 use crate::editor::Target;
 use crate::rpc::Client;
 use clanka_protocol::model::{
-    Chore, Deletion, Detail, ExportRemoved, FactIssue, Found, Imported, Level, Lint, Listed,
-    LoreEntry, LoreIndex, LoreLine, LoreLint, LoreNote, Memory, MemoryType, ModelState, Overview,
-    ReplyTics, RollbackPlan, Section, Status, StruckBy, TidyHead, TidyReport, TidyStep, WriteEntry,
+    Chore, Deletion, Detail, EvalReport, ExportRemoved, FactIssue, Found, GatewayRestarted,
+    Imported, Level, Lint, Listed, LoreEntry, LoreIndex, LoreLine, LoreLint, LoreNote, Memory,
+    MemoryType, ModelState, Overview, ReplyTics, RestorePlan, RollbackPlan, Section, Snapshot,
+    Status, StruckBy, TidyHead, TidyReport, TidyStep, WriteEntry,
 };
 use clanka_protocol::{Greeting, Progress};
 use rune::{TextEdit, Waker};
@@ -39,6 +40,9 @@ pub enum Purpose {
     Log(Uuid),
     DeletePlan(Uuid),
     RollbackPlan(Uuid),
+    /// The Doctor tab's snapshots, and what restoring one would undo.
+    Snapshots(Uuid),
+    RestorePlan(Uuid),
     Repair(Uuid, RepairKind),
     Lint(Uuid),
     Persona(Uuid),
@@ -72,6 +76,12 @@ pub enum Purpose {
     Import,
     ExportRemove,
     Tics,
+    /// The Toolbox's Check recall, on the machine its companion is on.
+    Eval,
+    /// A step of Move…, on the machine it runs on.
+    Move,
+    /// Restart Hermes' gateway…, on the machine that answers.
+    GatewayRestart,
 }
 
 /// Whom a section of tidy's report is about.
@@ -193,6 +203,10 @@ pub enum RepairKind {
         rebuild: bool,
     },
     Reembed,
+    /// A snapshot taken by hand, one put back by its name, and one deleted.
+    Snapshot,
+    Restore(String),
+    RemoveSnapshot(String),
 }
 
 impl RepairKind {
@@ -204,6 +218,9 @@ impl RepairKind {
             RepairKind::Forget | RepairKind::StrikeBy => "That did not go through",
             RepairKind::Download { .. } => "The download did not go through",
             RepairKind::Reembed => "The rebuild did not go through",
+            RepairKind::Snapshot => "The snapshot was not taken",
+            RepairKind::Restore(_) => "The restore did not go through",
+            RepairKind::RemoveSnapshot(_) => "The snapshot was not deleted",
             _ => "The repair did not go through",
         }
     }
@@ -242,6 +259,12 @@ impl Machine {
             companions: Data::default(),
             model: Data::default(),
         }
+    }
+
+    /// Whether the clanka plugin for Hermes is installed there, as its
+    /// `hello` said: a gateway there may have its companions open.
+    pub fn hermes(&self) -> bool {
+        matches!(&self.link, Link::Connected(g) if g.hermes)
     }
 
     /// The model's files missing here, as far as is known.
@@ -444,6 +467,17 @@ pub enum Asking {
     },
     /// Rebuilds the vectors, after downloading the model when it is not there.
     Reembed,
+    /// Puts back a snapshot, once its plan is in and the name is typed, as
+    /// for a rollback.
+    Restore {
+        snapshot: Snapshot,
+        plan: Data<RestorePlan>,
+        typed: TextEdit,
+    },
+    /// Deletes a snapshot for good.
+    RemoveSnapshot {
+        snapshot: Snapshot,
+    },
 }
 
 /// The repair at work, or how the last one went.
@@ -460,6 +494,9 @@ pub enum Repair {
     Done {
         summary: String,
         notes: Vec<String>,
+        /// Offers Restart Hermes' gateway…, where the plugin is installed:
+        /// after a restore, or a rebuild that changed the model.
+        gateway: bool,
     },
     /// What did not go through, and why.
     Failed {
@@ -469,6 +506,14 @@ pub enum Repair {
 }
 
 impl Repair {
+    pub fn done(summary: impl Into<String>, notes: Vec<String>) -> Self {
+        Repair::Done {
+            summary: summary.into(),
+            notes,
+            gateway: false,
+        }
+    }
+
     pub fn running(label: impl Into<String>, id: u64, cancellable: bool) -> Self {
         Repair::Running {
             label: label.into(),
@@ -526,6 +571,8 @@ pub struct Open {
     /// The overview was refused because the vectors are from another
     /// embedding model: the companion opens once they are rebuilt.
     pub stale_vectors: bool,
+    /// The Doctor tab's snapshots, newest first.
+    pub snapshots: Data<Vec<Snapshot>>,
 }
 
 impl Open {
@@ -559,6 +606,7 @@ impl Open {
             notes: Data::default(),
             strike_period: Period::Day,
             stale_vectors: false,
+            snapshots: Data::default(),
         }
     }
 
@@ -685,7 +733,13 @@ impl Open {
             Some(Asking::Reread { ids }) => !ids.is_empty(),
             Some(Asking::Continue | Asking::Update) => true,
             Some(Asking::Fork { typed }) => typed.text.trim() == self.name,
-            Some(Asking::Forget { .. } | Asking::Reembed) => true,
+            Some(Asking::Forget { .. } | Asking::Reembed | Asking::RemoveSnapshot { .. }) => true,
+            Some(Asking::Restore { plan, typed, .. }) => {
+                plan.value.is_some()
+                    && plan.loading.is_none()
+                    && self.frozen()
+                    && typed.text.trim() == self.name
+            }
             Some(Asking::StrikeBy { plan, .. }) => {
                 plan.loading.is_none() && plan.value.is_some_and(|p| p.struck > 0)
             }
@@ -787,13 +841,132 @@ pub fn directory(typed: &str) -> Result<String, String> {
     }
 }
 
-/// Export…: the open companion written to a new directory on its machine.
+/// Export…: the open companion written to a new directory on its machine,
+/// or, with `to`, moved to that machine.
 pub struct Exporting {
     pub key: CompanionKey,
     pub name: String,
     pub dir: TextEdit,
     pub running: Option<u64>,
     pub error: Option<String>,
+    pub to: Option<String>,
+}
+
+/// A step of Move, in the order they run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveStep {
+    /// The embedding model, on the machine moved to, when its files are not there.
+    Download,
+    /// Only when it was opened and is not frozen already.
+    Freeze,
+    Export,
+    /// `scp`, from this Mac.
+    Copy,
+    Import,
+    /// The copy on the machine moved to, which arrives frozen when Move froze
+    /// the companion; only after an import that opened it.
+    Unfreeze,
+    /// Both export directories, once the import opened it.
+    Remove,
+}
+
+/// Move…: the companion on `key.machine` copied to `to` step by step.
+pub struct Moving {
+    pub key: CompanionKey,
+    pub name: String,
+    pub to: String,
+    pub steps: Vec<MoveStep>,
+    /// The step at work, an index into `steps`; `steps.len()` once all ran.
+    pub at: usize,
+    /// The request at work, on the machine its step runs on.
+    pub running: Option<u64>,
+    /// The copy at work, on a thread of its own.
+    pub copying: Option<crate::actions::Copying>,
+    pub cancelled: bool,
+    /// Move froze it, so a failure unfreezes it.
+    pub froze: bool,
+    /// It was frozen before the move, so it arrives frozen and stays so.
+    pub frozen_before: bool,
+    /// The export on the machine it came from, and its copy on `to`.
+    pub from_dir: Option<String>,
+    pub to_dir: Option<String>,
+    pub imported: Option<Imported>,
+    /// Each export directory deleted, by machine: what was left and kept, or why not.
+    pub removed: Vec<(String, Result<ExportRemoved, String>)>,
+    /// Why it stopped, once it did.
+    pub failed: Option<String>,
+    /// The unfreeze after a failure: at work, then how it went.
+    pub unfreezing: Option<u64>,
+    pub unfroze: Option<Result<(), String>>,
+    /// How the unfreeze of the copy on `to` went.
+    pub thawed: Option<Result<(), String>>,
+    /// Delete what it left…: asked, then each deletion at work, by machine.
+    pub asking_leftovers: bool,
+    pub deleting: Vec<(String, u64)>,
+}
+
+impl Moving {
+    pub fn step(&self) -> Option<MoveStep> {
+        self.steps.get(self.at).copied()
+    }
+
+    /// The machine the step at work runs on.
+    pub fn step_machine(&self) -> &str {
+        match self.step() {
+            Some(MoveStep::Download | MoveStep::Import | MoveStep::Unfreeze) => &self.to,
+            Some(MoveStep::Remove) if self.removed.is_empty() => &self.to,
+            _ => &self.key.machine,
+        }
+    }
+
+    /// Whether it is over: done, or stopped and its unfreeze answered.
+    pub fn over(&self) -> bool {
+        self.unfreezing.is_none() && (self.failed.is_some() || self.at >= self.steps.len())
+    }
+
+    /// Whether Cancel can still stop it: until the import stores the key,
+    /// which the import's own cancel rule covers.
+    pub fn cancellable(&self) -> bool {
+        !self.over()
+            && self.failed.is_none()
+            && !self.cancelled
+            && self.step().is_some_and(|s| {
+                matches!(
+                    s,
+                    MoveStep::Download
+                        | MoveStep::Freeze
+                        | MoveStep::Export
+                        | MoveStep::Copy
+                        | MoveStep::Import
+                )
+            })
+    }
+
+    /// The export directories still in place, each with its machine: the one
+    /// written on `key.machine`, and its copy on `to` once the copy began.
+    /// One deleted since is not left.
+    pub fn left(&self) -> Vec<(String, String)> {
+        let copied = self
+            .steps
+            .iter()
+            .position(|s| *s == MoveStep::Copy)
+            .is_some_and(|copy| self.at >= copy);
+        let mut left = Vec::new();
+        if let Some(dir) = &self.from_dir {
+            left.push((self.key.machine.clone(), dir.clone()));
+        }
+        if let Some(dir) = self.to_dir.as_ref().filter(|_| copied) {
+            left.push((self.to.clone(), dir.clone()));
+        }
+        left.retain(|(machine, _)| !self.removed.iter().any(|(m, r)| m == machine && r.is_ok()));
+        left
+    }
+
+    /// Whether Delete what it left… is offered: once the move is over, however
+    /// it ended, while an export directory is left.
+    pub fn offers_cleanup(&self) -> bool {
+        self.over() && self.deleting.is_empty() && !self.left().is_empty()
+    }
 }
 
 /// Import… on a machine, and once it is done, what came of it.
@@ -832,10 +1005,28 @@ impl Importing {
     }
 }
 
+/// The Toolbox's Check recall: a cases file run against one companion that
+/// has a memory, on the machine it is on, as `clanka eval` runs it.
+pub struct RecallCheck {
+    pub machine: String,
+    pub companion: Option<Uuid>,
+    pub cases: TextEdit,
+    pub report: Data<EvalReport>,
+    /// Why a file chosen on this Mac could not be read.
+    pub error: Option<String>,
+}
+
 /// Find Tics…: replies pasted one at a time, read by This Mac's `clanka rpc`.
 pub struct Tics {
     pub reply: TextEdit,
     pub found: Data<Vec<ReplyTics>>,
+}
+
+/// Restart Hermes' gateway… on `machine`: asked while `done` has nothing,
+/// then the restart, then what it restarted or why not.
+pub struct Restarting {
+    pub machine: String,
+    pub done: Data<GatewayRestarted>,
 }
 
 /// The add-machine dialog.
@@ -985,8 +1176,14 @@ pub struct App {
     pub add_menu: Option<String>,
     pub creating: Option<Creating>,
     pub exporting: Option<Exporting>,
+    pub moving: Option<Moving>,
+    /// How Move copies an export between machines: `scp`, or a test's own.
+    pub copy: crate::actions::CopyFn,
     pub importing: Option<Importing>,
     pub tics: Option<Tics>,
+    pub recall_check: Option<RecallCheck>,
+    /// Restart Hermes' gateway…: its question, then the restart and how it went.
+    pub gateway: Option<Restarting>,
     /// Which drop-down menu is open.
     pub menu: Option<&'static str>,
     /// What a text field edits when what it belonged to has just gone.
@@ -1072,8 +1269,12 @@ impl App {
             add_menu: None,
             creating: None,
             exporting: None,
+            moving: None,
+            copy: crate::actions::scp,
             importing: None,
             tics: None,
+            recall_check: None,
+            gateway: None,
             menu: None,
             scratch: TextEdit::new(""),
             update: None,

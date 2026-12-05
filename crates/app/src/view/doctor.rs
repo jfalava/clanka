@@ -2,14 +2,16 @@
 //! frozen and how to turn repairs on; with it on, a settings row for each
 //! repair. Deleting everything is never a button: the tab shows the command.
 
-use super::parts::{meta, nothing, notice, para, scroll, section};
+use super::parts::{command, meta, nothing, notice, para, scroll, section};
 use crate::actions;
 use crate::machines::shell_quote;
 use crate::state::{App, Asking, Open, Tab};
+use crate::text;
 use clanka_protocol::model::Session;
-use jfalava_ui_rune::{SettingsGroup, SettingsRow, Tone, code};
-use rune::{El, col};
-use rune_kit::{Button, ButtonVariant, Kit};
+use clanka_protocol::model::{Snapshot, SnapshotReason};
+use jfalava_ui_rune::{SettingsGroup, SettingsRow, Tone};
+use rune::{El, col, row};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
 fn frozen_line(frozen: bool) -> &'static str {
     if frozen {
@@ -32,8 +34,8 @@ pub fn tab(s: &App, open: &Open, k: &Kit) -> El {
                 k,
                 Tone::Neutral,
                 "Repairs are off. Turn on the Doctor switch in the toolbar to freeze, end a \
-                 conversation, delete, re-read or roll back this companion's memory; it stays on \
-                 for this companion until you turn it off or quit. The same repairs are in \
+                 conversation, delete, re-read, roll back, or take and restore snapshots of this \
+                 companion's memory; it stays on for this companion until you turn it off or quit. The same repairs are in \
                  `clanka doctor`.",
             ))
             .child(para(k, frozen_line(o.frozen)).key("frozen-line"));
@@ -122,9 +124,9 @@ pub fn tab(s: &App, open: &Open, k: &Kit) -> El {
     let rebuild = SettingsRow::new("Rebuild vectors")
         .description(format!(
             "Embeds every memory again with the embedding model config.toml names, and replaces \
-             the vectors all at once. Anything that has {} open, such as a Hermes gateway, fails \
-             its turns until it is restarted. Cancel stops it before the swap, with nothing \
-             changed.",
+             the vectors all at once. When the model changes, anything that has {} open, such as \
+             a Hermes gateway, fails its turns until it is restarted. Cancel stops it before the \
+             swap, with nothing changed.",
             open.name
         ))
         .control(
@@ -142,11 +144,11 @@ pub fn tab(s: &App, open: &Open, k: &Kit) -> El {
         .child(meta(
             k,
             "Not in the app. It deletes every memory, the whole transcript and every session, \
-             and nothing brings them back. While frozen, in a terminal on this companion's \
-             machine:",
+             then every snapshot, which hold all of it, so nothing brings them back. While \
+             frozen, in a terminal on this companion's machine:",
         ))
         .child(
-            code(
+            command(
                 k,
                 format!("clanka doctor delete-all {}", shell_quote(&o.soul)),
             )
@@ -167,6 +169,94 @@ pub fn tab(s: &App, open: &Open, k: &Kit) -> El {
                     .row(rebuild)
                     .build(k),
             )
+            .child(snapshots(open, busy, k))
             .child(section(k, "Delete everything", everything).key("card-delete-all")),
     )
+}
+
+/// Why a snapshot was taken, as its row says it.
+fn why(reason: SnapshotReason) -> &'static str {
+    match reason {
+        SnapshotReason::Manual => "Taken by hand, kept until deleted",
+        SnapshotReason::Tidy => "Taken by tidy before a rebuild or a sleep",
+        SnapshotReason::Restore => "What a restore replaced",
+        SnapshotReason::Export => "An export's database, kept when it was deleted",
+    }
+}
+
+fn snapshot_row(snapshot: &Snapshot, busy: bool, k: &Kit) -> SettingsRow {
+    let small = |label: &str, variant| {
+        Button::new(label)
+            .variant(variant)
+            .control_size(ControlSize::Small)
+            .disabled(busy)
+    };
+    let (restore, remove) = (snapshot.clone(), snapshot.clone());
+    SettingsRow::new(format!("{} UTC", text::utc(snapshot.taken_at)))
+        .description(format!(
+            "{}. {}.",
+            why(snapshot.reason),
+            text::megabytes(snapshot.bytes)
+        ))
+        .control(
+            row()
+                .gap(8.0)
+                .child(
+                    small("Restore…", ButtonVariant::Outline)
+                        .on_press(move |s: &mut App| actions::ask_restore(s, restore.clone()))
+                        .build(k)
+                        .key(format!("restore-{}", snapshot.name)),
+                )
+                .child(
+                    small("Delete…", ButtonVariant::Ghost)
+                        .on_press(move |s: &mut App| {
+                            actions::ask_remove_snapshot(s, remove.clone())
+                        })
+                        .build(k)
+                        .key(format!("remove-{}", snapshot.name)),
+                ),
+        )
+        .key(format!("snapshot-{}", snapshot.name))
+}
+
+/// Snapshots: Take a snapshot, and each one with Restore… and Delete….
+fn snapshots(open: &Open, busy: bool, k: &Kit) -> El {
+    let take = SettingsRow::new("Take a snapshot")
+        .description(format!(
+            "A copy of {}'s whole memory, which Restore… goes back to. One taken here is kept \
+             until you delete it; tidy takes one before it rebuilds or sleeps, and a restore \
+             one of what it replaces, and config.toml's [snapshots] keep says how many of \
+             those stay. The soul.md is not part of a snapshot.",
+            open.name
+        ))
+        .control(
+            Button::new("Take a snapshot")
+                .variant(ButtonVariant::Outline)
+                .disabled(busy)
+                .on_press(actions::take_snapshot)
+                .build(k)
+                .key("take-snapshot"),
+        )
+        .key("card-take-snapshot");
+    let listed: Vec<SettingsRow> = match &open.snapshots {
+        d if d.value.as_ref().is_some_and(|v| !v.is_empty()) => d
+            .value
+            .iter()
+            .flatten()
+            .map(|snapshot| snapshot_row(snapshot, busy, k))
+            .collect(),
+        d => {
+            let said = match (&d.error, d.loading.is_some()) {
+                (Some(why), _) => format!("They could not be read: {why}"),
+                (None, true) if d.value.is_none() => "Reading…".to_owned(),
+                _ => "None yet.".to_owned(),
+            };
+            vec![SettingsRow::new(said).key("no-snapshots")]
+        }
+    };
+    SettingsGroup::titled("Snapshots")
+        .row(take)
+        .rows(listed)
+        .build(k)
+        .key("snapshots")
 }

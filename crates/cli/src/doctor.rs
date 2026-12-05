@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail};
 use clanka::setup::{self, Config, Paths, SharedEmbedder};
 use clanka::status;
 use clanka_core::context::date;
+use clanka_core::snapshot::Reason;
 use clanka_protocol::model::Session;
 use clap::Subcommand;
 use std::path::{Path, PathBuf};
@@ -111,8 +112,9 @@ pub enum DoctorCommand {
     /// Delete memories for good, with the turns only they cite.
     ///
     /// Irreversible. Removes each memory, its history and the turns no other memory cites,
-    /// so what was said is gone from the transcript too. Works on seared memories, frozen
-    /// or not. If a memory had replaced an older one, the older one is current again. When
+    /// so what was said is gone from the transcript too. Snapshots taken since still hold
+    /// it: it names them, and `delete-snapshot` deletes each. Works on seared memories,
+    /// frozen or not. If a memory had replaced an older one, the older one is current again. When
     /// one of the IDs is not there, nothing is deleted. IDs are the #numbers `clanka
     /// memories` prints.
     #[command(after_long_help = "Example:\n  \
@@ -140,14 +142,62 @@ pub enum DoctorCommand {
         #[arg(help = SOUL_HELP)]
         soul: PathBuf,
     },
+    /// Take a snapshot of the whole memory now, to go back to with `restore`.
+    ///
+    /// A copy of the companion's database, encrypted under its own key, in
+    /// <data dir>/snapshots/<id>/. One taken here is kept until you delete it; the ones
+    /// tidy and a restore take are pruned to `[snapshots] keep` in config.toml. The
+    /// soul.md is not part of a snapshot. Works frozen or not, while anything writes.
+    #[command(after_long_help = "Example:\n  \
+        clanka doctor snapshot ~/.config/clanka/souls/<id>.md")]
+    Snapshot {
+        #[arg(help = SOUL_HELP)]
+        soul: PathBuf,
+    },
+    /// List the companion's snapshots, newest first: name, when (UTC), why and size.
+    ///
+    /// Why is manual (taken by hand), tidy (before tidy rebuilt vectors or slept), restore
+    /// (what a restore replaced) or export (an export's database, kept when it was
+    /// deleted). Opens no database.
+    Snapshots {
+        #[arg(help = SOUL_HELP)]
+        soul: PathBuf,
+    },
+    /// Delete one snapshot for good.
+    DeleteSnapshot {
+        #[arg(help = SOUL_HELP)]
+        soul: PathBuf,
+        /// The snapshot's name, as `clanka doctor snapshots` lists it.
+        name: String,
+    },
+    /// Put the whole memory back as a snapshot holds it. Refuses unless frozen.
+    ///
+    /// Everything written since the snapshot goes: memories, the transcript, the mood and
+    /// every repair. A snapshot of the present is taken first, so a restore can be undone
+    /// by restoring that one. The soul.md is not touched. Every process that has the
+    /// companion open (a Hermes gateway, `clanka chat`, `clanka mcp`) answers nothing from
+    /// it until it is started again; `clanka hermes restart` restarts the gateway. The
+    /// companion stays frozen afterwards.
+    #[command(after_long_help = "Example:\n  \
+        clanka doctor snapshots ~/.config/clanka/souls/<id>.md\n  \
+        clanka doctor freeze ~/.config/clanka/souls/<id>.md\n  \
+        clanka doctor restore ~/.config/clanka/souls/<id>.md 1796420000000-manual.db\n  \
+        clanka doctor unfreeze ~/.config/clanka/souls/<id>.md")]
+    Restore {
+        #[arg(help = SOUL_HELP)]
+        soul: PathBuf,
+        /// The snapshot's name, as `clanka doctor snapshots` lists it.
+        name: String,
+    },
     /// Delete every stored memory, seared ones included. Refuses unless frozen.
     ///
     /// Irreversible. Deletes every memory, the whole transcript, the mood, the soul
-    /// sections the companion wrote and every session, so the companion starts blank. The
-    /// soul.md, the database key and the write log, which records only that deletes
-    /// happened, are kept. If some memories refuse to delete, it lists them, keeps the
-    /// transcript and sessions and exits non-zero; run it again once they are fixed. The
-    /// companion stays frozen afterwards.
+    /// sections the companion wrote and every session, so the companion starts blank, and
+    /// then its snapshots, which hold all of it. The soul.md, the database key and the
+    /// write log, which records only that deletes happened, are kept. If some memories
+    /// refuse to delete, it lists them, keeps the transcript, sessions and snapshots and
+    /// exits non-zero; run it again once they are fixed. The companion stays frozen
+    /// afterwards.
     DeleteAll {
         #[arg(help = SOUL_HELP)]
         soul: PathBuf,
@@ -167,6 +217,10 @@ impl DoctorCommand {
             Self::Reinterpret { .. } => "doctor reinterpret",
             Self::Delete { .. } => "doctor delete",
             Self::Reembed { .. } => "doctor reembed",
+            Self::Snapshot { .. } => "doctor snapshot",
+            Self::Snapshots { .. } => "doctor snapshots",
+            Self::DeleteSnapshot { .. } => "doctor delete-snapshot",
+            Self::Restore { .. } => "doctor restore",
             Self::DeleteAll { .. } => "doctor delete-all",
         }
     }
@@ -314,6 +368,9 @@ pub fn run(paths: &Paths, command: DoctorCommand) -> Result<()> {
                 ids(&doomed),
                 deleted.turns.len()
             ));
+            if let Some(held) = still_held(&deleted.snapshots) {
+                clanka::ui::warning(&held);
+            }
         }
         DoctorCommand::Reembed { soul } => {
             let embedder = SharedEmbedder::load(paths)?;
@@ -328,18 +385,91 @@ pub fn run(paths: &Paths, command: DoctorCommand) -> Result<()> {
             status::quiet();
             status::summary("Rebuilt the vectors");
             clanka::ui::success(&format!(
-                "Rebuilt the vectors of {} with {}. Restart anything that has it open: until \
-                 then its turns fail instead of mixing the two models.",
+                "Rebuilt the vectors of {} with {}.",
                 soul.display(),
                 rebuilt.model
             ));
+            if rebuilt.changed {
+                clanka::ui::print(
+                    "Restart anything that has it open, such as the Hermes gateway (`clanka \
+                     hermes restart`): until then its turns fail instead of mixing the two \
+                     models.",
+                );
+            }
         }
-        DoctorCommand::DeleteAll { soul } => delete_all(open(&soul)?, &soul)?,
+        DoctorCommand::Snapshot { soul } => {
+            let id = soul_id(&soul)?;
+            let taken = actions::take_snapshot(paths, id, Reason::Manual)?
+                .context("no snapshot was taken")?;
+            clanka::ui::success(&format!(
+                "Took snapshot {} of {} ({:.1} MB). `clanka doctor restore {} {}` goes back \
+                 to it.",
+                taken.name,
+                soul.display(),
+                mb(taken.bytes),
+                soul.display(),
+                taken.name
+            ));
+        }
+        DoctorCommand::Snapshots { soul } => {
+            let listed = actions::snapshots(paths, soul_id(&soul)?)?;
+            for s in &listed {
+                clanka::ui::print(&format!(
+                    "{}  {}  {:<7}  {:.1} MB",
+                    s.name,
+                    date_time(s.taken_at),
+                    s.reason.as_str(),
+                    mb(s.bytes)
+                ));
+            }
+            clanka::ui::print(&format!(
+                "{} snapshots of {}.",
+                listed.len(),
+                soul.display()
+            ));
+        }
+        DoctorCommand::DeleteSnapshot { soul, name } => {
+            actions::snapshot_remove(paths, soul_id(&soul)?, &name)?;
+            clanka::ui::success(&format!("Deleted snapshot {name} of {}.", soul.display()));
+        }
+        DoctorCommand::Restore { soul, name } => {
+            let mut companion = open(&soul)?;
+            let plan = actions::restore_plan(&companion, &name)?;
+            let restored = actions::restore(paths, &mut companion, &name)?;
+            clanka::ui::success(&format!(
+                "Restored {} to snapshot {}, taken {} UTC: {} memories, {} turns and {} \
+                 writes since are gone. What it replaced is snapshot {}. It stays frozen.",
+                soul.display(),
+                restored.from.name,
+                date_time(restored.from.taken_at),
+                plan.memories,
+                plan.turns,
+                plan.writes,
+                restored.kept.name
+            ));
+            clanka::ui::print(
+                "Restart anything that has it open, such as the Hermes gateway (`clanka hermes \
+                 restart`): until then it answers nothing from it.",
+            );
+        }
+        DoctorCommand::DeleteAll { soul } => delete_all(paths, open(&soul)?, &soul)?,
     }
     Ok(())
 }
 
-fn delete_all(mut companion: clanka_core::Companion, soul: &Path) -> Result<()> {
+/// The companion ID in a soul.md, without opening its database.
+fn soul_id(soul: &Path) -> Result<uuid::Uuid> {
+    Ok(clanka_core::soul::Soul::load(soul)
+        .with_context(|| format!("loading {}", soul.display()))?
+        .traits
+        .id)
+}
+
+fn mb(bytes: u64) -> f64 {
+    bytes as f64 / 1_048_576.0
+}
+
+fn delete_all(paths: &Paths, mut companion: clanka_core::Companion, soul: &Path) -> Result<()> {
     if !companion.is_frozen()? {
         bail!(
             "{} is not frozen; run `clanka doctor freeze {}` first, so nothing writes \
@@ -350,13 +480,21 @@ fn delete_all(mut companion: clanka_core::Companion, soul: &Path) -> Result<()> 
     }
     let report = companion.delete_all_memory()?;
     if report.failed.is_empty() {
+        // They hold everything just deleted.
+        let snapshots = clanka_core::snapshot::dir(&paths.data, companion.id());
+        let removed = actions::snapshots(paths, companion.id())?.len();
+        if snapshots.exists() {
+            std::fs::remove_dir_all(&snapshots)
+                .with_context(|| format!("deleting {}", snapshots.display()))?;
+        }
         clanka::ui::success(&format!(
-            "Deleted {} memories and {} turns, then {} leftover turns and {} sessions, \
-             from {}.",
+            "Deleted {} memories and {} turns, then {} leftover turns, {} sessions and {} \
+             snapshots, from {}.",
             report.memories,
             report.turns,
             report.leftover_turns,
             report.sessions,
+            removed,
             soul.display()
         ));
         return Ok(());
@@ -376,6 +514,23 @@ fn delete_all(mut companion: clanka_core::Companion, soul: &Path) -> Result<()> 
         report.failed.len(),
         soul.display()
     );
+}
+
+/// After a delete: the snapshots that still hold what it deleted, which it
+/// leaves as they are.
+fn still_held(snapshots: &[String]) -> Option<String> {
+    let (one, names) = match snapshots {
+        [] => return None,
+        [one] => (true, one.clone()),
+        many => (false, many.join(", ")),
+    };
+    Some(format!(
+        "{} taken since still {} it: {names}. `clanka doctor delete-snapshot` deletes {} for \
+         good.",
+        if one { "A snapshot" } else { "Snapshots" },
+        if one { "holds" } else { "hold" },
+        if one { "it" } else { "each" },
+    ))
 }
 
 fn ids(ids: &[i64]) -> String {
@@ -475,6 +630,21 @@ pub fn when(text: &str, now: i64) -> Result<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_delete_names_the_snapshots_that_still_hold_it() {
+        assert_eq!(still_held(&[]), None);
+        assert_eq!(
+            still_held(&["1796420000000-tidy.db".into()]).unwrap(),
+            "A snapshot taken since still holds it: 1796420000000-tidy.db. `clanka doctor \
+             delete-snapshot` deletes it for good."
+        );
+        assert_eq!(
+            still_held(&["b-tidy.db".into(), "a-manual.db".into()]).unwrap(),
+            "Snapshots taken since still hold it: b-tidy.db, a-manual.db. `clanka doctor \
+             delete-snapshot` deletes each for good."
+        );
+    }
 
     #[test]
     fn a_time_the_log_prints_reads_back_as_itself() {

@@ -1,7 +1,7 @@
 //! The question asked before a repair, with the core's own plan for a delete
 //! or a rollback, and the dialog that adds a machine.
 
-use super::parts::{meta, para};
+use super::parts::{meta, notice, para, said};
 use crate::actions;
 use crate::state::{App, Asking, Chores, Data, LoreAsking, MAX_ROUNDS, Open, Period};
 use crate::text;
@@ -50,10 +50,11 @@ fn ids_line(k: &Kit, what: &str, ids: &[i64]) -> Option<El> {
 fn plan<T>(k: &Kit, data: &Data<T>, says: impl FnOnce(&T) -> El) -> El {
     if let Some(error) = &data.error {
         return Callout::new(Tone::Danger)
-            .text(
+            .child(said(
                 k,
+                Tone::Danger,
                 format!("What this would do could not be worked out, so it cannot run: {error}"),
-            )
+            ))
             .build(k);
     }
     match &data.value {
@@ -143,6 +144,7 @@ fn question(s: &App, open: &Open, k: &Kit) -> Option<Question> {
                         "Current again, once what replaced them is gone",
                         &d.restored,
                     ))
+                    .children(text::still_held(&d.snapshots).map(|t| para(k, t)))
             }));
             Question {
                 title: format!("Delete {} for good?", memories(ids.len())),
@@ -303,15 +305,16 @@ fn question(s: &App, open: &Open, k: &Kit) -> Option<Question> {
             if let Some(line) = &note.released {
                 body.push(
                     Callout::new(Tone::Warning)
-                        .text(
+                        .child(said(
                             k,
+                            Tone::Warning,
                             format!(
                                 "It was released into {}'s ledger as line [{}], and that line \
                                  stays. Strike it on the machine's Lore page too.",
                                 note.entry,
                                 text::short_id(line)
                             ),
-                        )
+                        ))
                         .build(k),
                 );
             }
@@ -327,6 +330,95 @@ fn question(s: &App, open: &Open, k: &Kit) -> Option<Question> {
             }
         }
         Asking::Reembed => reembed(s, open, k),
+        Asking::Restore {
+            snapshot,
+            plan: p,
+            typed,
+        } => {
+            let at = text::utc(snapshot.taken_at);
+            let field = TextInput::new(typed)
+                .label(format!("Type {} to restore", o.name))
+                .placeholder(o.name.clone())
+                .width(None)
+                .on_edit(
+                    |s: &mut App| match s.open.as_mut().and_then(|o| o.asking.as_mut()) {
+                        Some(Asking::Restore { typed, .. }) => typed,
+                        _ => &mut s.scratch,
+                    },
+                )
+                .on_submit(|s: &mut App, _| actions::confirm(s))
+                .build(k)
+                .key("typed-name");
+            let mut body = vec![plan(k, p, |r| {
+                Callout::new(Tone::Neutral).build(k).child(para(
+                    k,
+                    format!(
+                        "{}, {} and {} since then go.",
+                        memories(r.memories),
+                        text::plural(r.turns, "turn", "turns"),
+                        text::plural(r.writes, "write", "writes")
+                    ),
+                ))
+            })];
+            let gateway = if s.machine(&open.key.machine).is_some_and(|m| m.hermes()) {
+                " Restart Hermes' gateway… is offered once it is done."
+            } else {
+                ""
+            };
+            body.push(
+                Callout::new(Tone::Warning)
+                    .child(said(
+                        k,
+                        Tone::Warning,
+                        format!(
+                            "A Hermes gateway, `clanka chat` and an MCP server that have {} open \
+                             answer nothing from it until they are started again.{gateway}",
+                            o.name
+                        ),
+                    ))
+                    .build(k),
+            );
+            if !o.frozen {
+                body.push(
+                    Callout::new(Tone::Danger)
+                        .child(said(
+                            k,
+                            Tone::Danger,
+                            "Freeze it first: a restore works only while nothing writes.",
+                        ))
+                        .build(k)
+                        .key("restore-unfrozen"),
+                );
+            }
+            body.push(
+                col()
+                    .w_full()
+                    .gap(6.0)
+                    .child(para(k, format!("Type {} to restore", o.name)))
+                    .child(field),
+            );
+            Question {
+                title: format!("Restore {} to {at} UTC?", o.name),
+                description: "Everything written since goes: memories, the transcript, the mood \
+                              and every repair. A snapshot of now is taken first, so a restore \
+                              can be undone. The soul.md is not part of a snapshot, and stays \
+                              as it is. It stays frozen afterwards."
+                    .into(),
+                body,
+                action: "Restore".into(),
+                danger: true,
+            }
+        }
+        Asking::RemoveSnapshot { snapshot } => Question {
+            title: format!(
+                "Delete the snapshot of {} UTC?",
+                text::utc(snapshot.taken_at)
+            ),
+            description: "It is gone for good. The memory as it is now is not touched.".into(),
+            body: Vec::new(),
+            action: "Delete".into(),
+            danger: true,
+        },
         Asking::StrikeBy {
             period, plan: p, ..
         } => {
@@ -397,15 +489,28 @@ fn reembed(s: &App, open: &Open, k: &Kit) -> Question {
         },
         (None, _) => rune::el(),
     };
+    // In the body, not the description, which is plain text: `clanka chat`
+    // is shown in mono there.
+    let others = notice(
+        k,
+        Tone::Warning,
+        format!(
+            "When the model changes, a Hermes gateway, `clanka chat` and an MCP server that have \
+             {} open fail their turns until they are started again.{}",
+            open.name,
+            if machine.is_some_and(|m| m.hermes()) {
+                " Restart Hermes' gateway… is offered once it is done."
+            } else {
+                ""
+            }
+        ),
+    );
     Question {
         title: format!("Rebuild {}'s vectors?", open.name),
-        description: format!(
-            "Every memory is embedded again, and the vectors are replaced all at once, or not at \
-             all if it stops. Anything that has {} open, such as a Hermes gateway or an MCP \
-             server, fails its turns until it is restarted.",
-            open.name
-        ),
-        body: vec![body],
+        description: "Every memory is embedded again, and the vectors are replaced all at once, \
+                      or not at all if it stops."
+            .into(),
+        body: vec![body, others],
         action: if downloads == Some(true) {
             "Download the model and rebuild".into()
         } else {
@@ -453,12 +558,27 @@ pub fn tidy_confirm(s: &App, k: &Kit, layer: &mut Vec<El>) {
     if rebuilds {
         body.push(
             Callout::new(Tone::Warning)
-                .text(
+                .child(said(
                     k,
+                    Tone::Warning,
                     "Anything that has a rebuilt companion open, such as a Hermes gateway or an \
-                     MCP server, fails its turns until it is restarted.",
-                )
+                     MCP server, fails its turns until it is restarted. Restart Hermes' \
+                     gateway… is offered afterwards where the plugin is installed.",
+                ))
                 .build(k),
+        );
+    }
+    if rebuilds || chores == Chores::Sleep {
+        body.push(
+            Callout::new(Tone::Neutral)
+                .child(said(
+                    k,
+                    Tone::Neutral,
+                    "A snapshot of each companion is taken first, before its vectors are \
+                     rebuilt or its nights slept on: its Doctor tab goes back to it.",
+                ))
+                .build(k)
+                .key("tidy-snapshots"),
         );
     }
     let stops = "Cancel stops it between two chores; the ones done stay done.";
@@ -505,6 +625,89 @@ pub fn tidy_confirm(s: &App, k: &Kit, layer: &mut Vec<El>) {
     );
 }
 
+/// Restart Hermes' gateway…: asks first, then says what it restarted.
+pub fn gateway(s: &App, k: &Kit, layer: &mut Vec<El>) {
+    let Some(g) = &s.gateway else {
+        return;
+    };
+    let running = g.done.loading.is_some();
+    let (body, actions_row) = match (&g.done.value, &g.done.error) {
+        (Some(done), _) => (
+            para(k, format!("Restarted {}.", done.restarted.join(" and "))),
+            vec![
+                Button::new("Close")
+                    .on_press(actions::close_gateway)
+                    .build(k)
+                    .key("gateway-close"),
+            ],
+        ),
+        (None, error) => {
+            let mut c = col().w_full().gap(8.0);
+            if let Some(why) = error {
+                c = c.child(
+                    Callout::new(Tone::Danger)
+                        .child(said(
+                            k,
+                            Tone::Danger,
+                            format!("It was not restarted: {why}"),
+                        ))
+                        .build(k),
+                );
+            }
+            if running {
+                c = c.child(
+                    row()
+                        .gap(8.0)
+                        .center_y()
+                        .child(Spinner::new().size(12.0).build(k))
+                        .child(meta(k, "Restarting…")),
+                );
+            }
+            (
+                c,
+                vec![
+                    Button::new("Cancel")
+                        .variant(ButtonVariant::Ghost)
+                        .disabled(running)
+                        .on_press(actions::close_gateway)
+                        .build(k)
+                        .key("gateway-cancel"),
+                    Button::new("Restart")
+                        .variant(ButtonVariant::Danger)
+                        .disabled(running || error.is_some())
+                        .on_press(actions::confirm_gateway)
+                        .build(k)
+                        .key("gateway-restart"),
+                ],
+            )
+        }
+    };
+    Dialog::new(
+        "gateway",
+        format!("Restart Hermes' gateway on {}?", g.machine),
+    )
+    .description(
+        "Every Hermes conversation on that machine is cut, for every companion there, \
+             live ones included, and the gateway opens each companion again from what is on \
+             disk now.",
+    )
+    .width(520.0)
+    .fit()
+    .open(true)
+    .close_button(false)
+    .on_close(actions::close_gateway)
+    .child(
+        col()
+            .w_full()
+            .padding(16.0)
+            .pt(0.0)
+            .gap(12.0)
+            .child(body)
+            .child(row().w_full().gap(8.0).justify_end().children(actions_row)),
+    )
+    .build(k, layer);
+}
+
 /// `clanka soul guide`, to read beside the soul.md.
 pub fn guide(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let Some(guide) = &s.guide else {
@@ -536,7 +739,7 @@ pub fn guide(s: &App, k: &Kit, layer: &mut Vec<El>) {
     };
     let close = |s: &mut App| s.guide = None;
     Dialog::new("guide", "Writing a soul")
-        .description("The same guide as `clanka soul guide`.")
+        .description("The same guide the CLI prints.")
         .width(640.0)
         .open(true)
         .close_button(false)
@@ -848,7 +1051,11 @@ pub fn draft(s: &App, k: &Kit, layer: &mut Vec<El>) {
     if let Some(error) = &d.error {
         body = body.child(
             Callout::new(Tone::Danger)
-                .text(k, format!("No companion was made: {error}"))
+                .child(said(
+                    k,
+                    Tone::Danger,
+                    format!("No companion was made: {error}"),
+                ))
                 .build(k)
                 .key("draft-error"),
         );

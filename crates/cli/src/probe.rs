@@ -2,11 +2,11 @@
 //! measuring it over a file of queries, to tune `[recall]` in config.toml
 //! against a real companion. Both only read.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use clanka::setup::{self, Paths, SharedEmbedder};
 use clanka::ui::{self, Ui};
-use clanka_core::{Companion, Recalled};
-use serde::Deserialize;
+use clanka_core::Companion;
+use clanka_protocol::model::EvalReport;
 use std::path::Path;
 
 fn open(paths: &Paths, soul: &Path) -> Result<Companion> {
@@ -37,212 +37,108 @@ pub fn recall(paths: &Paths, soul: &Path, query: &str) -> Result<()> {
     Ok(())
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Cases {
-    case: Vec<Case>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Case {
-    /// What the user would say.
-    query: String,
-    /// Texts that should come up: each must appear, in any letter case, in a
-    /// recalled memory's interpretation or facts.
-    #[serde(default)]
-    expect: Vec<String>,
-    /// Texts that should not come up at all.
-    #[serde(default)]
-    reject: Vec<String>,
-}
-
-/// Each recalled memory as the text a case is matched against: its
-/// interpretation and the values of its facts, one per line, in lower case.
-/// The values only: as JSON, a brace or a fact's name would match too.
-fn texts(found: &[Recalled]) -> Vec<String> {
-    found
-        .iter()
-        .map(|r| {
-            let mut text = r.memory.interpretation.clone();
-            for value in r.memory.facts.values() {
-                text.push('\n');
-                match value.as_str() {
-                    Some(said) => text.push_str(said),
-                    None => text.push_str(&value.to_string()),
+/// `clanka eval`'s lines for a report: a line per case, then a line per
+/// text, marked as the other status lines are where `ui` draws them
+/// ([`ui::lines`]), and `ok`, `MISS` and `NOISE` where it is `None`; then the
+/// totals.
+fn lines(report: &EvalReport, ui: Option<Ui>) -> Vec<String> {
+    let mut lines = Vec::new();
+    for case in &report.cases {
+        lines.push(format!("{:?}: {} recalled", case.query, case.recalled));
+        for hit in &case.expected {
+            let text = &hit.text;
+            lines.push(match (hit.rank, ui) {
+                (Some(rank), Some(ui)) => {
+                    format!("  {}", ui.success(&format!("{text:?} at {rank}")))
                 }
-            }
-            text.to_lowercase()
-        })
-        .collect()
-}
-
-/// A cases file that would pass whatever recall does: no case, a case that
-/// expects and rejects nothing, or an empty text, which every memory holds.
-fn check(cases: &Cases) -> Result<()> {
-    if cases.case.is_empty() {
-        bail!("no cases");
-    }
-    for case in &cases.case {
-        if case.expect.is_empty() && case.reject.is_empty() {
-            bail!(
-                "the case {:?} has neither `expect` nor `reject`",
-                case.query
-            );
+                (Some(rank), None) => format!("  ok    {text:?} at {rank}"),
+                (None, Some(ui)) => ui.error(&format!("{text:?}")),
+                (None, None) => format!("  MISS  {text:?}"),
+            });
         }
-        if case
-            .expect
-            .iter()
-            .chain(&case.reject)
-            .any(|t| t.trim().is_empty())
-        {
-            bail!(
-                "the case {:?} has an empty text in `expect` or `reject`",
-                case.query
-            );
-        }
-    }
-    Ok(())
-}
-
-/// The 1-based position of the first recalled memory that holds `text`.
-fn rank(found: &[String], text: &str) -> Option<usize> {
-    let text = text.to_lowercase();
-    found.iter().position(|m| m.contains(&text)).map(|i| i + 1)
-}
-
-/// The tally over every case: (expected texts found, expected in all, the sum
-/// of 1/rank over the found ones, rejected texts that came up).
-#[derive(Debug, Default, PartialEq)]
-struct Tally {
-    found: usize,
-    expected: usize,
-    reciprocal_ranks: f64,
-    unwanted: usize,
-}
-
-/// Adds `case` to the tally, and a line per text to `lines`: marked as the
-/// other status lines are where `ui` draws them ([`ui::lines`]), and `ok`,
-/// `MISS` and `NOISE` where it is `None`.
-fn tally(
-    case: &Case,
-    found: &[String],
-    tally: &mut Tally,
-    lines: &mut Vec<String>,
-    ui: Option<Ui>,
-) {
-    for text in &case.expect {
-        tally.expected += 1;
-        match rank(found, text) {
-            Some(rank) => {
-                tally.found += 1;
-                tally.reciprocal_ranks += 1.0 / rank as f64;
-                let line = format!("{text:?} at {rank}");
-                lines.push(match ui {
-                    Some(ui) => format!("  {}", ui.success(&line)),
-                    None => format!("  ok    {line}"),
-                });
-            }
-            None => lines.push(match ui {
-                Some(ui) => ui.error(&format!("{text:?}")),
-                None => format!("  MISS  {text:?}"),
-            }),
-        }
-    }
-    for text in &case.reject {
-        if let Some(rank) = rank(found, text) {
-            tally.unwanted += 1;
-            let line = format!("{text:?} at {rank}");
+        for hit in &case.unwanted {
+            let line = format!("{:?} at {}", hit.text, hit.rank.unwrap_or_default());
             lines.push(match ui {
                 Some(ui) => ui.warning(&line),
                 None => format!("  NOISE {line}"),
             });
         }
     }
+    lines.push(format!(
+        "\n{} of {} expected memories came up (mean reciprocal rank {:.2}); {} unwanted.",
+        report.found, report.expected, report.mean_rank, report.unwanted
+    ));
+    lines
 }
 
 /// Runs every query in a cases file and says how much of what should come up
 /// did: `false` on a miss or on noise, which the exit status passes on, so a
 /// script can gate on it.
 pub fn eval(paths: &Paths, soul: &Path, cases: &Path) -> Result<bool> {
-    let text =
-        std::fs::read_to_string(cases).with_context(|| format!("reading {}", cases.display()))?;
-    let parsed: Cases =
-        toml::from_str(&text).with_context(|| format!("reading {}", cases.display()))?;
-    check(&parsed).with_context(|| format!("reading {}", cases.display()))?;
-    let cases = parsed;
+    let read = || format!("reading {}", cases.display());
+    let text = std::fs::read_to_string(cases).with_context(read)?;
+    let parsed = crate::actions::eval_cases(&text).with_context(read)?;
     let companion = open(paths, soul)?;
-    let mut total = Tally::default();
-    for case in &cases.case {
-        let found = companion.search(&case.query, companion.ranking())?;
-        let mut lines = Vec::new();
-        tally(
-            case,
-            &texts(&found),
-            &mut total,
-            &mut lines,
-            ui::lines(ui::look().out),
-        );
-        clanka::ui::print(&format!("{:?}: {} recalled", case.query, found.len()));
-        for line in lines {
-            clanka::ui::print(&line);
-        }
+    let report = crate::actions::eval(&companion, &parsed, &mut |_, _| Ok(()))?;
+    for line in lines(&report, ui::lines(ui::look().out)) {
+        clanka::ui::print(&line);
     }
-    let mean = if total.found == 0 {
-        0.0
-    } else {
-        total.reciprocal_ranks / total.expected as f64
-    };
-    clanka::ui::print(&format!(
-        "\n{} of {} expected memories came up (mean reciprocal rank {mean:.2}); {} unwanted.",
-        total.found, total.expected, total.unwanted
-    ));
-    Ok(total.found == total.expected && total.unwanted == 0)
+    Ok(report.passed())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::actions::{eval_cases, eval_report, score};
+
     #[test]
     fn a_cases_file_that_cannot_fail_is_refused() {
         for file in [
             "case = []\n",
             "[[case]]\nquery = \"the concert\"\n",
             "[[case]]\nquery = \"the concert\"\nexpect = [\" \"]\n",
+            "[[case]]\nquery = 3\n",
         ] {
-            assert!(check(&toml::from_str(file).unwrap()).is_err(), "{file}");
+            assert!(eval_cases(file).is_err(), "{file}");
         }
         let fine = "[[case]]\nquery = \"the concert\"\nreject = [\"work\"]\n";
-        assert!(check(&toml::from_str(fine).unwrap()).is_ok());
+        assert!(eval_cases(fine).is_ok());
     }
 
     #[test]
     fn a_case_counts_what_came_up_and_where() {
-        let cases: Cases = toml::from_str(
-            "[[case]]\nquery = \"the concert\"\nexpect = [\"LAURA\", \"dad\"]\nreject = [\"work\"]\n",
+        let cases = eval_cases(
+            "[[case]]\nquery = \"the concert\"\nexpect = [\"LAURA\", \"dad\"]\nreject = [\"work\"]\n\
+             [[case]]\nquery = \"the move\"\nexpect = [\"lisbon\"]\n",
         )
         .unwrap();
         let found = [
             "stress at work".to_owned(),
             "laura sang at the concert".to_owned(),
         ];
-        let (mut total, mut lines) = (Tally::default(), Vec::new());
-        tally(&cases.case[0], &found, &mut total, &mut lines, None);
-        assert_eq!(
-            total,
-            Tally {
-                found: 1,
-                expected: 2,
-                reciprocal_ranks: 0.5,
-                unwanted: 1
-            }
+        let report = eval_report(vec![
+            score(&cases.case[0], &found),
+            score(&cases.case[1], &["moving to lisbon".to_owned()]),
+        ]);
+        assert_eq!((report.found, report.expected, report.unwanted), (2, 3, 1));
+        // 1/2 for LAURA, 0 for dad, 1/1 for lisbon, over the three expected.
+        assert!(
+            (report.mean_rank - 0.5).abs() < 1e-9,
+            "{}",
+            report.mean_rank
         );
+        assert!(!report.passed());
+        // The lines `clanka eval` printed before the report was a type.
         assert_eq!(
-            lines,
+            lines(&report, None),
             [
+                "\"the concert\": 2 recalled",
                 "  ok    \"LAURA\" at 2",
                 "  MISS  \"dad\"",
-                "  NOISE \"work\" at 1"
+                "  NOISE \"work\" at 1",
+                "\"the move\": 1 recalled",
+                "  ok    \"lisbon\" at 1",
+                "\n2 of 3 expected memories came up (mean reciprocal rank 0.50); 1 unwanted.",
             ]
         );
         // On a terminal the words become the status marks, aligned as one list.
@@ -253,10 +149,8 @@ mod tests {
                 color: false,
             },
         );
-        let (mut total, mut lines) = (Tally::default(), Vec::new());
-        tally(&cases.case[0], &found, &mut total, &mut lines, Some(marks));
         assert_eq!(
-            lines,
+            lines(&report, Some(marks))[1..4],
             ["  ✓ \"LAURA\" at 2", "  ✗ \"dad\"", "  ⚠ \"work\" at 1"]
         );
     }

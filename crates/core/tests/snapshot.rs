@@ -297,3 +297,52 @@ fn an_exports_database_is_kept_by_when_it_was_written() {
     assert!(snapshot::adopt(f.dir.path(), f.id, "wrong", &export, 3).is_err());
     assert!(export.exists());
 }
+
+#[test]
+fn a_delete_names_the_snapshots_that_still_hold_what_it_deletes() {
+    let f = fixture();
+    let mut c = open(&f, "k").unwrap();
+    let before = c.snapshot(Reason::Manual, 3).unwrap().unwrap();
+    let first = remember(&mut c, "Laura is Sam's sister");
+    let holds_first = c.snapshot(Reason::Manual, 3).unwrap().unwrap();
+    let second = remember(&mut c, "Sam plays the cello");
+    let holds_both = c.snapshot(Reason::Tidy, 3).unwrap().unwrap();
+
+    let names = |ids: &[i64]| c.delete_plan(ids).unwrap().snapshots;
+    assert_eq!(names(&[second]), std::slice::from_ref(&holds_both.name));
+    assert_eq!(
+        names(&[second, first]),
+        [holds_both.name.clone(), holds_first.name.clone()],
+        "newest first, from the first of them on"
+    );
+    assert!(!names(&[first]).contains(&before.name));
+    assert_eq!(
+        c.delete_memories(&[second]).unwrap().snapshots,
+        [holds_both.name]
+    );
+}
+
+/// A memory is written after the turns it cites, as a sleep writes it, and a
+/// delete takes the turns only it cites: a snapshot taken in between holds
+/// those turns.
+#[test]
+fn a_snapshot_between_the_turns_and_their_memory_is_named_by_a_delete() {
+    let f = fixture();
+    let mut c = open(&f, "k").unwrap();
+    let s = c.open_session().unwrap();
+    let said = c
+        .record_turn(s, Speaker::User, "My sister Laura moved to Porto")
+        .unwrap();
+    let between = c.snapshot(Reason::Tidy, 3).unwrap().unwrap();
+    let mut draft = MemoryDraft::new(MemoryType::UserFact, Level::Normal, "Laura moved to Porto");
+    draft.source_turns = vec![said];
+    let laura = c.write(Actor::Writer, &draft).unwrap();
+
+    let plan = c.delete_plan(&[laura]).unwrap();
+    assert_eq!(plan.turns, [said]);
+    assert_eq!(plan.snapshots, std::slice::from_ref(&between.name));
+    assert_eq!(
+        c.delete_memories(&[laura]).unwrap().snapshots,
+        [between.name]
+    );
+}

@@ -175,16 +175,49 @@ pub fn deleted_summary(count: usize, d: &Deletion) -> (String, Vec<String>) {
             if count == 1 { "it" } else { "they" }
         )
     };
-    let notes = if d.restored.is_empty() {
-        Vec::new()
-    } else {
-        vec![format!(
+    let mut notes = Vec::new();
+    if !d.restored.is_empty() {
+        notes.push(format!(
             "Current again, now that what replaced {} is gone: {}.",
             if d.restored.len() == 1 { "it" } else { "them" },
             numbers(&d.restored)
-        )]
-    };
+        ));
+    }
+    notes.extend(still_held(&d.snapshots));
     (summary, notes)
+}
+
+/// The snapshots that still hold deleted memories, which a delete leaves.
+pub fn still_held(snapshots: &[String]) -> Option<String> {
+    if snapshots.is_empty() {
+        return None;
+    }
+    let times: Vec<String> = snapshots.iter().map(|n| snapshot_time(n)).collect();
+    Some(format!(
+        "Still in {}, of {} UTC, which a delete leaves as {}: delete {} on the Doctor tab to \
+         be rid of {} for good.",
+        plural(snapshots.len(), "snapshot", "snapshots"),
+        times.join(", "),
+        if snapshots.len() == 1 {
+            "it is"
+        } else {
+            "they are"
+        },
+        if snapshots.len() == 1 { "it" } else { "them" },
+        if snapshots.len() == 1 {
+            "what it holds"
+        } else {
+            "what they hold"
+        },
+    ))
+}
+
+/// When a snapshot was taken, from its name (`<ms>-<reason>.db`), in UTC.
+pub fn snapshot_time(name: &str) -> String {
+    name.split('-')
+        .next()
+        .and_then(|ms| ms.parse().ok())
+        .map_or_else(|| name.to_owned(), utc)
 }
 
 pub fn ended_summary(e: &Ended) -> &'static str {

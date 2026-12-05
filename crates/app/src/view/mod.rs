@@ -51,7 +51,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             lore::page(s, k, cx.window_size().0 - sidebar >= 820.0)
         }
         Some(Selected::Tidy(_)) if s.tidy.is_some() => tidy::page(s, k, &mut layer),
-        Some(Selected::Toolbox) => toolbox::page(s, k),
+        Some(Selected::Toolbox) => toolbox::page(s, k, &mut layer),
         _ => welcome(k),
     };
     // A closed sidebar's toggle floats in the bottom left: the page ends above it.
@@ -63,9 +63,11 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     dialogs::confirm(s, k, &mut layer);
     dialogs::lore_confirm(s, k, &mut layer);
     dialogs::tidy_confirm(s, k, &mut layer);
+    dialogs::gateway(s, k, &mut layer);
     dialogs::draft(s, k, &mut layer);
     companions::new_companion(s, k, &mut layer);
     companions::export(s, k, &mut layer);
+    companions::moving(s, k, &mut layer);
     companions::import(s, k, &mut layer);
     dialogs::guide(s, k, &mut layer);
     update_details(s, k, &mut layer);
@@ -244,6 +246,18 @@ pub(super) fn link_word(m: &Machine, k: &Kit) -> (String, Color) {
     }
 }
 
+/// What to do about a connection that failed or speaks another protocol, without what the
+/// process said, with its commands between backticks.
+pub(crate) fn advice(m: &Machine) -> Option<&str> {
+    match &m.link {
+        Link::Failed(why) | Link::Mismatch(why) => Some(
+            why.split_once("\n\n")
+                .map_or(why.lines().next().unwrap_or_default(), |(advice, _)| advice),
+        ),
+        _ => None,
+    }
+}
+
 /// What a machine's connection is, in one line: the sidebar's tooltip and its row in Settings.
 /// A failure gives its advice, without what the process said; Settings shows that below.
 pub(crate) fn status_line(m: &Machine, k: &Kit) -> String {
@@ -259,10 +273,7 @@ pub(crate) fn status_line(m: &Machine, k: &Kit) -> String {
                 "companions"
             )
         ),
-        Link::Failed(why) | Link::Mismatch(why) => why
-            .split_once("\n\n")
-            .map_or(why.lines().next().unwrap_or_default(), |(advice, _)| advice)
-            .replace('`', ""),
+        Link::Failed(_) | Link::Mismatch(_) => advice(m).unwrap_or_default().replace('`', ""),
         _ => {
             let mut w = link_word(m, k).0;
             if let Some(first) = w.get_mut(..1) {
@@ -803,11 +814,26 @@ fn repair_status(
             };
             Some(boxed(Tone::Neutral, body, None))
         }
-        Repair::Done { summary, notes } => {
+        Repair::Done {
+            summary,
+            notes,
+            gateway,
+        } => {
+            let restart = gateway.then(|| {
+                row().mt(4.0).child(
+                    Button::new("Restart Hermes' gateway…")
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Small)
+                        .on_press(actions::ask_gateway)
+                        .build(k)
+                        .key("ask-gateway"),
+                )
+            });
             let body = col()
                 .gap(4.0)
                 .child(para(k, summary.clone()))
-                .children(notes.iter().map(|n| meta(k, n.clone())));
+                .children(notes.iter().map(|n| parts::note(k, n)))
+                .children(restart);
             Some(boxed(Tone::Neutral, body, Some(dismiss())))
         }
         Repair::Failed { title, why } => {

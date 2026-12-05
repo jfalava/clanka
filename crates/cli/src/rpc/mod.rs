@@ -20,18 +20,20 @@ use clanka::setup::{self, Config, Embedding, Paths, SharedEmbedder};
 use clanka_core::Companion;
 use clanka_core::diagnostics::{Event, ms_since};
 use clanka_core::doctor::REINTERPRET_BATCH;
+use clanka_core::snapshot::Reason;
 use clanka_core::soul::Soul;
 use clanka_protocol::model::{
-    Frozen, ModelFetched, Redigested, Reembedded, Reread, TidyReport, Updated,
+    Frozen, ModelFetched, Redigested, Reembedded, Reread, Snapshot, TidyReport, Updated,
 };
 use clanka_protocol::{
     CANCEL, Cancel, CheckFacts, Delete, DeletePlan, DoRollback, EmbeddingDownload, EmbeddingState,
-    EndSession, Export, ExportRemove, Freeze, GetDetail, GetOverview, Greeting, Hello, Id, Import,
-    Init, List, Log, LoreForget, LoreLintAll, LoreList, LoreNew, LoreNotes, LoreRedigest, LoreSet,
-    LoreShow, LoreStrike, LoreStrikeBy, Memories, Message, Method, PROGRESS, PROTOCOL,
-    PlanRollback, Progress, Recall, Reembed, Reinterpret, RpcError, SoulContinue, SoulDraft,
-    SoulFork, SoulGuide, SoulLint, SoulPersona, SoulRead, SoulUpdate, SoulWrite, Tics, Tidy,
-    TidyOrder, Unfreeze,
+    Empty, EndSession, Eval, Export, ExportRemove, Freeze, GetDetail, GetOverview, Greeting, Hello,
+    HermesRestart, Id, Import, Init, List, Log, LoreForget, LoreLintAll, LoreList, LoreNew,
+    LoreNotes, LoreRedigest, LoreSet, LoreShow, LoreStrike, LoreStrikeBy, Memories, Message,
+    Method, PROGRESS, PROTOCOL, PlanRestore, PlanRollback, Progress, Recall, Reembed, Reinterpret,
+    RemoveSnapshot, Restore, RpcError, Snapshots, SoulContinue, SoulDraft, SoulFork, SoulGuide,
+    SoulLint, SoulPersona, SoulRead, SoulUpdate, SoulWrite, TakeSnapshot, Tics, Tidy, TidyOrder,
+    Unfreeze,
 };
 use serde_json::Value;
 use std::cell::RefCell;
@@ -55,6 +57,9 @@ pub type ModelName = Box<dyn Fn(Uuid) -> Option<String> + Send + Sync>;
 /// (`Companion::reembed`), with the progress that can stop it.
 pub type Rebuild =
     Box<dyn Fn(&Path, &mut dyn FnMut(usize, usize) -> bool) -> Result<Companion> + Send + Sync>;
+/// Takes a snapshot of a companion's database without opening it
+/// (`actions::take_snapshot`).
+pub type TakeOne = Box<dyn Fn(Uuid, Reason) -> Result<Option<Snapshot>> + Send + Sync>;
 /// The ID of the embedding model config.toml names now, if it loads.
 pub type EmbedderName = Box<dyn Fn() -> Option<String> + Send + Sync>;
 type Handles = Mutex<HashMap<Uuid, Arc<Mutex<Companion>>>>;
@@ -78,6 +83,12 @@ pub struct Machine {
     fetching: Mutex<()>,
     /// What `doctor.reembed` runs; `serve` gives it the opener's model.
     reembed: Rebuild,
+    /// What `doctor.snapshot` and tidy take; `serve` gives it the key store.
+    snapshot: TakeOne,
+    /// Whether the clanka plugin for Hermes is installed here.
+    hermes: Box<dyn Fn() -> bool + Send + Sync>,
+    /// What `hermes.restart` runs; `serve` gives it the real gateway.
+    restart: Box<dyn Fn() -> Result<Vec<String>> + Send + Sync>,
     /// Where what no companion does is noted: lore writes and drafts.
     log: clanka::diagnostics::Log,
 }
@@ -151,6 +162,9 @@ impl Machine {
             fetch: Box::new(|_, _, _, _| anyhow::bail!("this server downloads nothing")),
             fetching: Mutex::default(),
             reembed: Box::new(|_, _| anyhow::bail!("this server rebuilds no vectors")),
+            snapshot: Box::new(|_, _| anyhow::bail!("this server takes no snapshots")),
+            hermes: Box::new(|| false),
+            restart: Box::new(|| anyhow::bail!("this server restarts nothing")),
             log: clanka::diagnostics::Log::off(),
         }
     }
@@ -406,6 +420,7 @@ impl Machine {
                     clanka: env!("CARGO_PKG_VERSION").into(),
                     os: std::env::consts::OS.into(),
                     arch: std::env::consts::ARCH.into(),
+                    hermes: (self.hermes)(),
                 })
             }),
             List::NAME => call::<List>(params, |_| actions::list(&self.paths)),
@@ -463,6 +478,40 @@ impl Machine {
             Reinterpret::NAME => {
                 call::<Reinterpret>(params, |p| self.reread(p.companion, &p.ids, r))
             }
+            TakeSnapshot::NAME => call::<TakeSnapshot>(params, |p| {
+                // Taken from the file, as an export is, without a handle.
+                let (_, name) = self.opened_soul(p.companion)?;
+                r.check()?;
+                r.progress(format!("Taking a snapshot of {name}"));
+                self.noted(Some(p.companion), "doctor snapshot", || {
+                    (self.snapshot)(p.companion, Reason::Manual)?
+                        .ok_or_else(|| anyhow::anyhow!("no snapshot was taken"))
+                })
+            }),
+            Snapshots::NAME => call::<Snapshots>(params, |p| {
+                self.soul_of(p.companion)?;
+                actions::snapshots(&self.paths, p.companion)
+            }),
+            RemoveSnapshot::NAME => call::<RemoveSnapshot>(params, |p| {
+                self.soul_of(p.companion)?;
+                self.noted(Some(p.companion), "doctor delete-snapshot", || {
+                    actions::snapshot_remove(&self.paths, p.companion, &p.snapshot)
+                })?;
+                Ok(Empty {})
+            }),
+            PlanRestore::NAME => call::<PlanRestore>(params, |p| {
+                self.read(p.companion, r, |c| actions::restore_plan(c, &p.snapshot))
+            }),
+            Restore::NAME => call::<Restore>(params, |p| {
+                let restored = self.repair(p.companion, r, "doctor restore", |c| {
+                    actions::restore(&self.paths, c, &p.snapshot)
+                });
+                // Every handle on the old file is refused at its next refresh;
+                // the next request opens the restored one.
+                lock(&self.opened).remove(&p.companion);
+                lock(&self.rereaders).remove(&p.companion);
+                restored
+            }),
             SoulLint::NAME => call::<SoulLint>(params, |p| {
                 Ok(actions::soul_lint(
                     &self.paths,
@@ -602,13 +651,31 @@ impl Machine {
                     })
                 })
             }),
-            ExportRemove::NAME => {
-                call::<ExportRemove>(params, |p| actions::export_remove(&directory(&p.dir)?))
-            }
+            ExportRemove::NAME => call::<ExportRemove>(params, |p| {
+                actions::export_remove(&self.paths, &directory(&p.dir)?, p.keep)
+            }),
             Tidy::NAME => call::<Tidy>(params, |p| self.tidy(&p, r)),
+            Eval::NAME => call::<Eval>(params, |p| {
+                // The cases are refused before anything opens.
+                let cases = actions::eval_cases(&p.cases)?;
+                self.read(p.companion, r, |c| {
+                    actions::eval(c, &cases, &mut |i, n| {
+                        r.check()?;
+                        r.progress_of(format!("Case {} of {n}", i + 1), Some((i, n)));
+                        Ok(())
+                    })
+                })
+            }),
             Tics::NAME => call::<Tics>(params, |p| {
                 let replies: Vec<&str> = p.replies.iter().map(String::as_str).collect();
                 Ok(actions::tics(&replies))
+            }),
+            HermesRestart::NAME => call::<HermesRestart>(params, |_| {
+                r.check()?;
+                r.progress("Restarting the Hermes gateway");
+                self.noted(None, "hermes restart", || {
+                    actions::hermes_restart((self.hermes)(), &self.restart)
+                })
             }),
             _ => Err(RpcError::new(RpcError::NO_METHOD, format!("no method {method:?}")).into()),
         }
@@ -659,6 +726,10 @@ impl crate::tidy::Host for Tidying<'_> {
 
     fn reembed(&self, soul: &Path, progress: &mut dyn FnMut(usize, usize) -> bool) -> Result<()> {
         (self.machine.reembed)(soul, progress).map(drop)
+    }
+
+    fn snapshot(&self, id: Uuid) -> Result<Option<Snapshot>> {
+        (self.machine.snapshot)(id, Reason::Tidy)
     }
 
     fn going(&self) -> bool {
@@ -861,6 +932,10 @@ pub fn serve(paths: Paths) -> Result<()> {
         Box::new(move || Some(Config::load(&setting).ok()?.embedding.model.id().to_owned()));
     let (rebuilding, slot) = (Paths::get()?, loaded.clone());
     machine.fetch = Box::new(actions::fetch);
+    machine.hermes = Box::new(crate::hermes::plugin_installed);
+    machine.restart = Box::new(crate::hermes::restart);
+    let snapping = Paths::get()?;
+    machine.snapshot = Box::new(move |id, reason| actions::take_snapshot(&snapping, id, reason));
     machine.reembed = Box::new(move |soul, progress| {
         let embedder = configured(&rebuilding, &Config::load(&rebuilding)?, &slot)?;
         setup::reembed(&rebuilding, soul, embedder, progress)

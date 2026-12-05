@@ -209,7 +209,7 @@ pub(super) fn answer(
 
 /// How a change went, in the words its `clanka lore` command prints.
 fn changed(change: &LoreChange, outcome: Result<Value, RpcError>) -> Repair {
-    let done = |summary: String, notes: Vec<String>| Repair::Done { summary, notes };
+    let done = |summary: String, notes: Vec<String>| Repair::done(summary, notes);
     let result = match change {
         LoreChange::Strike => parse::<Struck>(outcome).map(|s| {
             done(

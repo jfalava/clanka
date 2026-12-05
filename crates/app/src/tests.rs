@@ -1563,7 +1563,7 @@ fn the_toolbox_opens_from_the_sidebar_and_finds_tics_on_this_mac() {
 #[test]
 fn delete_the_export_asks_first() {
     let (client, asked) = answering(|method, _| match method {
-        "export.remove" => Some(Ok(json!({ "left": ["notes.txt"] }))),
+        "export.remove" => Some(Ok(json!({ "left": ["notes.txt"], "kept": null }))),
         _ => None,
     });
     let mut app = scene("imported");
@@ -1599,7 +1599,7 @@ fn delete_the_export_asks_first() {
     until(&mut rt, "the removal", |rt| shown(rt, "removed"));
     assert_eq!(
         sent(&asked, "export.remove"),
-        [json!({ "dir": "/home/jfa/kestrel-export" })]
+        [json!({ "dir": "/home/jfa/kestrel-export", "keep": true })]
     );
     assert!(says(&rt, "notes.txt is still in"));
 }
@@ -1849,7 +1849,7 @@ fn stale_vectors_offer_a_rebuild_behind_the_doctor_that_downloads_the_model_firs
             }
             "doctor.reembed" => {
                 rebuilt = fetched;
-                Ok(json!({ "model": "all-MiniLM-L6-v2-q", "memories": 12 }))
+                Ok(json!({ "model": "all-MiniLM-L6-v2-q", "memories": 12, "changed": true }))
             }
             "memories" => Ok(serde_json::to_value(fixtures::memories()).unwrap()),
             _ => Ok(json!([])),
@@ -1937,7 +1937,9 @@ fn a_rebuild_waiting_on_the_model_does_not_start_once_doctor_is_off() {
                 Ok(json!({ "model": "all-MiniLM-L6-v2-q", "dir": "/m", "fetched": ["model.onnx"] }))
             }
             "embedding.state" => Ok(serde_json::to_value(fixtures::model_state(&[])).unwrap()),
-            "doctor.reembed" => Ok(json!({ "model": "all-MiniLM-L6-v2-q", "memories": 12 })),
+            "doctor.reembed" => {
+                Ok(json!({ "model": "all-MiniLM-L6-v2-q", "memories": 12, "changed": true }))
+            }
             _ => Ok(json!([])),
         };
         send(Message::Response {
@@ -2075,4 +2077,653 @@ fn a_download_on_the_tidy_page_reads_the_model_and_the_report_again() {
     let at = |name: &str| m.iter().position(|m| m == name).expect(name);
     assert!(at("embedding.download") < at("tidy"), "{m:?}");
     assert!(says(&rt, "Downloaded 1 file of all-MiniLM-L6-v2-q."));
+}
+
+#[test]
+fn a_restore_needs_the_name_typed_and_the_freeze_then_offers_the_gateway() {
+    let restored = json!({
+        "from": fixtures::snapshots()[2],
+        "kept": fixtures::snapshots()[0],
+    });
+    let start = |hermes: bool| {
+        let restored = restored.clone();
+        let (client, asked) = answering(move |method, _| match method {
+            "doctor.restore" => Some(Ok(restored.clone())),
+            "hermes.restart" => Some(Ok(json!({ "restarted": ["hermes gateway"] }))),
+            "doctor.snapshots" => Some(Ok(serde_json::to_value(fixtures::snapshots()).unwrap())),
+            "overview" => Some(Ok(serde_json::to_value(fixtures::overview()).unwrap())),
+            _ => Some(Ok(json!([]))),
+        });
+        let mut app = scene("restore-ask");
+        app.machines[0].client = Some(client);
+        let mut greeting = fixtures::greeting(clanka_protocol::PROTOCOL, "0.6.0");
+        greeting.hermes = hermes;
+        app.machines[0].link = crate::state::Link::Connected(greeting);
+        (runtime(app), asked)
+    };
+    let typed = |rt: &mut Runtime<App>, text: &str| {
+        rt.update(|s, _| {
+            if let Some(crate::state::Asking::Restore { typed, .. }) =
+                s.open.as_mut().unwrap().asking.as_mut()
+            {
+                *typed = rune::TextEdit::new(text);
+            }
+        });
+        settle(rt);
+    };
+    let frozen = |rt: &mut Runtime<App>, frozen: bool| {
+        rt.update(|s, _| {
+            s.open
+                .as_mut()
+                .unwrap()
+                .overview
+                .value
+                .as_mut()
+                .unwrap()
+                .frozen = frozen;
+        });
+        settle(rt);
+    };
+
+    let (mut rt, asked) = start(true);
+    // Half the name: nothing goes.
+    press(&mut rt, "confirm");
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(
+        sent(&asked, "doctor.restore").is_empty(),
+        "restored with Kes"
+    );
+    // The whole name, unfrozen: nothing goes either.
+    typed(&mut rt, "Kestrel");
+    frozen(&mut rt, false);
+    assert!(says(&rt, "Freeze it first"));
+    press(&mut rt, "confirm");
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(
+        sent(&asked, "doctor.restore").is_empty(),
+        "restored unfrozen"
+    );
+    // Frozen: it goes, by the snapshot's name.
+    frozen(&mut rt, true);
+    press(&mut rt, "confirm");
+    until(&mut rt, "the restore's answer", |rt| {
+        shown(rt, "ask-gateway")
+    });
+    let restore = sent(&asked, "doctor.restore");
+    assert_eq!(restore.len(), 1);
+    assert_eq!(restore[0]["snapshot"], fixtures::snapshots()[2].name);
+
+    // The gateway asks first; nothing is restarted before the yes.
+    press(&mut rt, "ask-gateway");
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(says(
+        &rt,
+        "Every Hermes conversation on that machine is cut"
+    ));
+    assert!(sent(&asked, "hermes.restart").is_empty());
+    press(&mut rt, "gateway-restart");
+    until(&mut rt, "the restart's answer", |rt| {
+        says(rt, "Restarted hermes gateway.")
+    });
+    assert_eq!(sent(&asked, "hermes.restart").len(), 1);
+
+    // Where the plugin is not installed, no restart is offered.
+    let (mut rt, _asked) = start(false);
+    typed(&mut rt, "Kestrel");
+    press(&mut rt, "confirm");
+    until(&mut rt, "the restore's answer", |rt| {
+        says(rt, "Restored the snapshot")
+    });
+    assert!(!shown(&rt, "ask-gateway"));
+}
+
+#[test]
+fn a_rebuild_on_the_same_model_offers_no_gateway_restart() {
+    for (changed, offered) in [(true, true), (false, false)] {
+        let (client, _asked) = answering(move |method, _| match method {
+            "doctor.reembed" => Some(Ok(
+                json!({ "model": "all-MiniLM-L6-v2-q", "memories": 12, "changed": changed }),
+            )),
+            "embedding.state" => {
+                Some(Ok(serde_json::to_value(fixtures::model_state(&[])).unwrap()))
+            }
+            _ => Some(Ok(json!([]))),
+        });
+        let mut app = scene("rebuild-ask");
+        app.machines[0].client = Some(client);
+        app.machines[0].model = Data::ready(fixtures::model_state(&[]));
+        let mut rt = runtime(app);
+        press(&mut rt, "confirm");
+        until(&mut rt, "the rebuild's answer", |rt| {
+            says(rt, "Rebuilt the vectors")
+        });
+        assert_eq!(shown(&rt, "ask-gateway"), offered, "changed: {changed}");
+    }
+}
+
+/// Kestrel's Export… on this Mac with oci-box connected, both answered by
+/// fakes that write `machine method dir` into `log` for each step of Move,
+/// and the copy played by `copy`. oci-box has `there_has` and, when
+/// `missing`, not the embedding model; its import answers `import`.
+fn move_to_oci_box(
+    log: &'static std::sync::Mutex<Vec<String>>,
+    there_has: Vec<clanka_protocol::model::Listed>,
+    missing: bool,
+    import: Result<Value, RpcError>,
+    copy: crate::actions::CopyFn,
+) -> Runtime<App> {
+    const STEPS: [&str; 6] = [
+        "embedding.download",
+        "doctor.freeze",
+        "doctor.unfreeze",
+        "export",
+        "import",
+        "export.remove",
+    ];
+    let note = move |machine: &str, method: &str, params: &Value| {
+        if STEPS.contains(&method) {
+            let dir = params["dir"].as_str().unwrap_or_default();
+            log.lock()
+                .unwrap()
+                .push(format!("{machine} {method} {dir}").trim_end().to_owned());
+        }
+    };
+    let (here, _) = answering(move |method, params| {
+        note(THIS_MAC, method, params);
+        match method {
+            "doctor.freeze" => Some(Ok(json!({ "frozen": true }))),
+            "doctor.unfreeze" => Some(Ok(json!({ "frozen": false }))),
+            "export" => Some(Ok(json!({
+                "dir": params["dir"].as_str().unwrap().replace("~/", "/Users/jfa/"),
+                "name": "Kestrel",
+                "id": fixtures::KESTREL,
+                "lore": [],
+                "lore_dir": "/Users/jfa/Library/Application Support/clanka/lore",
+            }))),
+            "export.remove" => Some(Ok(json!({ "left": [], "kept": null }))),
+            _ => None,
+        }
+    });
+    let (there, _) = answering(move |method, params| {
+        note("oci-box", method, params);
+        match method {
+            "list" => Some(Ok(serde_json::to_value(&there_has).unwrap())),
+            "embedding.state" => {
+                let files: &[&str] = if missing { &["model.onnx"] } else { &[] };
+                Some(Ok(
+                    serde_json::to_value(fixtures::model_state(files)).unwrap()
+                ))
+            }
+            "embedding.download" => Some(Ok(json!({
+                "model": "all-MiniLM-L6-v2-q",
+                "dir": "/home/jfa/.local/share/clanka/models/all-MiniLM-L6-v2-q",
+                "fetched": ["model.onnx"],
+            }))),
+            "import" => Some(import.clone()),
+            "doctor.unfreeze" => Some(Ok(json!({ "frozen": false }))),
+            "export.remove" => Some(Ok(json!({ "left": [], "kept": null }))),
+            _ => None,
+        }
+    });
+    let mut app = scene("export");
+    app.copy = copy;
+    let greeted = app.machines[0].link.clone();
+    app.machines[0].client = Some(here);
+    let oci = app
+        .machines
+        .iter_mut()
+        .find(|m| m.name == "oci-box")
+        .unwrap();
+    oci.link = greeted;
+    oci.client = Some(there);
+    let mut rt = runtime(app);
+    rt.update(|s, _| actions::export_to(s, Some("oci-box".into())));
+    rt
+}
+
+fn imported_json(check: Value) -> Result<Value, RpcError> {
+    Ok(json!({
+        "soul": "/home/jfa/.local/share/clanka/kestrel.md",
+        "name": "Kestrel",
+        "id": fixtures::KESTREL,
+        "check": check,
+        "missing_lore": [],
+        "lore_dir": "/home/jfa/.local/share/clanka/lore",
+    }))
+}
+
+/// The log's lines without their directories, which carry the time.
+fn steps_of(log: &std::sync::Mutex<Vec<String>>) -> Vec<String> {
+    log.lock()
+        .unwrap()
+        .iter()
+        .map(|l| {
+            l.split(' ')
+                .take_while(|w| !w.contains('/'))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect()
+}
+
+fn move_over(rt: &mut Runtime<App>) {
+    until(rt, "the move to end", |rt| {
+        rt.state.moving.as_ref().is_some_and(|m| m.over())
+    });
+}
+
+#[test]
+fn a_move_runs_its_steps_in_order_and_deletes_both_exports_once_it_opened() {
+    static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    fn copied(args: &[String], _: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+        LOG.lock().unwrap().push(format!("scp {}", args.join(" ")));
+        Ok(())
+    }
+    let opened = imported_json(json!({ "state": "opened" }));
+    let mut rt = move_to_oci_box(&LOG, Vec::new(), true, opened, copied);
+    until(&mut rt, "the plan", |rt| shown(rt, "move-steps"));
+    assert!(LOG.lock().unwrap().is_empty(), "nothing before Move");
+    press(&mut rt, "start-move");
+    move_over(&mut rt);
+    assert_eq!(
+        steps_of(&LOG),
+        [
+            "oci-box embedding.download",
+            "This Mac doctor.freeze",
+            "This Mac export",
+            "scp -r",
+            "oci-box import",
+            "oci-box doctor.unfreeze",
+            "oci-box export.remove",
+            "This Mac export.remove",
+        ]
+    );
+    // The directory: made in the home on this Mac, copied to the home on
+    // oci-box, imported and deleted there, then deleted here.
+    let log = LOG.lock().unwrap().clone();
+    let export = log[2].rsplit(' ').next().unwrap();
+    let base = export.strip_prefix("~/").expect("in the home");
+    assert!(base.starts_with("kestrel-move-"), "{base}");
+    assert_eq!(log[3], format!("scp -r /Users/jfa/{base} oci-box:"));
+    assert_eq!(log[4], format!("oci-box import ~/{base}"));
+    assert_eq!(log[6], format!("oci-box export.remove ~/{base}"));
+    assert_eq!(log[7], format!("This Mac export.remove /Users/jfa/{base}"));
+    assert!(
+        !says(&rt, "snapshot"),
+        "Move keeps no snapshot of its exports"
+    );
+    let m = rt.state.moving.as_ref().unwrap();
+    assert!(m.failed.is_none() && m.froze, "it stays frozen here");
+    assert!(shown(&rt, "moved") && shown(&rt, "open-moved"));
+    press(&mut rt, "open-moved");
+    assert_eq!(rt.state.open.as_ref().unwrap().key.machine, "oci-box");
+}
+
+#[test]
+fn a_refused_import_unfreezes_the_source_and_deletes_nothing() {
+    static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    fn copied(_: &[String], _: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+        LOG.lock().unwrap().push("scp".into());
+        Ok(())
+    }
+    let refused = Err(RpcError::new(RpcError::REFUSED, "the key does not open it"));
+    let mut rt = move_to_oci_box(&LOG, Vec::new(), false, refused, copied);
+    until(&mut rt, "the plan", |rt| shown(rt, "move-steps"));
+    press(&mut rt, "start-move");
+    move_over(&mut rt);
+    assert_eq!(
+        steps_of(&LOG),
+        [
+            "This Mac doctor.freeze",
+            "This Mac export",
+            "scp",
+            "oci-box import",
+            "This Mac doctor.unfreeze",
+        ]
+    );
+    let m = rt.state.moving.as_ref().unwrap();
+    assert_eq!(m.unfroze, Some(Ok(())));
+    assert!(shown(&rt, "move-failed") && says(&rt, "the key does not open it"));
+    assert!(says(&rt, "Left in place"), "it names what it left");
+
+    // Delete what it left… asks first, naming each directory and machine.
+    press(&mut rt, "ask-leftovers");
+    assert!(shown(&rt, "leftovers-ask") && says(&rt, "on oci-box"));
+    assert!(
+        !LOG.lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("export.remove"))
+    );
+    press(&mut rt, "keep-leftovers");
+    assert!(
+        !LOG.lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("export.remove"))
+    );
+    press(&mut rt, "ask-leftovers");
+    press(&mut rt, "delete-leftovers");
+    until(&mut rt, "both deletions", |rt| {
+        rt.state
+            .moving
+            .as_ref()
+            .is_some_and(|m| m.deleting.is_empty() && m.removed.len() == 2)
+    });
+    let mut removed: Vec<String> = steps_of(&LOG).into_iter().skip(5).collect();
+    removed.sort();
+    assert_eq!(removed, ["This Mac export.remove", "oci-box export.remove"]);
+    assert!(says(&rt, "Deleted the export on oci-box."));
+    assert!(!shown(&rt, "ask-leftovers"), "nothing is left");
+}
+
+#[test]
+fn a_machine_dropped_after_the_import_leaves_the_source_frozen() {
+    static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    fn copied(_: &[String], _: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+        LOG.lock().unwrap().push("scp".into());
+        Ok(())
+    }
+    let opened = imported_json(json!({ "state": "opened" }));
+    let mut rt = move_to_oci_box(&LOG, Vec::new(), false, opened.clone(), copied);
+    until(&mut rt, "the plan", |rt| shown(rt, "move-steps"));
+    // From here oci-box answers the import, then its connection ends: its
+    // unfreeze and its delete cannot go, whichever drain sees the end.
+    let (app_reads, mut server_writes) = std::io::pipe().unwrap();
+    let (server_reads, app_writes) = std::io::pipe().unwrap();
+    let imported = opened.unwrap();
+    std::thread::spawn(move || {
+        for line in BufReader::new(server_reads).lines() {
+            let Ok(line) = line else { break };
+            if let Ok(Message::Request { id, method, .. }) = Message::decode(&line)
+                && method == "import"
+            {
+                LOG.lock().unwrap().push("oci-box import".into());
+                let _ = writeln!(server_writes, "{}", reply(&id, imported).encode());
+                return;
+            }
+        }
+    });
+    let mut dropping = Some(Client::over(app_reads, app_writes, Arc::new(|| {})));
+    rt.update(move |s, _| s.machine_mut("oci-box").unwrap().client = dropping.take());
+    press(&mut rt, "start-move");
+    move_over(&mut rt);
+    assert_eq!(
+        steps_of(&LOG),
+        [
+            "This Mac doctor.freeze",
+            "This Mac export",
+            "scp",
+            "oci-box import",
+            "This Mac export.remove",
+        ],
+        "the source is not unfrozen beside a copy that opened"
+    );
+    let m = rt.state.moving.as_ref().unwrap();
+    assert!(m.failed.is_none() && m.unfroze.is_none(), "{:?}", m.failed);
+    assert!(shown(&rt, "moved") && says(&rt, "Moved Kestrel to oci-box"));
+    assert!(says(&rt, "The copy is still frozen on oci-box"));
+    assert!(says(&rt, "The export on oci-box was not deleted"));
+    assert!(says(&rt, "Left in place"), "it names what it left");
+    assert!(shown(&rt, "open-moved"));
+    // A move that went through still offers to delete what it left.
+    assert!(shown(&rt, "ask-leftovers"));
+}
+
+#[test]
+fn an_unchecked_import_says_the_copy_arrived_frozen() {
+    static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    fn copied(_: &[String], _: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+        LOG.lock().unwrap().push("scp".into());
+        Ok(())
+    }
+    let unchecked = imported_json(json!({ "state": "unchecked", "why": "no model" }));
+    let mut rt = move_to_oci_box(&LOG, Vec::new(), false, unchecked, copied);
+    until(&mut rt, "the plan", |rt| shown(rt, "move-steps"));
+    press(&mut rt, "start-move");
+    move_over(&mut rt);
+    assert_eq!(
+        steps_of(&LOG),
+        [
+            "This Mac doctor.freeze",
+            "This Mac export",
+            "scp",
+            "oci-box import",
+        ],
+        "neither unfrozen there nor its exports deleted"
+    );
+    assert!(says(&rt, "it was not opened to check it: no model"));
+    assert!(says(
+        &rt,
+        "The copy arrived frozen: once it opens on oci-box"
+    ));
+    assert!(shown(&rt, "ask-leftovers"));
+}
+
+#[test]
+fn a_companion_frozen_before_the_move_stays_frozen() {
+    static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    fn copied(_: &[String], _: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+        LOG.lock().unwrap().push("scp".into());
+        Ok(())
+    }
+    let opened = imported_json(json!({ "state": "opened" }));
+    let mut rt = move_to_oci_box(&LOG, Vec::new(), false, opened, copied);
+    rt.update(|s, _| {
+        s.open
+            .as_mut()
+            .unwrap()
+            .overview
+            .value
+            .as_mut()
+            .unwrap()
+            .frozen = true
+    });
+    until(&mut rt, "the plan", |rt| shown(rt, "move-steps"));
+    assert!(says(&rt, "is frozen on This Mac already"));
+    press(&mut rt, "start-move");
+    move_over(&mut rt);
+    assert_eq!(
+        steps_of(&LOG),
+        [
+            "This Mac export",
+            "scp",
+            "oci-box import",
+            "oci-box export.remove",
+            "This Mac export.remove",
+        ],
+        "neither frozen nor unfrozen by the move, here or there"
+    );
+    assert!(says(&rt, "the copy arrived frozen on oci-box"));
+}
+
+#[test]
+fn a_move_to_a_machine_that_has_the_companion_sends_nothing() {
+    static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    fn copied(_: &[String], _: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+        LOG.lock().unwrap().push("scp".into());
+        Ok(())
+    }
+    let there = fixtures::listed();
+    let opened = imported_json(json!({ "state": "opened" }));
+    let mut rt = move_to_oci_box(&LOG, there, false, opened, copied);
+    until(&mut rt, "the refusal", |rt| shown(rt, "move-refused"));
+    assert!(says(&rt, "oci-box already has Kestrel"));
+    press(&mut rt, "start-move");
+    settle(&mut rt);
+    assert!(rt.state.moving.is_none());
+    assert!(LOG.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_move_stopped_during_the_copy_imports_nothing_and_unfreezes() {
+    static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    fn held(_: &[String], stop: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+        LOG.lock().unwrap().push("scp".into());
+        while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Err("Cancelled during the copy.".into())
+    }
+    let opened = imported_json(json!({ "state": "opened" }));
+    let mut rt = move_to_oci_box(&LOG, Vec::new(), false, opened, held);
+    until(&mut rt, "the plan", |rt| shown(rt, "move-steps"));
+    press(&mut rt, "start-move");
+    until(&mut rt, "the copy", |rt| {
+        rt.state
+            .moving
+            .as_ref()
+            .is_some_and(|m| m.copying.is_some())
+    });
+    press(&mut rt, "cancel-move");
+    move_over(&mut rt);
+    assert_eq!(
+        steps_of(&LOG),
+        [
+            "This Mac doctor.freeze",
+            "This Mac export",
+            "scp",
+            "This Mac doctor.unfreeze",
+        ]
+    );
+    assert!(says(&rt, "Cancelled during the copy."));
+}
+
+#[test]
+fn a_freeze_answered_after_stop_is_undone() {
+    static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    fn copied(_: &[String], _: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+        LOG.lock().unwrap().push("scp".into());
+        Ok(())
+    }
+    let opened = imported_json(json!({ "state": "opened" }));
+    let mut rt = move_to_oci_box(&LOG, Vec::new(), false, opened, copied);
+    until(&mut rt, "the plan", |rt| shown(rt, "move-steps"));
+    // Stopped while the freeze is out; it answers Ok all the same.
+    rt.update(|s, _| {
+        actions::start_move(s);
+        actions::cancel_move(s);
+    });
+    move_over(&mut rt);
+    assert_eq!(
+        steps_of(&LOG),
+        ["This Mac doctor.freeze", "This Mac doctor.unfreeze"]
+    );
+    assert_eq!(rt.state.moving.as_ref().unwrap().unfroze, Some(Ok(())));
+    assert!(says(&rt, "is unfrozen on This Mac again"));
+}
+
+#[test]
+fn an_export_answered_after_stop_is_named() {
+    static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    fn copied(_: &[String], _: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+        LOG.lock().unwrap().push("scp".into());
+        Ok(())
+    }
+    let opened = imported_json(json!({ "state": "opened" }));
+    let mut rt = move_to_oci_box(&LOG, Vec::new(), false, opened, copied);
+    // Frozen before, so the export is the first step.
+    rt.update(|s, _| {
+        s.open
+            .as_mut()
+            .unwrap()
+            .overview
+            .value
+            .as_mut()
+            .unwrap()
+            .frozen = true
+    });
+    until(&mut rt, "the plan", |rt| shown(rt, "move-steps"));
+    rt.update(|s, _| {
+        actions::start_move(s);
+        actions::cancel_move(s);
+    });
+    move_over(&mut rt);
+    assert_eq!(steps_of(&LOG), ["This Mac export"]);
+    let m = rt.state.moving.as_ref().unwrap();
+    let dir = m.from_dir.clone().expect("the export it wrote is recorded");
+    assert!(says(&rt, &dir) && says(&rt, "Left in place"));
+    assert!(shown(&rt, "ask-leftovers"));
+}
+
+/// A directory of its own under the system's temporary one.
+fn scratch(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("clanka-app-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn the_real_scp_copies_a_directory_and_says_why_it_could_not() {
+    use std::sync::atomic::AtomicBool;
+    let root = scratch("scp");
+    let from = root.join("kestrel-export");
+    std::fs::create_dir(&from).unwrap();
+    std::fs::write(from.join("key"), "k").unwrap();
+    let to = root.join("there");
+    let args = |a: &std::path::Path, b: &std::path::Path| {
+        vec![
+            "-r".to_owned(),
+            a.display().to_string(),
+            b.display().to_string(),
+        ]
+    };
+    actions::scp(&args(&from, &to), &AtomicBool::new(false)).unwrap();
+    assert_eq!(std::fs::read_to_string(to.join("key")).unwrap(), "k");
+
+    let missing = root.join("not-there");
+    let why = actions::scp(&args(&missing, &root.join("x")), &AtomicBool::new(false)).unwrap_err();
+    assert!(why.contains("No such file"), "scp's own words: {why}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn check_recall_runs_the_cases_on_the_companions_machine() {
+    let (client, asked) = answering(|method, _| match method {
+        "eval" => Some(Ok(json!({
+            "cases": [{
+                "query": "how was the concert",
+                "recalled": 3,
+                "expected": [
+                    { "text": "Laura", "rank": 1 },
+                    { "text": "January", "rank": null },
+                ],
+                "unwanted": [{ "text": "dentist", "rank": 2 }],
+            }],
+            "found": 1,
+            "expected": 2,
+            "mean_rank": 0.5,
+            "unwanted": 1,
+        }))),
+        _ => None,
+    });
+    let mut app = scene("overview");
+    app.machines[0].client = Some(client);
+    let mut rt = runtime(app);
+    press(&mut rt, "open-toolbox");
+    // It starts on the companion being looked at.
+    let c = rt.state.recall_check.as_ref().unwrap();
+    assert_eq!((c.machine.as_str(), c.companion), (THIS_MAC, Some(KESTREL)));
+    assert!(says(&rt, "Kestrel"));
+    // Lisette was never opened: there is no memory to recall from.
+    let names: Vec<_> = actions::recallable(&rt.state, THIS_MAC)
+        .into_iter()
+        .map(|(_, n)| n)
+        .collect();
+    assert!(!names.contains(&"Lisette".to_owned()), "{names:?}");
+
+    press(&mut rt, "check-recall");
+    assert!(methods(&asked).is_empty(), "nothing is sent without cases");
+    let cases = "[[case]]\nquery = \"how was the concert\"\nexpect = [\"Laura\"]\n";
+    rt.update(|s, _| s.recall_check.as_mut().unwrap().cases = rune::TextEdit::new(cases));
+    settle(&mut rt);
+    press(&mut rt, "check-recall");
+    until(&mut rt, "the report", |rt| shown(rt, "eval-totals"));
+    assert_eq!(
+        sent(&asked, "eval"),
+        [json!({ "companion": fixtures::KESTREL, "cases": cases.trim() })]
+    );
+    assert!(says(&rt, "1 of 2 expected memories came up"));
+    assert!(says(&rt, "“January”") && says(&rt, "“dentist” at 2"));
 }

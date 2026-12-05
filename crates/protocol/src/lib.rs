@@ -16,11 +16,12 @@ use uuid::Uuid;
 pub mod model;
 
 use model::{
-    Created, Deletion, Detail, Drafted, Ended, ExportRemoved, Exported, FactIssue, FileText,
-    Forked, Found, Frozen, Imported, Lint, Listed, LoreCreated, LoreEntry, LoreIndex, LoreLint,
-    LoreNote, LoreWritten, Memory, ModelFetched, ModelState, Overview, Redigested, Reembedded,
-    ReplyTics, Reread, Rollback, RollbackPlan, Settled, SoulWritten, Struck, StruckBy, TidyReport,
-    Updated, WriteEntry,
+    Created, Deletion, Detail, Drafted, Ended, EvalReport, ExportRemoved, Exported, FactIssue,
+    FileText, Forked, Found, Frozen, GatewayRestarted, Imported, Lint, Listed, LoreCreated,
+    LoreEntry, LoreIndex, LoreLint, LoreNote, LoreWritten, Memory, ModelFetched, ModelState,
+    Overview, Redigested, Reembedded, ReplyTics, Reread, RestorePlan, Restored, Rollback,
+    RollbackPlan, Settled, Snapshot, SoulWritten, Struck, StruckBy, TidyReport, Updated,
+    WriteEntry,
 };
 
 /// The version of these messages. Both ends must speak the same one: any
@@ -91,6 +92,17 @@ methods! {
     DoRollback = "doctor.rollback" (RollbackOrder) -> Rollback;
     /// `clanka doctor reinterpret`, on the companion's model.
     Reinterpret = "doctor.reinterpret" (MemoriesOf) -> Reread;
+    /// `clanka doctor snapshot`: one taken by hand, kept until deleted.
+    TakeSnapshot = "doctor.snapshot" (Companion) -> Snapshot;
+    /// `clanka doctor snapshots`, newest first. Opens no database.
+    Snapshots = "doctor.snapshots" (Companion) -> Vec<Snapshot>;
+    /// `clanka doctor delete-snapshot`.
+    RemoveSnapshot = "doctor.snapshot_remove" (SnapshotOf) -> Empty;
+    /// What restoring a snapshot would undo; changes nothing.
+    PlanRestore = "doctor.restore_plan" (SnapshotOf) -> RestorePlan;
+    /// `clanka doctor restore`: refused unless frozen; the companion stays
+    /// frozen, and every process with it open must open it again.
+    Restore = "doctor.restore" (SnapshotOf) -> Restored;
     /// `clanka soul lint`, with the lore grants that name no entry here as
     /// warnings. Opens no database.
     SoulLint = "soul.lint" (Companion) -> Lint;
@@ -148,14 +160,22 @@ methods! {
     /// `clanka import` from an export directory, checked by opening it.
     Import = "import" (Directory) -> Imported;
     /// Deletes what an export wrote: its three files, then the directory if
-    /// that left it empty. Refuses a directory that is no export.
-    ExportRemove = "export.remove" (Directory) -> ExportRemoved;
+    /// that left it empty. Refuses a directory that is no export. Its
+    /// database is kept as a snapshot unless `keep` is false.
+    ExportRemove = "export.remove" (RemoveExport) -> ExportRemoved;
     /// `clanka tidy`: reports by default; each flag does its chores. Progress
     /// per companion and chore; a cancel after some chore ran answers the
     /// report so far.
     Tidy = "tidy" (TidyOrder) -> TidyReport;
     /// `clanka tics` over texts: each reply's tics, in the order given.
     Tics = "tics" (Replies) -> Vec<ReplyTics>;
+    /// `clanka eval` over the text of a cases file: each case's query
+    /// recalled from the companion, and what came up of what it expects and
+    /// rejects. Only reads. Progress per case; a cancel stops between cases.
+    Eval = "eval" (EvalOrder) -> EvalReport;
+    /// `clanka hermes restart`: refused where the plugin is not installed
+    /// (`Greeting::hermes`). Cuts every live Hermes conversation there.
+    HermesRestart = "hermes.restart" (Empty) -> GatewayRestarted;
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -168,6 +188,10 @@ pub struct Greeting {
     pub clanka: String,
     pub os: String,
     pub arch: String,
+    /// Whether the clanka plugin for Hermes is installed there, so a gateway
+    /// may have its companions open.
+    #[serde(default)]
+    pub hermes: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -216,6 +240,13 @@ pub struct RollbackOrder {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnapshotOf {
+    pub companion: Uuid,
+    /// The snapshot's name, as `doctor.snapshots` lists it.
+    pub snapshot: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SoulEdit {
     pub companion: Uuid,
     /// The whole soul.md.
@@ -237,6 +268,13 @@ pub struct Replies {
     pub replies: Vec<String>,
 }
 
+/// A companion, and a cases file's TOML as `clanka eval` reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvalOrder {
+    pub companion: Uuid,
+    pub cases: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TidyOrder {
     /// One companion, or every one and the lore.
@@ -253,6 +291,20 @@ pub struct TidyOrder {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Directory {
     pub dir: String,
+}
+
+/// An export directory to delete, as [`Directory`] says, and whether its
+/// database is kept as a snapshot when the companion is set up there: true
+/// when absent. Move sends false, as the companion it moved stays whole.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoveExport {
+    pub dir: String,
+    #[serde(default = "yes")]
+    pub keep: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

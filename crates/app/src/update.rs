@@ -218,7 +218,10 @@ pub fn hermes_root(home: PathBuf) -> PathBuf {
     home
 }
 
-fn spawn<T: Send + 'static>(app: &App, work: impl FnOnce() -> T + Send + 'static) -> JoinHandle<T> {
+pub(crate) fn spawn<T: Send + 'static>(
+    app: &App,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> JoinHandle<T> {
     let wake = app.waker.clone().unwrap_or_else(|| Arc::new(|| {}));
     std::thread::spawn(move || {
         let out = work();

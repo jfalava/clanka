@@ -229,24 +229,27 @@ fn machines(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         )
         .child(meta(
             k,
-            "This Mac runs $CLANKA_BIN, a clanka beside the app, ~/.local/bin/clanka or the \
-             first on the PATH, in that order. Other machines are reached over `ssh`.",
+            "This Mac runs `$CLANKA_BIN`, a clanka beside the app, `~/.local/bin/clanka` or the \
+             first on the `PATH`, in that order. Other machines are reached over `ssh`.",
         ));
-    // What a failed connection's process said, under the advice its row gives.
+    // What to do about a machine that does not answer, its commands in mono, and what a
+    // failed connection's process said.
     for m in &s.machines {
-        if let Link::Failed(why) = &m.link {
-            let said = why
-                .split_once("\n\n")
-                .map_or(why.as_str(), |(_, said)| said);
-            c = c.child(
-                col()
-                    .w_full()
-                    .gap(6.0)
-                    .child(meta(k, format!("What {} said:", m.name)))
-                    .child(jfalava_ui_rune::code(k, said))
-                    .key(format!("failure/{}", m.name)),
-            );
+        let Some(advice) = super::advice(m) else {
+            continue;
+        };
+        let mut failure = col()
+            .w_full()
+            .gap(6.0)
+            .child(meta(k, format!("{}: {advice}", m.name)));
+        if let Link::Failed(why) = &m.link
+            && let Some((_, said)) = why.split_once("\n\n")
+        {
+            failure = failure
+                .child(meta(k, format!("What {} said:", m.name)))
+                .child(jfalava_ui_rune::code(k, said));
         }
+        c = c.child(failure.key(format!("failure/{}", m.name)));
     }
     dialogs::add_machine(s, k, layer);
     c.child(
@@ -285,8 +288,19 @@ fn machine_row(s: &App, m: &Machine, k: &Kit) -> SettingsRow {
                 .key(format!("settings-remove/{}", m.name)),
         );
     }
+    // A failure's advice, with its commands, is under the list.
+    let description = match super::advice(m) {
+        Some(_) => {
+            let mut w = super::link_word(m, k).0;
+            if let Some(first) = w.get_mut(..1) {
+                first.make_ascii_uppercase();
+            }
+            format!("{w}: what to do is below.")
+        }
+        None => status_line(m, k),
+    };
     SettingsRow::new(m.name.clone())
-        .description(status_line(m, k))
+        .description(description)
         .leading(dot(ink))
         .control(controls)
         .key(format!("machine-row/{}", m.name))

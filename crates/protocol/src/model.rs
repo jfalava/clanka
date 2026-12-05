@@ -242,6 +242,51 @@ pub struct Deletion {
     pub turns: Vec<i64>,
     /// Memories they had replaced, current again.
     pub restored: Vec<i64>,
+    /// The snapshots, by name, that still hold one of them: a delete leaves
+    /// those as they are.
+    pub snapshots: Vec<String>,
+}
+
+words! {
+    /// Why a snapshot was taken: by hand (kept until deleted), by tidy before
+    /// a rebuild or a sleep, by a restore of what it replaced, or an export's
+    /// database kept when the export was deleted.
+    SnapshotReason {
+        Manual = "manual",
+        Tidy = "tidy",
+        Restore = "restore",
+        Export = "export",
+    }
+}
+
+/// A copy of a companion's whole database, to go back to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Snapshot {
+    /// Its name, which `doctor.restore` and `doctor.snapshot_remove` take.
+    pub name: String,
+    pub taken_at: i64,
+    pub reason: SnapshotReason,
+    pub bytes: u64,
+}
+
+/// What restoring a snapshot would undo: what was written since.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestorePlan {
+    pub snapshot: Snapshot,
+    pub memories: usize,
+    pub turns: usize,
+    /// Every write since, edits, deletes and repairs included.
+    pub writes: usize,
+}
+
+/// A snapshot restored, and the one taken first of what it replaced.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Restored {
+    pub from: Snapshot,
+    pub kept: Snapshot,
 }
 
 /// What a rollback undoes, or undid.
@@ -415,6 +460,9 @@ pub enum Check {
 #[serde(deny_unknown_fields)]
 pub struct ExportRemoved {
     pub left: Vec<String>,
+    /// The snapshot the export's database was kept as, when the companion is
+    /// set up on this machine and its key opens it.
+    pub kept: Option<Snapshot>,
 }
 
 /// What `clanka tidy` found and did, section by section.
@@ -465,6 +513,10 @@ pub enum Chore {
         grant: String,
     },
     NeverOpened,
+    /// A snapshot taken before a rebuild or a sleep, to go back to.
+    Snapshot {
+        name: String,
+    },
     /// Its vectors are from another embedding model.
     StaleVectors,
     Rebuilt {
@@ -554,6 +606,7 @@ pub enum Chore {
 words! {
     /// A tidy step that can be skipped.
     TidyStep {
+        Snapshotting = "snapshotting",
         Rebuilding = "rebuilding",
         Opening = "opening",
         Compacting = "compacting",
@@ -574,6 +627,7 @@ impl Chore {
         match self {
             Chore::MissingGrant { .. }
             | Chore::NeverOpened
+            | Chore::Snapshot { .. }
             | Chore::Size { .. }
             | Chore::Strangers { .. } => ChoreState::Note,
             Chore::Rebuilt { .. }
@@ -602,6 +656,47 @@ impl Chore {
             | Chore::DigestDue { .. } => ChoreState::Left,
         }
     }
+}
+
+/// What `clanka eval` found over a cases file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EvalReport {
+    pub cases: Vec<EvalCase>,
+    /// The expected texts that came up, and how many were expected in all.
+    pub found: usize,
+    pub expected: usize,
+    /// The mean of 1/rank over every expected text, a miss counting 0.
+    pub mean_rank: f64,
+    /// The rejected texts that came up.
+    pub unwanted: usize,
+}
+
+impl EvalReport {
+    /// Whether every expected text came up and no rejected one did, as
+    /// `clanka eval`'s exit status says.
+    pub fn passed(&self) -> bool {
+        self.found == self.expected && self.unwanted == 0
+    }
+}
+
+/// One case: its query, how many memories it recalled, and each text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EvalCase {
+    pub query: String,
+    pub recalled: usize,
+    /// Each expected text, at its 1-based rank, or `None` when it was missed.
+    pub expected: Vec<EvalText>,
+    /// The rejected texts that came up, each at its rank.
+    pub unwanted: Vec<EvalText>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EvalText {
+    pub text: String,
+    pub rank: Option<usize>,
 }
 
 /// The prose tics in one reply.
@@ -659,6 +754,16 @@ pub struct Reembedded {
     /// The model that made them.
     pub model: String,
     pub memories: usize,
+    /// Whether they came from another model before: a process still open on
+    /// that one, such as a Hermes gateway, fails its turns until restarted.
+    pub changed: bool,
+}
+
+/// What `hermes.restart` restarted: systemd units by name, or `hermes gateway`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GatewayRestarted {
+    pub restarted: Vec<String>,
 }
 
 words! {

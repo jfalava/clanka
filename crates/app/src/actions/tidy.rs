@@ -173,6 +173,9 @@ pub(super) fn answer(
     purpose: Purpose,
     outcome: Result<Value, RpcError>,
 ) {
+    let hermes = app
+        .machine(machine)
+        .is_some_and(crate::state::Machine::hermes);
     let Some(page) = app.tidy.as_mut().filter(|p| p.machine == machine) else {
         return;
     };
@@ -184,10 +187,7 @@ pub(super) fn answer(
             }
             if purpose == Purpose::Download {
                 page.status = match parse::<ModelFetched>(outcome) {
-                    Ok(m) => Repair::Done {
-                        summary: text::fetched(&m),
-                        notes: Vec::new(),
-                    },
+                    Ok(m) => Repair::done(text::fetched(&m), Vec::new()),
                     Err(why) => Repair::failed("The download did not go through", why),
                 };
                 // The model's state, and the report the missing model shaped.
@@ -202,6 +202,15 @@ pub(super) fn answer(
             match parse::<TidyReport>(outcome) {
                 Ok(report) => {
                     page.status = ran(&report);
+                    // A rebuild always moved the vectors to another model.
+                    let rebuilt = report
+                        .sections
+                        .iter()
+                        .flat_map(|s| &s.chores)
+                        .any(|c| matches!(c, clanka_protocol::model::Chore::Rebuilt { .. }));
+                    if let Repair::Done { gateway, .. } = &mut page.status {
+                        *gateway = rebuilt && hermes;
+                    }
                     page.report = Data::ready(report);
                 }
                 Err(why) => page.status = Repair::failed(FAILED, why),
@@ -240,7 +249,7 @@ pub fn ran(report: &TidyReport) -> Repair {
         });
         Vec::new()
     };
-    Repair::Done { summary, notes }
+    Repair::done(summary, notes)
 }
 
 /// A chore's Go button: the companion's tab that settles it, with the facts

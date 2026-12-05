@@ -105,6 +105,7 @@ pub(super) fn answer(app: &mut App, machine: &str, id: u64, outcome: Result<Valu
                 text::plural(lint.warnings.len(), "warning", "warnings"),
             ),
             notes: vec![format!("Its soul.md is {}.", drafted.soul)],
+            gateway: false,
         };
     }
     show_tab(app, Tab::Soul);
@@ -216,6 +217,7 @@ pub(super) fn created(app: &mut App, machine: &str, id: u64, outcome: Result<Val
                  conversation."
             ),
             notes: vec![format!("Its soul.md is {}.", made.soul)],
+            gateway: false,
         };
     }
     show_tab(app, Tab::Soul);

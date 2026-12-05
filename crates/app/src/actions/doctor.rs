@@ -3,15 +3,17 @@
 
 use super::{client_of, parse, send};
 use crate::state::{App, Asking, Data, Purpose, Repair, RepairKind};
+use crate::state::{Restarting, Selected};
 use crate::text;
 use clanka_protocol::model::{
     Deletion, Ended as EndedSession, Forked, Frozen, LoreNote, ModelFetched, Reembedded, Reread,
-    Rollback, Settled, StruckBy, Updated, WriteEntry,
+    Restored, Rollback, Settled, Snapshot, StruckBy, Updated, WriteEntry,
 };
 use clanka_protocol::{
     Companion, Delete, DeletePlan, DoRollback, EmbeddingDownload, Empty, EndSession, Freeze,
-    LoreForget, LoreStrikeBy, MemoriesOf, Method, NoteOf, PlanRollback, Reembed, Reinterpret,
-    RollbackOrder, RollbackTo, RpcError, SoulContinue, SoulFork, SoulUpdate, StrikeBy, Unfreeze,
+    HermesRestart, LoreForget, LoreStrikeBy, MemoriesOf, Method, NoteOf, PlanRestore, PlanRollback,
+    Reembed, Reinterpret, RemoveSnapshot, Restore, RollbackOrder, RollbackTo, RpcError, SnapshotOf,
+    Snapshots, SoulContinue, SoulFork, SoulUpdate, StrikeBy, TakeSnapshot, Unfreeze,
 };
 use serde_json::Value;
 
@@ -23,6 +25,9 @@ pub fn toggle_doctor(app: &mut App) {
     };
     if !app.doctor.remove(&open.key) {
         app.doctor.insert(open.key.clone());
+        if app.tab == crate::state::Tab::Doctor {
+            load_snapshots(app);
+        }
     } else {
         open.asking = None;
         open.ticked.clear();
@@ -121,6 +126,92 @@ pub(super) fn reembed(app: &mut App) {
     );
 }
 
+/// The Doctor tab's snapshots, newest first. Opens no database.
+pub fn load_snapshots(app: &mut App) {
+    let Some(open) = &app.open else {
+        return;
+    };
+    let companion = open.key.companion;
+    super::load::<Snapshots, _>(
+        app,
+        Companion { companion },
+        Purpose::Snapshots(companion),
+        |o| &mut o.snapshots,
+    );
+}
+
+/// Take a snapshot: one by hand, kept until deleted. Needs no question.
+pub fn take_snapshot(app: &mut App) {
+    let Some(companion) = app.open.as_ref().map(|o| o.key.companion) else {
+        return;
+    };
+    repair::<TakeSnapshot>(
+        app,
+        Companion { companion },
+        RepairKind::Snapshot,
+        "Taking a snapshot",
+    );
+}
+
+pub fn ask_restore(app: &mut App, snapshot: Snapshot) {
+    ask(
+        app,
+        Asking::Restore {
+            snapshot,
+            plan: Data::default(),
+            typed: rune::TextEdit::new(""),
+        },
+    );
+}
+
+pub fn ask_remove_snapshot(app: &mut App, snapshot: Snapshot) {
+    ask(app, Asking::RemoveSnapshot { snapshot });
+}
+
+/// Restart Hermes' gateway… on the machine of the page it is pressed on.
+/// It asks first: every Hermes conversation there is cut.
+pub fn ask_gateway(app: &mut App) {
+    let machine = match &app.selected {
+        Some(Selected::Companion(key)) => key.machine.clone(),
+        Some(Selected::Tidy(machine)) => machine.clone(),
+        _ => return,
+    };
+    if !app.machine(&machine).is_some_and(|m| m.hermes()) {
+        return;
+    }
+    app.gateway = Some(Restarting {
+        machine,
+        done: Data::default(),
+    });
+}
+
+/// The yes to Restart Hermes' gateway….
+pub fn confirm_gateway(app: &mut App) {
+    let Some(machine) = app
+        .gateway
+        .as_ref()
+        .filter(|g| g.done.loading.is_none() && g.done.value.is_none())
+        .map(|g| g.machine.clone())
+    else {
+        return;
+    };
+    let sent = send::<HermesRestart>(app, &machine, &Empty {}, Purpose::GatewayRestart);
+    if let Some(g) = app.gateway.as_mut() {
+        g.done.asked(sent);
+    }
+}
+
+/// Closes the question, or what the restart said; never while it runs.
+pub fn close_gateway(app: &mut App) {
+    if app
+        .gateway
+        .as_ref()
+        .is_some_and(|g| g.done.loading.is_none())
+    {
+        app.gateway = None;
+    }
+}
+
 pub fn freeze(app: &mut App, on: bool) {
     let Some(open) = &app.open else {
         return;
@@ -174,6 +265,15 @@ pub fn ask(app: &mut App, asking: Asking) {
             },
             Purpose::DeletePlan(companion),
         )),
+        Asking::Restore { snapshot, .. } => Some(send::<PlanRestore>(
+            app,
+            &machine,
+            &SnapshotOf {
+                companion,
+                snapshot: snapshot.name.clone(),
+            },
+            Purpose::RestorePlan(companion),
+        )),
         Asking::Rollback { entry, .. } => Some(send::<PlanRollback>(
             app,
             &machine,
@@ -189,6 +289,7 @@ pub fn ask(app: &mut App, asking: Asking) {
     match (&mut asking, plan) {
         (Asking::Delete { plan, .. }, Some(sent)) => plan.asked(sent),
         (Asking::Rollback { plan, .. }, Some(sent)) => plan.asked(sent),
+        (Asking::Restore { plan, .. }, Some(sent)) => plan.asked(sent),
         _ => {}
     }
     if let Some(open) = app.open.as_mut() {
@@ -227,6 +328,7 @@ pub fn dismiss(app: &mut App) {
         Some(Asking::Delete { plan, .. }) => plan.loading,
         Some(Asking::Rollback { plan, .. }) => plan.loading,
         Some(Asking::StrikeBy { plan, .. }) => plan.loading,
+        Some(Asking::Restore { plan, .. }) => plan.loading,
         _ => None,
     };
     if let (Some(id), Some(client)) = (pending, client_of(app, &machine)) {
@@ -334,6 +436,34 @@ pub fn confirm(app: &mut App) {
                 reembed(app);
             }
         }
+        Some(Asking::Restore { snapshot, .. }) => {
+            let name = snapshot.name.clone();
+            let label = format!(
+                "Restoring the snapshot of {} UTC",
+                text::utc(snapshot.taken_at)
+            );
+            repair::<Restore>(
+                app,
+                SnapshotOf {
+                    companion,
+                    snapshot: name.clone(),
+                },
+                RepairKind::Restore(name),
+                &label,
+            );
+        }
+        Some(Asking::RemoveSnapshot { snapshot }) => {
+            let name = snapshot.name.clone();
+            repair::<RemoveSnapshot>(
+                app,
+                SnapshotOf {
+                    companion,
+                    snapshot: name.clone(),
+                },
+                RepairKind::RemoveSnapshot(name),
+                "Deleting the snapshot",
+            );
+        }
         Some(Asking::StrikeBy { since, .. }) => {
             let since = *since;
             settle::<LoreStrikeBy>(
@@ -371,7 +501,7 @@ pub fn cancel_repair(app: &mut App) {
 
 /// How a repair went, in the words its `clanka doctor` command prints.
 pub(super) fn repaired(kind: &RepairKind, outcome: Result<Value, RpcError>) -> Repair {
-    let done = |summary: String, notes: Vec<String>| Repair::Done { summary, notes };
+    let done = |summary: String, notes: Vec<String>| Repair::done(summary, notes);
     let result = match kind {
         RepairKind::Freeze | RepairKind::Unfreeze => parse::<Frozen>(outcome).map(|f| {
             done(
@@ -477,19 +607,54 @@ pub(super) fn repaired(kind: &RepairKind, outcome: Result<Value, RpcError>) -> R
             parse::<ModelFetched>(outcome).map(|m| done(text::fetched(&m), Vec::new()))
         }
         RepairKind::Reembed => parse::<Reembedded>(outcome).map(|r| {
-            done(
-                format!(
+            let notes = if r.changed {
+                vec![
+                    "Restart anything that has it open, such as a Hermes gateway, `clanka chat` \
+                     or an MCP server: until then its turns fail."
+                        .into(),
+                ]
+            } else {
+                Vec::new()
+            };
+            Repair::Done {
+                summary: format!(
                     "Rebuilt the vectors of {} with {}.",
                     text::plural(r.memories, "memory", "memories"),
                     r.model
                 ),
-                vec![
-                    "Restart anything that has it open, such as a Hermes gateway or an MCP \
-                     server: until then its turns fail."
-                        .into(),
-                ],
+                notes,
+                gateway: r.changed,
+            }
+        }),
+        RepairKind::Snapshot => parse::<Snapshot>(outcome).map(|s| {
+            done(
+                format!(
+                    "Took a snapshot of {} UTC ({}). It is kept until you delete it.",
+                    text::utc(s.taken_at),
+                    text::megabytes(s.bytes)
+                ),
+                Vec::new(),
             )
         }),
+        RepairKind::Restore(_) => parse::<Restored>(outcome).map(|r| Repair::Done {
+            summary: format!(
+                "Restored the snapshot of {} UTC. It stays frozen: unfreeze when you are done.",
+                text::utc(r.from.taken_at)
+            ),
+            notes: vec![
+                format!(
+                    "What it replaced is kept as the snapshot of {} UTC, to go back to.",
+                    text::utc(r.kept.taken_at)
+                ),
+                "A Hermes gateway, `clanka chat` or an MCP server that had it open answers \
+                 nothing from it until it is started again."
+                    .into(),
+            ],
+            gateway: true,
+        }),
+        RepairKind::RemoveSnapshot(_) => {
+            parse::<Empty>(outcome).map(|_| done("Deleted the snapshot.".into(), Vec::new()))
+        }
         RepairKind::Fork => parse::<Forked>(outcome).map(|f| {
             done(
                 format!(

@@ -579,6 +579,7 @@ impl Command {
                 HermesCommand::Profile { .. } => "hermes profile",
                 HermesCommand::Nightshade { .. } => "hermes nightshade",
                 HermesCommand::Refresh { .. } => "hermes refresh",
+                HermesCommand::Restart => "hermes restart",
             },
             Self::Upgrade { .. } => "upgrade",
             Self::Diagnostics {
@@ -690,6 +691,15 @@ enum HermesCommand {
         #[arg(long)]
         no_restart: bool,
     },
+    /// Restart the Hermes gateway, so it opens every companion again as it is on disk.
+    ///
+    /// For after `clanka doctor restore`, or a `clanka doctor reembed` that changed the
+    /// model: until then a gateway that had the companion open answers nothing from it. It
+    /// restarts every companion's conversations on this machine, and cuts any that are
+    /// live without asking. Under systemd it is `systemctl --user restart` of the running
+    /// hermes-gateway and hermes-serve units; anywhere else `hermes gateway restart --yes
+    /// --detach`. Refused where the clanka plugin is not installed.
+    Restart,
 }
 
 #[derive(Subcommand)]
@@ -1033,6 +1043,15 @@ fn run(command: Command) -> Result<bool> {
         Command::Hermes {
             command: HermesCommand::Refresh { no_restart },
         } => hermes::refresh(!no_restart),
+        Command::Hermes {
+            command: HermesCommand::Restart,
+        } => {
+            status::phase("Restarting the gateway");
+            let done = actions::hermes_restart(hermes::plugin_installed(), hermes::restart)?;
+            status::quiet();
+            clanka::ui::success(&format!("Restarted {}.", done.restarted.join(" and ")));
+            Ok(())
+        }
         Command::Upgrade { no_restart } => upgrade::run(!no_restart),
         Command::Chat {
             soul,
@@ -1444,6 +1463,11 @@ mod tests {
         ("doctor rollback", "doctor.rollback"),
         ("doctor delete", "doctor.delete"),
         ("doctor reinterpret", "doctor.reinterpret"),
+        ("doctor snapshot", "doctor.snapshot"),
+        ("doctor snapshots", "doctor.snapshots"),
+        ("doctor delete-snapshot", "doctor.snapshot_remove"),
+        ("doctor restore", "doctor.restore"),
+        ("hermes restart", "hermes.restart"),
         ("soul lint", "soul.lint"),
         ("soul guide", "soul.guide"),
         ("soul draft", "soul.draft"),
@@ -1468,6 +1492,7 @@ mod tests {
         ("export", "export"),
         ("tidy", "tidy"),
         ("tics", "tics"),
+        ("eval", "eval"),
     ];
 
     /// The commands that stay in the terminal, with everything under them.
@@ -1475,7 +1500,6 @@ mod tests {
         "chat",
         "mcp",
         "debug",
-        "eval",
         "diagnostics",
         "rpc",
         // Too easy to do by accident from a window.
@@ -1484,7 +1508,12 @@ mod tests {
 
     /// The commands a later release brings to the app, with that release.
     /// Each leaves this list for `IN_THE_APP` with its rpc method.
-    const LATER: &[(&str, u8)] = &[("upgrade", 4), ("hermes", 5)];
+    const LATER: &[(&str, u8)] = &[
+        ("upgrade", 4),
+        ("hermes profile", 5),
+        ("hermes nightshade", 5),
+        ("hermes refresh", 5),
+    ];
 
     /// Every command that runs something, as `parent child`.
     fn leaves(command: &clap::Command, prefix: &str, into: &mut Vec<String>) {
@@ -1570,6 +1599,7 @@ mod tests {
         assert!(parse("clanka doctor log x.md --since 6h").is_ok());
         assert!(parse("clanka doctor rollback x.md --to 2026-03-09T14:30:05").is_ok());
         assert!(parse("clanka doctor delete x.md 12 15").is_ok());
+        assert!(parse("clanka doctor restore x.md 1796420000000-manual.db").is_ok());
         assert!(parse("clanka export x.md out").is_ok());
         assert!(parse("clanka recall x.md concert").is_ok());
         assert!(parse("clanka diagnostics --since 2d --json").is_ok());

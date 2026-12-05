@@ -54,6 +54,11 @@ fn worded(chore: &Chore, model_missing: bool) -> (String, String, Go) {
             "It has no memory yet; its first conversation makes one.".into(),
             Go::Nowhere,
         ),
+        Chore::Snapshot { .. } => (
+            "Took a snapshot first".into(),
+            "Its Doctor tab's Snapshots goes back to it.".into(),
+            Go::Tab(Tab::Doctor),
+        ),
         Chore::StaleVectors => (
             "Its vectors are from another embedding model".into(),
             "It does not open until they are rebuilt. Do the chores… rebuilds them.".into(),
@@ -65,12 +70,13 @@ fn worded(chore: &Chore, model_missing: bool) -> (String, String, Go) {
                 n(*memories, "memory", "memories")
             ),
             "Restart anything that has it open, such as a Hermes gateway: until then its turns \
-             fail."
+             fail. The snapshot taken before is on its Doctor tab."
                 .into(),
-            Go::Nowhere,
+            Go::Tab(Tab::Doctor),
         ),
         Chore::Skipped { step, error } => {
             let what = match step {
+                TidyStep::Snapshotting => "Taking a snapshot first",
                 TidyStep::Rebuilding => "Rebuilding its vectors",
                 TidyStep::Opening => "Opening it",
                 TidyStep::Compacting => "Compacting its database",
@@ -79,7 +85,9 @@ fn worded(chore: &Chore, model_missing: bool) -> (String, String, Go) {
             // are Do the chores…'s to try again.
             let again = match step {
                 TidyStep::Opening => "Refresh looks again",
-                TidyStep::Rebuilding | TidyStep::Compacting => "Do the chores… tries again",
+                TidyStep::Snapshotting | TidyStep::Rebuilding | TidyStep::Compacting => {
+                    "Do the chores… tries again"
+                }
             };
             match error {
                 None => (
@@ -145,8 +153,8 @@ fn worded(chore: &Chore, model_missing: bool) -> (String, String, Go) {
         ),
         Chore::Slept { nights } => (
             format!("Slept on {}", n(*nights, "night", "nights")),
-            String::new(),
-            Go::Nowhere,
+            "The snapshot taken before is on its Doctor tab, to go back to.".into(),
+            Go::Tab(Tab::Doctor),
         ),
         Chore::SleepFailed { error } => (
             "Sleeping on the nights left failed".into(),

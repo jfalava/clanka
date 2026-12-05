@@ -17,7 +17,9 @@ use clanka_core::diagnostics::{Event, Recorder, ms_since};
 use clanka_core::lore::{KEEPER_AFTER, Kind, Line};
 use clanka_core::soul::Soul;
 use clanka_core::{Companion, Lore, PersonaStatus};
-use clanka_protocol::model::{Chore, ChoreState, TidyHead, TidyReport, TidySection, TidyStep};
+use clanka_protocol::model::{
+    Chore, ChoreState, Snapshot, TidyHead, TidyReport, TidySection, TidyStep,
+};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -55,6 +57,9 @@ pub trait Host {
     fn open(&self, soul: &Path, id: Uuid, on_model: bool) -> Result<Arc<Mutex<Companion>>>;
     /// `Companion::reembed` on the model config.toml names.
     fn reembed(&self, soul: &Path, progress: &mut dyn FnMut(usize, usize) -> bool) -> Result<()>;
+    /// A snapshot of the companion's database taken by tidy, without opening
+    /// it; none with `[snapshots] keep = 0`.
+    fn snapshot(&self, id: Uuid) -> Result<Option<Snapshot>>;
     /// False once tidy is to stop: asked between companions and in a rebuild.
     fn going(&self) -> bool;
     /// What tidy is doing now.
@@ -76,6 +81,8 @@ struct Found<'a> {
     /// Whether a chore ran, so a cancel has something to answer.
     ran: bool,
     stopped: bool,
+    /// The companion a snapshot was taken of last: one per companion per run.
+    snapped: Option<Uuid>,
 }
 
 impl Found<'_> {
@@ -156,6 +163,10 @@ impl Host for Terminal<'_> {
         setup::reembed(self.paths, soul, self.embedder.clone(), progress).map(drop)
     }
 
+    fn snapshot(&self, id: Uuid) -> Result<Option<Snapshot>> {
+        crate::actions::take_snapshot(self.paths, id, clanka_core::snapshot::Reason::Tidy)
+    }
+
     fn going(&self) -> bool {
         true
     }
@@ -229,6 +240,7 @@ pub fn report(
         unattended: asked.unattended,
         ran: false,
         stopped: false,
+        snapped: None,
     };
     let mut known = Vec::new();
     for soul in &paths.soul_files()? {
@@ -314,6 +326,9 @@ fn companion(
                 found.add(Chore::StaleVectors);
                 return Ok(());
             }
+            if !snapshot_first(host, id, &name, found) {
+                return Ok(());
+            }
             host.phase(&format!("Rebuilding the vectors of {name}"));
             let started = Instant::now();
             let mut rebuilt = 0;
@@ -373,6 +388,29 @@ fn companion(
     memory(&mut c, host, asked, can_sleep, found)
 }
 
+/// A snapshot of the companion before tidy rebuilds its vectors or sleeps,
+/// once per run, reported as a note. False when it could not be taken: the
+/// chore is skipped and reported, and nothing is changed without one.
+fn snapshot_first(host: &dyn Host, id: Uuid, name: &str, found: &mut Found) -> bool {
+    if found.snapped == Some(id) {
+        return true;
+    }
+    host.phase(&format!("Taking a snapshot of {name}"));
+    match host.snapshot(id) {
+        Ok(taken) => {
+            found.snapped = Some(id);
+            if let Some(taken) = taken {
+                found.add(Chore::Snapshot { name: taken.name });
+            }
+            true
+        }
+        Err(e) => {
+            found.add(skipped(TidyStep::Snapshotting, &e));
+            false
+        }
+    }
+}
+
 fn memory(
     c: &mut Companion,
     host: &dyn Host,
@@ -401,6 +439,10 @@ fn memory(
     let nights = c.unconsolidated()?.len();
     if nights > 0 {
         if asked.sleep && can_sleep {
+            let name = c.soul().traits.name.clone();
+            if !snapshot_first(host, c.id(), &name, found) {
+                return Ok(());
+            }
             host.phase("Sleeping on what ended");
             host.calling_model();
             let started = Instant::now();
@@ -600,6 +642,9 @@ fn line(chore: &Chore, shown: &str) -> String {
         Chore::SoulLint { warning } => format!("soul lint: {warning}"),
         Chore::MissingGrant { grant } => crate::lore::missing_grant(grant),
         Chore::NeverOpened => "never opened".to_owned(),
+        Chore::Snapshot { name } => format!(
+            "took snapshot {name} first: `clanka doctor restore {shown} {name}` goes back to it"
+        ),
         Chore::StaleVectors => format!(
             "its vectors are from another embedding model: `--apply` rebuilds them \
              (or `clanka doctor reembed {shown}`)"
@@ -609,6 +654,7 @@ fn line(chore: &Chore, shown: &str) -> String {
             .to_owned(),
         Chore::Skipped { step, error } => {
             let what = match step {
+                TidyStep::Snapshotting => "taking a snapshot before changing it",
                 TidyStep::Rebuilding => "rebuilding its vectors",
                 TidyStep::Opening => "opening it",
                 TidyStep::Compacting => "compacting the database",
@@ -618,6 +664,9 @@ fn line(chore: &Chore, shown: &str) -> String {
                     "skipped {what}: another process is writing to it, such as the Hermes \
                      gateway; run tidy again when it is idle"
                 ),
+                Some(error) if *step == TidyStep::Snapshotting => {
+                    format!("{what} failed, so nothing was changed: {error}")
+                }
                 Some(error) => format!("{what} failed: {error}"),
             }
         }

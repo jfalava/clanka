@@ -180,8 +180,14 @@ _WHY = {
     "was sent. Run `clanka soul continue`, `update` or `fork` on it, then say that again.",
     "lore_invalid": "The lore this companion reads has errors, so nothing was sent. Run "
     "`clanka lore lint`, fix what it lists, then say that again.",
-    "database_gone": "The memory's database was deleted or replaced while it was open, so "
-    "nothing was sent. Put it back, or restart Hermes to start with an empty memory.",
+    "database_gone": "The memory's database was replaced or deleted while it was open, so "
+    "nothing was sent. If it was restored from a snapshot, restart the Hermes gateway "
+    "(`clanka hermes restart`), then say that again. If it was deleted, put it back; a "
+    "restart starts an empty memory.",
+    "embedder_changed": "The memory's vectors are not from the embedding model this gateway "
+    "has, so nothing was sent. If they were just rebuilt, restart the Hermes gateway "
+    "(`clanka hermes restart`); if config.toml names a new model, `clanka doctor reembed` "
+    "rebuilds them. Then say that again.",
     "config_invalid": "config.toml has an error, so nothing was sent. "
     "`clanka diagnostics` shows it; fix it, then say that again.",
 }

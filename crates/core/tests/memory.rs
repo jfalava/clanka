@@ -424,7 +424,8 @@ fn a_delete_plan_is_what_the_delete_then_removes() {
         c.delete_plan(&[new]).unwrap(),
         Deletion {
             turns: vec![t_porto],
-            restored: vec![mid]
+            restored: vec![mid],
+            snapshots: vec![]
         }
     );
     assert!(matches!(
@@ -444,7 +445,8 @@ fn a_delete_plan_is_what_the_delete_then_removes() {
         plan,
         Deletion {
             turns: vec![t_lisbon, t_porto, t_pair],
-            restored: vec![old]
+            restored: vec![old],
+            snapshots: vec![]
         }
     );
     assert_eq!(c.delete_memories(&set).unwrap(), plan);

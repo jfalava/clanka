@@ -4,16 +4,16 @@
 //! A directory is absolute or under `~/`, checked before anything is sent.
 
 use super::{client_of, list_machine, parse, select_companion, send};
-use crate::machines::{THIS_MAC, shell_quote};
+use crate::machines::shell_quote;
 use crate::state::{App, CompanionKey, Exporting, Importing, Purpose, Removal, Repair, directory};
 use clanka_protocol::model::{ExportRemoved, Exported, Imported};
-use clanka_protocol::{Directory, Export, ExportRemove, ExportTo, Import, RpcError};
+use clanka_protocol::{Directory, Export, ExportRemove, ExportTo, Import, RemoveExport, RpcError};
 use rune::TextEdit;
 use serde_json::Value;
 use std::path::Path;
 
 /// A directory name made from a companion's: lowercase words joined by `-`.
-fn slug(name: &str) -> String {
+pub(super) fn slug(name: &str) -> String {
     let words: Vec<String> = name
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
@@ -43,6 +43,7 @@ pub fn begin_export(app: &mut App) {
         dir: TextEdit::new(dir),
         running: None,
         error: None,
+        to: None,
     });
 }
 
@@ -103,12 +104,9 @@ pub fn exported_status(app: &App, machine: &str, e: &Exported) -> Repair {
     let dir = shell_quote(&e.dir);
     for other in app.machines.iter().filter(|m| m.name != machine) {
         let to = &other.name;
-        let line = match (machine == THIS_MAC, to == THIS_MAC) {
-            (true, _) => format!("scp -r {dir} {to}:"),
-            (false, true) => format!("scp -r {machine}:{dir} ~/"),
-            (false, false) => format!("scp -3 -r {machine}:{dir} {to}:"),
-        };
-        notes.push(format!("To {to}: `{line}`, then Import… there."));
+        let line = format!("scp {}", super::scp_args(machine, &dir, to).join(" "));
+        notes.push(format!("Copy it to {to}, then Import… there:"));
+        notes.push(format!("`{line}`"));
     }
     Repair::Done {
         summary: format!(
@@ -117,6 +115,7 @@ pub fn exported_status(app: &App, machine: &str, e: &Exported) -> Repair {
             e.name, e.dir
         ),
         notes,
+        gateway: false,
     }
 }
 
@@ -242,7 +241,12 @@ pub fn remove_export(app: &mut App) {
         return;
     };
     let (machine, dir) = (i.machine.clone(), i.from.clone());
-    let sent = send::<ExportRemove>(app, &machine, &Directory { dir }, Purpose::ExportRemove);
+    let sent = send::<ExportRemove>(
+        app,
+        &machine,
+        &RemoveExport { dir, keep: true },
+        Purpose::ExportRemove,
+    );
     if let Some(i) = app.importing.as_mut() {
         i.removal = match sent {
             Ok(id) => Removal::Running(id),
