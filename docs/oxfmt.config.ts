@@ -1,6 +1,6 @@
 import { defineConfig } from "oxfmt";
 
-import { fmtBase } from "../oxfmt.config.ts";
+import { fmtBase, skippedDocs } from "../oxfmt.config.ts";
 
 export default defineConfig({
   ...fmtBase,
@@ -15,5 +15,7 @@ export default defineConfig({
     ".nimbus/**",
     "dist/**",
     ".astro/**",
+    // Already covered by *.md; named so the skipped docs stay out if that pattern narrows.
+    ...skippedDocs,
   ],
 });

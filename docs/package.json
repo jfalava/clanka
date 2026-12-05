@@ -44,12 +44,12 @@
     "oxfmt": "catalog:build",
     "oxlint": "catalog:build",
     "pagefind": "1.6.0",
-    "prettier": "3.10.1",
+    "prettier": "3.10.2",
     "prettier-plugin-astro": "1.1.2",
     "satteri": "0.11.7",
     "satteri-source-parser": "npm:satteri@0.11.7",
     "tailwindcss": "catalog:styling",
-    "typescript": "6.0.2"
+    "typescript": "6.0.3"
   },
   "optionalDependencies": {
     "@bruits/satteri-darwin-arm64": "0.11.7",
