@@ -1,11 +1,11 @@
 //! The Toolbox: the app's own tools. Find tics reads a reply on This Mac;
 //! Check recall runs a cases file against a companion, as `clanka eval` does.
 
-use super::parts::{meta, para, said, scroll, section};
+use super::parts::{meta, para, said, scroll};
 use crate::actions;
-use crate::state::App;
+use crate::state::{App, ToolboxTab};
 use clanka_protocol::model::{EvalCase, EvalReport, TicKind};
-use jfalava_ui_rune::{Callout, Tone};
+use jfalava_ui_rune::{Callout, Tabs, Tone};
 use rune::{El, FileDialogOptions, Tx, col, row};
 use rune_kit::{Button, ButtonVariant, Kit, Select, Spinner, TextArea};
 
@@ -42,12 +42,35 @@ pub fn page(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .window_drag()
         .child(jfalava_ui_rune::label(k, "The app"))
         .child(super::parts::title(k, "Toolbox"));
-    let body = col()
-        .key("toolbox-body")
+    let labels: Vec<&str> = ToolboxTab::ALL.iter().map(|t| t.label()).collect();
+    let current = ToolboxTab::ALL
+        .iter()
+        .position(|t| *t == s.toolbox_tab)
+        .unwrap_or(0);
+    // A tab a tool, as a companion's page has a tab a view.
+    let tabs = Tabs::new("toolbox-tabs")
+        .label("Tools")
+        .tabs(labels)
+        .selected(current)
+        .on_select(|s: &mut App, i, _| s.toolbox_tab = ToolboxTab::ALL[i])
+        .build(k);
+    let body = match s.toolbox_tab {
+        ToolboxTab::Tics => tics(s, k),
+        ToolboxTab::Recall => check_recall(s, k, layer),
+    };
+    let panel = col()
+        // The tabpanel the selected tab names as what it controls.
+        .key(format!("toolbox-tabs-panel-{current}"))
+        .role("tabpanel")
+        .labelled_by(format!("toolbox-tabs-tab-{current}"))
+        .label(ToolboxTab::ALL[current].label())
         .w_full()
-        .gap(24.0)
-        .child(section(k, "Find tics", tics(s, k)))
-        .child(section(k, "Check recall", check_recall(s, k, layer)));
+        .grow(1.0)
+        .min_h(0.0)
+        .child(scroll(
+            "toolbox",
+            col().key("toolbox-body").w_full().pt(4.0).child(body),
+        ));
     col()
         .key("toolbox-page")
         .w_full()
@@ -57,7 +80,8 @@ pub fn page(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .pt(0.0)
         .gap(12.0)
         .child(head)
-        .child(scroll("toolbox", body))
+        .child(tabs)
+        .child(panel)
 }
 
 fn tics(s: &App, k: &Kit) -> El {

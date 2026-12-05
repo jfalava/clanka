@@ -9,7 +9,7 @@ use crate::rpc::Ended;
 use crate::state::{
     Adding, App, Asking, Chores, CompanionKey, Creating, Data, Drafting, Exporting, Importing,
     Link, LoreAsking, LorePage, Machine, MoveStep, Moving, Open, Period, RecallCheck, Removal,
-    Repair, Selected, SettingsTab, Tab, Tics, TidyPage,
+    Repair, Selected, SettingsTab, Tab, Tics, TidyPage, ToolboxTab,
 };
 use crate::update::{Checked, Step, Update};
 use clanka_protocol::model::{
@@ -876,6 +876,7 @@ pub const SCENES: &[Scene] = &[
     ("toolbox-eval", |app| {
         base(app);
         app.selected = Some(Selected::Toolbox);
+        app.toolbox_tab = ToolboxTab::Recall;
         app.tics = Some(Tics {
             reply: TextEdit::new(""),
             found: Data::default(),

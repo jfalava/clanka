@@ -380,6 +380,25 @@ impl Tab {
     }
 }
 
+/// The Toolbox's tabs, a tool each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ToolboxTab {
+    #[default]
+    Tics,
+    Recall,
+}
+
+impl ToolboxTab {
+    pub const ALL: [ToolboxTab; 2] = [ToolboxTab::Tics, ToolboxTab::Recall];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ToolboxTab::Tics => "Find tics",
+            ToolboxTab::Recall => "Check recall",
+        }
+    }
+}
+
 /// How far back the Log reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Period {
@@ -1187,6 +1206,8 @@ pub struct App {
     pub importing: Option<Importing>,
     pub tics: Option<Tics>,
     pub recall_check: Option<RecallCheck>,
+    /// The Toolbox's tab shown; kept while the app runs.
+    pub toolbox_tab: ToolboxTab,
     /// Restart Hermes' gateway…: its question, then the restart and how it went.
     pub gateway: Option<Restarting>,
     /// Which drop-down menu is open.
@@ -1281,6 +1302,7 @@ impl App {
             importing: None,
             tics: None,
             recall_check: None,
+            toolbox_tab: ToolboxTab::default(),
             gateway: None,
             menu: None,
             scratch: TextEdit::new(""),

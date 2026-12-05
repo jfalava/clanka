@@ -2743,6 +2743,11 @@ fn check_recall_runs_the_cases_on_the_companions_machine() {
     app.machines[0].client = Some(client);
     let mut rt = runtime(app);
     press(&mut rt, "open-toolbox");
+    assert!(
+        !shown(&rt, "check-recall"),
+        "the Toolbox opens on Find tics"
+    );
+    press(&mut rt, "toolbox-tabs-tab-1");
     // It starts on the companion being looked at.
     let c = rt.state.recall_check.as_ref().unwrap();
     assert_eq!((c.machine.as_str(), c.companion), (THIS_MAC, Some(KESTREL)));
