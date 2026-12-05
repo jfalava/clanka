@@ -11,9 +11,13 @@ Look first: [`log`](#log) shows every write and [`check-facts`](#check-facts)
 the memories that claim things never said.
 
 To repair, [freeze](#freeze) the companion. While it is frozen nothing writes
-to its memory, and [`rollback`](#rollback), [`reinterpret`](#reinterpret) and
-[`delete-all`](#delete-all) refuse to run unless it is.
-[Unfreeze](#unfreeze) when you are done.
+to its memory, and [`rollback`](#rollback), [`reinterpret`](#reinterpret),
+[`restore`](#restore) and [`delete-all`](#delete-all) refuse to run unless it
+is. [Unfreeze](#unfreeze) when you are done.
+
+A [snapshot](#snapshot) is a whole copy of the memory to go back to with
+[`restore`](#restore). Take one by hand before a repair you are unsure of;
+[`tidy`](/cli/tidy/) takes one before it rebuilds vectors or sleeps.
 
 [Repairing memory](/memory/repairing-memory/) walks through each repair.
 
@@ -194,12 +198,18 @@ Deletes memories for good, with the turns only they cite.
 
 <Aside type="caution">
   Irreversible. It removes each memory, its history and the turns no other
-  memory cites, so what was said is gone from the transcript too.
+  memory cites, so what was said is gone from the transcript too. Snapshots
+  taken since still hold it.
 </Aside>
 
 It works on seared memories, frozen or not. If a memory had replaced an
 older one, the older one is current again. When one of the IDs is not
 there, nothing is deleted.
+
+A delete leaves the [snapshots](#snapshots) as they are, so one taken since
+the memory was written still holds it. It names each one, and
+[`delete-snapshot`](#delete-snapshot) deletes those if it must be gone from
+them too.
 
 ### `<id>...`
 
@@ -222,14 +232,116 @@ companion refuses to open until its vectors come from the configured model.
 All vectors are replaced at once or not at all, at a few seconds per
 thousand memories.
 
-A process that had the companion open (a Hermes gateway, `clanka mcp`) still
-holds the old model. Its turns fail until you restart it.
+When the model changed, a process that had the companion open (a Hermes
+gateway, `clanka mcp`) still holds the old one, and its turns fail until you
+restart it. [`clanka hermes restart`](/cli/hermes/#restart) restarts the
+gateway.
 
 Running it when the model did not change does the work again, harmlessly.
 
 ```sh
 clanka embedding
 clanka doctor reembed ~/.config/clanka/souls/<id>.md
+```
+
+## snapshot
+
+```sh
+clanka doctor snapshot <soul>
+```
+
+Takes a snapshot of the whole memory now, to go back to with
+[`restore`](#restore). It works frozen or not, while anything writes.
+
+A snapshot is a copy of the companion's database, encrypted under its own
+key, in `<data dir>/snapshots/<id>/`, one file named `<ms>-<reason>.db`. The
+`soul.md` is not part of it, and the key is never written beside it.
+
+One taken here is kept until you [delete it](#delete-snapshot). The ones
+taken without being asked are pruned to the newest
+[`[snapshots] keep`](/configuration/#snapshots):
+
+- [`tidy`](/cli/tidy/) takes one before it rebuilds a companion's vectors or
+  sleeps on its nights, once per companion per run.
+- [`restore`](#restore) takes one of what it replaces.
+- The app keeps an export's database as one when it deletes the export.
+
+A companion that was never opened has no database to copy, and gets none.
+
+```sh
+clanka doctor snapshot ~/.config/clanka/souls/<id>.md
+```
+
+## snapshots
+
+```sh
+clanka doctor snapshots <soul>
+```
+
+Lists the companion's snapshots, newest first: name, when (UTC), why and
+size. Why is one of:
+
+| Why       | Taken                                          |
+| --------- | ---------------------------------------------- |
+| `manual`  | By hand, with `clanka doctor snapshot`         |
+| `tidy`    | By `tidy`, before it rebuilt vectors or slept  |
+| `restore` | By a restore, of what it replaced              |
+| `export`  | An export's database, kept when it was deleted |
+
+It opens no database.
+
+```sh
+clanka doctor snapshots ~/.config/clanka/souls/<id>.md
+```
+
+## delete-snapshot
+
+```sh
+clanka doctor delete-snapshot <soul> <name>
+```
+
+Deletes one snapshot for good.
+
+### `<name>`
+
+The snapshot's name, as [`clanka doctor snapshots`](#snapshots) lists it.
+
+```sh
+clanka doctor delete-snapshot ~/.config/clanka/souls/<id>.md 1796420000000-manual.db
+```
+
+## restore
+
+```sh
+clanka doctor restore <soul> <name>
+```
+
+Puts the whole memory back as a snapshot holds it. Refuses unless the
+companion is frozen.
+
+Everything written since the snapshot goes: memories, the transcript, the
+mood and every repair. The `soul.md` is not touched. The snapshot is checked
+first, as the companion would open it (its key, its ID, its schema), and one
+that fails changes nothing.
+
+A snapshot of the present is taken first, even with
+[`[snapshots] keep`](/configuration/#snapshots) at 0, so a restore can be
+undone by restoring that one. It says how many memories, turns and writes
+went, and the name of that snapshot. The companion stays frozen afterwards.
+
+Every process that has the companion open (a Hermes gateway, `clanka chat`,
+`clanka mcp`) answers nothing from it until it is started again.
+[`clanka hermes restart`](/cli/hermes/#restart) restarts the gateway.
+
+### `<name>`
+
+The snapshot's name, as [`clanka doctor snapshots`](#snapshots) lists it.
+
+```sh
+clanka doctor snapshots ~/.config/clanka/souls/<id>.md
+clanka doctor freeze ~/.config/clanka/souls/<id>.md
+clanka doctor restore ~/.config/clanka/souls/<id>.md 1796420000000-manual.db
+clanka doctor unfreeze ~/.config/clanka/souls/<id>.md
 ```
 
 ## delete-all
@@ -244,15 +356,15 @@ companion is frozen.
 <Aside type="caution">
   Irreversible. It deletes every memory, the whole transcript, the mood, the
   soul sections the companion wrote and every session, so the companion starts
-  blank.
+  blank, and then its [snapshots](#snapshots), which hold all of it.
 </Aside>
 
 The `soul.md`, the database key and the write log, which records only that
 deletes happened, are kept.
 
-If some memories refuse to delete, it lists them, keeps the transcript and
-sessions and exits non-zero. Run it again once they are fixed. The companion
-stays frozen afterwards.
+If some memories refuse to delete, it lists them, keeps the transcript,
+sessions and snapshots and exits non-zero. Run it again once they are fixed.
+The companion stays frozen afterwards.
 
 ```sh
 clanka doctor freeze ~/.config/clanka/souls/<id>.md

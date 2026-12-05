@@ -1,12 +1,14 @@
 ---
 title: Companions
-description: A companion's page in the clanka app, tab by tab - Overview, Memories, Recall, Log, Soul, Lore and Doctor.
+description: A companion's page in the clanka app, tab by tab - Overview, Memories, Recall, Log, Soul, Lore and Doctor - and Export, Move and Import.
 ---
 
 Pick a companion in the sidebar to open its page. Its head names the
 machine and the companion, says whether a conversation or a dream is open
 and how many nights wait to be slept on, and gives the path of its
-`soul.md`. Seven tabs follow.
+`soul.md`. Seven tabs follow. [Export…](#export-and-move) in the toolbar
+copies it to a directory or moves it to another machine, and
+[Import…](#import) brings one in.
 
 ## Overview
 
@@ -142,3 +144,114 @@ The companion's part in the machine's [lore](/app/lore/):
 ## Doctor
 
 The repairs, when the **Doctor** switch is on. See [Doctor](/app/doctor/).
+
+## When it does not open
+
+Two things keep a companion from opening that the app can settle. Its page
+says which in place of the tabs' contents.
+
+- **The embedding model is not on the machine.** The notice says how many
+  of its files are missing, and **Download** fetches them, with a bar and
+  **Cancel**. It is [`clanka embedding`](/cli/embedding/), not a repair, so
+  it needs no doctor. The [Tidy page](/app/tidy/#the-embedding-model) has
+  the same button.
+- **Its vectors were made by another embedding model** than the one
+  `config.toml` names now, as after changing `[embedding] model`.
+  **Rebuild vectors…** embeds every memory again with the model named now,
+  as [`clanka doctor reembed`](/cli/doctor/#reembed) does. It is a repair,
+  so it needs the [Doctor switch](/app/doctor/#rebuild-vectors) on.
+
+![A companion whose vectors another model made, with the doctor on](/app/rebuild.png)
+
+## Export and move
+
+**Export…**, in the toolbar, copies a companion out of its machine. It works
+for a companion that does not open, since an export needs neither the
+embedding model nor a settled persona. **Export to** picks where: **A
+directory on** its machine, or **Move to** another machine that is
+connected.
+
+### Export
+
+Give the **Directory**, a new one: a whole path, starting with `/` or with
+`~/`. On This Mac, **Choose…** puts it in a folder you pick. It gets the
+companion's `soul.md`, a copy of its memory and its key, as
+[`clanka export`](/cli/export/) writes them. The lore is not in it.
+
+The directory holds the database key in plain text beside the database:
+anyone who can read it can read every memory. Keep it where only you can,
+and delete it once it is imported.
+
+![After an export](/app/exported.png)
+
+When it is done, the page says where the export is and which lore entries it
+is granted that are not in it, and gives the `scp` line that copies it to
+each of your other machines, with a button that copies the line.
+
+### Move
+
+![Move asks first, listing its steps](/app/move.png)
+
+**Move to** another machine copies the companion there in one go. The
+question lists each step before anything runs:
+
+1. Download the embedding model there, when it is not there.
+2. Freeze the companion where it is, so nothing it learns after the export
+   is lost.
+3. Export it to a new directory in your home on its machine.
+4. Copy that directory to the other machine with `scp`, through this Mac
+   when neither end is this Mac.
+5. Import it there, and open it to check it.
+6. Unfreeze it there: the freeze is part of the memory, so the copy arrives
+   frozen.
+7. Delete both export directories.
+
+![A move that went through](/app/moved.png)
+
+The companion stays where it was, frozen: it is the copy to go back to, and
+unfreezing it undoes the move. Removing it is left to you, in a terminal.
+**Open** goes to the copy on the other machine.
+
+- A companion that was frozen before the move is not frozen or unfrozen by
+  it, here or there: the copy arrives frozen and stays so until you
+  unfreeze it.
+- Its vectors made by another model than the one the other machine's
+  `config.toml` names, the copy is not unfrozen: rebuild its vectors there,
+  then unfreeze it.
+- A copy that could not be opened there is left frozen, and so are the
+  export directories, which the result names.
+
+**Cancel** stops it at any step until the import, and a step that already
+went through is counted first. A move that stops before the import unfreezes
+the companion where it was, if Move froze it. Once the import has stored the
+key nothing unfreezes it there, even when a later step could not reach the
+other machine: the result says what was not done.
+
+Whenever a move leaves an export directory behind, **Delete what it left…**
+asks first, naming each directory and its machine, then deletes them. Each
+holds the database key in plain text.
+
+## Import
+
+![Import, and what came of it](/app/imported.png)
+
+**Import…**, in a machine's **+** menu, sets up a companion from an export
+directory on that machine, beside the others, as
+[`clanka import`](/cli/import/) does. It never writes over a companion that
+is there. Copy the export there first; on This Mac, **Choose…** picks the
+folder.
+
+Then the app opens it to check it, and says what came of it:
+
+- It opened: the key fits and the copy is whole.
+- It was not opened, and why, such as a missing embedding model. It is
+  checked the first time it opens.
+- Its vectors were made by another embedding model: its page offers to
+  [rebuild them](#when-it-does-not-open).
+
+It also names the lore entries the companion is granted that are not on
+the machine. After an import that opened, **Delete the export…** asks
+before it deletes the directory's `soul.md`, `companion.db` and `key`, and
+the directory if nothing else is in it. The database is kept as one of the companion's
+[snapshots](/app/doctor/#snapshots) on that machine, unless
+`[snapshots] keep` is 0.

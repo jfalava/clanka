@@ -20,6 +20,7 @@ On Linux:
 | `~/.config/clanka/keys/<id>.key`          | Database keys, only with `[keys] store = "file"`.                                           |
 | `~/.config/clanka/keys/diagnostics.token` | The [diagnostics upload token](/cli/diagnostics/#token), only with `[keys] store = "file"`. |
 | `~/.local/share/clanka/`                  | The databases, the embedding model and the [diagnostics log](/cli/diagnostics/#the-log).    |
+| `~/.local/share/clanka/snapshots/<id>/`   | Each companion's [snapshots](/cli/doctor/#snapshot).                                        |
 
 On macOS, config and data both live in
 `~/Library/Application Support/clanka`.
@@ -278,6 +279,28 @@ when it runs out, the one read longest ago closes until it is named again.
 An entry whose text alone is longer doesn't open.
 
 - Default: `3000`
+
+## `[snapshots]`
+
+How many [snapshots](/cli/doctor/#snapshot) taken without being asked each
+companion keeps: the ones [`tidy`](/cli/tidy/#a-snapshot-first) takes before
+it changes a companion, the ones a
+[restore](/cli/doctor/#restore) takes of what it replaces, and an export's
+database the app keeps when it deletes the export. Snapshots taken by hand
+with `clanka doctor snapshot` stay until you delete them.
+
+```toml
+[snapshots]
+keep = 5
+```
+
+### `keep`
+
+The newest this many are kept and older ones deleted. `0` takes none, except
+the one a restore takes of the present, which it always takes so the restore
+can be undone.
+
+- Default: `3`
 
 ## `[keys]`
 

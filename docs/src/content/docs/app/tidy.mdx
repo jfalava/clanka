@@ -1,0 +1,72 @@
+---
+title: Tidy
+description: A machine's Tidy page in the clanka app - its embedding model, and the routine chores of clanka tidy.
+---
+
+**Tidy**, under each machine in the sidebar, is that machine's
+[`clanka tidy`](/cli/tidy/): its embedding model first, then what tidy
+finds over every companion there and the lore. The page is read when you
+open it, when you come back to it, and on **Refresh**. Reading it changes
+nothing.
+
+![The Tidy page](/app/tidy.png)
+
+## The embedding model
+
+The model the machine's `config.toml` names, which every companion there
+embeds its memories with, and where its files are. **Check its files**
+checks them against their checksums. When files are missing, **Download**
+fetches them, as [`clanka embedding`](/cli/embedding/) does, with a bar and
+**Cancel**: a file not finished is dropped, and files already whole stay.
+
+The app does not change `config.toml`. To use another model, change
+`[embedding] model` there; the page then says every companion's vectors are
+from another model, and **Do the chores…** rebuilds them with it.
+
+## The report
+
+The report has a section per companion and one for the lore. Each chore is
+marked:
+
+- **to do**: something is left. Its line says what settles it, and a button
+  goes there when it is a place in the app, such as a companion's Soul tab
+  or the Lore page.
+- **done**: done by the run that wrote this report.
+- **note**: worth knowing, with nothing to do, such as the size of a
+  memory or a companion that was never opened.
+
+The picker above it, **Every companion and the lore** unless you choose,
+narrows it to one companion, as `clanka tidy <soul>` does; the lore is then
+left out.
+
+## The three buttons
+
+Each is on only when the report has something for it, and asks first,
+listing what the report on screen says it will do. It also does anything
+like it that tidy finds when it runs, since it looks again first.
+
+![Do the chores asks first](/app/tidy-ask.png)
+
+- **Do the chores…** is `clanka tidy --apply`: it rebuilds vectors made by
+  another embedding model, writes queued lore lines to their ledgers, and
+  compacts databases with free space.
+- **Sleep on the nights left…** is `--sleep`: it sleeps on the nights that
+  ended but were never slept on, on each companion's model. Each night costs
+  model calls.
+- **Strike the repeats…** is `--strike-repeats`: it strikes the lore lines
+  that repeat one of their writer's own.
+
+Before it rebuilds a companion's vectors or sleeps on its nights, it takes a
+[snapshot](/app/doctor/#snapshots) of that companion, so its Doctor tab can
+go back. A rebuild does not need the Doctor switch here: the question names
+each companion it rebuilds and says that anything with one open, such as a
+Hermes gateway, fails its turns until it is restarted. Afterwards, on a
+machine with the [Hermes plugin](/plugins/hermes/), the app offers **Restart
+Hermes' gateway…**.
+
+**Cancel** stops a run between two chores, or during a rebuild before its
+vectors are swapped. The chores done before it stopped stay done, and the
+page shows what it got to; **Refresh** looks at everything again. A chore
+that failed keeps its button on, to try again.
+
+`--unattended`, for cron or launchd, is only in the command line.

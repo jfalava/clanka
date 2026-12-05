@@ -1,0 +1,45 @@
+---
+title: Toolbox
+description: The clanka app's Toolbox - Find tics in a reply a model wrote, and Check recall against a file of cases.
+---
+
+**Toolbox**, at the foot of the sidebar or **Toolbox…** in the Clanka menu,
+opens the app's own tools. Neither changes a companion.
+
+![The Toolbox](/app/toolbox.png)
+
+## Find tics
+
+Paste one reply a model wrote, and **Find tics** lists the shapes of
+sentence a model repeats, as [`clanka tics`](/cli/tics/) does: a reveal
+that first says what something is not, a significance label, clipped
+fragments, a closing maxim. Each comes with its quote and what to write
+instead. This Mac reads it.
+
+## Check recall
+
+![Check recall, with its report](/app/check-recall.png)
+
+Pick a machine and one of its companions with a memory, and give the
+**Cases**: paste them, or **Choose…** a file on this Mac, which works for a
+companion on any machine. **Check recall** runs them on the companion's
+machine, as [`clanka eval`](/cli/eval/) does. It only reads the memory, so
+a [`[recall]`](/configuration/#recall) value in that machine's
+`config.toml` can be tuned against a real one:
+[Tuning recall](/memory/tuning-recall/) shows the loop.
+
+The cases are TOML, one `[[case]]` per query, with the texts that should
+come up (`expect`) and those that should not (`reject`), as
+[the cases file](/cli/eval/#the-cases-file) describes:
+
+```toml
+[[case]]
+query = "how was the concert"
+expect = ["Laura", "concert"]
+reject = ["dentist"]
+```
+
+The report gives how many expected memories came up, their mean reciprocal
+rank and how many unwanted ones, then for each case how many memories it
+recalled and each text: **came up**, with its rank, **missed**, or
+**unwanted**. **Stop** ends a check; the machine stops between two cases.

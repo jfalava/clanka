@@ -51,7 +51,8 @@ Does what needs no model and no decision:
 - Rebuilds the vectors of a companion whose vectors came from another
   embedding model, as [`doctor reembed`](/cli/doctor/#reembed) does, in one
   transaction. Restart anything that has the companion open, such as the
-  Hermes gateway: until then its turns fail.
+  Hermes gateway ([`clanka hermes restart`](/cli/hermes/#restart)): until
+  then its turns fail.
 - Writes queued lore lines to their ledgers, unless the companion is frozen.
 - Compacts a database with more than 1 MB of free space. No row changes.
 
@@ -90,6 +91,16 @@ clanka installs, so a bare `clanka` is not found. `which clanka` prints it.
 
 Read the last report with `cat ~/.local/share/clanka/tidy.log` on Linux, or
 `~/Library/Application Support/clanka/tidy.log` on macOS.
+
+## A snapshot first
+
+Before it rebuilds a companion's vectors or sleeps on its nights, `tidy`
+takes a [snapshot](/cli/doctor/#snapshot) of it, once per companion per run,
+and notes its name with the
+[`clanka doctor restore`](/cli/doctor/#restore) command that goes back to it.
+These count against [`[snapshots] keep`](/configuration/#snapshots), and with
+`keep = 0` none is taken. When the snapshot can't be taken, the rebuild or
+the sleep is skipped and reported, and nothing is changed.
 
 ## Diagnostics
 

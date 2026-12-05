@@ -1,6 +1,6 @@
 ---
 title: Doctor
-description: The repairs in the clanka app - freeze, end a conversation, delete or re-read memories, and roll back.
+description: The repairs in the clanka app - freeze, end a conversation, delete or re-read memories, roll back, rebuild vectors - and its snapshots.
 ---
 
 Repairs are off when the app starts. The **Doctor** switch at the top right
@@ -11,7 +11,8 @@ says when to reach for each.
 
 ![The Doctor tab, with the doctor on](/app/doctor.png)
 
-The Doctor tab lists them under **Repairs**.
+The Doctor tab lists them under **Repairs**, and the memory's
+[snapshots](#snapshots) under **Snapshots**.
 
 ## Freeze
 
@@ -43,7 +44,9 @@ asks before it does anything.
 ![A delete asks first and says what it takes with it](/app/delete.png)
 
 A delete has no undo. Each memory goes with its history and with the turns
-only it cites, and the dialog lists those turns before you confirm.
+only it cites, and the dialog lists those turns before you confirm. It also
+names the [snapshots](#snapshots) that still hold what it deletes: delete
+those too for it to be gone.
 
 ## Roll back
 
@@ -54,9 +57,64 @@ only it cites, and the dialog lists those turns before you confirm.
 **Go to Log** and pick the write. Every write from then on is undone, with
 no undo, so the app asks you to type the companion's name first.
 
+## Rebuild vectors
+
+> Embeds every memory again with the embedding model config.toml names, and
+> replaces the vectors all at once. When the model changes, anything that
+> has the companion open, such as a Hermes gateway, fails its turns until it
+> is restarted. Cancel stops it before the swap, with nothing changed.
+
+**Rebuild vectors…** does what
+[`clanka doctor reembed`](/cli/doctor/#reembed) does, at any time. A
+companion whose vectors another model made shows the same button on its
+page, [in place of the tabs' contents](/app/companions/#when-it-does-not-open),
+and with the doctor off it says to turn the doctor on. The question says
+what fails until it is restarted, before anything changes. When the machine
+lacks the embedding model, its button is **Download the model and
+rebuild**.
+
+## Snapshots
+
+![The Snapshots group](/app/snapshots.png)
+
+A snapshot is a whole copy of the companion's memory, encrypted with the
+same key, on its machine: the state to go back to. The `soul.md` is not
+part of it. **Take a snapshot** takes one, which stays until you delete
+it. Others are taken on their own, as
+[`clanka doctor snapshot`](/cli/doctor/#snapshot) explains:
+
+- by [Tidy](/app/tidy/) before it rebuilds a companion's vectors or sleeps
+  on its nights;
+- by a restore, of what it replaces;
+- by [Delete the export…](/app/companions/#import), which keeps the
+  export's database instead of deleting it.
+
+`[snapshots] keep` in [`config.toml`](/configuration/) says how many of
+those stay per companion (3 unless you change it); the oldest go first.
+Each row says when it was taken, why and its size.
+
+### Restore
+
+![A restore asks first, and needs the name typed](/app/restore.png)
+
+**Restore…** puts the whole memory back as the snapshot holds it, and needs
+the freeze. The question says how many memories, turns and writes made
+since then go, and asks you to type the companion's name. A snapshot of the
+present is taken first, so a restore can itself be undone, and the memory
+stays frozen afterwards: unfreeze when you are done.
+
+A Hermes gateway, `clanka chat` and an MCP server that have the companion
+open answer nothing from it until they are started again. On a machine
+with the [Hermes plugin](/plugins/hermes/), the app then offers **Restart
+Hermes' gateway…**, as it does after a rebuild that changed the model. It
+asks first: every Hermes conversation on that machine is cut, for every
+companion there.
+
+**Delete…** deletes one snapshot for good, and asks first.
+
 ## Delete everything
 
 Not in the app. `clanka doctor delete-all` deletes every memory, the whole
-transcript and every session, and nothing brings them back. The Doctor tab
-gives you the command to run, while frozen, in a terminal on the
-companion's machine.
+transcript, every session and the companion's snapshots, and nothing brings
+them back. The Doctor tab gives you the command to run, while frozen, in a
+terminal on the companion's machine, with a button that copies it.

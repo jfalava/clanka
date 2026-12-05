@@ -40,59 +40,83 @@ from it.
 
 The first request is `hello`. It answers the protocol version, which the
 app compares with its own and refuses to go on when they differ, the clanka
-version, and the machine's OS and architecture.
+version, the machine's OS and architecture, and `hermes`: whether the clanka
+plugin for Hermes is installed there, so a gateway may have its companions
+open.
 
-| Method                 | Does what                                                    |
-| ---------------------- | ------------------------------------------------------------ |
-| `list`                 | [`clanka list`](/cli/list/)                                  |
-| `overview`             | A companion's state, mood, note and soul sections            |
-| `memories`             | [`clanka memories`](/cli/memories/), every memory            |
-| `memory`               | One memory's history and the turns it cites                  |
-| `recall`               | [`clanka recall`](/cli/recall/)                              |
-| `doctor.log`           | [`clanka doctor log`](/cli/doctor/#log)                      |
-| `doctor.check_facts`   | [`clanka doctor check-facts`](/cli/doctor/#check-facts)      |
-| `doctor.freeze`        | [`clanka doctor freeze`](/cli/doctor/#freeze)                |
-| `doctor.unfreeze`      | [`clanka doctor unfreeze`](/cli/doctor/#unfreeze)            |
-| `doctor.end_session`   | [`clanka doctor end-session`](/cli/doctor/#end-session)      |
-| `doctor.delete_plan`   | What a delete would remove; changes nothing                  |
-| `doctor.delete`        | [`clanka doctor delete`](/cli/doctor/#delete)                |
-| `doctor.rollback_plan` | What a rollback would undo; changes nothing                  |
-| `doctor.rollback`      | [`clanka doctor rollback`](/cli/doctor/#rollback)            |
-| `doctor.reinterpret`   | [`clanka doctor reinterpret`](/cli/doctor/#reinterpret)      |
-| `soul.lint`            | [`clanka soul lint`](/cli/soul/#lint)                        |
-| `soul.read`            | The soul.md's text and its SHA-256, to edit                  |
-| `soul.write`           | Replaces the soul.md with an edit of it                      |
-| `soul.persona`         | [`clanka soul persona`](/cli/soul/#persona)                  |
-| `soul.guide`           | [`clanka soul guide`](/cli/soul/#guide)                      |
-| `soul.continue`        | [`clanka soul continue`](/cli/soul/#continue)                |
-| `soul.update`          | [`clanka soul update`](/cli/soul/#update)                    |
-| `soul.fork`            | [`clanka soul fork`](/cli/soul/#fork)                        |
-| `soul.draft`           | [`clanka soul draft`](/cli/soul/#draft), without `--writer`  |
-| `lore.list`            | [`clanka lore list`](/cli/lore/#list)                        |
-| `lore.show`            | [`clanka lore show`](/cli/lore/#show), with the file to edit |
-| `lore.new`             | [`clanka lore new`](/cli/lore/#new)                          |
-| `lore.set`             | [`clanka lore set`](/cli/lore/#set) and `lore edit`          |
-| `lore.lint`            | [`clanka lore lint`](/cli/lore/#lint)                        |
-| `lore.strike`          | [`clanka lore strike`](/cli/lore/#strike) of one line        |
-| `lore.strike_by`       | `clanka lore strike --by --since`                            |
-| `lore.notes`           | [`clanka lore notes`](/cli/lore/#notes)                      |
-| `lore.forget`          | [`clanka lore forget`](/cli/lore/#forget)                    |
-| `lore.redigest`        | [`clanka lore redigest`](/cli/lore/#redigest)                |
-| `init`                 | [`clanka init`](/cli/init/), with the persona as text        |
-| `embedding.state`      | The model config.toml names and its files not here           |
-| `embedding.download`   | [`clanka embedding`](/cli/embedding/)                        |
-| `doctor.reembed`       | [`clanka doctor reembed`](/cli/doctor/#reembed)              |
-| `export`               | [`clanka export`](/cli/export/)                              |
-| `import`               | [`clanka import`](/cli/import/)                              |
-| `export.remove`        | Deletes what an export wrote                                 |
-| `tidy`                 | [`clanka tidy`](/cli/tidy/), without `--unattended`          |
-| `tics`                 | [`clanka tics`](/cli/tics/) over texts                       |
+| Method                   | Does what                                                       |
+| ------------------------ | --------------------------------------------------------------- |
+| `list`                   | [`clanka list`](/cli/list/)                                     |
+| `overview`               | A companion's state, mood, note and soul sections               |
+| `memories`               | [`clanka memories`](/cli/memories/), every memory               |
+| `memory`                 | One memory's history and the turns it cites                     |
+| `recall`                 | [`clanka recall`](/cli/recall/)                                 |
+| `doctor.log`             | [`clanka doctor log`](/cli/doctor/#log)                         |
+| `doctor.check_facts`     | [`clanka doctor check-facts`](/cli/doctor/#check-facts)         |
+| `doctor.freeze`          | [`clanka doctor freeze`](/cli/doctor/#freeze)                   |
+| `doctor.unfreeze`        | [`clanka doctor unfreeze`](/cli/doctor/#unfreeze)               |
+| `doctor.end_session`     | [`clanka doctor end-session`](/cli/doctor/#end-session)         |
+| `doctor.delete_plan`     | What a delete would remove; changes nothing                     |
+| `doctor.delete`          | [`clanka doctor delete`](/cli/doctor/#delete)                   |
+| `doctor.rollback_plan`   | What a rollback would undo; changes nothing                     |
+| `doctor.rollback`        | [`clanka doctor rollback`](/cli/doctor/#rollback)               |
+| `doctor.reinterpret`     | [`clanka doctor reinterpret`](/cli/doctor/#reinterpret)         |
+| `doctor.snapshot`        | [`clanka doctor snapshot`](/cli/doctor/#snapshot)               |
+| `doctor.snapshots`       | [`clanka doctor snapshots`](/cli/doctor/#snapshots)             |
+| `doctor.snapshot_remove` | [`clanka doctor delete-snapshot`](/cli/doctor/#delete-snapshot) |
+| `doctor.restore_plan`    | What a restore would undo; changes nothing                      |
+| `doctor.restore`         | [`clanka doctor restore`](/cli/doctor/#restore)                 |
+| `soul.lint`              | [`clanka soul lint`](/cli/soul/#lint)                           |
+| `soul.read`              | The soul.md's text and its SHA-256, to edit                     |
+| `soul.write`             | Replaces the soul.md with an edit of it                         |
+| `soul.persona`           | [`clanka soul persona`](/cli/soul/#persona)                     |
+| `soul.guide`             | [`clanka soul guide`](/cli/soul/#guide)                         |
+| `soul.continue`          | [`clanka soul continue`](/cli/soul/#continue)                   |
+| `soul.update`            | [`clanka soul update`](/cli/soul/#update)                       |
+| `soul.fork`              | [`clanka soul fork`](/cli/soul/#fork)                           |
+| `soul.draft`             | [`clanka soul draft`](/cli/soul/#draft), without `--writer`     |
+| `lore.list`              | [`clanka lore list`](/cli/lore/#list)                           |
+| `lore.show`              | [`clanka lore show`](/cli/lore/#show), with the file to edit    |
+| `lore.new`               | [`clanka lore new`](/cli/lore/#new)                             |
+| `lore.set`               | [`clanka lore set`](/cli/lore/#set) and `lore edit`             |
+| `lore.lint`              | [`clanka lore lint`](/cli/lore/#lint)                           |
+| `lore.strike`            | [`clanka lore strike`](/cli/lore/#strike) of one line           |
+| `lore.strike_by`         | `clanka lore strike --by --since`                               |
+| `lore.notes`             | [`clanka lore notes`](/cli/lore/#notes)                         |
+| `lore.forget`            | [`clanka lore forget`](/cli/lore/#forget)                       |
+| `lore.redigest`          | [`clanka lore redigest`](/cli/lore/#redigest)                   |
+| `init`                   | [`clanka init`](/cli/init/), with the persona as text           |
+| `embedding.state`        | The model config.toml names and its files not here              |
+| `embedding.download`     | [`clanka embedding`](/cli/embedding/)                           |
+| `doctor.reembed`         | [`clanka doctor reembed`](/cli/doctor/#reembed)                 |
+| `export`                 | [`clanka export`](/cli/export/)                                 |
+| `import`                 | [`clanka import`](/cli/import/)                                 |
+| `export.remove`          | Deletes what an export wrote                                    |
+| `tidy`                   | [`clanka tidy`](/cli/tidy/), without `--unattended`             |
+| `tics`                   | [`clanka tics`](/cli/tics/) over texts                          |
+| `eval`                   | [`clanka eval`](/cli/eval/) over a cases file's text            |
+| `hermes.restart`         | [`clanka hermes restart`](/cli/hermes/#restart)                 |
 
 Each method runs what its command runs and answers with the data the
 command prints. A repair is written to the log, and noted in
 [diagnostics](/cli/diagnostics/), as its command is. `doctor.rollback` takes
 back the `seen` its plan answered, and is refused when the memory was
-written to after the plan.
+written to after the plan. `doctor.delete_plan` and `doctor.delete` also
+answer `snapshots`: the names of the snapshots that still hold one of the
+memories, which a delete leaves as they are.
+
+`doctor.snapshot`, `doctor.snapshots` and `doctor.snapshot_remove` open no
+companion; `doctor.snapshot` copies the database file, and refuses a
+companion that was never opened. A snapshot is answered as its `name`,
+`taken_at`, `reason` (`manual`, `tidy`, `restore` or `export`) and `bytes`.
+`doctor.restore_plan` answers the snapshot and how many memories, turns and
+writes went in since, all of which a restore undoes. `doctor.restore` is
+refused unless the companion is frozen, answers `from`, the snapshot
+restored, and `kept`, the one it took first of what it replaced, and leaves
+the companion frozen. The server opens the restored database on the next
+request; any other process with the companion open, such as a Hermes
+gateway, answers nothing from it until it is started again, which
+`hermes.restart` does for the gateway.
 
 `soul.read` answers the soul.md whole with its SHA-256, and `soul.write`
 takes the edited text with the hash it started from. The write is refused,
@@ -117,29 +141,49 @@ already had open on another model is opened again on its next request.
 with the model the vectors came from; a companion that does not open for a
 reason of its own is removed again. `export.remove` deletes an export's
 `soul.md`, `companion.db` and `key`, then the directory if that left it
-empty, and refuses a directory that is no export. `tidy` answers its report
-as data, a chore at a time, and the app words each one.
+empty, and refuses a directory that is no export. It takes `keep`, true when
+absent: the export's database is then moved into the companion's snapshots
+first, as an `export` one under [`[snapshots]
+keep`](/configuration/#snapshots), when the companion is set up on that
+machine and its key there opens the database, and not with `keep = 0` there.
+`false` deletes it with the rest, as the app's Move sends, since the
+companion it moved stays whole. It answers `left`, the names it left in the
+directory, and `kept`, the snapshot or `null`. `tidy` answers its report as
+data, a chore at a time, and the app words each one.
+
+`eval` takes the companion and the text of a cases file, as
+[`clanka eval`](/cli/eval/) reads it, and refuses a bad one before it opens
+anything. It only reads, and answers each case's query, how many memories
+it recalled, the rank of each expected text (`null` for a miss) and each
+rejected text that came up, with the totals and the mean reciprocal rank.
+`hermes.restart` takes no parameters, is refused where the plugin is not
+installed, and answers what it restarted: the systemd units by name, or
+`hermes gateway`. It cuts every live Hermes conversation on that machine.
 
 A directory given to `export`, `import` or `export.remove` is absolute, or
 starts with `~/` for the home of the user running `clanka rpc`; anything else
 is refused, since the server's working directory means nothing to the app.
 
 Some flags stay in the terminal: `init --from` is the `body` text instead,
-`soul draft --writer` and `tidy --unattended` have no method, and `tics`
-takes the replies' texts rather than files.
+`soul draft --writer` and `tidy --unattended` have no method, and `tics` and
+`eval` take texts rather than files. `chat`, `mcp`, `debug`, `diagnostics`,
+`rpc` itself and `doctor delete-all` have no method at all, and `upgrade`
+and the other `hermes` commands have none yet.
 
 Requests run side by side. While one runs, `clanka rpc` may send
 `$/progress` notifications about it (`{ "id", "message" }`), such as
 `Opening Nova` while a companion's database opens. A step that knows how far
 along it is adds `done` and `total`: bytes of a download, memories of a
-rebuild. Send `$/cancelRequest` with a request's `id` to stop it: a request
-that has not changed anything yet answers with error `-32800`. A download
-stops within the file it is fetching, keeping the files already whole, and
-`init` makes nothing until its download is through. A rebuild can be
-stopped until its new vectors are swapped in, and keeps the old ones. An
-import stops only before it stores the key; an export does not stop once
-started. `tidy` stops between companions and inside a rebuild, and answers
-the report so far with `stopped` once any chore has run.
+rebuild, cases of an `eval`. Send `$/cancelRequest` with a request's `id` to
+stop it: a request that has not changed anything yet answers with error
+`-32800`. A download stops within the file it is fetching, keeping the files
+already whole, and `init` makes nothing until its download is through. A
+rebuild can be stopped until its new vectors are swapped in, and keeps the
+old ones. An import stops only before it stores the key; an export does not
+stop once started. `tidy` stops between companions and inside a rebuild, and
+answers the report so far with `stopped` once any chore has run. `eval`
+stops between cases. A snapshot, a restore and `hermes.restart` stop only
+before they start.
 
 | Error code          | Means                                                                 |
 | ------------------- | --------------------------------------------------------------------- |

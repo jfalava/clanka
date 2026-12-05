@@ -36,14 +36,19 @@ from a copy downloaded with a browser: macOS refuses to open that one.
   its name, with [seven tabs](/app/companions/).
 - **Lore**, under each machine that answers, opens that machine's
   [lore](/app/lore/), which its companions share.
-- **+**, beside a machine's name, [drafts a companion](#draft-a-companion)
+- **Tidy**, under Lore, opens the machine's [chores](/app/tidy/): its
+  embedding model, and what `clanka tidy` would do.
+- **+**, beside a machine's name, [adds a companion](#add-a-companion)
   there.
-- **Doctor**, at the top right, turns the [repairs](/app/doctor/) on for the
-  companion you are looking at. **Refresh**, beside it, reads everything
-  again.
-- **Settings**, at the foot of the sidebar, opens
-  [Settings](/app/settings/) in its own window. The button beside it hides
-  the sidebar; with the sidebar hidden, it waits in the bottom-left corner.
+- **Export…**, at the top right while a companion is open,
+  [exports or moves it](/app/companions/#export-and-move).
+  **Doctor**, beside it, turns the [repairs](/app/doctor/) on for the
+  companion you are looking at. **Refresh** reads everything again.
+- **Toolbox**, at the foot of the sidebar, opens the
+  [Toolbox](/app/toolbox/): Find tics and Check recall.
+- **Settings**, under it, opens [Settings](/app/settings/) in its own
+  window. The button beside it hides the sidebar; with the sidebar hidden,
+  it waits in the bottom-left corner.
 
 ## Keyboard
 
@@ -60,27 +65,58 @@ a US keyboard ⌘= works too.
 
 ## Pages
 
-- [Companions](/app/companions/): Overview, Memories, Recall, Log and
-  Doctor.
-- [Doctor](/app/doctor/): the repairs, and how they ask first.
+- [Companions](/app/companions/): Overview, Memories, Recall, Log, Soul,
+  Lore and Doctor, and Export, Move and Import.
+- [Lore](/app/lore/): a machine's shared lore.
+- [Tidy](/app/tidy/): a machine's embedding model and chores.
+- [Doctor](/app/doctor/): the repairs and the snapshots, and how they ask
+  first.
+- [Toolbox](/app/toolbox/): Find tics and Check recall.
 - [Settings](/app/settings/): General, Machines, About and Licenses.
 - [Updates](/app/updates/): the banner and the Clanka menu.
 
 [`clanka rpc`](/cli/rpc/) covers how the app talks to each machine's
 `clanka`.
 
-## Draft a companion
+## Add a companion
+
+![The + menu](/app/add-menu.png)
+
+The **+** beside a machine's name opens a menu:
+
+- **New companion…** makes one from a name and a persona, as
+  [`clanka init`](/cli/init/) does.
+- **Draft with the model…** has the machine's model write the persona from a
+  brief.
+- **Import…** sets up a companion from an
+  [export directory](/app/companions/#import) on the machine.
+
+New companion and Draft download the
+[embedding model](/app/tidy/#the-embedding-model) first when the machine
+lacks it, and make nothing until it is there. When either is done, the app
+opens the new companion's Soul tab.
+
+### New companion
+
+![New companion](/app/new-companion.png)
+
+Give it a **Name** and a **Persona**: **The template**, which
+`clanka init` writes, or **My own**, a body you type or paste from the
+`# Name` heading on, as a `soul.md`'s persona is written. **Read from a
+file…** fills it from a file on this Mac, which works for a companion on
+another machine too: the app sends the text.
+
+### Draft with the model
 
 ![Drafting a companion](/app/draft.png)
 
-The **+** beside a machine's name drafts a new companion there, as
-[`clanka soul draft`](/cli/soul/#draft) does: the machine's model writes a
-`soul.md` from your **Brief** and the guide, and the lint's warnings go back
-to it up to **Rewrites** times (2 unless you choose). The dialog shows each
-round as it goes. Nothing is made until the last round is in, so **Stop**
-before then leaves nothing, and a draft that fails keeps your name and
-brief to try again. When it is done the app opens the new companion's Soul
-tab. It is a draft: read the persona before anyone talks to it.
+The machine's model writes a `soul.md` from your **Brief** and the guide, as
+[`clanka soul draft`](/cli/soul/#draft) does, and the lint's warnings go
+back to it up to **Rewrites** times (2 unless you choose). The dialog shows
+each round as it goes. Nothing is made until the last round is in, so
+**Stop** before then leaves nothing, and a draft that fails keeps your name
+and brief to try again. It is a draft: read the persona before anyone talks
+to it.
 
 `--writer`, which has a command of your own write the body, is only in the
 command line.

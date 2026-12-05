@@ -187,3 +187,28 @@ Leave the gateway running the build it loaded.
 ```sh
 clanka hermes refresh --no-restart
 ```
+
+## restart
+
+```sh
+clanka hermes restart
+```
+
+Restarts the Hermes gateway, so it opens every companion again as it is on
+disk. Run it after [`clanka doctor restore`](/cli/doctor/#restore), or a
+[`clanka doctor reembed`](/cli/doctor/#reembed) that changed the model:
+until then a gateway that had the companion open answers nothing from it.
+
+<Aside type="caution">
+  It restarts every companion's conversations on this machine, and cuts any that
+  are live without asking.
+</Aside>
+
+Where systemd runs them, it is `systemctl --user restart` of the running
+`hermes-gateway` and `hermes-serve` units. Anywhere else it is
+`hermes gateway restart --yes --detach`. It is refused where the clanka
+plugin is not installed.
+
+```sh
+clanka hermes restart
+```
