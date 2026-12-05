@@ -1137,6 +1137,12 @@ pub const SCENES: &[Scene] = &[
         base(app);
         app.settings_tab = SettingsTab::Machines;
     }),
+    // oci-box's More Info open: what to do, and what it said.
+    ("settings-machine-open", |app| {
+        base(app);
+        app.settings_tab = SettingsTab::Machines;
+        app.machine_open = Some("oci-box".into());
+    }),
     ("settings-licenses", |app| {
         base(app);
         app.settings_tab = SettingsTab::Licenses;

@@ -739,7 +739,6 @@ pub fn guide(s: &App, k: &Kit, layer: &mut Vec<El>) {
     };
     let close = |s: &mut App| s.guide = None;
     Dialog::new("guide", "Writing a soul")
-        .description("The same guide the CLI prints.")
         .width(640.0)
         .open(true)
         .close_button(false)
@@ -754,12 +753,17 @@ pub fn guide(s: &App, k: &Kit, layer: &mut Vec<El>) {
                 .gap(12.0)
                 .child(super::parts::scroll("guide-text", body))
                 .child(
-                    row().w_full().justify_end().child(
-                        Button::new("Close")
-                            .on_press(close)
-                            .build(k)
-                            .key("guide-close"),
-                    ),
+                    row()
+                        .w_full()
+                        .center_y()
+                        .child(super::parts::docs(k, "/souls/writing-a-persona/").key("guide-docs"))
+                        .child(rune::el().grow(1.0))
+                        .child(
+                            Button::new("Close")
+                                .on_press(close)
+                                .build(k)
+                                .key("guide-close"),
+                        ),
                 ),
         )
         .build(k, layer);

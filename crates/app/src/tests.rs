@@ -248,9 +248,9 @@ fn a_rollback_runs_only_with_the_name_typed_exactly() {
 #[test]
 fn a_protocol_mismatch_is_reported_and_nothing_else_is_asked() {
     for (theirs, advice) in [
-        (PROTOCOL + 1, "Get a newer clanka app"),
+        (PROTOCOL + 1, "newer than this app. Update the app"),
         // The command is set as inline code, so the text has no backticks.
-        (PROTOCOL - 1, "Run clanka upgrade on This Mac"),
+        (PROTOCOL - 1, "Run clanka upgrade on this Mac"),
     ] {
         let (client, asked) = fake(move |m, send| {
             if let Message::Request { id, .. } = m {
@@ -1687,7 +1687,9 @@ fn a_machines_name_collapses_its_rows_and_says_its_status_on_hover() {
     assert!(shown(&rt, &kestrel));
 
     // pi is on an old protocol, so it has no rows: nothing folds, but it still says why.
-    assert!(help(&rt, "machine-head/pi").is_some_and(|h| h.contains("protocol 0")));
+    assert!(
+        help(&rt, "machine-head/pi").is_some_and(|h| h.contains("Its clanka (0.5.9) is older"))
+    );
     press(&mut rt, "machine-head/pi");
     assert!(rt.state.prefs.collapsed.is_empty(), "nothing to fold");
 }

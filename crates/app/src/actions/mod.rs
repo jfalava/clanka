@@ -128,20 +128,21 @@ pub fn failure(name: &str, ended: &Ended, greeted: bool) -> String {
 }
 
 /// What to say when the two ends speak different protocols, and which one to upgrade.
+/// Shown after the machine's name, so it never repeats it.
 pub fn mismatch(name: &str, greeting: &Greeting) -> String {
-    let theirs = greeting.protocol;
-    if theirs < PROTOCOL {
+    let version = &greeting.clanka;
+    if greeting.protocol < PROTOCOL {
+        let there = if name == THIS_MAC {
+            "on this Mac"
+        } else {
+            "there"
+        };
         format!(
-            "{name} runs clanka {} (protocol {theirs}); this app speaks protocol {PROTOCOL}. \
-             Run `clanka upgrade` on {name}.",
-            greeting.clanka
+            "Its clanka ({version}) is older than this app. Run `clanka upgrade` {there}, \
+             then Try Again."
         )
     } else {
-        format!(
-            "{name} runs clanka {} (protocol {theirs}), newer than this app (protocol \
-             {PROTOCOL}). Get a newer clanka app.",
-            greeting.clanka
-        )
+        format!("Its clanka ({version}) is newer than this app. Update the app, then Try Again.")
     }
 }
 

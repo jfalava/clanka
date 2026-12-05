@@ -103,13 +103,33 @@ pub fn scroll(key: &str, content: El) -> El {
         .child(content.pb(20.0))
 }
 
-/// A page's big title when the app names the page itself (Lore, Tidy, Toolbox,
-/// Settings' Clanka): [`jfalava_ui_rune::DISPLAY`] in the brand's sans. The
-/// serif is kept for what people wrote, such as a companion's name.
+/// A page's title when the app names the page itself (Lore, Tidy, Toolbox,
+/// Settings' Clanka): the brand's page title, uppercase sans. The serif display
+/// is kept for what people wrote, such as a companion's name.
 pub fn title(k: &Kit, t: impl Into<String>) -> El {
-    rune::text(t.into())
-        .font(jfalava_ui_rune::DISPLAY.family(rune::Family::Named(jfalava_ui_rune::FAMILIES.0)))
-        .color(k.c.text_base)
+    jfalava_ui_rune::page_title(k, t)
+}
+
+/// The docs' site, which the app links to rather than quoting the CLI.
+pub const SITE: &str = "https://clanka.jfa.dev";
+
+/// "Official docs", underlined in the accent as a link is, opening `path` of the docs' site.
+pub fn docs(k: &Kit, path: &'static str) -> El {
+    const WORDS: &str = "Official docs";
+    let url = format!("{SITE}{path}");
+    rich(
+        WORDS,
+        vec![Span {
+            color: Some(k.c.text_accent),
+            underline: Some(k.alpha(k.c.text_accent, 0.4)),
+            ..Span::new(0, WORDS.len())
+        }],
+    )
+    .font(k.ty.caption())
+    .link(rune::Link::new(0..WORDS.len(), path).href(url.clone()))
+    .on_link(move |_: &mut crate::state::App, _, tx| {
+        let _ = tx.open_url(&url);
+    })
 }
 
 /// A small round mark for a state: how a machine's connection stands, or a hot thread.
@@ -187,6 +207,27 @@ pub static TOOLBOX: rune::Icon = rune::Icon {
     name: "clanka-toolbox",
     view: 16.0,
     body: r#"<path d="M2.5 6H13.5V12.5H2.5ZM6 6V4H10V6M2.5 9H13.5" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+/// Lore's open book, in the same stroke as [`GEAR`].
+pub static LORE: rune::Icon = rune::Icon {
+    name: "clanka-lore",
+    view: 16.0,
+    body: r#"<path d="M8 4.5C6.5 3.5 4.5 3 2.5 3.5V12.5C4.5 12 6.5 12.5 8 13.5C9.5 12.5 11.5 12 13.5 12.5V3.5C11.5 3 9.5 3.5 8 4.5ZM8 4.5V13.5" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+/// Tidy's broom, in the same stroke as [`GEAR`].
+pub static TIDY: rune::Icon = rune::Icon {
+    name: "clanka-tidy",
+    view: 16.0,
+    body: r#"<path d="M13.5 2.5L8.5 7.5M6.5 5.5L10.5 9.5L8 13.5L2.5 8ZM4.75 10.75L7 8.5M6.5 12.25L8.5 10.25" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+/// A companion's head and shoulders, in the same stroke as [`GEAR`].
+pub static COMPANION: rune::Icon = rune::Icon {
+    name: "clanka-companion",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="5.5" r="2.5" stroke="currentColor" fill="none"/><path d="M3 13.5C3 10.75 5.25 9.5 8 9.5C10.75 9.5 13 10.75 13 13.5" stroke="currentColor" fill="none" stroke-linecap="round"/>"#,
 };
 
 /// A rule between rows of a list.

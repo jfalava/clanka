@@ -16,7 +16,7 @@ use rune_kit::{
     SegmentedControl, Switch, TextInput, glyphs,
 };
 
-const SITE: &str = "https://clanka.jfa.dev";
+use super::parts::SITE;
 const SOURCE: &str = "https://github.com/jfalava/clanka";
 
 /// The window, as `actions::open_settings` opens it.
@@ -217,40 +217,35 @@ fn keyboard(k: &Kit) -> El {
 }
 
 fn machines(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
-    let rows = s.machines.iter().map(|m| machine_row(s, m, k));
-    let mut c = col()
+    // One row per machine, as Licenses lists its packages: what a machine is, and
+    // what to do when it does not answer, are under its row, one open at a time.
+    let mut list = col()
+        .w_full()
+        .fill(k.c.layer_01)
+        .border(1.0, k.c.border_weak)
+        .radius(k.radius.xl)
+        .key("machine-list");
+    for (i, m) in s.machines.iter().enumerate() {
+        if i > 0 {
+            list = list.child(row().w_full().px(16.0).child(parts::rule(k)));
+        }
+        list = list.child(machine_row(s, m, k));
+    }
+    let c = col()
         .w_full()
         .gap(16.0)
         .child(
-            SettingsGroup::titled("Machines")
-                .rows(rows)
-                .build(k)
-                .key("machine-list"),
+            col()
+                .w_full()
+                .gap(8.0)
+                .child(jfalava_ui_rune::label(k, "Machines").ml(16.0))
+                .child(list),
         )
         .child(meta(
             k,
             "This Mac runs `$CLANKA_BIN`, a clanka beside the app, `~/.local/bin/clanka` or the \
              first on the `PATH`, in that order. Other machines are reached over `ssh`.",
         ));
-    // What to do about a machine that does not answer, its commands in mono, and what a
-    // failed connection's process said.
-    for m in &s.machines {
-        let Some(advice) = super::advice(m) else {
-            continue;
-        };
-        let mut failure = col()
-            .w_full()
-            .gap(6.0)
-            .child(meta(k, format!("{}: {advice}", m.name)));
-        if let Link::Failed(why) = &m.link
-            && let Some((_, said)) = why.split_once("\n\n")
-        {
-            failure = failure
-                .child(meta(k, format!("What {} said:", m.name)))
-                .child(jfalava_ui_rune::code(k, said));
-        }
-        c = c.child(failure.key(format!("failure/{}", m.name)));
-    }
     dialogs::add_machine(s, k, layer);
     c.child(
         row().w_full().justify_end().child(
@@ -263,12 +258,81 @@ fn machines(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     .key("machines")
 }
 
-fn machine_row(s: &App, m: &Machine, k: &Kit) -> SettingsRow {
-    let (_, ink) = link_word(m, k);
-    let mut controls = row().gap(6.0).center_y();
+/// A machine's row: its dot, name and state in a word, and More Info, which opens the
+/// rest under it: what it runs, or what to do when it does not answer and what it said,
+/// and its buttons.
+fn machine_row(s: &App, m: &Machine, k: &Kit) -> El {
+    let (word, ink) = link_word(m, k);
+    let open = s.machine_open.as_deref() == Some(m.name.as_str());
+    let summary = match m.link {
+        Link::Connected(_) => word,
+        _ => {
+            let mut w = word;
+            if let Some(first) = w.get_mut(..1) {
+                first.make_ascii_uppercase();
+            }
+            w
+        }
+    };
+    let name = m.name.clone();
+    let more = Button::new(if open { "Less Info" } else { "More Info" })
+        .variant(ButtonVariant::Ghost)
+        .control_size(ControlSize::Small)
+        .on_press(move |s: &mut App| {
+            s.machine_open =
+                (s.machine_open.as_deref() != Some(name.as_str())).then(|| name.clone());
+        })
+        .build(k)
+        .expanded(open)
+        .key(format!("more/{}", m.name));
+    let head = row()
+        .w_full()
+        .px(16.0)
+        .py(10.0)
+        .gap(10.0)
+        .center_y()
+        .child(row().w(12.0).h(12.0).center().child(dot(ink)))
+        .child(
+            rune::text(m.name.clone())
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base),
+        )
+        .child(
+            rune::text(summary)
+                .font(k.ty.caption())
+                .color(k.c.text_muted)
+                .truncate()
+                .shrink(),
+        )
+        .child(rune::el().grow(1.0))
+        .child(more);
+    let mut item = col().w_full().child(head);
+    if open {
+        item = item.child(machine_details(s, m, k));
+    }
+    item.key(format!("machine-row/{}", m.name))
+}
+
+fn machine_details(s: &App, m: &Machine, k: &Kit) -> El {
+    // Under the name, past the dot.
+    let mut details = col().w_full().pl(38.0).pr(16.0).pb(16.0).gap(10.0);
+    match &m.link {
+        Link::Failed(why) | Link::Mismatch(why) => {
+            details = details.child(meta(k, super::advice(m).unwrap_or_default()));
+            if let Some((_, said)) = why.split_once("\n\n")
+                && matches!(m.link, Link::Failed(_))
+            {
+                details = details
+                    .child(meta(k, format!("What {} said:", m.name)))
+                    .child(jfalava_ui_rune::code(k, said));
+            }
+        }
+        _ => details = details.child(meta(k, status_line(m, k))),
+    }
+    let mut buttons = row().gap(6.0).center_y();
     if s.live && !matches!(m.link, Link::Connected(_) | Link::Connecting) {
         let name = m.name.clone();
-        controls = controls.child(
+        buttons = buttons.child(
             Button::new("Try Again")
                 .variant(ButtonVariant::Outline)
                 .control_size(ControlSize::Small)
@@ -279,31 +343,18 @@ fn machine_row(s: &App, m: &Machine, k: &Kit) -> SettingsRow {
     }
     if m.remote {
         let name = m.name.clone();
-        controls = controls.child(
+        buttons = buttons.child(
             Button::new("Remove")
-                .variant(ButtonVariant::Ghost)
+                .variant(ButtonVariant::Outline)
                 .control_size(ControlSize::Small)
                 .on_press(move |s: &mut App| actions::remove_machine(s, &name))
                 .build(k)
                 .key(format!("settings-remove/{}", m.name)),
         );
     }
-    // A failure's advice, with its commands, is under the list.
-    let description = match super::advice(m) {
-        Some(_) => {
-            let mut w = super::link_word(m, k).0;
-            if let Some(first) = w.get_mut(..1) {
-                first.make_ascii_uppercase();
-            }
-            format!("{w}: what to do is below.")
-        }
-        None => status_line(m, k),
-    };
-    SettingsRow::new(m.name.clone())
-        .description(description)
-        .leading(dot(ink))
-        .control(controls)
-        .key(format!("machine-row/{}", m.name))
+    details
+        .child(buttons)
+        .key(format!("machine-details/{}", m.name))
 }
 
 fn about(s: &App, k: &Kit) -> El {
@@ -515,19 +566,8 @@ fn licenses(s: &App, k: &Kit) -> El {
             k,
             "Its type is IBM Plex Sans, Google Sans Code and Zilla Slab, under the SIL Open \
              Font License 1.1, which jfalava-ui-rune bundles. The clanka it runs lists its own \
-             packages on clanka.jfa.dev/licenses.",
+             packages in the official docs.",
         ))
-        .child(
-            row().child(
-                Button::new("Open clanka.jfa.dev/licenses")
-                    .variant(ButtonVariant::Ghost)
-                    .control_size(ControlSize::Small)
-                    .on_press_tx(|_: &mut App, tx| {
-                        let _ = tx.open_url(&format!("{SITE}/licenses/"));
-                    })
-                    .build(k)
-                    .key("licenses-site"),
-            ),
-        )
+        .child(row().child(parts::docs(k, "/licenses/").key("licenses-site")))
         .key("licenses")
 }

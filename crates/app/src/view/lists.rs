@@ -1,7 +1,7 @@
 //! The Recall tab (what a query brings up) and the Log tab (every write,
 //! newest first, with a rollback on each when the doctor is on).
 
-use super::parts::{level, meta, nothing, para};
+use super::parts::{self, level, meta, nothing, para};
 use crate::actions;
 use crate::state::{App, Open, Period, Tab};
 use crate::text;
@@ -271,10 +271,7 @@ pub fn log(s: &App, open: &Open, k: &Kit, layer: &mut Vec<El>) -> El {
             }
         })
         .build(k, layer);
-    let mut words = String::from(
-        "Every write to the memory, newest first, in UTC. `clanka doctor log` prints the \
-         times as `clanka doctor rollback --to` takes them.",
-    );
+    let mut words = String::from("Every write to the memory, newest first, in UTC.");
     if s.doctor_on() {
         words.push_str(if open.frozen() {
             " Rolling back to a write undoes it and every write after it."
@@ -288,7 +285,8 @@ pub fn log(s: &App, open: &Open, k: &Kit, layer: &mut Vec<El>) -> El {
             .gap(12.0)
             .center_y()
             .child(period)
-            .child(para(k, words).grow(1.0).shrink()),
+            .child(para(k, words).grow(1.0).shrink())
+            .child(parts::docs(k, "/app/companions/#log").key("log-docs")),
     );
     if let Some(error) = &open.log.error {
         c = c.child(nothing(k, format!("The log could not be read: {error}")));

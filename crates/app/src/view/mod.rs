@@ -242,7 +242,10 @@ pub(super) fn link_word(m: &Machine, k: &Kit) -> (String, Color) {
             ("connection closed".into(), k.c.danger.fg)
         }
         Link::Failed(_) => ("can't reach".into(), k.c.danger.fg),
-        Link::Mismatch(_) => ("other protocol".into(), k.c.warning.fg),
+        Link::Mismatch(why) if why.contains("newer than this app") => {
+            ("app too old".into(), k.c.warning.fg)
+        }
+        Link::Mismatch(_) => ("clanka too old".into(), k.c.warning.fg),
     }
 }
 
@@ -313,6 +316,7 @@ fn companion_row(s: &App, m: &Machine, listed: &Listed, k: &Kit) -> El {
         .map_or("never opened".into(), text::megabytes);
     // Companions by name in the brand's serif, as their pages head them.
     let mut row = SidebarRow::new(name.clone())
+        .icon(&parts::COMPANION)
         .title_style(
             TextStyle {
                 weight: 600.0,
@@ -430,6 +434,7 @@ fn sidebar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 let selected = matches!(&s.selected, Some(Selected::Lore(l)) if *l == m.name);
                 section = section.child(
                     SidebarRow::new("Lore")
+                        .icon(&parts::LORE)
                         .title_style(k.ty.ui_medium)
                         .detail("the world")
                         .selected(selected)
@@ -443,6 +448,7 @@ fn sidebar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 let selected = matches!(&s.selected, Some(Selected::Tidy(t)) if *t == m.name);
                 section = section.child(
                     SidebarRow::new("Tidy")
+                        .icon(&parts::TIDY)
                         .title_style(k.ty.ui_medium)
                         .detail("chores")
                         .selected(selected)

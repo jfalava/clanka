@@ -1225,6 +1225,8 @@ pub struct App {
     pub settings_tab: SettingsTab,
     /// The package open in Settings › Licenses, one at a time as on the docs' page.
     pub license_open: Option<String>,
+    /// The machine open in Settings › Machines, its details shown, one at a time.
+    pub machine_open: Option<String>,
 }
 
 /// The tabs of the Settings window.
@@ -1295,6 +1297,7 @@ impl App {
             settings: None,
             settings_tab: SettingsTab::General,
             license_open: None,
+            machine_open: None,
         }
     }
 
