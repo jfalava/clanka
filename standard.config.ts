@@ -9,7 +9,9 @@ export default defineStandard({
     filters: ["rust"],
     jobs: ["advisories", "rust", "windows", "app", "macos", "mac"],
     env: ["CARGO_TERM_COLOR"],
+    branches: ["main", "stable"],
   },
+  release: { branch: "stable" },
   exceptions: [
     {
       rule: "scripts/check-runs-own-checks",
@@ -26,11 +28,6 @@ export default defineStandard({
       rule: "workflows/release-build",
       where: ".github/workflows/release.yml",
       why: "release.yml is Rust only; cargo is its own task runner.",
-    },
-    {
-      rule: "workflows/ci-reference",
-      where: ".github/workflows/ci.yml",
-      why: "`on.push.branches` and `on.pull_request.branches` name only main and stable, so a push to a branch with an open pull request runs once.",
     },
   ],
 });
