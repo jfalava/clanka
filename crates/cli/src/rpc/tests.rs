@@ -599,7 +599,6 @@ fn over_the_wire_each_request_is_answered_once_after_its_progress() {
 
 #[test]
 fn a_soul_is_read_linted_and_written_without_opening_it() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let id = uuid::Uuid::now_v7();
     let soul = dir.path().join("soul.md");
@@ -610,7 +609,11 @@ fn a_soul_is_read_linted_and_written_without_opening_it() {
         common::TOKEN
     );
     std::fs::write(&soul, &text).unwrap();
-    std::fs::set_permissions(&soul, std::fs::Permissions::from_mode(0o600)).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&soul, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
     let m = machine(dir.path());
     let companion = json!({ "companion": id });
 
@@ -683,10 +686,14 @@ fn a_soul_is_read_linted_and_written_without_opening_it() {
     let drifting = text.replace("drift = 0.3\n", "drift = 0.4\n");
     let written = write(&drifting, &base).unwrap();
     assert_eq!(std::fs::read_to_string(&soul).unwrap(), drifting);
-    assert_eq!(
-        std::fs::metadata(&soul).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&soul).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
     assert_eq!(
         written["hash"],
         ok(&m, "soul.read", companion.clone())["hash"]
@@ -891,10 +898,8 @@ fn the_lore_is_listed_shown_edited_and_struck() {
         json!({ "entry": "ashford/manor", "title": null }),
     );
     assert!(
-        created["path"]
-            .as_str()
-            .unwrap()
-            .ends_with("lore/ashford/manor.md")
+        Path::new(created["path"].as_str().unwrap())
+            .ends_with(Path::new("lore").join("ashford").join("manor.md"))
     );
     assert_eq!(
         code(

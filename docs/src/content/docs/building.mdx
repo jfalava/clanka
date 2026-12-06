@@ -1,0 +1,94 @@
+---
+title: Building from source
+description: What building and testing clanka needs on Windows, macOS and Linux, and the commands CI runs.
+---
+
+Every system needs **Rust 1.95**, the `rust-version` in `Cargo.toml`, with
+`clippy` and `rustfmt`, and **Python 3.11 or newer** for `crates/py`, the
+extension the [Hermes plugin](/plugins/hermes/) loads. Set `PYO3_PYTHON` to
+that Python when the one on the `PATH` is older.
+
+## Windows
+
+x64 only. Install:
+
+- Rust through [rustup](https://rustup.rs), with its default
+  `x86_64-pc-windows-msvc` toolchain.
+- **Visual Studio Build Tools** with the C++ workload ("Desktop development
+  with C++").
+- **[Strawberry Perl](https://strawberryperl.com)**.
+- **NASM** on the `PATH`. Strawberry Perl ships one in `C:\Strawberry\c\bin`.
+
+Run `cargo` in PowerShell.
+
+The linker's `LNK4099` warnings about the vendored OpenSSL are expected.
+
+## macOS
+
+Apple Silicon only. Install:
+
+- Rust through [rustup](https://rustup.rs) or any other way that gives 1.95.
+- A C toolchain and `perl`.
+
+The app (`crates/app`) builds only here. Build `clanka` beside it, since it
+runs that binary as `clanka rpc`:
+
+```sh
+cargo build -p clanka -p clanka-app
+cargo clippy -p clanka-app --all-targets -- -D warnings
+cargo test -p clanka-app
+target/debug/clanka-app --snap app.png --scene overview --size 1100x720
+```
+
+Its tests render headless, with no window and no `clanka rpc`.
+`crates/app/bundle.sh target/release <dir>` makes `<dir>/Clanka.app` from a
+release build.
+
+## Linux
+
+Install:
+
+- Rust through [rustup](https://rustup.rs).
+- A C toolchain and `perl`.
+- glibc 2.39 and libstdc++ from GCC 14 or newer, as on Ubuntu 24.04 or
+  Debian 13.
+
+## The checks
+
+The same three commands on every system, as CI runs them:
+
+```sh
+cargo fmt --all
+cargo clippy --workspace --exclude clanka-app --all-targets -- -D warnings
+cargo test --workspace --exclude clanka-app
+```
+
+The tests need no model provider, key store, Hermes or network.
+
+## Trying the CLI
+
+Point `CLANKA_HOME` at a throwaway folder and keep the keys in files, so your
+real companions and key store stay untouched. On Linux and macOS:
+
+```sh
+cargo build -p clanka
+mkdir -p /tmp/clanka-try/config
+printf '[keys]\nstore = "file"\n' > /tmp/clanka-try/config/config.toml
+CLANKA_HOME=/tmp/clanka-try target/debug/clanka init Nova
+```
+
+On Windows:
+
+```powershell
+cargo build -p clanka
+New-Item -ItemType Directory -Force "$env:TEMP\clanka-try\config" | Out-Null
+Set-Content "$env:TEMP\clanka-try\config\config.toml" "[keys]`nstore = `"file`""
+$env:CLANKA_HOME = "$env:TEMP\clanka-try"
+.\target\debug\clanka.exe init Nova
+```
+
+## The docs site
+
+Install [Bun](https://bun.sh), run `bun install` at the root, then
+`bun run check` and `bun run --cwd docs build`. On Windows, `bun run check`
+does not pass; run the parts of it you need on their own.

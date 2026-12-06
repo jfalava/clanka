@@ -1,12 +1,12 @@
 name: Release
 
-# A tag v<version> builds clanka for Linux (x86_64, arm64) and macOS (Apple
-# Silicon) and publishes a GitHub release of it. Each archive holds the CLI,
-# the Hermes plugin with its extension and the soul-writer skill, and the
-# macOS one also Clanka.app (crates/app/bundle.sh);
-# SHA256SUMS lists their checksums, which hermes/install.sh and `clanka
-# upgrade` check before installing anything. There is no Intel macOS build:
-# ort ships no prebuilt ONNX Runtime for x86_64-apple-darwin.
+# A tag v<version> builds clanka for Linux (x86_64, arm64), macOS (Apple
+# Silicon) and Windows (x86_64) and publishes a GitHub release of it. Each
+# archive holds the CLI, the Hermes plugin with its extension and the
+# soul-writer skill, and the macOS one also Clanka.app (crates/app/bundle.sh);
+# SHA256SUMS lists their checksums, which hermes/install.sh, hermes/install.ps1
+# and `clanka upgrade` check before installing anything. There is no Intel
+# macOS build: ort ships no prebuilt ONNX Runtime for x86_64-apple-darwin.
 on:
   push:
     tags: ["v*"]
@@ -26,7 +26,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # The whole history, so the next step can see the tag's commit in `stable`'s.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # Releases come from `stable` only: main is promoted to it by a pull request, merged,
+      # and the tag goes on a commit it then holds. This asks about the commit checked out,
+      # so a tag with a message and a plain one are the same. A tag pushed before the
+      # promotion fails here; re-run the workflow once the pull request is merged.
+      - name: The tag is on stable
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/stable; then
+            echo "::error::$GITHUB_REF_NAME is $(git rev-parse --short HEAD), which is not on stable; promote main to stable first"
+            exit 1
+          fi
       - name: The tag, Cargo.toml and plugin.yaml name one version
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
@@ -78,11 +91,16 @@ jobs:
           # its Rust (from Nix) links only the system's libraries and targets macOS 11.0.
           - target: aarch64-apple-darwin
             runner: ${{ needs.mac.outputs.runner || 'macos-15' }}
+          # Pinned as ci.yml's `windows` job is. The binary needs the Visual C++ runtime,
+          # which hermes/install.ps1 checks for.
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2025
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Rust
+        if: runner.os != 'Windows'
         run: |
           version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
           # The owner's Mac has no rustup: its Rust (from Nix) must be this version.
@@ -91,6 +109,13 @@ jobs:
             echo "::error::$(rustc --version) is not $version and there is no rustup"
             exit 1
           fi
+          rustup toolchain install "$version" --profile minimal
+          rustup default "$version"
+      - name: Install Rust (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
           rustup toolchain install "$version" --profile minimal
           rustup default "$version"
       # The extension is abi3 from 3.11 (pyo3's abi3-py311 in crates/py), so it loads in any
@@ -103,6 +128,7 @@ jobs:
       # The owner's Mac can't run setup-python, whose macOS Python installs a .pkg with sudo;
       # it builds with its own python3.
       - name: Python
+        if: runner.os != 'Windows'
         id: python
         env:
           SET_UP: ${{ steps.setup.outputs.python-path }}
@@ -111,6 +137,7 @@ jobs:
           "$python" -c 'import sys; assert sys.version_info >= (3, 11), sys.version'
           echo "python-path=$python" >> "$GITHUB_OUTPUT"
       - name: Build
+        if: runner.os != 'Windows'
         env:
           TARGET: ${{ matrix.target }}
           PYO3_PYTHON: ${{ steps.python.outputs.python-path }}
@@ -120,6 +147,7 @@ jobs:
             *) cargo build --release --locked -p clanka -p clanka-py ;;
           esac
       - name: Package
+        if: runner.os != 'Windows'
         env:
           TARGET: ${{ matrix.target }}
           PYTHON: ${{ steps.python.outputs.python-path }}
@@ -145,6 +173,43 @@ jobs:
           esac
           # No AppleDouble files: they would break the bundle's seal.
           COPYFILE_DISABLE=1 tar -czf "$dir.tar.gz" -C "$dir" clanka hermes skills $app
+      # Without NASM on PATH the vendored OpenSSL builds with no assembly, and says nothing, so the
+      # build fails without it. As in ci.yml's `windows` job.
+      - name: NASM is on PATH
+        if: runner.os == 'Windows'
+        run: |
+          $nasm = Get-Command nasm -ErrorAction SilentlyContinue
+          if (-not $nasm) {
+            Write-Output "::error::nasm is not on PATH; the vendored OpenSSL would build without assembly"
+            exit 1
+          }
+          $nasm.Source
+          nasm -v
+      # In PowerShell: under Git's bash `perl` is MSYS's, which fails OpenSSL's Configure.
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        env:
+          PYO3_PYTHON: ${{ steps.setup.outputs.python-path }}
+        run: cargo build --release --locked -p clanka -p clanka-py
+      # Python on Windows imports `.pyd` and has no abi3 suffix for it. tar gets relative paths
+      # only: Git's GNU tar reads the `C:` of an absolute path as a host to connect to.
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          PYTHON: ${{ steps.setup.outputs.python-path }}
+        run: |
+          dir=clanka-$TARGET
+          mkdir -p "$dir/hermes/clanka" "$dir/skills/soul-writer"
+          cp target/release/clanka.exe "$dir/"
+          cp target/release/_clanka.dll "$dir/hermes/clanka/_clanka.pyd"
+          cp hermes/clanka/plugin.yaml hermes/clanka/__init__.py "$dir/hermes/clanka/"
+          cp skills/soul-writer/SKILL.md "$dir/skills/soul-writer/"
+          # Both halves start: the CLI reports the tagged version and the extension imports.
+          test "$("$dir/clanka.exe" --version)" = "clanka ${GITHUB_REF_NAME#v}"
+          "$PYTHON" -c "import sys; sys.path.insert(0, '$dir/hermes/clanka'); import _clanka"
+          tar -czf "$dir.tar.gz" -C "$dir" clanka.exe hermes skills
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.target }}

@@ -20,6 +20,8 @@ clanka-core = { path = "../core", features = ["fastembed"] }
 clanka-protocol = { path = "../protocol" }
 clap = { version = "4.6", features = ["derive"] }
 directories = "6"
+# Canonical paths without Windows' `\\?\` prefix, which Hermes and editors refuse.
+dunce = "1"
 getrandom = "0.3"
 keyring-core = "1"
 toml.workspace = true
@@ -33,10 +35,23 @@ ureq = "3.5"
 uuid.workspace = true
 # The terminal UI clanka shares with jfalava's other CLIs.
 jfalava-ui-clap = { version = "0.1.3", features = ["serde"] }
-signal-hook = { version = "0.4.6", default-features = false, features = ["iterator"] }
+ctrlc = "3.5.4"
 
-[target.'cfg(not(target_os = "macos"))'.dependencies]
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = { version = "1.1.0", default-features = false }
+# Key files written with an access list of their own and refused when others
+# can read them (setup.rs, create_new_private and Security).
+windows-sys = { version = "0.61.2", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_SystemServices",
+  "Win32_System_Threading",
+] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain"] }

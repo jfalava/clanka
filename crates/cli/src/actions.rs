@@ -308,7 +308,7 @@ pub fn fork(paths: &Paths, c: &mut Companion) -> Result<Forked> {
 /// renamed over it, so a reader never sees half of it.
 pub fn replace(path: &Path, text: &str) -> Result<()> {
     // A symlinked soul.md stays a link to the file it names.
-    let path = &std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let path = &dunce::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     let partial = path.with_extension("md.part");
     std::fs::write(&partial, text).with_context(|| format!("writing {}", partial.display()))?;
     if let Ok(meta) = std::fs::metadata(path) {

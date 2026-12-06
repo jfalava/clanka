@@ -295,11 +295,19 @@ impl Lore {
     }
 
     pub fn entry_path(&self, id: &str) -> PathBuf {
-        self.dir.join(format!("{id}.md"))
+        self.file(id, ".md")
     }
 
     pub fn ledger_path(&self, id: &str) -> PathBuf {
-        self.dir.join(format!("{id}.ledger.jsonl"))
+        self.file(id, ".ledger.jsonl")
+    }
+
+    /// The file of `id` with `extension`, one path component per segment so
+    /// it has the platform's separators.
+    fn file(&self, id: &str, extension: &str) -> PathBuf {
+        let mut path = self.dir.join(id.split('/').collect::<PathBuf>());
+        path.as_mut_os_string().push(extension);
+        path
     }
 
     /// Every entry ID in the directory, stubs included, sorted. Files whose
@@ -2277,6 +2285,22 @@ pub fn read_lore_tool() -> ToolSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_entrys_files_have_the_platforms_separators() {
+        let dir = PathBuf::from("lore");
+        let lore = Lore::new(dir.clone());
+        let at = dir.join("ashford");
+        // As strings: on Windows `Path` equality would take `/` for `\`.
+        assert_eq!(
+            lore.entry_path("ashford/manor").as_os_str(),
+            at.join("manor.md").as_os_str()
+        );
+        assert_eq!(
+            lore.ledger_path("ashford/manor").as_os_str(),
+            at.join("manor.ledger.jsonl").as_os_str()
+        );
+    }
 
     #[test]
     fn ids_and_grants() {

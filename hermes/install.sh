@@ -8,8 +8,9 @@
 # ~/Applications). The
 # release archive is checked against the release's SHA256SUMS before anything
 # is installed. Releases are for Linux on x86_64 or arm64 and macOS on Apple
-# Silicon. Then `clanka hermes refresh` gives every profile clanka made the new
-# plugin and restarts the gateway; arguments go to it, so
+# Silicon; on Windows, install.ps1 beside this file installs them. Then
+# `clanka hermes refresh` gives every profile clanka made the new plugin and
+# restarts the gateway; arguments go to it, so
 # `hermes/install.sh --no-restart` leaves the gateway running.
 #
 # Without a clone: curl -fsSL https://clanka.jfa.dev/install.sh | sh

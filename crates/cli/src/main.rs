@@ -51,7 +51,12 @@ const HELP: Styles = jfalava_ui_clap::HELP;
         \x20                                  [keys], [ui] and [diagnostics] settings\n  \
         ~/.local/share/clanka/           the databases, the embedding model and the\n\
         \x20                                  diagnostics log\n\n\
+        Files (Windows):\n  \
+        %LOCALAPPDATA%\\clanka\\config\\    the souls, lore, config.toml and keys, as in\n\
+        \x20                                  ~/.config/clanka above\n  \
+        %LOCALAPPDATA%\\clanka\\data\\      as ~/.local/share/clanka above\n\n\
         Environment:\n  \
+        CLANKA_HOME=<dir>                <dir>/config and <dir>/data in place of the above\n  \
         CLANKA_PROGRAM_STATUS=0          don't send program status to the terminal (OSC 7501)\n  \
         NO_COLOR=1                       no colors\n\n\
         Every command explains itself: `clanka help <command>`, `clanka <command> help` or \
@@ -67,14 +72,15 @@ enum Command {
     /// Create a new companion: a soul.md to edit, its database key and the embedding model.
     ///
     /// Downloads the embedding model if it is missing, then stores a random database key
-    /// in the Secret Service (service "clanka") and writes a soul.md template under
+    /// in the system's key store (the Secret Service on Linux, the login keychain on macOS,
+    /// Windows Credential Manager on Windows) and writes a soul.md template under
     /// ~/.config/clanka/souls/ with a fresh ID and doctor token. A download that fails makes
     /// nothing. The database itself is created the first time the companion opens. Prints
     /// the soul.md path that every other command takes.
     ///
-    /// On a machine with no Secret Service, put `[keys]` and `store = "file"` in
-    /// ~/.config/clanka/config.toml first: the key then goes in a file only you can read,
-    /// ~/.config/clanka/keys/<id>.key.
+    /// On a machine with no key store, put `[keys]` and `store = "file"` in
+    /// ~/.config/clanka/config.toml first: the key then goes in ~/.config/clanka/keys/<id>.key,
+    /// a file only you can read (mode 0600; on Windows only you, administrators and the system).
     #[command(after_long_help = "Example:\n  clanka init Nova\n  \
         clanka init Nova --from body.md     # a persona you or a model already wrote")]
     Init {
@@ -227,8 +233,8 @@ enum Command {
     },
     /// Set up the companion a `clanka export` directory holds.
     ///
-    /// Stores its key (in the Secret Service, or a key file with `[keys] store = "file"` in
-    /// config.toml), then copies its database and soul.md into place and opens it once to
+    /// Stores its key (in the system's key store, or a key file with `[keys] store = "file"`
+    /// in config.toml), then copies its database and soul.md into place and opens it once to
     /// check the key fits. Never overwrites: it refuses if a companion with that ID is
     /// already here. If its vectors came from another embedding model than this machine's
     /// config names, it says to run `clanka doctor reembed`.
@@ -303,8 +309,9 @@ enum Command {
     /// Run companions on Hermes: a profile per companion, and Nightshade, the agent that
     /// interviews you and makes one.
     ///
-    /// Needs the clanka plugin that hermes/install.sh installs under
-    /// ~/.hermes/plugins/clanka, and `hermes` on PATH. The commands drive the Hermes CLI
+    /// Needs the clanka plugin that hermes/install.sh (hermes\install.ps1 on Windows)
+    /// installs under plugins/clanka in Hermes's root (~/.hermes, %LOCALAPPDATA%\hermes on
+    /// Windows), and `hermes` on PATH. The commands drive the Hermes CLI
     /// and are safe to run again: they set the same values and rewrite the profile's
     /// SOUL.md. They work the same from a shell and from an agent's terminal inside Hermes.
     #[command(after_long_help = "Example:\n  \
@@ -485,8 +492,9 @@ enum DiagnosticsCommand {
     Send,
     /// Make the token the endpoint asks for, put away one you were given, or drop it.
     ///
-    /// The token is kept where the companions' database keys are: the Secret Service (the
-    /// login keychain on macOS), or keys/diagnostics.token beside config.toml with
+    /// The token is kept where the companions' database keys are: the system's key store
+    /// (the Secret Service on Linux, the login keychain on macOS, Windows Credential Manager
+    /// on Windows), or keys/diagnostics.token beside config.toml with
     /// `[keys] store = "file"`. It is never in config.toml.
     ///
     /// With --new, clanka makes the token itself and prints its SHA-256 hash. Give the hash
@@ -672,8 +680,8 @@ enum HermesCommand {
     /// Bring every profile clanka made up to the installed plugin, then restart the
     /// gateway.
     ///
-    /// hermes/install.sh and `clanka upgrade` replace the plugin under
-    /// ~/.hermes/plugins/clanka and run this, because each profile runs a copy of its own and a running gateway keeps the build
+    /// hermes/install.sh (hermes\install.ps1 on Windows) and `clanka upgrade` replace the
+    /// plugin under plugins/clanka in Hermes's root and run this, because each profile runs a copy of its own and a running gateway keeps the build
     /// it loaded. A profile with a soul in its clanka settings gets what `clanka hermes
     /// profile` does with that soul, on the model and the effort it has, and its memory
     /// task takes the replies' effort when it has none of its own; one whose SOUL.md
@@ -800,7 +808,7 @@ enum SoulCommand {
     /// Start a new companion from this soul.md and archive the old one.
     ///
     /// Archives the companion's database, which keeps everything but becomes read-only for
-    /// good, then gives the soul.md a new ID and a new database key in the Secret Service.
+    /// good, then gives the soul.md a new ID and a new database key in the system's key store.
     /// The next open starts the new companion with no memories, under the soul.md as it is
     /// now. Nothing is deleted. Works whether or not the persona changed; if it stops
     /// halfway, run it again.
@@ -897,16 +905,16 @@ fn main() -> ExitCode {
 /// the shell's next prompt would show clanka at work for good. It also takes
 /// the live row off the screen, which would be left under the prompt.
 fn stop_on_interrupt(session: status::Session) {
-    use signal_hook::consts::SIGINT;
-    let Ok(mut signals) = signal_hook::iterator::Signals::new([SIGINT]) else {
-        return;
+    // What a shell reports for a command Ctrl-C ended: 128 + SIGINT on Unix,
+    // STATUS_CONTROL_C_EXIT on Windows.
+    const INTERRUPTED: i32 = if cfg!(windows) {
+        0xC000_013A_u32 as i32
+    } else {
+        130
     };
-    std::thread::spawn(move || {
-        if signals.forever().next().is_some() {
-            session.close(Outcome::Idle);
-            // What a shell reports for a command Ctrl-C ended.
-            std::process::exit(128 + SIGINT);
-        }
+    let _ = ctrlc::set_handler(move || {
+        session.close(Outcome::Idle);
+        std::process::exit(INTERRUPTED);
     });
 }
 

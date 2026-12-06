@@ -275,20 +275,24 @@ fn edit(lore: &Lore, id: &str) -> Result<()> {
     })?;
     let editor = std::env::var("VISUAL")
         .or_else(|_| std::env::var("EDITOR"))
-        .unwrap_or_else(|_| "vi".into());
+        .unwrap_or_else(|_| if cfg!(windows) { "notepad" } else { "vi" }.into());
     let scratch = std::env::temp_dir().join(format!(
         "clanka-lore-{}-{}.md",
         id.replace('/', "-"),
         std::process::id()
     ));
     std::fs::write(&scratch, &text)?;
-    let status = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(format!("{editor} \"$1\""))
-        .arg("sh")
-        .arg(&scratch)
-        .status()
-        .with_context(|| format!("running {editor}"))?;
+    // sh gets the file as $1, so nothing in its path is read as shell; cmd
+    // has no arguments of its own, so the path is quoted into the line.
+    let status = if cfg!(windows) {
+        crate::soul::shell(&format!("{editor} \"{}\"", scratch.display())).status()
+    } else {
+        crate::soul::shell(&format!("{editor} \"$1\""))
+            .arg("sh")
+            .arg(&scratch)
+            .status()
+    }
+    .with_context(|| format!("running {editor}"))?;
     let edited = std::fs::read_to_string(&scratch)?;
     if !status.success() {
         let _ = std::fs::remove_file(&scratch);

@@ -423,3 +423,42 @@ fn lore_with_an_error_it_reads_refuses_the_companion() {
     entry("w/barrier.md", "The Barrier", "barrier");
     to_talk().unwrap();
 }
+
+/// `CLANKA_HOME` is where clanka reads and writes, on every platform: `list`
+/// finds the soul.md under it, and the command is noted in the diagnostics
+/// log under it. Harmless if the override broke: `list` changes nothing.
+#[test]
+fn clanka_home_is_where_clanka_reads_and_writes() {
+    let home = tempfile::tempdir().unwrap();
+    let souls = home.path().join("config").join("souls");
+    std::fs::create_dir_all(&souls).unwrap();
+    let id = uuid::Uuid::now_v7();
+    std::fs::write(
+        souls.join(format!("{id}.md")),
+        format!(
+            "+++\nid = \"{id}\"\nname = \"Nova\"\ncontrariness = 0.5\npersistence = 0.5\n\
+             time_sense = false\nrecall_window = 2\ndrift = 0.3\ntired_at = 0.7\n\
+             sleep_at = 0.9\npushback_window = 20\ndoctor_token = \"0123456789abcdef0123\"\n\
+             +++\n# Nova\n"
+        ),
+    )
+    .unwrap();
+
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_clanka"))
+        .arg("list")
+        .env("CLANKA_HOME", home.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let listed = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        listed.contains("Nova") && listed.contains(&id.to_string()),
+        "{listed}"
+    );
+    let log = lines(&home.path().join("data").join("diagnostics.jsonl"));
+    assert_eq!(log.len(), 1, "{log:?}");
+}

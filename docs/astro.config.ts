@@ -21,6 +21,7 @@ const nimbusConfig = defineNimbusConfig({
     overviewLabel: "Overview",
     items: [
       "getting-started",
+      "building",
       {
         label: "Souls",
         items: ["souls/creating-a-soul", "souls/writing-a-persona", "souls/traits"],
@@ -47,6 +48,7 @@ const nimbusConfig = defineNimbusConfig({
         items: ["plugins/hermes", "plugins/mcp"],
       },
       "configuration",
+      "windows",
       {
         label: "App",
         items: [

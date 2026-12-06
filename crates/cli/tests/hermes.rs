@@ -1,47 +1,16 @@
 //! `clanka hermes profile` and `clanka hermes refresh` against a stand-in for
 //! the `hermes` CLI, so no real Hermes is needed or touched.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::OnceLock;
 
-/// A `hermes` that makes and deletes profiles under `$HERMES_HOME`, has no
-/// config set, and cannot enable a plugin.
-const HERMES: &str = r#"#!/bin/sh
-if [ "$1" = -p ]; then shift 2; fi
-case "$1 $2" in
-"profile create") mkdir -p "$HERMES_HOME/profiles/$3" && : > "$HERMES_HOME/profiles/$3/config.yaml" ;;
-"profile delete") rm -r "$HERMES_HOME/profiles/$4" ;;
-"config get") echo "Config key not set"; exit 1 ;;
-"plugins enable") echo "no uv.lock" >&2; exit 1 ;;
-esac
-"#;
-
-/// A `hermes` whose config is a profile's soul setting, read from the
-/// profile's `soul` file, and any key the profile has a file named after. It
-/// notes what a profile is set in its `sets` file and a gateway restart in
-/// `$HERMES_HOME/calls`.
-const SETTLED_HERMES: &str = r#"#!/bin/sh
-dir=$HERMES_HOME
-if [ "$1" = -p ]; then dir=$HERMES_HOME/profiles/$2; shift 2; fi
-case "$1 $2" in
-"config get")
-    [ "$3" = plugins.entries.clanka.settings.soul ] && [ -f "$dir/soul" ] && exec cat "$dir/soul"
-    [ -f "$dir/$3" ] && exec cat "$dir/$3"
-    echo "Config key not set"; exit 1 ;;
-"config set") shift 2; echo "$*" >> "$dir/sets" ;;
-"gateway restart") echo "hermes gateway restart" >> "$HERMES_HOME/calls" ;;
-esac
-"#;
-
-/// A `systemctl` that lists the units in `$HERMES_HOME/units`, none without
-/// the file, and notes anything else it is asked in `$HERMES_HOME/calls`.
-const SYSTEMCTL: &str = r#"#!/bin/sh
-case "$*" in
-*list-units*) [ -f "$HERMES_HOME/units" ] && cat "$HERMES_HOME/units" ;;
-*) echo "systemctl $*" >> "$HERMES_HOME/calls" ;;
-esac
-"#;
+/// The extension's file name, as `clanka hermes` looks for it.
+const EXTENSION: &str = if cfg!(windows) {
+    "_clanka.pyd"
+} else {
+    "_clanka.abi3.so"
+};
 
 /// A Hermes root under `dir` with the clanka plugin installed, each file
 /// holding "new".
@@ -49,18 +18,40 @@ fn hermes_home(dir: &Path) -> PathBuf {
     let home = dir.join("hermes");
     let plugin = home.join("plugins").join("clanka");
     std::fs::create_dir_all(&plugin).unwrap();
-    for file in ["plugin.yaml", "__init__.py", "_clanka.abi3.so"] {
+    for file in ["plugin.yaml", "__init__.py", EXTENSION] {
         std::fs::write(plugin.join(file), "new").unwrap();
     }
     home
 }
 
-/// Puts the stand-in `name` in `dir/bin`.
-fn stand_in(dir: &Path, name: &str, script: &str) {
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(bin.join(name), script).unwrap();
-    std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+/// `tests/hermes/stand_in.rs`, compiled once per run.
+fn compiled_stand_in() -> &'static Path {
+    static STAND_IN: OnceLock<PathBuf> = OnceLock::new();
+    STAND_IN.get_or_init(|| {
+        let out = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("stand_in{}", std::env::consts::EXE_SUFFIX));
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/hermes/stand_in.rs");
+        let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+        let compiled = Command::new(rustc)
+            .args(["--edition", "2024", "-o"])
+            .arg(&out)
+            .arg(&source)
+            .output()
+            .unwrap();
+        assert!(compiled.status.success(), "{compiled:?}");
+        out
+    })
+}
+
+/// Puts the stand-in in `bin` as `name`; a `hermes` behaves as `flavour`
+/// says (see `tests/hermes/stand_in.rs`).
+fn stand_in(bin: &Path, name: &str, flavour: Option<&str>) {
+    std::fs::create_dir_all(bin).unwrap();
+    let program = bin.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(compiled_stand_in(), &program).unwrap();
+    if let Some(flavour) = flavour {
+        std::fs::write(program.with_extension("flavour"), flavour).unwrap();
+    }
 }
 
 /// Nova's soul.md in `dir`.
@@ -80,16 +71,16 @@ fn soul(dir: &Path) -> PathBuf {
     soul
 }
 
-/// `clanka hermes args…` with the stand-ins in `dir/bin` first on PATH.
+/// `clanka hermes args…` with only the stand-ins in `dir/bin` on PATH.
 fn clanka_hermes(dir: &Path, home: &Path, args: &[&str]) -> Output {
-    let mut path = vec![dir.join("bin")];
-    path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
     Command::new(env!("CARGO_BIN_EXE_clanka"))
         .arg("hermes")
         .args(args)
         .env("HERMES_HOME", home)
+        .env("CLANKA_HOME", dir.join("clanka"))
         .env("HOME", dir)
-        .env("PATH", std::env::join_paths(&path).unwrap())
+        // Only the stand-ins, so a real Hermes on this machine is never run.
+        .env("PATH", dir.join("bin"))
         .output()
         .unwrap()
 }
@@ -98,7 +89,7 @@ fn clanka_hermes(dir: &Path, home: &Path, args: &[&str]) -> Output {
 fn hermes_profile_that_fails_removes_only_a_profile_it_made() {
     let dir = tempfile::tempdir().unwrap();
     let home = hermes_home(dir.path());
-    stand_in(dir.path(), "hermes", HERMES);
+    stand_in(&dir.path().join("bin"), "hermes", Some("plain"));
     let soul = soul(dir.path());
     let run = || {
         let output = clanka_hermes(
@@ -127,11 +118,36 @@ fn hermes_profile_that_fails_removes_only_a_profile_it_made() {
 }
 
 #[test]
+fn hermes_off_path_is_run_from_where_its_installer_puts_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = hermes_home(dir.path());
+    let installed = if cfg!(windows) {
+        home.join("bin")
+    } else {
+        dir.path().join(".local").join("bin")
+    };
+    stand_in(&installed, "hermes", Some("plain"));
+    // PATH is an empty directory.
+    std::fs::create_dir_all(dir.path().join("bin")).unwrap();
+    let soul = soul(dir.path());
+
+    let output = clanka_hermes(
+        dir.path(),
+        &home,
+        &["profile", "nova", soul.to_str().unwrap()],
+    );
+    // Only the stand-in answers this way: it made the profile and refused the plugin.
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains("no uv.lock"), "{error}");
+    assert!(error.contains("removed again"), "{error}");
+}
+
+#[test]
 fn hermes_refresh_updates_the_profiles_clanka_made_and_restarts_what_runs_them() {
     let dir = tempfile::tempdir().unwrap();
     let home = hermes_home(dir.path());
-    stand_in(dir.path(), "hermes", SETTLED_HERMES);
-    stand_in(dir.path(), "systemctl", SYSTEMCTL);
+    stand_in(&dir.path().join("bin"), "hermes", Some("settled"));
+    stand_in(&dir.path().join("bin"), "systemctl", None);
     let soul = soul(dir.path());
     let read = |path: &Path| std::fs::read_to_string(path).unwrap();
     let profile = |name: &str| {
@@ -143,7 +159,7 @@ fn hermes_refresh_updates_the_profiles_clanka_made_and_restarts_what_runs_them()
     // A companion on the build before this one, someone's own profile, and
     // Nightshade under another name with the last build's SOUL.md.
     let nova = profile("nova");
-    let extension = nova.join("plugins").join("clanka").join("_clanka.abi3.so");
+    let extension = nova.join("plugins").join("clanka").join(EXTENSION);
     std::fs::create_dir_all(extension.parent().unwrap()).unwrap();
     std::fs::write(&extension, "old").unwrap();
     std::fs::write(nova.join("soul"), format!("{:?}\n", soul.to_str().unwrap())).unwrap();
@@ -201,7 +217,7 @@ fn hermes_refresh_gives_the_memory_task_the_reply_effort_unless_it_has_one() {
     const MEMORY: &str = "auxiliary.clanka_memory.reasoning_effort";
     let dir = tempfile::tempdir().unwrap();
     let home = hermes_home(dir.path());
-    stand_in(dir.path(), "hermes", SETTLED_HERMES);
+    stand_in(&dir.path().join("bin"), "hermes", Some("settled"));
     let soul = soul(dir.path());
     // A companion's profile whose config has these keys, as `config get` prints them.
     let profile = |name: &str, config: &[(&str, &str)]| {

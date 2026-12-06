@@ -1,0 +1,151 @@
+---
+title: Windows
+description: What is different on Windows, from the installer and where the files are to the key store, Hermes and restoring a snapshot.
+---
+
+clanka needs Windows 10 2004 (build 19041) or later, on x64. Everything
+else in these docs holds on Windows too, except what this page lists. The
+examples elsewhere use Linux paths such as `~/.config/clanka/souls/<id>.md`;
+on Windows read them as the paths below.
+
+## Install
+
+In PowerShell (Windows PowerShell 5.1 or PowerShell 7):
+
+```powershell
+irm https://clanka.jfa.dev/install.ps1 | iex
+```
+
+The script checks the machine first and installs nothing when it is not x64,
+when Windows is older than build 19041, or when the Visual C++ runtime is
+missing. It then prints the command that installs the runtime:
+
+```powershell
+winget install --id Microsoft.VCRedist.2015+.x64 --exact
+```
+
+Then it does what [the Linux and macOS installer](/plugins/hermes/#install-the-plugin)
+does:
+
+- downloads the latest [release](https://github.com/jfalava/clanka/releases)
+  and checks it against the release's `SHA256SUMS`, installing nothing when
+  it does not match,
+- installs `clanka.exe` under `%LOCALAPPDATA%\clanka\bin` (`CLANKA_BIN_DIR`
+  picks another directory) and adds that directory to your user `PATH`,
+  unless `CLANKA_NO_MODIFY_PATH` is set. Open a new terminal to use it.
+- installs the [Hermes plugin](/plugins/hermes/) under
+  `%LOCALAPPDATA%\hermes\plugins\clanka` (under `HERMES_HOME` when that is set),
+- installs the soul-writer skill under `.agents\skills\clanka-soul-writer` in
+  your profile,
+- runs [`clanka hermes refresh`](/cli/hermes/#refresh). Arguments after the
+  script's name go to it, so `hermes\install.ps1 --no-restart` leaves the
+  gateway running.
+
+From a clone, `hermes\install.ps1 -Source` builds the checkout and installs
+that instead. `-From <url>` downloads the archive and `SHA256SUMS` from
+`<url>` instead of the latest release; the checksum is still checked.
+
+## Build
+
+[Building from source](/building/#windows) lists what building on Windows
+needs.
+
+## Files
+
+Config and data live in `%LOCALAPPDATA%\clanka`, on this machine only: a
+roaming profile does not copy the databases or the embedding model.
+
+| Path                                   | What it holds                                                          |
+| -------------------------------------- | ---------------------------------------------------------------------- |
+| `%LOCALAPPDATA%\clanka\config\`        | `config.toml`, `souls\`, `lore\` and `keys\`, as `~/.config/clanka/`.  |
+| `%LOCALAPPDATA%\clanka\data\`          | The databases, the embedding model, snapshots and the diagnostics log. |
+| `%LOCALAPPDATA%\clanka\bin\clanka.exe` | The CLI, where the installer puts it.                                  |
+
+`CLANKA_HOME` moves everything, on every system: with it set, config is in
+`%CLANKA_HOME%\config` and data in `%CLANKA_HOME%\data`.
+
+## Keys
+
+`clanka init` stores a companion's database key in Windows Credential
+Manager, as a generic credential named `<id>.clanka`. The diagnostics upload
+token is `diagnostics-upload-token.clanka`. Both show in
+`cmdkey /list`.
+
+With `[keys] store = "file"`, the key goes in
+`%LOCALAPPDATA%\clanka\config\keys\<id>.key` instead. On Linux and macOS
+that file is mode 0600 and clanka refuses one that others can read. On
+Windows clanka writes the file with permissions of its own: only you,
+administrators and the system can read it, whatever its folder allows. The
+diagnostics upload token and the key in a [`clanka export`](/cli/export/)
+directory are written the same way.
+
+clanka refuses a key file, or the upload token, that anyone else can read,
+by any permission, inherited or not, or that someone else owns. A key file
+you copied in yourself takes the permissions of its folder, which on a
+default profile are the same three and pass; where a program has given
+another group access to `%LOCALAPPDATA%`, it is refused. The error names who
+else can read the file and prints the commands that make it yours alone, to
+run in order:
+
+```bat
+icacls "<file>" /reset
+icacls "<file>" /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F *<your SID>:F
+```
+
+A file someone else owns needs `icacls "<file>" /setowner *<your SID>` first,
+which may need an administrator's prompt. A drive without permissions, such
+as FAT or exFAT, cannot keep a key file private, and clanka refuses one
+there. The key in a `clanka export` directory is not checked when
+[`clanka import`](/cli/import/) reads it.
+
+The other files clanka writes take the permissions of their folder, which on
+a default profile only you, administrators and the system can read: the
+databases and their snapshots, each `soul.md`, the diagnostics log and the
+`.env` it writes into a Hermes profile. A program that grants another group
+access to `%LOCALAPPDATA%` gives that group those files too.
+
+A program that runs without you logged on, such as a scheduled task set to
+run whether or not you are, may not reach Credential Manager. Keep the keys
+of the companions it needs in files.
+
+## Hermes
+
+The plugin is for Hermes Agent installed with its own installer, which puts
+Hermes in `%LOCALAPPDATA%\hermes`. A Hermes installed another way, such as an
+MSIX package, has not been tried.
+
+- The extension is `_clanka.pyd` instead of `_clanka.abi3.so`.
+- clanka runs the first `hermes.exe` on the `PATH`, else
+  `%LOCALAPPDATA%\hermes\bin\hermes.exe`.
+- Hermes's agent runs commands in Git Bash, so
+  [Nightshade](/plugins/hermes/#let-nightshade-write-the-soul) writes
+  clanka's path with forward slashes.
+- Deleting a companion's profile takes two tries while the gateway serves
+  it. Windows keeps a loaded `_clanka.pyd` from being deleted, so
+  `hermes profile delete <profile>` fails with "Access is denied" on that
+  file; it still stops the gateway serving the profile. Then run
+  `hermes gateway restart`, so no process has the file loaded, and run
+  `hermes profile delete <profile>` again.
+
+## Restoring a snapshot
+
+Windows will not replace a file another program has open. So
+[`clanka doctor restore`](/cli/doctor/#restore) refuses, and changes nothing,
+while the Hermes gateway, `clanka chat`, `clanka mcp` or any other program
+has the companion open. Stop it, then restore again. On Linux and macOS the
+restore goes ahead, and the other program stops using the companion until it
+is restarted.
+
+## Upgrading
+
+[`clanka upgrade`](/cli/upgrade/) works as on Linux. Windows will not replace
+a program while it runs, or an extension a running gateway has loaded, so
+the old file is renamed to `.clanka.exe.<id>.old` (or `._clanka.pyd.<id>.old`)
+beside the new one. The next upgrade or install deletes it once nothing has
+it open.
+
+## Not on Windows
+
+- [Clanka Desktop](/app/), which is macOS only.
+- Windows on ARM64. The x64 build may run under emulation; nobody has tried.
+- A signed release.

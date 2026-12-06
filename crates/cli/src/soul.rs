@@ -218,6 +218,25 @@ pub(crate) fn lint_draft(name: &str, body: &str) -> Lint {
     }
 }
 
+/// A command line the user wrote, run through their shell as written: `sh -c`
+/// on Unix, `cmd /S /C` on Windows, which takes the line between the outer
+/// quotes as it is.
+pub(crate) fn shell(line: &str) -> std::process::Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut command = std::process::Command::new("cmd");
+        command.raw_arg("/S /C").raw_arg(format!("\"{line}\""));
+        command
+    }
+    #[cfg(not(windows))]
+    {
+        let mut command = std::process::Command::new("sh");
+        command.arg("-c").arg(line);
+        command
+    }
+}
+
 /// Runs a `--writer` command with the whole request as one prompt on stdin: the
 /// system prompt, then each message, a later round's draft marked as such. What
 /// it prints is the reply.
@@ -227,7 +246,7 @@ pub(crate) fn write_through(
 ) -> Result<String> {
     use clanka_core::deps::Role;
     use std::io::Write;
-    use std::process::{Command as Process, Stdio};
+    use std::process::Stdio;
     let mut prompt = request.system.clone();
     for m in &request.messages {
         prompt.push_str("\n\n");
@@ -236,8 +255,7 @@ pub(crate) fn write_through(
         }
         prompt.push_str(&m.content);
     }
-    let mut child = Process::new("sh")
-        .args(["-c", command])
+    let mut child = shell(command)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -602,6 +620,25 @@ pub fn lint_text(report: &Lint, path: &Path, lines: Option<ui::Ui>) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_writer_command_runs_through_the_shell_with_the_prompt_on_stdin() {
+        use clanka_core::deps::{LlmMessage, LlmRequest, Role};
+        let request = LlmRequest {
+            system: "pear\napple".into(),
+            messages: vec![LlmMessage {
+                role: Role::User,
+                content: "mango".into(),
+                tool_calls: Vec::new(),
+                tool_call_id: None,
+            }],
+            tools: Vec::new(),
+            temperature: 0.0,
+        };
+        let reply = super::write_through("sort", &request).unwrap();
+        let lines: Vec<_> = reply.lines().filter(|l| !l.is_empty()).collect();
+        assert_eq!(lines, ["apple", "mango", "pear"]);
+    }
+
     #[test]
     fn a_fork_changes_only_the_frontmatter_id() {
         let (old, new) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());

@@ -313,6 +313,8 @@ fn an_open_handle_takes_up_a_persona_settled_elsewhere() {
 /// A restore swaps the database file under a host's open handle. The recall
 /// tool then refuses, as a turn does, instead of searching the file that was
 /// swapped out.
+// Unix only: Windows refuses to replace an open database, so there is no swap
+// to notice.
 #[cfg(unix)]
 #[test]
 fn recall_refuses_once_the_database_is_replaced() {

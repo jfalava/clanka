@@ -12,6 +12,7 @@
     "src/content/docs/app/tidy.mdx",
     "src/content/docs/app/toolbox.mdx",
     "src/content/docs/app/updates.mdx",
+    "src/content/docs/building.mdx",
     "src/content/docs/cli/chat.mdx",
     "src/content/docs/cli/debug.mdx",
     "src/content/docs/cli/diagnostics.mdx",
@@ -50,6 +51,7 @@
     "src/content/docs/plugins/mcp.mdx",
     "src/content/docs/souls/creating-a-soul.mdx",
     "src/content/docs/souls/traits.mdx",
-    "src/content/docs/souls/writing-a-persona.mdx"
+    "src/content/docs/souls/writing-a-persona.mdx",
+    "src/content/docs/windows.mdx"
   ]
 }

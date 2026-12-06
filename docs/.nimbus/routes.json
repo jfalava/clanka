@@ -90,6 +90,9 @@
     "/app/updates/index.md",
     "/app/updates/index.mdx",
     "/apple-touch-icon.png",
+    "/building",
+    "/building/index.md",
+    "/building/index.mdx",
     "/cli",
     "/cli/chat",
     "/cli/chat/index.md",
@@ -177,6 +180,7 @@
     "/getting-started/index.md",
     "/getting-started/index.mdx",
     "/index.md",
+    "/install.ps1",
     "/install.sh",
     "/licenses",
     "/licenses/index.md",
@@ -212,6 +216,7 @@
     "/og/app/tidy.png",
     "/og/app/toolbox.png",
     "/og/app/updates.png",
+    "/og/building.png",
     "/og/cli.png",
     "/og/cli/chat.png",
     "/og/cli/debug.png",
@@ -251,6 +256,7 @@
     "/og/souls/creating-a-soul.png",
     "/og/souls/traits.png",
     "/og/souls/writing-a-persona.png",
+    "/og/windows.png",
     "/plugins/hermes",
     "/plugins/hermes/index.md",
     "/plugins/hermes/index.mdx",
@@ -269,7 +275,10 @@
     "/souls/traits/index.mdx",
     "/souls/writing-a-persona",
     "/souls/writing-a-persona/index.md",
-    "/souls/writing-a-persona/index.mdx"
+    "/souls/writing-a-persona/index.mdx",
+    "/windows",
+    "/windows/index.md",
+    "/windows/index.mdx"
   ],
   "redirects": [],
   "redirectPages": [],
@@ -278,5 +287,5 @@
     "docs": ""
   },
   "opaqueNamespaces": [],
-  "builtAt": "2026-12-05T13:20:43.110Z"
+  "builtAt": "2026-12-06T01:56:22.788Z"
 }

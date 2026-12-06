@@ -25,6 +25,12 @@ pub enum Error {
          deleted, put it back first: a restart without it starts an empty memory"
     )]
     DatabaseGone(PathBuf),
+    /// Windows will not replace a database another process has open.
+    #[error(
+        "another program has {0} open, such as the Hermes gateway, `clanka chat` or `clanka mcp`; \
+         nothing was restored. Stop it, then restore again"
+    )]
+    InUse(PathBuf),
     #[error("cannot read {path}: {source}")]
     Io {
         path: PathBuf,

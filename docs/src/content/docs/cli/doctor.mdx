@@ -333,6 +333,10 @@ Every process that has the companion open (a Hermes gateway, `clanka chat`,
 `clanka mcp`) answers nothing from it until it is started again.
 [`clanka hermes restart`](/cli/hermes/#restart) restarts the gateway.
 
+On Windows, which will not replace a file another program has open, the
+restore is refused instead while any of them has the companion open, and
+nothing changes. Stop them first; see [Windows](/windows/#restoring-a-snapshot).
+
 ### `<name>`
 
 The snapshot's name, as [`clanka doctor snapshots`](#snapshots) lists it.
