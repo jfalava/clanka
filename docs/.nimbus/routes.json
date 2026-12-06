@@ -170,6 +170,16 @@
     "/conversations/talking",
     "/conversations/talking/index.md",
     "/conversations/talking/index.mdx",
+    "/developing/llms.txt",
+    "/developing/prerequisites/linux",
+    "/developing/prerequisites/linux/index.md",
+    "/developing/prerequisites/linux/index.mdx",
+    "/developing/prerequisites/macos",
+    "/developing/prerequisites/macos/index.md",
+    "/developing/prerequisites/macos/index.mdx",
+    "/developing/prerequisites/windows",
+    "/developing/prerequisites/windows/index.md",
+    "/developing/prerequisites/windows/index.mdx",
     "/favicon-16x16.png",
     "/favicon-32x32.png",
     "/favicon.ico",
@@ -239,6 +249,9 @@
     "/og/conversations/notation.png",
     "/og/conversations/sleep.png",
     "/og/conversations/talking.png",
+    "/og/developing/prerequisites/linux.png",
+    "/og/developing/prerequisites/macos.png",
+    "/og/developing/prerequisites/windows.png",
     "/og/getting-started.png",
     "/og/licenses.png",
     "/og/lore/reading.png",
@@ -283,5 +296,5 @@
     "docs": ""
   },
   "opaqueNamespaces": [],
-  "builtAt": "2026-12-05T21:52:42.100Z"
+  "builtAt": "2026-12-06T00:51:30.979Z"
 }
