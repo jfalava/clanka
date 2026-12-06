@@ -380,6 +380,14 @@ fn or_undo(home: &Path, profile: &str, created: bool, set_up: Result<()>) -> Res
             "the {profile} profile is only partly updated; run this again once the cause is fixed"
         )));
     }
+    // On Windows the delete fails while the gateway has the profile's
+    // extension loaded; the failed delete stops it serving the profile, and
+    // after a restart nothing holds the file.
+    let restart = if cfg!(windows) {
+        "`hermes gateway restart`, then "
+    } else {
+        ""
+    };
     Err(
         match hermes(home, None, &["profile", "delete", "--yes", profile]) {
             Ok(()) => error.context(format!(
@@ -387,7 +395,7 @@ fn or_undo(home: &Path, profile: &str, created: bool, set_up: Result<()>) -> Res
             )),
             Err(delete) => error.context(format!(
                 "setting up the {profile} profile failed and the half-made profile could not be \
-                 removed ({delete:#}); remove it with `hermes profile delete {profile}`"
+                 removed ({delete:#}); remove it with {restart}`hermes profile delete {profile}`"
             )),
         },
     )

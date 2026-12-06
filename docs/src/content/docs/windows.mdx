@@ -129,6 +129,12 @@ MSIX package, has not been tried.
 - Hermes's agent runs commands in Git Bash, so
   [Nightshade](/plugins/hermes/#let-nightshade-write-the-soul) writes
   clanka's path with forward slashes.
+- Deleting a companion's profile takes two tries while the gateway serves
+  it. Windows keeps a loaded `_clanka.pyd` from being deleted, so
+  `hermes profile delete <profile>` fails with "Access is denied" on that
+  file; it still stops the gateway serving the profile. Then run
+  `hermes gateway restart`, so no process has the file loaded, and run
+  `hermes profile delete <profile>` again.
 
 ## Restoring a snapshot
 
