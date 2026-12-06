@@ -135,13 +135,18 @@ cargo test --workspace --exclude clanka-app
 ```
 
 The tests need no model provider, keyring, Hermes or network. CI's `rust` job
-runs the same three commands on Linux, and its `windows` job the lint and
-tests on Windows (`windows-2025`), from the runner's PowerShell: under Git
-Bash `perl` is MSYS's, which fails the vendored OpenSSL's Configure. Building
-on Windows needs Visual Studio Build Tools with the C++ workload, Strawberry
-Perl (or another Perl that OpenSSL accepts) with NASM on `PATH`, and a Python
-3.11 or later for `crates/py` (`PYO3_PYTHON` names it when `python` is not on
-`PATH`).
+runs the same three commands on Linux, its `macos` job the lint and tests on
+macOS, and its `windows` job the lint and tests on Windows (`windows-2025`),
+from the runner's PowerShell: under Git Bash `perl` is MSYS's, which fails the
+vendored OpenSSL's Configure. Building on Windows needs Visual Studio Build
+Tools with the C++ workload, Strawberry Perl (or another Perl that OpenSSL
+accepts) with NASM on `PATH`, and a Python 3.11 or later for `crates/py`
+(`PYO3_PYTHON` names it when `python` is not on `PATH`).
+
+CI runs on pushes to `main` and `stable` and on pull requests into them. A
+release is tagged on `stable`: the version bump lands on `main`, a pull
+request from `main` into `stable` is merged, and then `v<version>` is tagged;
+the release workflow refuses a tag whose commit is not on `stable`.
 
 The app is macOS only. Build `clanka` beside it, which it runs as `clanka rpc`
 for the companions on this Mac:
@@ -154,12 +159,12 @@ cargo test -p clanka-app            # headless: no window, no clanka rpc
 target/debug/clanka-app --snap app.png --scene overview --size 1100x720
 ```
 
-CI's `app` job builds, lints and tests it on a macOS runner: the owner's Mac,
-a self-hosted runner labelled `clanka-mac`, when it is online, else GitHub's
-`macos-15`. The `mac` job picks, with the `RUNNERS_TOKEN` secret, a
-fine-grained token that can read this repository's Administration; without
-it every macOS job runs on GitHub. The release's macOS build picks the same
-way.
+CI's `app` job builds, lints and tests it, and `macos` lints and tests the
+rest, on a macOS runner: the owner's Mac, a self-hosted runner labelled
+`clanka-mac`, when it is online, else GitHub's `macos-15`. The `mac` job
+picks, with the `RUNNERS_TOKEN` secret, a fine-grained token that can read
+this repository's Administration; without it every macOS job runs on GitHub.
+The release's macOS build picks the same way.
 `crates/app/bundle.sh target/release <dir>` makes `<dir>/Clanka.app` from a
 release build, as the release workflow does; `hermes/install.sh --source`
 installs one from the checkout.

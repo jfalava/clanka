@@ -26,7 +26,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # The whole history, so the next step can see the tag's commit in `stable`'s.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # Releases come from `stable` only: main is promoted to it by a pull request, merged,
+      # and the tag goes on a commit it then holds. This asks about the commit checked out,
+      # so a tag with a message and a plain one are the same. A tag pushed before the
+      # promotion fails here; re-run the workflow once the pull request is merged.
+      - name: The tag is on stable
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/stable; then
+            echo "::error::$GITHUB_REF_NAME is $(git rev-parse --short HEAD), which is not on stable; promote main to stable first"
+            exit 1
+          fi
       - name: The tag, Cargo.toml and plugin.yaml name one version
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
