@@ -31,12 +31,8 @@ Later, [`clanka upgrade`](/cli/upgrade/) installs a newer release.
 
 ## Build
 
-On any other machine, or to run your own changes, build from source. You
-need Rust 1.95, a C toolchain and `perl` (for the vendored OpenSSL); the
-prerequisites for [Linux](/developing/prerequisites/linux/),
-[macOS](/developing/prerequisites/macos/) and
-[Windows](/developing/prerequisites/windows/) say exactly what. On Windows,
-see [Windows](/windows/#build) first.
+On any other machine, or to run your own changes, install what
+[Building from source](/building/) lists for your system, then:
 
 ```sh
 git clone https://github.com/jfalava/clanka.git
@@ -44,10 +40,8 @@ cd clanka
 cargo build --release -p clanka
 ```
 
-The binary is `target/release/clanka`. Put it on your `PATH`.
-
-Python 3.11 or newer is needed only for `crates/py`, the bindings the
-[Hermes plugin](/plugins/hermes/) uses.
+The binary is `target/release/clanka` (`target\release\clanka.exe` on
+Windows). Put it on your `PATH`.
 
 ## Create a companion
 

@@ -137,12 +137,8 @@ cargo test --workspace --exclude clanka-app
 The tests need no model provider, keyring, Hermes or network. CI's `rust` job
 runs the same three commands on Linux, its `macos` job the lint and tests on
 macOS, and its `windows` job the lint and tests on Windows (`windows-2025`),
-from the runner's PowerShell: under Git Bash `perl` is MSYS's, which fails the
-vendored OpenSSL's Configure. What each system needs to build is in the docs'
-Prerequisites for
-[Windows](https://clanka.jfa.dev/developing/prerequisites/windows/),
-[macOS](https://clanka.jfa.dev/developing/prerequisites/macos/) and
-[Linux](https://clanka.jfa.dev/developing/prerequisites/linux/).
+in PowerShell. What each system needs to build is in the docs'
+[Building from source](https://clanka.jfa.dev/building/).
 
 CI runs on pushes to `main` and `stable` and on pull requests into them. A
 release is tagged on `stable`: the version bump lands on `main`, a pull
