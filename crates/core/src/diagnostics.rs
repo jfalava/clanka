@@ -320,6 +320,7 @@ impl Error {
             Error::SchemaTooNew { .. } => "schema_too_new",
             Error::NoWal { .. } => "no_wal",
             Error::DatabaseGone(_) => "database_gone",
+            Error::InUse(_) => "in_use",
             Error::Io { .. } => "io",
             Error::Soul(_) => "soul",
             Error::CompanionMismatch { .. } => "companion_mismatch",

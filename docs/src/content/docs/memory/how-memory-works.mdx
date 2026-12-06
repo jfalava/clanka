@@ -4,8 +4,8 @@ description: How a companion writes memories, how deeply they are kept, and how 
 ---
 
 Each companion has one encrypted database (SQLCipher) under
-`~/.local/share/clanka/`. Its key is in the Secret Service, or in a key file
-when [`[keys]`](/configuration/#keys) says so. The database holds the
+`~/.local/share/clanka/`. Its key is in the system's key store, or in a key
+file when [`[keys]`](/configuration/#keys) says so. The database holds the
 transcript, the memories, the companion's mood and a log of every write.
 
 ## Writing

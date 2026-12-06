@@ -170,6 +170,16 @@
     "/conversations/talking",
     "/conversations/talking/index.md",
     "/conversations/talking/index.mdx",
+    "/developing/llms.txt",
+    "/developing/prerequisites/linux",
+    "/developing/prerequisites/linux/index.md",
+    "/developing/prerequisites/linux/index.mdx",
+    "/developing/prerequisites/macos",
+    "/developing/prerequisites/macos/index.md",
+    "/developing/prerequisites/macos/index.mdx",
+    "/developing/prerequisites/windows",
+    "/developing/prerequisites/windows/index.md",
+    "/developing/prerequisites/windows/index.mdx",
     "/favicon-16x16.png",
     "/favicon-32x32.png",
     "/favicon.ico",
@@ -177,6 +187,7 @@
     "/getting-started/index.md",
     "/getting-started/index.mdx",
     "/index.md",
+    "/install.ps1",
     "/install.sh",
     "/licenses",
     "/licenses/index.md",
@@ -238,6 +249,9 @@
     "/og/conversations/notation.png",
     "/og/conversations/sleep.png",
     "/og/conversations/talking.png",
+    "/og/developing/prerequisites/linux.png",
+    "/og/developing/prerequisites/macos.png",
+    "/og/developing/prerequisites/windows.png",
     "/og/getting-started.png",
     "/og/licenses.png",
     "/og/lore/reading.png",
@@ -251,6 +265,7 @@
     "/og/souls/creating-a-soul.png",
     "/og/souls/traits.png",
     "/og/souls/writing-a-persona.png",
+    "/og/windows.png",
     "/plugins/hermes",
     "/plugins/hermes/index.md",
     "/plugins/hermes/index.mdx",
@@ -269,7 +284,10 @@
     "/souls/traits/index.mdx",
     "/souls/writing-a-persona",
     "/souls/writing-a-persona/index.md",
-    "/souls/writing-a-persona/index.mdx"
+    "/souls/writing-a-persona/index.mdx",
+    "/windows",
+    "/windows/index.md",
+    "/windows/index.mdx"
   ],
   "redirects": [],
   "redirectPages": [],
@@ -278,5 +296,5 @@
     "docs": ""
   },
   "opaqueNamespaces": [],
-  "builtAt": "2026-12-05T13:20:43.110Z"
+  "builtAt": "2026-12-06T00:51:30.979Z"
 }

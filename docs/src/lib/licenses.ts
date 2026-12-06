@@ -29,11 +29,25 @@ export const crates = [
     "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
   },
   {
+    "name": "ctrlc",
+    "version": "3.5.4",
+    "license": "MIT OR Apache-2.0",
+    "licenseUrl": "https://github.com/Detegr/rust-ctrlc/blob/master/LICENSE-APACHE",
+    "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
+  },
+  {
     "name": "directories",
     "version": "6.0.0",
     "license": "MIT OR Apache-2.0",
     "licenseUrl": "https://github.com/soc/directories-rs/blob/main/LICENSE-APACHE",
     "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
+  },
+  {
+    "name": "dunce",
+    "version": "1.0.5",
+    "license": "CC0-1.0 OR MIT-0 OR Apache-2.0",
+    "licenseUrl": "https://docs.rs/crate/dunce/1.0.5/source/LICENSE",
+    "excerpt": "Creative Commons Legal Code\nCC0 1.0 Universal\nCREATIVE COMMONS CORPORATION IS NOT A LAW FIRM AND DOES NOT PROVIDE\nLEGAL SERVICES. DISTRIBUTION OF THIS DOCUMENT DOES NOT CREATE AN\nATTORNEY-CLIENT RELATIONSHIP. CREATIVE COMMONS PROVIDES THIS"
   },
   {
     "name": "fastembed",
@@ -60,7 +74,7 @@ export const crates = [
     "name": "jfalava-ui-rune",
     "version": "0.1.0",
     "license": "MIT AND OFL-1.1",
-    "licenseUrl": "https://github.com/jfalava/ui/blob/82808a69738b0cf052f7d4ae1ee657cb2ea775da/rune/LICENSE",
+    "licenseUrl": "https://github.com/jfalava/ui/blob/ccf2e5d26ffceba82e47282b8e6446c077df708a/rune/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2026 Jorge Fernando Álava\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
   },
   {
@@ -155,13 +169,6 @@ export const crates = [
     "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
   },
   {
-    "name": "signal-hook",
-    "version": "0.4.6",
-    "license": "MIT OR Apache-2.0",
-    "licenseUrl": "https://github.com/vorner/signal-hook/blob/master/LICENSE-APACHE",
-    "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
-  },
-  {
     "name": "sqlite-vec",
     "version": "0.1.9",
     "license": "MIT/Apache-2.0",
@@ -208,6 +215,20 @@ export const crates = [
     "version": "1.29.2",
     "license": "Apache-2.0 OR MIT",
     "licenseUrl": "https://github.com/uuid-rs/uuid/blob/main/LICENSE-APACHE",
+    "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
+  },
+  {
+    "name": "windows-native-keyring-store",
+    "version": "1.1.0",
+    "license": "MIT OR Apache-2.0",
+    "licenseUrl": "https://github.com/open-source-cooperative/windows-native-keyring-store/blob/main/LICENSE-APACHE",
+    "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
+  },
+  {
+    "name": "windows-sys",
+    "version": "0.61.2",
+    "license": "MIT OR Apache-2.0",
+    "licenseUrl": "https://github.com/microsoft/windows-rs/blob/master/crates/libs/sys/license-apache-2.0",
     "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
   },
   {
@@ -264,7 +285,7 @@ export const packages = [
   },
   {
     "name": "@cloudflare/workers-types",
-    "version": "5.20261201.1",
+    "version": "5.20261203.1",
     "license": "MIT OR Apache-2.0",
     "licenseUrl": "https://github.com/cloudflare/workerd/blob/main/LICENSE",
     "excerpt": ""
@@ -292,7 +313,7 @@ export const packages = [
   },
   {
     "name": "@effect/tsgo",
-    "version": "0.74.1",
+    "version": "0.76.0",
     "license": "MIT",
     "licenseUrl": "https://github.com/Effect-TS/tsgo/blob/main/_packages/tsgo/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2023 Effectful Technologies Inc\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
@@ -341,7 +362,7 @@ export const packages = [
   },
   {
     "name": "@jfalava/ts-standard",
-    "version": "0.3.8",
+    "version": "0.3.11",
     "license": "MIT",
     "licenseUrl": "https://github.com/jfalava/ts-standard/blob/main/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2026 jfalava\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
@@ -453,14 +474,14 @@ export const packages = [
   },
   {
     "name": "hono",
-    "version": "4.13.16",
+    "version": "4.13.23",
     "license": "MIT",
     "licenseUrl": "https://github.com/honojs/hono/blob/main/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2021 - present, Yusuke Wada and Hono contributors\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
   },
   {
     "name": "lucide",
-    "version": "1.84.0",
+    "version": "1.87.0",
     "license": "ISC",
     "licenseUrl": "https://github.com/lucide-icons/lucide/blob/main/LICENSE",
     "excerpt": "ISC License\nCopyright (c) 2026 Lucide Icons and Contributors\nPermission to use, copy, modify, and/or distribute this software for any\npurpose with or without fee is hereby granted, provided that the above\ncopyright notice and this permission notice appear in all copies."
@@ -474,7 +495,7 @@ export const packages = [
   },
   {
     "name": "oxlint",
-    "version": "1.95.0",
+    "version": "1.96.0",
     "license": "MIT",
     "licenseUrl": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal"
@@ -488,9 +509,9 @@ export const packages = [
   },
   {
     "name": "prettier",
-    "version": "3.10.1",
+    "version": "3.10.2",
     "license": "MIT",
-    "licenseUrl": "https://unpkg.com/prettier@3.10.1/LICENSE",
+    "licenseUrl": "https://unpkg.com/prettier@3.10.2/LICENSE",
     "excerpt": "Copyright © James Long and contributors\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the \"Software\"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:\nThe above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."
   },
   {
@@ -516,7 +537,7 @@ export const packages = [
   },
   {
     "name": "tsrs",
-    "version": "7.1.0-beta.tsrs5",
+    "version": "7.1.0-beta.tsrs9",
     "license": "Apache-2.0",
     "licenseUrl": "https://github.com/oxc-project/tsrs/blob/main/LICENSE",
     "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
@@ -530,14 +551,14 @@ export const packages = [
   },
   {
     "name": "typescript",
-    "version": "6.0.2",
+    "version": "6.0.3",
     "license": "Apache-2.0",
     "licenseUrl": "https://github.com/microsoft/TypeScript/blob/main/LICENSE.txt",
     "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
   },
   {
     "name": "vite",
-    "version": "8.4.0",
+    "version": "8.4.1",
     "license": "MIT",
     "licenseUrl": "https://github.com/vitejs/vite/blob/main/packages/vite/LICENSE.md",
     "excerpt": "# Vite core license\nVite is released under the MIT license:\nMIT License\nCopyright (c) 2019-present, VoidZero Inc. and Vite contributors\nPermission is hereby granted, free of charge, to any person obtaining a copy"

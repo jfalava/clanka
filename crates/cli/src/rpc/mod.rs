@@ -820,6 +820,7 @@ fn rpc_error(error: &anyhow::Error) -> RpcError {
             | clanka_core::Error::SessionClosed(_)
             | clanka_core::Error::Seared(_)
             | clanka_core::Error::Lore(_)
+            | clanka_core::Error::InUse(_)
             | clanka_core::Error::Invalid(_),
         ) => RpcError::REFUSED,
         _ => RpcError::INTERNAL,

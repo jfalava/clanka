@@ -11,7 +11,13 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-pub const EXTENSION: &str = "_clanka.abi3.so";
+/// The extension's file name: Python on Windows imports `.pyd` and has no abi3
+/// suffix for it.
+pub const EXTENSION: &str = if cfg!(windows) {
+    "_clanka.pyd"
+} else {
+    "_clanka.abi3.so"
+};
 /// Where a companion's profile keeps the path of its soul.md.
 const SOUL_SETTING: &str = "plugins.entries.clanka.settings.soul";
 const NIGHTSHADE: &str = include_str!("../../../hermes/nightshade/SOUL.md");
@@ -47,17 +53,35 @@ const PLATFORMS: [&str; 20] = [
     "api_server",
 ];
 
-/// Hermes's root directory: `HERMES_HOME`, or `~/.hermes`. `hermes -p <profile>`
-/// exports `HERMES_HOME` as that profile's directory for everything it runs, an
-/// agent's terminal included, so a `profiles/<name>` suffix is stripped: the
-/// shared plugins and the profiles live in the root above it.
+/// Hermes's root directory: `HERMES_HOME`, or its default, [`default_home`].
+/// `hermes -p <profile>` exports `HERMES_HOME` as that profile's directory for
+/// everything it runs, an agent's terminal included, so a `profiles/<name>`
+/// suffix is stripped: the shared plugins and the profiles live in the root
+/// above it.
 pub fn home() -> Result<PathBuf> {
     match std::env::var_os("HERMES_HOME") {
         Some(home) => Ok(root(PathBuf::from(home))),
-        None => Ok(directories::BaseDirs::new()
-            .context("no home directory to find Hermes in")?
-            .home_dir()
-            .join(".hermes")),
+        None => Ok(default_home(
+            directories::BaseDirs::new()
+                .context("no home directory to find Hermes in")?
+                .home_dir(),
+            std::env::var_os("LOCALAPPDATA"),
+        )),
+    }
+}
+
+/// Where Hermes keeps itself without `HERMES_HOME`, by its own rule
+/// (`hermes_constants.py`): `~/.hermes`, and on Windows `hermes` in
+/// `local_app_data` (the `LOCALAPPDATA` variable) when that is not empty,
+/// else in `AppData\Local` under the home directory.
+fn default_home(home_dir: &Path, local_app_data: Option<std::ffi::OsString>) -> PathBuf {
+    if cfg!(windows) {
+        local_app_data
+            .filter(|dir| !dir.is_empty())
+            .map_or_else(|| home_dir.join("AppData").join("Local"), PathBuf::from)
+            .join("hermes")
+    } else {
+        home_dir.join(".hermes")
     }
 }
 
@@ -65,6 +89,7 @@ pub fn home() -> Result<PathBuf> {
 /// Hermes's installer puts it. An app opened from the Finder has a PATH
 /// without `~/.local/bin`, and Clanka.app's Update runs `clanka upgrade`
 /// with it.
+#[cfg(not(windows))]
 fn program() -> PathBuf {
     let on_path = std::env::var_os("PATH")
         .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join("hermes").is_file()));
@@ -75,6 +100,27 @@ fn program() -> PathBuf {
         Some(hermes) if !on_path => hermes,
         _ => PathBuf::from("hermes"),
     }
+}
+
+/// The `hermes.exe` to run, by its full path, so the file looked at is the
+/// one run: the first on PATH, else `bin\hermes.exe` in Hermes's root, where
+/// its installer puts it, else the bare name for the error to say so.
+#[cfg(windows)]
+fn program() -> PathBuf {
+    let on_path = std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path)
+            .map(|dir| dir.join("hermes.exe"))
+            .find(|hermes| hermes.is_file())
+    });
+    let installed = || {
+        home()
+            .ok()
+            .map(|home| home.join("bin").join("hermes.exe"))
+            .filter(|hermes| hermes.is_file())
+    };
+    on_path
+        .or_else(installed)
+        .unwrap_or_else(|| PathBuf::from("hermes"))
 }
 
 fn root(home: PathBuf) -> PathBuf {
@@ -246,12 +292,11 @@ fn share_providers(home: &Path, profile: &str, dir: &Path) -> Result<()> {
         env.push_str(line);
         env.push('\n');
     }
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options
         .open(&env_path)
         .with_context(|| format!("writing {}", env_path.display()))?;
     std::io::Write::write_all(&mut file, env.as_bytes())?;
@@ -335,6 +380,14 @@ fn or_undo(home: &Path, profile: &str, created: bool, set_up: Result<()>) -> Res
             "the {profile} profile is only partly updated; run this again once the cause is fixed"
         )));
     }
+    // On Windows the delete fails while the gateway has the profile's
+    // extension loaded; the failed delete stops it serving the profile, and
+    // after a restart nothing holds the file.
+    let restart = if cfg!(windows) {
+        "`hermes gateway restart`, then "
+    } else {
+        ""
+    };
     Err(
         match hermes(home, None, &["profile", "delete", "--yes", profile]) {
             Ok(()) => error.context(format!(
@@ -342,7 +395,7 @@ fn or_undo(home: &Path, profile: &str, created: bool, set_up: Result<()>) -> Res
             )),
             Err(delete) => error.context(format!(
                 "setting up the {profile} profile failed and the half-made profile could not be \
-                 removed ({delete:#}); remove it with `hermes profile delete {profile}`"
+                 removed ({delete:#}); remove it with {restart}`hermes profile delete {profile}`"
             )),
         },
     )
@@ -374,14 +427,18 @@ fn without_clanka(toolsets: Option<&serde_json::Value>) -> Vec<&'static str> {
 /// Safe to run again, and the way to refresh SOUL.md after editing the persona.
 pub fn profile(profile: &str, soul_path: &Path, runs: Runs) -> Result<()> {
     let soul = Soul::load(soul_path)?;
-    let soul_path = soul_path
-        .canonicalize()
+    let soul_path = dunce::canonicalize(soul_path)
         .with_context(|| format!("resolving {}", soul_path.display()))?;
     let home = home()?;
     let source = home.join("plugins").join("clanka");
     if !source.join(EXTENSION).is_file() {
+        let installer = if cfg!(windows) {
+            r"hermes\install.ps1"
+        } else {
+            "hermes/install.sh"
+        };
         bail!(
-            "no clanka plugin at {}; run hermes/install.sh first",
+            "no clanka plugin at {}; run {installer} first",
             source.display()
         );
     }
@@ -534,9 +591,7 @@ fn set_up_companion(
     for file in ["plugin.yaml", "__init__.py"] {
         std::fs::copy(source.join(file), plugin.join(file))?;
     }
-    let staged = plugin.join(".clanka.so.new");
-    std::fs::copy(source.join(EXTENSION), &staged)?;
-    std::fs::rename(&staged, plugin.join(EXTENSION))?;
+    crate::upgrade::replace(&source.join(EXTENSION), &plugin.join(EXTENSION))?;
 
     // After the root's providers are in: one of them may be the one named.
     share_providers(home, profile, dir)?;
@@ -644,8 +699,28 @@ fn set_up_nightshade(
     ] {
         h(&["config", "set", key, value])?;
     }
-    std::fs::write(dir.join("SOUL.md"), NIGHTSHADE.replace("@CLANKA@", clanka))?;
+    std::fs::write(
+        dir.join("SOUL.md"),
+        NIGHTSHADE.replace("@CLANKA@", &shell_word(clanka)),
+    )?;
     Ok(())
+}
+
+/// This binary's path as the agent types it in its terminal, a POSIX shell
+/// everywhere (Git's bash on Windows): forward slashes, quoted as Python's
+/// `shlex.quote` does, which Hermes uses for paths.
+fn shell_word(path: &str) -> String {
+    let path = if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.to_owned()
+    };
+    let safe = |c: char| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c);
+    if !path.is_empty() && path.chars().all(safe) {
+        path
+    } else {
+        format!("'{}'", path.replace('\'', r#"'"'"'"#))
+    }
 }
 
 /// Brings every profile clanka set up to the plugin in the root's
@@ -820,6 +895,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hermes_is_where_its_own_rule_puts_it() {
+        let home_dir = Path::new("people").join("ana");
+        let local = Path::new("elsewhere").join("Local");
+        let at = |local_app_data: Option<&Path>| {
+            default_home(
+                &home_dir,
+                local_app_data.map(|dir| dir.as_os_str().to_owned()),
+            )
+        };
+        if cfg!(windows) {
+            assert_eq!(at(Some(&local)), local.join("hermes"));
+            let fallback = home_dir.join("AppData").join("Local").join("hermes");
+            assert_eq!(at(None), fallback);
+            assert_eq!(at(Some(Path::new(""))), fallback);
+        } else {
+            // LOCALAPPDATA means nothing off Windows.
+            assert_eq!(at(Some(&local)), home_dir.join(".hermes"));
+            assert_eq!(at(None), home_dir.join(".hermes"));
+        }
+    }
+
+    #[test]
     fn the_plugin_writes_memory_through_the_task_whose_effort_is_set() {
         let plugin = include_str!("../../../hermes/clanka/__init__.py");
         let task = MEMORY_EFFORT
@@ -925,5 +1022,30 @@ mod tests {
     fn nightshade_soul_has_only_the_clanka_placeholder() {
         assert!(NIGHTSHADE.contains("@CLANKA@"));
         assert!(!NIGHTSHADE.contains("@ROOT@"));
+    }
+
+    #[test]
+    fn the_agent_gets_a_path_its_shell_runs_whole() {
+        assert_eq!(
+            shell_word("/home/a_b/.local/bin/clanka-1.0+x@y=z,w%"),
+            "/home/a_b/.local/bin/clanka-1.0+x@y=z,w%"
+        );
+        assert_eq!(shell_word("/Users/a b/clanka"), "'/Users/a b/clanka'");
+        assert_eq!(shell_word("/Users/a(b)/clanka"), "'/Users/a(b)/clanka'");
+        assert_eq!(shell_word("/Users/$b/clanka"), "'/Users/$b/clanka'");
+        assert_eq!(
+            shell_word("/Users/o'neil/clanka"),
+            r#"'/Users/o'"'"'neil/clanka'"#
+        );
+        #[cfg(windows)]
+        assert_eq!(
+            shell_word(r"C:\Program Files\clanka\clanka.exe"),
+            "'C:/Program Files/clanka/clanka.exe'"
+        );
+        #[cfg(windows)]
+        assert_eq!(
+            shell_word(r"C:\Users\ab\clanka.exe"),
+            "C:/Users/ab/clanka.exe"
+        );
     }
 }

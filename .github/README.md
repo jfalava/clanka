@@ -25,17 +25,27 @@ Documentation: <https://clanka.jfa.dev>
 
 ## Install
 
-Releases are built for Linux (x86_64, arm64) and macOS (Apple Silicon):
+Releases are built for Linux (x86_64, arm64), macOS (Apple Silicon) and Windows
+(x86_64):
 
 ```sh
 curl -fsSL https://clanka.jfa.dev/install.sh | sh
 clanka upgrade                      # later: the latest release
 ```
 
-The installer and `clanka upgrade` check the archive against the release's
+On Windows, in PowerShell:
+
+```powershell
+irm https://clanka.jfa.dev/install.ps1 | iex
+```
+
+The installers and `clanka upgrade` check the archive against the release's
 `SHA256SUMS` before installing anything. The installer puts `clanka` in
 `~/.local/bin`, the Hermes plugin in `~/.hermes/plugins/clanka` and, on a Mac,
-the app in `~/Applications/Clanka.app`.
+the app in `~/Applications/Clanka.app`. On Windows it puts `clanka.exe` in
+`%LOCALAPPDATA%\clanka\bin`, which it adds to your `PATH`, and the plugin in
+`%LOCALAPPDATA%\hermes\plugins\clanka`; it needs Windows 10 2004 or later and the
+Visual C++ runtime.
 
 ## Build
 
@@ -65,8 +75,9 @@ model = "some-model"
 api_key_env = "CLANKA_MODEL_API_KEY" # the environment variable holding the key
 ```
 
-The database key goes in the Secret Service (the login keychain on macOS). On a
-machine without one, add `[keys]` with `store = "file"` before `clanka init`.
+The database key goes in the Secret Service (the login keychain on macOS,
+Windows Credential Manager on Windows). On a machine without one, add `[keys]`
+with `store = "file"` before `clanka init`.
 
 Every command explains itself: `clanka help <command>`.
 
@@ -107,7 +118,7 @@ every change is a commit.
 
 `hermes/install.sh` installs the plugin from the latest release under
 `~/.hermes/plugins/clanka` (`hermes/install.sh --source` builds the checkout
-instead). Then `clanka hermes profile <profile> <soul.md>`
+instead; on Windows, `hermes\install.ps1` and `-Source`). Then `clanka hermes profile <profile> <soul.md>`
 makes a Hermes profile that is that companion, and `clanka hermes nightshade`
 makes an agent that interviews you and writes a soul.
 
@@ -124,7 +135,19 @@ cargo test --workspace --exclude clanka-app
 ```
 
 The tests need no model provider, keyring, Hermes or network. CI's `rust` job
-runs the same three commands on Linux.
+runs the same three commands on Linux, its `macos` job the lint and tests on
+macOS, and its `windows` job the lint and tests on Windows (`windows-2025`),
+from the runner's PowerShell: under Git Bash `perl` is MSYS's, which fails the
+vendored OpenSSL's Configure. What each system needs to build is in the docs'
+Prerequisites for
+[Windows](https://clanka.jfa.dev/developing/prerequisites/windows/),
+[macOS](https://clanka.jfa.dev/developing/prerequisites/macos/) and
+[Linux](https://clanka.jfa.dev/developing/prerequisites/linux/).
+
+CI runs on pushes to `main` and `stable` and on pull requests into them. A
+release is tagged on `stable`: the version bump lands on `main`, a pull
+request from `main` into `stable` is merged, and then `v<version>` is tagged;
+the release workflow refuses a tag whose commit is not on `stable`.
 
 The app is macOS only. Build `clanka` beside it, which it runs as `clanka rpc`
 for the companions on this Mac:
@@ -137,12 +160,12 @@ cargo test -p clanka-app            # headless: no window, no clanka rpc
 target/debug/clanka-app --snap app.png --scene overview --size 1100x720
 ```
 
-CI's `app` job builds, lints and tests it on a macOS runner: the owner's Mac,
-a self-hosted runner labelled `clanka-mac`, when it is online, else GitHub's
-`macos-15`. The `mac` job picks, with the `RUNNERS_TOKEN` secret, a
-fine-grained token that can read this repository's Administration; without
-it every macOS job runs on GitHub. The release's macOS build picks the same
-way.
+CI's `app` job builds, lints and tests it, and `macos` lints and tests the
+rest, on a macOS runner: the owner's Mac, a self-hosted runner labelled
+`clanka-mac`, when it is online, else GitHub's `macos-15`. The `mac` job
+picks, with the `RUNNERS_TOKEN` secret, a fine-grained token that can read
+this repository's Administration; without it every macOS job runs on GitHub.
+The release's macOS build picks the same way.
 `crates/app/bundle.sh target/release <dir>` makes `<dir>/Clanka.app` from a
 release build, as the release workflow does; `hermes/install.sh --source`
 installs one from the checkout.

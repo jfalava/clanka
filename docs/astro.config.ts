@@ -47,6 +47,7 @@ const nimbusConfig = defineNimbusConfig({
         items: ["plugins/hermes", "plugins/mcp"],
       },
       "configuration",
+      "windows",
       {
         label: "App",
         items: [
@@ -86,6 +87,19 @@ const nimbusConfig = defineNimbusConfig({
           "cli/diagnostics",
           "cli/rpc",
           "cli/debug",
+        ],
+      },
+      {
+        label: "Developing",
+        items: [
+          {
+            label: "Prerequisites",
+            items: [
+              "developing/prerequisites/windows",
+              "developing/prerequisites/macos",
+              "developing/prerequisites/linux",
+            ],
+          },
         ],
       },
       "licenses",

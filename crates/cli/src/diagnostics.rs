@@ -1066,10 +1066,8 @@ mod tests {
         assert_eq!(requests.recv().unwrap().0, "Bearer s3cret");
     }
 
-    #[cfg(unix)]
     #[test]
     fn the_log_is_private_and_off_keeps_nothing() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("diagnostics.jsonl");
         Log::to(file.clone()).record(
@@ -1078,8 +1076,13 @@ mod tests {
                 what: "turn_blocked",
             },
         );
-        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
+        assert!(file.exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
 
         let paths = Paths {
             config: dir.path().join("config"),

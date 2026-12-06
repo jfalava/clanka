@@ -330,6 +330,11 @@ impl Companion {
     /// writes into a log beside the new file. No ordering of file operations
     /// closes that; the snapshot restored from and the one of the present
     /// both survive it.
+    ///
+    /// On Windows, which will not replace a file another process has open,
+    /// it is refused with [`Error::InUse`] while any other handle is open on
+    /// the database, and nothing is left behind: not the copy, not the
+    /// snapshot of the present.
     pub fn restore(&mut self, name: &str, keep: usize) -> Result<Restored> {
         ensure_doctor(&self.conn)?;
         let id = self.id();
@@ -357,6 +362,11 @@ impl Companion {
         self.conn = Connection::open_in_memory()?;
         if let Err(e) = swap(&part, &self.db_path) {
             snapshot::remove_with_sidecars(&part);
+            // Refused before anything changed: the present is still in place,
+            // so its copy would only pile up with each try.
+            if matches!(e, Error::InUse(_)) {
+                snapshot::remove_with_sidecars(&kept.path);
+            }
             // Never a handle that passes `refresh` on an empty database.
             if let Ok(conn) = db::open(&self.db_path, &key) {
                 self.conn = conn;
@@ -672,7 +682,9 @@ fn file_id(path: &Path) -> std::io::Result<FileId> {
     Ok((file.dev(), file.ino()))
 }
 
-/// Without inodes, only whether the file is still there.
+/// Off Unix, only whether the file is still there. That is enough on
+/// Windows: while a handle has the database open, nothing can delete it or
+/// rename another file over it, so the file it opened stays the one there.
 #[cfg(not(unix))]
 fn file_id(path: &Path) -> std::io::Result<FileId> {
     std::fs::metadata(path).map(|_| (0, 0))
@@ -729,7 +741,10 @@ fn prepare(part: &Path, key: &str, id: Uuid, from: &str, now: i64) -> Result<()>
         path: part.to_owned(),
         source,
     };
-    std::fs::File::open(part)
+    // Opened for writing: Windows syncs only through a handle that can write.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(part)
         .and_then(|f| f.sync_all())
         .map_err(io)
 }
@@ -737,10 +752,19 @@ fn prepare(part: &Path, key: &str, id: Uuid, from: &str, now: i64) -> Result<()>
 /// Puts `part` in the database's place: the old `-wal` and `-shm` go first,
 /// so they never meet the new file, then the rename, then the directory is
 /// synced so the rename lasts.
+///
+/// On Windows a connection holds its `-wal` and `-shm` open without delete
+/// sharing, so while another process has the database open the first
+/// removal fails and nothing has changed.
 fn swap(part: &Path, db_path: &Path) -> Result<()> {
+    /// Windows's ERROR_SHARING_VIOLATION.
+    const SHARING_VIOLATION: i32 = 32;
     for suffix in ["-wal", "-shm"] {
         let side = snapshot::sidecar(db_path, suffix);
         match std::fs::remove_file(&side) {
+            Err(e) if cfg!(windows) && e.raw_os_error() == Some(SHARING_VIOLATION) => {
+                return Err(Error::InUse(db_path.to_owned()));
+            }
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                 return Err(Error::Io {
                     path: side,

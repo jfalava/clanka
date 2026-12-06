@@ -12,11 +12,13 @@ for this machine and checks it against the release's `SHA256SUMS`. An archive
 that does not match is refused and nothing is installed. Then it replaces
 this binary where it is.
 
-Releases are built for Linux on x86_64 and arm64, and for macOS on Apple
-Silicon. On any other machine, build clanka from source.
+Releases are built for Linux on x86_64 and arm64, for macOS on Apple
+Silicon and for Windows on x64. On any other machine, build clanka from
+source.
 
-If the Hermes plugin is installed under `~/.hermes/plugins/clanka`, the
-command replaces it too. It also replaces the soul-writer skill under
+If the Hermes plugin is installed under `plugins/clanka` in Hermes's root
+(`~/.hermes`, or `%LOCALAPPDATA%\hermes` on Windows), the command replaces it
+too. It also replaces the soul-writer skill under
 `~/.agents/skills/clanka-soul-writer` if the skill is there. Then the new
 clanka runs [`clanka hermes refresh`](/cli/hermes/#refresh), which gives each
 profile the new plugin and restarts the gateway.
@@ -28,6 +30,10 @@ running app goes on with the old version until you reopen it.
 The app carries its own `clanka`, and its update banner runs that one. Run
 from inside the app, `clanka upgrade` replaces the whole app where it is,
 and the `clanka` in `~/.local/bin` (or `$CLANKA_BIN_DIR`) if there is one.
+
+On Windows, which will not replace a running program or a loaded extension,
+the old `clanka.exe` and `_clanka.pyd` are renamed aside instead; see
+[Windows](/windows/#upgrading).
 
 The plugin has to change with the CLI. A release that changes the database
 schema moves each companion to it the first time it opens one, and older

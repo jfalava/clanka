@@ -38,6 +38,9 @@
     "src/content/docs/conversations/notation.mdx",
     "src/content/docs/conversations/sleep.mdx",
     "src/content/docs/conversations/talking.mdx",
+    "src/content/docs/developing/prerequisites/linux.mdx",
+    "src/content/docs/developing/prerequisites/macos.mdx",
+    "src/content/docs/developing/prerequisites/windows.mdx",
     "src/content/docs/getting-started.mdx",
     "src/content/docs/licenses.mdx",
     "src/content/docs/lore/reading.mdx",
@@ -50,6 +53,7 @@
     "src/content/docs/plugins/mcp.mdx",
     "src/content/docs/souls/creating-a-soul.mdx",
     "src/content/docs/souls/traits.mdx",
-    "src/content/docs/souls/writing-a-persona.mdx"
+    "src/content/docs/souls/writing-a-persona.mdx",
+    "src/content/docs/windows.mdx"
   ]
 }

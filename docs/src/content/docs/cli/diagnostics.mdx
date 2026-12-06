@@ -82,6 +82,8 @@ Some failures show as more than an error:
   replaced while a front end had it open. That front end refuses every turn
   until it is restarted. An `open` with `created` for a companion that had
   events before is the empty database that took its place.
+- `command` with `in_use` is a [restore](/cli/doctor/#restore) Windows
+  refused because another program had the companion open. Nothing changed.
 - `plugin` with `model_failed` is a request to Hermes's reply model that
   failed. Hermes tries again, so one turn can count several. `unanswered` on
   the next `turn_begin` says the turn got no reply at all, on any front end.
@@ -229,8 +231,9 @@ clanka diagnostics token [--new | --clear]
 ```
 
 Makes the token an endpoint asks for, or puts away one you were given. The
-token is kept where the companions' database keys are: the Secret Service
-(the login keychain on macOS), or `~/.config/clanka/keys/diagnostics.token`
+token is kept where the companions' database keys are: the system's key
+store (the Secret Service on Linux, the login keychain on macOS, Windows
+Credential Manager on Windows), or `~/.config/clanka/keys/diagnostics.token`
 with [`[keys] store = "file"`](/configuration/#keys). It is never in
 `config.toml`.
 

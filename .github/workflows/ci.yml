@@ -1,9 +1,12 @@
 name: CI
 
+# clanka: only main and stable, and pull requests into them, so a push to a branch with an open
+# pull request runs once, as that pull request. An exception in standard.config.ts allows it.
 on:
   push:
-    branches: ["**"]
+    branches: [main, stable]
   pull_request:
+    branches: [main, stable]
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -54,9 +57,9 @@ jobs:
               - "!docs/AGENT.md"
               - "!LICENSES/**"
               - "!REUSE.toml"
-            # clanka: what cargo builds or tests reads, which `advisories` and `rust` run on: the
-            # crates and their config, the files outside crates/ that include_str!, build.rs and
-            # the tests read, and the workflows.
+            # clanka: what cargo builds or tests reads, which `advisories`, `rust`, `windows`, `app`
+            # and `macos` run on: the crates and their config, the files outside crates/ that include_str!,
+            # build.rs and the tests read, and the workflows.
             rust:
               - "crates/**"
               - "Cargo.toml"
@@ -68,7 +71,7 @@ jobs:
               - "skills/**"
               - ".github/workflows/**"
 
-  # clanka: where `app` runs: the owner's Mac, a self-hosted runner labelled clanka-mac,
+  # clanka: where `app` and `macos` run: the owner's Mac, a self-hosted runner labelled clanka-mac,
   # when it is online, else GitHub's macos-15. Seeing a repository's runners needs a token
   # that can read its Administration, the RUNNERS_TOKEN secret; without it, as on a fork's
   # pull request, which gets no secrets, GitHub's. release.yml picks the same way.
@@ -88,7 +91,7 @@ jobs:
             runner=clanka-mac
           fi
           echo "runner=$runner" >> "$GITHUB_OUTPUT"
-          echo "::notice::app runs on $runner"
+          echo "::notice::app and macos run on $runner"
 
   check:
     needs: changes
@@ -117,10 +120,10 @@ jobs:
     with:
       enabled: ${{ needs.changes.outputs.rust != 'false' }}
 
-  # The Rust workspace but the app, which is macOS only and has the `app` job. Cargo is its own task
-  # runner, so the steps stay inline. Skipped only when `changes` reports `rust` as false; it runs
-  # after `advisories` and stops when that did not pass, so no Rust is linted or tested on a
-  # lockfile with a known vulnerability.
+  # The Rust workspace but the app, on Linux; `windows` runs it on Windows, and the app, which is
+  # macOS only, has the `app` job. Cargo is its own task runner, so the steps stay inline. Skipped
+  # only when `changes` reports `rust` as false; it runs after `advisories` and stops when that did
+  # not pass, so no Rust is linted or tested on a lockfile with a known vulnerability.
   rust:
     needs: [changes, advisories]
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
@@ -144,6 +147,71 @@ jobs:
       - run: cargo clippy --workspace --exclude clanka-app --all-targets --locked -- -D warnings
       # The tests need no model provider, keyring, Hermes or network.
       - run: cargo test --workspace --exclude clanka-app --locked
+
+  # The same workspace as `rust`, on Windows (MSVC). Gated as `rust` is; `rust` checks its
+  # formatting. Only Install Rust runs under bash; the cargo steps keep the runner's PowerShell,
+  # because under Git Bash `perl` is MSYS's, which fails the vendored OpenSSL's Configure. No
+  # RUSTFLAGS: `-D warnings` there would fail on the linker's LNK4099 about the vendored
+  # OpenSSL's missing PDB.
+  windows:
+    needs: [changes, advisories]
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - name: The advisories passed
+        if: needs.advisories.result != 'success'
+        run: |
+          echo "::error::advisories ended with ${{ needs.advisories.result }}; see that job, or deny.toml for an advisory with no fix"
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust
+        shell: bash
+        run: |
+          version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$version" --profile minimal --component clippy
+          rustup default "$version"
+      # The Python the extension (crates/py) builds against, as release.yml has it.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: python
+        with:
+          python-version: "3.11"
+      # hermes/install.ps1 runs in Windows PowerShell 5.1 and PowerShell 7, and 5.1 reads a file
+      # without a byte order mark as ANSI: it must parse in both and be ASCII.
+      - name: install.ps1 parses in both PowerShells
+        run: |
+          $script = (Resolve-Path hermes/install.ps1).Path
+          foreach ($shell in 'powershell', 'pwsh') {
+            & $shell -NoProfile -Command "`$e = `$null; [void][System.Management.Automation.Language.Parser]::ParseFile('$script', [ref]`$null, [ref]`$e); `$e | ForEach-Object { `$_.ToString() }; exit `$e.Count"
+            if ($LASTEXITCODE -ne 0) {
+              Write-Output "::error::hermes/install.ps1 does not parse in $shell"
+              exit 1
+            }
+          }
+          $high = @([IO.File]::ReadAllBytes($script) | Where-Object { $_ -gt 127 }).Count
+          if ($high -gt 0) {
+            Write-Output "::error::hermes/install.ps1 has $high bytes above 127, which Windows PowerShell 5.1 reads as ANSI"
+            exit 1
+          }
+      # Without NASM on PATH the vendored OpenSSL builds with no assembly, and says nothing, so the
+      # job fails without it. Checked here as in release.yml's build, so what is tested is what ships.
+      - name: NASM is on PATH
+        run: |
+          $nasm = Get-Command nasm -ErrorAction SilentlyContinue
+          if (-not $nasm) {
+            Write-Output "::error::nasm is not on PATH; the vendored OpenSSL would build without assembly"
+            exit 1
+          }
+          $nasm.Source
+          nasm -v
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo clippy --workspace --exclude clanka-app --all-targets --locked -- -D warnings
+        env:
+          PYO3_PYTHON: ${{ steps.python.outputs.python-path }}
+      # As on Linux: no model provider, keyring, Hermes or network.
+      - run: cargo test --workspace --exclude clanka-app --locked
+        env:
+          PYO3_PYTHON: ${{ steps.python.outputs.python-path }}
 
   # The app (crates/app, on Rune), on the platform it is for. Its tests render headless, with no
   # window and no `clanka rpc`. Gated as `rust` is; `rust` checks its formatting.
@@ -174,3 +242,54 @@ jobs:
       - run: cargo build -p clanka-app --locked
       - run: cargo clippy -p clanka-app --all-targets --locked -- -D warnings
       - run: cargo test -p clanka-app --locked
+
+  # The workspace `rust` lints and tests, on macOS: the CLI's and the core's own code there (the
+  # login keychain, Hermes's paths). On the Mac `app` uses, as `app` picks it; its own job, so a
+  # red one says which half broke. The tests reach no keychain and no real companion: they keep
+  # keys in files under temporary directories. Gated as `rust` is; `rust` checks formatting.
+  macos:
+    needs: [changes, advisories, mac]
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    runs-on: ${{ needs.mac.outputs.runner || 'macos-15' }}
+    timeout-minutes: 45
+    steps:
+      - name: The advisories passed
+        if: needs.advisories.result != 'success'
+        run: |
+          echo "::error::advisories ended with ${{ needs.advisories.result }}; see that job, or deny.toml for an advisory with no fix"
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust
+        run: |
+          version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          # The owner's Mac has no rustup: its Rust (from Nix) must be this version.
+          if ! command -v rustup >/dev/null; then
+            rustc --version | grep -q "^rustc $version[. ]" && exit 0
+            echo "::error::$(rustc --version) is not $version and there is no rustup"
+            exit 1
+          fi
+          rustup toolchain install "$version" --profile minimal --component clippy
+          rustup default "$version"
+      # The Python the extension (crates/py) builds against, as release.yml has it: the owner's
+      # Mac can't run setup-python, whose macOS Python installs a .pkg with sudo, and uses its own.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: needs.mac.outputs.runner != 'clanka-mac'
+        id: setup
+        with:
+          python-version: "3.11"
+      - name: Python
+        id: python
+        env:
+          SET_UP: ${{ steps.setup.outputs.python-path }}
+        run: |
+          python=${SET_UP:-$(command -v python3)}
+          "$python" -c 'import sys; assert sys.version_info >= (3, 11), sys.version'
+          echo "python-path=$python" >> "$GITHUB_OUTPUT"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo clippy --workspace --exclude clanka-app --all-targets --locked -- -D warnings
+        env:
+          PYO3_PYTHON: ${{ steps.python.outputs.python-path }}
+      # As on Linux: no model provider, keyring, Hermes or network.
+      - run: cargo test --workspace --exclude clanka-app --locked
+        env:
+          PYO3_PYTHON: ${{ steps.python.outputs.python-path }}

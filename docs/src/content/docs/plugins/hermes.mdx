@@ -8,8 +8,9 @@ profile's `SOUL.md`, and clanka's tools are the only toolset it has.
 
 ## Install the plugin
 
-You need `hermes` on your `PATH`, and Linux on x86_64 or arm64 or macOS on
-Apple Silicon.
+You need `hermes` on your `PATH`, and Linux on x86_64 or arm64, macOS on
+Apple Silicon or Windows on x64. On Windows the installer is a PowerShell
+script; see [Windows](/windows/#install).
 
 ```sh
 curl -fsSL https://clanka.jfa.dev/install.sh | sh
@@ -195,8 +196,9 @@ hermes -p nightshade chat
 Without `--model` it runs on the Hermes default. A stronger model interviews
 better, and the session is short.
 
-From a clone, `hermes/install.sh --source` builds the checkout and installs
-that instead, to try a change before it is released. It needs what
+From a clone, `hermes/install.sh --source` (`hermes\install.ps1 -Source` on
+Windows) builds the checkout and installs that instead, to try a change before
+it is released. It needs what
 [building from source](/getting-started/#build) needs, plus Python 3.11 or
 newer.
 
