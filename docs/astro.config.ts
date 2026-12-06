@@ -89,6 +89,19 @@ const nimbusConfig = defineNimbusConfig({
           "cli/debug",
         ],
       },
+      {
+        label: "Developing",
+        items: [
+          {
+            label: "Prerequisites",
+            items: [
+              "developing/prerequisites/windows",
+              "developing/prerequisites/macos",
+              "developing/prerequisites/linux",
+            ],
+          },
+        ],
+      },
       "licenses",
     ],
   },

@@ -47,11 +47,9 @@ that instead. `-From <url>` downloads the archive and `SHA256SUMS` from
 
 ## Build
 
-To build from source, you need Rust 1.95, Visual Studio's C++ build tools,
-and a Windows Perl such as Strawberry Perl, for the vendored OpenSSL. Put
-NASM on the `PATH` too (Strawberry Perl has it in `c\bin`): without it OpenSSL
-builds with no assembly, which is slower. Run `cargo` in PowerShell, not in
-Git Bash: with Git's own Perl first on the `PATH`, OpenSSL's build fails.
+To build from source, install what
+[Prerequisites on Windows](/developing/prerequisites/windows/) lists, then
+run `cargo` in PowerShell:
 
 ```powershell
 git clone https://github.com/jfalava/clanka.git
