@@ -42,12 +42,14 @@ zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] 
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = { version = "1.1.0", default-features = false }
-# Key files written with an access list of their own (setup.rs, create_new_private).
+# Key files written with an access list of their own and refused when others
+# can read them (setup.rs, create_new_private and Security).
 windows-sys = { version = "0.61.2", features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_Security_Authorization",
   "Win32_Storage_FileSystem",
+  "Win32_System_SystemServices",
   "Win32_System_Threading",
 ] }
 

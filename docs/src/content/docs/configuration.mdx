@@ -321,7 +321,7 @@ store = "file"
 Windows Credential Manager on Windows. `file` puts it in
 `~/.config/clanka/keys/<id>.key`, a file only you can read, for a machine
 with no key store. On Windows only you, administrators and the system can
-read it, and clanka does not check that when it reads the file; see
+read it. clanka refuses a key file others can read; see
 [Windows](/windows/#keys). The upload token
 goes to the same place, as `diagnostics-upload-token` or
 `keys/diagnostics.token`.

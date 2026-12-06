@@ -389,9 +389,10 @@ pub enum KeyStore {
     SecretService,
     /// A file only you can read, `keys/<id>.key` beside config.toml, for a
     /// machine with no Secret Service. Whoever can read your files can then
-    /// read the database too: the key no longer waits on your login. On
-    /// Windows it is written with an access list of its own (you, administrators
-    /// and the system), which reading does not check.
+    /// read the database too: the key no longer waits on your login. A key
+    /// file others can read is refused: on Unix one looser than mode 0600, on
+    /// Windows one that anyone but you, administrators and the system can
+    /// read, or that someone else owns.
     File,
 }
 
@@ -601,9 +602,9 @@ impl Keys {
         Ok(keyring_core::Entry::new(KEYRING_SERVICE, name)?)
     }
 
-    /// The secret in `path`, if the file is there. On Unix a file others can
-    /// read is refused. On Windows nothing is checked: [`write_private`] gives
-    /// the file an access list of its own, and one changed since is read as is.
+    /// The secret in `path`, if the file is there. A file others can read is
+    /// refused.
+    #[cfg(not(windows))]
     fn read_file(path: &Path) -> Result<Option<String>> {
         let key = match std::fs::read_to_string(path) {
             Ok(key) => key,
@@ -621,6 +622,35 @@ impl Keys {
                 );
             }
         }
+        Ok(Some(key.trim().to_owned()))
+    }
+
+    /// The secret in `path`, if the file is there. A file that anyone but you,
+    /// administrators and the system can read, or that someone else owns, is
+    /// refused. The access list is read from the handle the key is then read
+    /// from, so the file checked is the file read.
+    #[cfg(windows)]
+    fn read_file(path: &Path) -> Result<Option<String>> {
+        use std::io::Read;
+        let mut file = match std::fs::File::open(path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+        };
+        let security = Security::of(&file)
+            .with_context(|| format!("reading who can open {}", path.display()))?;
+        let user = current_user_sid()?;
+        let reach = reach(
+            security.owner.as_deref(),
+            security.list.as_deref(),
+            &[&user, SYSTEM_SID, ADMINISTRATORS_SID],
+        );
+        if reach != Reach::Private {
+            bail!("{}", refusal(path, &user, &reach));
+        }
+        let mut key = String::new();
+        file.read_to_string(&mut key)
+            .with_context(|| format!("reading {}", path.display()))?;
         Ok(Some(key.trim().to_owned()))
     }
 
@@ -847,8 +877,7 @@ fn create_new_private(path: &Path) -> std::io::Result<std::fs::File> {
 /// The current user's security identifier, as in `S-1-5-21-…`.
 #[cfg(windows)]
 fn current_user_sid() -> std::io::Result<String> {
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
-    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -876,25 +905,291 @@ fn current_user_sid() -> std::io::Result<String> {
         // SAFETY: the call above wrote a TOKEN_USER at the start of `buffer`,
         // whose SID points into `buffer`, which is alive until this returns.
         let user = unsafe { &*buffer.as_ptr().cast::<TOKEN_USER>() };
-        let mut text: windows_sys::core::PWSTR = std::ptr::null_mut();
-        // SAFETY: `user.User.Sid` is a valid SID, and `text` a valid place
-        // for the string the system allocates.
-        if unsafe { ConvertSidToStringSidW(user.User.Sid, &mut text) } == 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        // SAFETY: `text` is a NUL-terminated UTF-16 string from the system;
-        // it is read up to the NUL, then freed with LocalFree once.
-        let sid = unsafe {
-            let len = (0..).take_while(|&i| *text.add(i) != 0).count();
-            let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
-            LocalFree(text.cast());
-            sid
-        };
-        Ok(sid)
+        // SAFETY: `user.User.Sid` points into `buffer`, still alive here.
+        unsafe { sid_text(user.User.Sid) }
     })();
     // SAFETY: `token` was opened above and is closed once.
     unsafe { CloseHandle(token) };
     sid
+}
+
+/// `sid` as text, as in `S-1-5-18`.
+///
+/// # Safety
+/// `sid` must point at a valid SID.
+#[cfg(windows)]
+unsafe fn sid_text(sid: windows_sys::Win32::Security::PSID) -> std::io::Result<String> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    let mut text: windows_sys::core::PWSTR = std::ptr::null_mut();
+    // SAFETY: the caller vouches for `sid`, and `text` is a valid place for
+    // the string the system allocates.
+    if unsafe { ConvertSidToStringSidW(sid, &mut text) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: `text` is a NUL-terminated UTF-16 string from the system; it is
+    // read up to the NUL, then freed with LocalFree once.
+    Ok(unsafe {
+        let len = (0..).take_while(|&i| *text.add(i) != 0).count();
+        let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
+        LocalFree(text.cast());
+        sid
+    })
+}
+
+#[cfg(windows)]
+const SYSTEM_SID: &str = "S-1-5-18";
+#[cfg(windows)]
+const ADMINISTRATORS_SID: &str = "S-1-5-32-544";
+
+/// One entry of a file's access list, as far as deciding who can read the
+/// file needs it.
+#[cfg(windows)]
+#[derive(Debug, Clone, PartialEq)]
+enum AccessEntry {
+    /// Lets the identity in, whatever rights it grants.
+    Allow(String),
+    /// Only takes access away.
+    Deny,
+    /// Passed on to what a folder holds; does not apply to the file itself.
+    InheritOnly,
+    /// A kind of entry this code does not read (its type number), such as one
+    /// with a condition. It may let someone in, so it counts against the file.
+    Unknown(u8),
+}
+
+/// Who besides the allowed identities can reach a key file.
+#[cfg(windows)]
+#[derive(Debug, PartialEq)]
+enum Reach {
+    Private,
+    /// The file has no access list, which lets everyone in.
+    NoList,
+    Others(Vec<Other>),
+}
+
+#[cfg(windows)]
+#[derive(Debug, PartialEq)]
+enum Other {
+    /// The file's owner, who can always rewrite its access list; `None` when
+    /// it has none.
+    Owner(Option<String>),
+    Allowed(String),
+    Unknown(u8),
+}
+
+/// Who besides `allowed` can reach a file with this owner and access list,
+/// comparing identifiers only. Entries that deny or apply only to what a
+/// folder holds are skipped; inherited entries count like any other.
+#[cfg(windows)]
+fn reach(owner: Option<&str>, list: Option<&[AccessEntry]>, allowed: &[&str]) -> Reach {
+    let Some(list) = list else {
+        return Reach::NoList;
+    };
+    let mut others = Vec::new();
+    if !owner.is_some_and(|owner| allowed.contains(&owner)) {
+        others.push(Other::Owner(owner.map(str::to_owned)));
+    }
+    for entry in list {
+        let other = match entry {
+            AccessEntry::Allow(sid) if !allowed.contains(&sid.as_str()) => {
+                Other::Allowed(sid.clone())
+            }
+            AccessEntry::Unknown(kind) => Other::Unknown(*kind),
+            AccessEntry::Allow(_) | AccessEntry::Deny | AccessEntry::InheritOnly => continue,
+        };
+        if !others.contains(&other) {
+            others.push(other);
+        }
+    }
+    if others.is_empty() {
+        Reach::Private
+    } else {
+        Reach::Others(others)
+    }
+}
+
+/// Why a key file is refused, and the commands that make it private: each
+/// one on a line of its own, to run in that order. `/reset` drops every
+/// entry the file has of its own, including kinds `/remove` cannot name;
+/// then the second command leaves exactly the three. They run as printed in
+/// `cmd`, and in Windows PowerShell and PowerShell 7 too unless the path holds
+/// something those expand inside double quotes: under a folder named
+/// `a$HOME b` both PowerShells read `$HOME` as a variable and icacls finds no
+/// such file. No quoting is right in all three shells.
+#[cfg(windows)]
+fn refusal(path: &Path, user: &str, reach: &Reach) -> String {
+    let file = path.display();
+    let mut commands = Vec::new();
+    let why = match reach {
+        Reach::Private => unreachable!("a private file is not refused"),
+        Reach::NoList => format!(
+            "{file} has no access list, so anyone can read it. A drive without permissions, \
+             such as FAT or exFAT, cannot keep a key file private: keep clanka's files on an \
+             NTFS drive. On NTFS, to make it yours alone, run:"
+        ),
+        Reach::Others(others) => {
+            let who: Vec<String> = others
+                .iter()
+                .map(|other| match other {
+                    Other::Owner(Some(sid)) => format!("its owner, {}", account(sid)),
+                    Other::Owner(None) => "anyone, as it has no owner".to_owned(),
+                    Other::Allowed(sid) => account(sid),
+                    Other::Unknown(kind) => {
+                        format!(
+                            "whoever an entry of a kind clanka cannot read lets in (type {kind})"
+                        )
+                    }
+                })
+                .collect();
+            if others.iter().any(|other| matches!(other, Other::Owner(_))) {
+                commands.push(format!("icacls \"{file}\" /setowner *{user}"));
+            }
+            format!(
+                "{file} can be read by others than you, administrators and the system: {}. \
+                 To make it yours alone, run in order:",
+                who.join("; ")
+            )
+        }
+    };
+    commands.push(format!("icacls \"{file}\" /reset"));
+    commands.push(format!(
+        "icacls \"{file}\" /inheritance:r /grant:r *{SYSTEM_SID}:F *{ADMINISTRATORS_SID}:F *{user}:F"
+    ));
+    format!("{why}\n  {}", commands.join("\n  "))
+}
+
+/// An identity as people know it, `JFA-WINDOWS\jfalava (S-1-5-21-…)`, or
+/// its identifier alone when it has no name here.
+#[cfg(windows)]
+fn account(sid: &str) -> String {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
+    use windows_sys::Win32::Security::{LookupAccountSidW, PSID};
+    let text: Vec<u16> = sid.encode_utf16().chain([0]).collect();
+    let mut psid: PSID = std::ptr::null_mut();
+    // SAFETY: `text` is NUL-terminated UTF-16 and `psid` a valid place for the
+    // SID the system allocates.
+    if unsafe { ConvertStringSidToSidW(text.as_ptr(), &mut psid) } == 0 {
+        return sid.to_owned();
+    }
+    let (mut name, mut domain) = ([0u16; 256], [0u16; 256]);
+    let (mut name_len, mut domain_len, mut kind) = (256u32, 256u32, 0);
+    // SAFETY: both buffers hold the lengths passed with them, and `psid` is
+    // the valid SID converted above.
+    let found = unsafe {
+        LookupAccountSidW(
+            std::ptr::null(),
+            psid,
+            name.as_mut_ptr(),
+            &mut name_len,
+            domain.as_mut_ptr(),
+            &mut domain_len,
+            &mut kind,
+        )
+    } != 0;
+    // SAFETY: the system allocated `psid` with LocalAlloc; it is freed once.
+    unsafe { LocalFree(psid) };
+    if !found {
+        return sid.to_owned();
+    }
+    let name = String::from_utf16_lossy(&name[..name_len as usize]);
+    match String::from_utf16_lossy(&domain[..domain_len as usize]) {
+        domain if domain.is_empty() => format!("{name} ({sid})"),
+        domain => format!("{domain}\\{name} ({sid})"),
+    }
+}
+
+/// A file's owner and access list, read from an open handle to it.
+#[cfg(windows)]
+struct Security {
+    owner: Option<String>,
+    /// `None` when the file has no access list.
+    list: Option<Vec<AccessEntry>>,
+}
+
+#[cfg(windows)]
+impl Security {
+    fn of(file: &std::fs::File) -> std::io::Result<Self> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::LocalFree;
+        use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
+        use windows_sys::Win32::Security::{
+            ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, GetAce,
+            INHERIT_ONLY_ACE, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+        };
+        use windows_sys::Win32::System::SystemServices::{
+            ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE,
+        };
+
+        let mut owner: PSID = std::ptr::null_mut();
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        // SAFETY: the handle is the open file's, and every out pointer is a
+        // valid place for what the system writes. `owner` and `dacl` point
+        // into `descriptor`, which is freed below after they are read.
+        let status = unsafe {
+            GetSecurityInfo(
+                file.as_raw_handle(),
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                &mut owner,
+                std::ptr::null_mut(),
+                &mut dacl,
+                std::ptr::null_mut(),
+                &mut descriptor,
+            )
+        };
+        if status != 0 {
+            return Err(std::io::Error::from_raw_os_error(status as i32));
+        }
+        let read = || -> std::io::Result<Self> {
+            let owner = if owner.is_null() {
+                None
+            } else {
+                // SAFETY: a non-null owner from the call above is a valid SID.
+                Some(unsafe { sid_text(owner)? })
+            };
+            if dacl.is_null() {
+                return Ok(Self { owner, list: None });
+            }
+            // SAFETY: a non-null `dacl` from the call above is a valid ACL.
+            let count = unsafe { (*dacl).AceCount };
+            let mut list = Vec::with_capacity(count.into());
+            for index in 0..u32::from(count) {
+                let mut ace: *mut std::ffi::c_void = std::ptr::null_mut();
+                // SAFETY: `index` is below the list's count of entries.
+                if unsafe { GetAce(dacl, index, &mut ace) } == 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                // SAFETY: every entry starts with an ACE_HEADER.
+                let header = unsafe { &*ace.cast::<ACE_HEADER>() };
+                let entry = if u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0 {
+                    AccessEntry::InheritOnly
+                } else if u32::from(header.AceType) == ACCESS_ALLOWED_ACE_TYPE {
+                    // SAFETY: an entry of this type is an ACCESS_ALLOWED_ACE,
+                    // whose SID starts at `SidStart`.
+                    let sid = unsafe { &raw mut (*ace.cast::<ACCESS_ALLOWED_ACE>()).SidStart };
+                    // SAFETY: that is a valid SID inside the entry.
+                    AccessEntry::Allow(unsafe { sid_text(sid.cast())? })
+                } else if u32::from(header.AceType) == ACCESS_DENIED_ACE_TYPE {
+                    AccessEntry::Deny
+                } else {
+                    AccessEntry::Unknown(header.AceType)
+                };
+                list.push(entry);
+            }
+            Ok(Self {
+                owner,
+                list: Some(list),
+            })
+        };
+        let security = read();
+        // SAFETY: the system allocated `descriptor` with LocalAlloc; nothing
+        // read from it is used after this.
+        unsafe { LocalFree(descriptor) };
+        security
+    }
 }
 
 impl KeySource for Keys {
@@ -1440,6 +1735,103 @@ mod tests {
         keys.store(id, "def456").unwrap();
         assert_eq!(protected(&file), own);
         assert_eq!(keys.key(id).unwrap(), "def456");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_key_file_others_can_read_is_refused_until_the_printed_commands_run() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = paths(&root.path().join("my companions"));
+        let config: Config = toml::from_str("[keys]\nstore = \"file\"\n").unwrap();
+        let keys = Keys::new(&paths, &config);
+        let id = Uuid::from_u128(7);
+        keys.store(id, "abc123").unwrap();
+        assert_eq!(keys.key(id).unwrap(), "abc123");
+
+        let file = paths.config.join("keys").join(format!("{id}.key"));
+        let status = std::process::Command::new("icacls")
+            .arg(&file)
+            .args(["/grant", "*S-1-1-0:R"])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let err = format!("{:#}", keys.key(id).unwrap_err());
+        assert!(err.contains("(S-1-1-0)"), "{err}");
+        assert!(err.contains("my companions"), "{err}");
+
+        // The commands, run exactly as printed, one line each, in cmd.
+        let commands: Vec<&str> = err
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("icacls "))
+            .collect();
+        assert_eq!(commands.len(), 2, "{err}");
+        for command in commands {
+            use std::os::windows::process::CommandExt;
+            let status = std::process::Command::new("cmd")
+                .raw_arg(format!("/S /C \"{command}\""))
+                .stdout(std::process::Stdio::null())
+                .status()
+                .unwrap();
+            assert!(status.success(), "{command}");
+        }
+        assert_eq!(keys.key(id).unwrap(), "abc123");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_the_user_administrators_and_the_system_may_reach_a_key_file() {
+        use AccessEntry::*;
+        const USER: &str = "S-1-5-21-1-2-3-1000";
+        let allowed = [USER, SYSTEM_SID, ADMINISTRATORS_SID];
+        let allow = |sid: &str| Allow(sid.to_owned());
+        let three = [allow(SYSTEM_SID), allow(ADMINISTRATORS_SID), allow(USER)];
+        let check =
+            |owner: Option<&str>, list: Option<&[AccessEntry]>| reach(owner, list, &allowed);
+
+        assert_eq!(check(Some(USER), Some(&three)), Reach::Private);
+        // Administrators may own it: they can read it anyway.
+        assert_eq!(
+            check(Some(ADMINISTRATORS_SID), Some(&three)),
+            Reach::Private
+        );
+        // An empty list lets nobody in.
+        assert_eq!(check(Some(USER), Some(&[])), Reach::Private);
+        // A deny entry, or one that applies only to what a folder holds,
+        // lets nobody in either.
+        let mut list = three.to_vec();
+        list.extend([Deny, InheritOnly]);
+        assert_eq!(check(Some(USER), Some(&list)), Reach::Private);
+
+        // Anyone else let in, by any right, once each.
+        let mut list = three.to_vec();
+        list.extend([allow("S-1-1-0"), allow("S-1-5-32-545"), allow("S-1-1-0")]);
+        assert_eq!(
+            check(Some(USER), Some(&list)),
+            Reach::Others(vec![
+                Other::Allowed("S-1-1-0".into()),
+                Other::Allowed("S-1-5-32-545".into())
+            ])
+        );
+        // An entry of a kind not read here may let someone in.
+        let mut list = three.to_vec();
+        list.push(Unknown(9));
+        assert_eq!(
+            check(Some(USER), Some(&list)),
+            Reach::Others(vec![Other::Unknown(9)])
+        );
+        // Whoever owns the file can rewrite its list.
+        assert_eq!(
+            check(Some("S-1-5-21-1-2-3-1001"), Some(&three)),
+            Reach::Others(vec![Other::Owner(Some("S-1-5-21-1-2-3-1001".into()))])
+        );
+        assert_eq!(
+            check(None, Some(&three)),
+            Reach::Others(vec![Other::Owner(None)])
+        );
+        // No list at all lets everyone in.
+        assert_eq!(check(Some(USER), None), Reach::NoList);
     }
 
     #[test]

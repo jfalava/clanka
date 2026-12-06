@@ -86,11 +86,28 @@ With `[keys] store = "file"`, the key goes in
 `%LOCALAPPDATA%\clanka\config\keys\<id>.key` instead. On Linux and macOS
 that file is mode 0600 and clanka refuses one that others can read. On
 Windows clanka writes the file with permissions of its own: only you,
-administrators and the system can read it, whatever its folder allows. It
-does not check them when it reads the file, so a key file you copied in or
-whose permissions you changed is read as it is. The diagnostics upload token
-and the key in a [`clanka export`](/cli/export/) directory are written the
-same way.
+administrators and the system can read it, whatever its folder allows. The
+diagnostics upload token and the key in a [`clanka export`](/cli/export/)
+directory are written the same way.
+
+clanka refuses a key file, or the upload token, that anyone else can read,
+by any permission, inherited or not, or that someone else owns. A key file
+you copied in yourself takes the permissions of its folder, which on a
+default profile are the same three and pass; where a program has given
+another group access to `%LOCALAPPDATA%`, it is refused. The error names who
+else can read the file and prints the commands that make it yours alone, to
+run in order:
+
+```bat
+icacls "<file>" /reset
+icacls "<file>" /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F *<your SID>:F
+```
+
+A file someone else owns needs `icacls "<file>" /setowner *<your SID>` first,
+which may need an administrator's prompt. A drive without permissions, such
+as FAT or exFAT, cannot keep a key file private, and clanka refuses one
+there. The key in a `clanka export` directory is not checked when
+[`clanka import`](/cli/import/) reads it.
 
 The other files clanka writes take the permissions of their folder, which on
 a default profile only you, administrators and the system can read: the
