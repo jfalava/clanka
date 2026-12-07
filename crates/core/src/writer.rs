@@ -943,6 +943,28 @@ pub(crate) fn args<T: for<'de> Deserialize<'de>>(call: &ToolCall) -> Result<T> {
         .map_err(|e| Error::Invalid(format!("arguments for {}: {e}", call.name)))
 }
 
+/// A memory ID, also when the model quoted it as the listings show it
+/// (`"memory_id": "7"` or `"#7"`): Qwen4 does both, and refusing it only
+/// bought another model round to unquote it.
+pub(crate) fn memory_id<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<i64, D::Error> {
+    use serde::de::Error as _;
+    match Value::deserialize(d)? {
+        Value::Number(n) => n
+            .as_i64()
+            .ok_or_else(|| D::Error::custom(format!("memory_id {n} is not a whole number"))),
+        Value::String(s) => s
+            .trim()
+            .trim_start_matches('#')
+            .parse()
+            .map_err(|_| D::Error::custom(format!("memory_id {s:?} is not a number"))),
+        other => Err(D::Error::custom(format!(
+            "memory_id {other} is not a number"
+        ))),
+    }
+}
+
 pub(crate) fn parse<T>(parse: fn(&str) -> Option<T>, value: &str, what: &str) -> Result<T> {
     parse(value).ok_or_else(|| Error::Invalid(format!("unknown {what} {value:?}")))
 }
@@ -1084,6 +1106,7 @@ struct Remember {
 
 #[derive(Deserialize)]
 struct Supersede {
+    #[serde(deserialize_with = "crate::writer::memory_id")]
     memory_id: i64,
     #[serde(flatten)]
     memory: MemoryArgs,
@@ -1098,12 +1121,14 @@ struct OpenThread {
 
 #[derive(Deserialize)]
 struct RaiseLevel {
+    #[serde(deserialize_with = "crate::writer::memory_id")]
     memory_id: i64,
     level: String,
 }
 
 #[derive(Deserialize)]
 struct MemoryRef {
+    #[serde(deserialize_with = "crate::writer::memory_id")]
     memory_id: i64,
 }
 

@@ -592,6 +592,7 @@ fn instructions(name: &str) -> String {
 
 #[derive(Deserialize)]
 struct Reinterpret {
+    #[serde(deserialize_with = "crate::writer::memory_id")]
     memory_id: i64,
     interpretation: String,
 }

@@ -553,6 +553,7 @@ struct WriteSection {
 
 #[derive(Deserialize)]
 struct SupersedeTold {
+    #[serde(deserialize_with = "crate::writer::memory_id")]
     memory_id: i64,
     #[serde(flatten)]
     memory: crate::writer::MemoryArgs,
@@ -568,6 +569,7 @@ struct SettleMood {
 
 #[derive(Deserialize)]
 struct Drift {
+    #[serde(deserialize_with = "crate::writer::memory_id")]
     memory_id: i64,
     interpretation: String,
 }

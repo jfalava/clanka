@@ -154,9 +154,10 @@ fn a_failed_call_goes_back_so_the_model_can_correct_it() {
             "remember",
             json!({ "type": "user_fact", "level": "normal", "interpretation": "Laura is on Sam's mind" }),
         )],
+        // Quoted as the listing shows it, as Qwen4 writes IDs: still the memory it names.
         vec![(
             "supersede",
-            json!({ "memory_id": existing, "interpretation": "Sam misses Laura more lately" }),
+            json!({ "memory_id": format!("#{existing}"), "interpretation": "Sam misses Laura more lately" }),
         )],
     ]);
     let mut c = open_with_llm(&f, model);
