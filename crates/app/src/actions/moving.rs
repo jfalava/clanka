@@ -21,8 +21,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-/// How Move copies: the `scp` arguments, and a flag that asks it to stop.
-pub type CopyFn = fn(&[String], &AtomicBool) -> Result<(), String>;
+/// How Move copies: the `scp` arguments, the login shell's PATH, and a flag
+/// that asks it to stop.
+pub type CopyFn = fn(&[String], Option<&str>, &AtomicBool) -> Result<(), String>;
 
 /// The copy at work, and the flag that stops it.
 pub struct Copying {
@@ -47,9 +48,14 @@ pub fn scp_args(from: &str, dir: &str, to: &str) -> Vec<String> {
 }
 
 /// Runs `scp` without asking for anything, as the app's `ssh` does, until it
-/// ends or `stop` is set, which kills it.
-pub fn scp(args: &[String], stop: &AtomicBool) -> Result<(), String> {
-    let mut child = Command::new("scp")
+/// ends or `stop` is set, which kills it. `path`, the login shell's PATH,
+/// finds the `scp` a terminal runs, and that `scp` its own `ssh`.
+pub fn scp(args: &[String], path: Option<&str>, stop: &AtomicBool) -> Result<(), String> {
+    let mut command = Command::new("scp");
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
+    let mut child = command
         .args(["-o", "BatchMode=yes"])
         .args(args)
         .stdin(Stdio::null())
@@ -263,8 +269,8 @@ fn run_step(app: &mut App) {
                 })
                 .collect();
             let stop = Arc::new(AtomicBool::new(false));
-            let (copy, flag) = (app.copy, stop.clone());
-            let run = crate::update::spawn(app, move || copy(&args, &flag));
+            let (copy, flag, path) = (app.copy, stop.clone(), app.shell_path());
+            let run = crate::update::spawn(app, move || copy(&args, path.as_deref(), &flag));
             if let Some(m) = app.moving.as_mut() {
                 m.copying = Some(Copying { run, stop });
             }

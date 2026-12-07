@@ -58,8 +58,8 @@ pub fn local_command() -> Result<Command, String> {
     )
     .ok_or_else(|| {
         format!(
-            "No clanka found: not in $CLANKA_BIN, beside the app, in ~/.local/bin or on the \
-             PATH. Install it with `{INSTALL}`."
+            "The app cannot find clanka. It looks in $CLANKA_BIN, next to the app, in \
+             ~/.local/bin and on the PATH. To install it, run `{INSTALL}`."
         )
     })?;
     let mut command = Command::new(clanka);
@@ -68,10 +68,15 @@ pub fn local_command() -> Result<Command, String> {
 }
 
 /// `clanka rpc` on `target` over SSH. `BatchMode` makes SSH fail instead of
-/// asking for a password or a host key nobody can answer.
-pub fn remote_command(target: &str) -> Command {
+/// asking for a password or a host key nobody can answer. `path` is the login
+/// shell's PATH, so the `ssh` run is the one a terminal runs, not launchd's
+/// `/usr/bin/ssh`, which may not know the key types `~/.ssh/config` names.
+pub fn remote_command(target: &str, path: Option<&str>) -> Command {
     let mut command = Command::new("ssh");
     command.args(["-o", "BatchMode=yes", target, REMOTE_RPC]);
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
     command
 }
 

@@ -334,7 +334,7 @@ fn machine_details(s: &App, m: &Machine, k: &Kit) -> El {
                 && matches!(m.link, Link::Failed(_))
             {
                 details = details
-                    .child(meta(k, format!("What {} said:", m.name)))
+                    .child(meta(k, "Output:"))
                     .child(jfalava_ui_rune::code(k, said));
             }
         }
