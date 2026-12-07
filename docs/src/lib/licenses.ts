@@ -156,7 +156,7 @@ export const crates = [
   },
   {
     "name": "serde_json",
-    "version": "1.0.154",
+    "version": "1.0.157",
     "license": "MIT OR Apache-2.0",
     "licenseUrl": "https://github.com/serde-rs/json/blob/master/LICENSE-APACHE",
     "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
