@@ -1279,6 +1279,18 @@ impl SettingsTab {
 }
 
 impl App {
+    /// The login shell's PATH, for running the `ssh` and `scp` a terminal
+    /// runs. Only a live app asks the shell.
+    pub fn shell_path(&mut self) -> Option<String> {
+        if !self.live {
+            return None;
+        }
+        self.shell_env
+            .get_or_insert_with(crate::editor::ShellEnv::ask)
+            .path
+            .clone()
+    }
+
     pub fn new() -> Self {
         Self {
             waker: None,

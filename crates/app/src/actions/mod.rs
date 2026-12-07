@@ -76,11 +76,13 @@ pub fn connect(app: &mut App, name: &str) {
         return;
     }
     let waker = app.waker.clone().unwrap_or_else(|| Arc::new(|| {}));
+    let remote = app.machine(name).is_some_and(|m| m.remote);
+    let path = if remote { app.shell_path() } else { None };
     let Some(machine) = app.machine_mut(name) else {
         return;
     };
-    let command = if machine.remote {
-        Ok(machines::remote_command(name))
+    let command = if remote {
+        Ok(machines::remote_command(name, path.as_deref()))
     } else {
         machines::local_command()
     };
@@ -110,8 +112,8 @@ pub fn failure(name: &str, ended: &Ended, greeted: bool) -> String {
     if !greeted && name != THIS_MAC && ended.status == Some(255) {
         // 255 is ssh's own failure: it never reached the machine's clanka.
         why.push_str(&format!(
-            "SSH could not reach {name} without asking for anything. Check that `ssh {name}` \
-             works in a terminal without a password or a question about the host key.\n\n"
+            "SSH did not connect to {name}. Run `ssh {name}` in Terminal. It must connect \
+             without a password or a host key prompt.\n\n"
         ));
     } else if !greeted && ended.without_rpc() {
         let there = if name == THIS_MAC {
@@ -120,8 +122,8 @@ pub fn failure(name: &str, ended: &Ended, greeted: bool) -> String {
             "there"
         };
         why.push_str(&format!(
-            "The clanka on {name} is too old for the app or not installed: it has no \
-             `clanka rpc`. Run `clanka upgrade` {there}, or install it with `{INSTALL}`.\n\n"
+            "The clanka on {name} is missing or too old for the app. Run `clanka upgrade` \
+             {there}. To install it, run `{INSTALL}`.\n\n"
         ));
     } else if greeted {
         why.push_str("The connection to clanka rpc closed.\n");

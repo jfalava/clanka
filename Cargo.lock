@@ -738,7 +738,7 @@ dependencies = [
 
 [[package]]
 name = "clanka"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",
@@ -769,7 +769,7 @@ dependencies = [
 
 [[package]]
 name = "clanka-app"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "clanka-protocol",
  "jfalava-ui-rune",
@@ -784,7 +784,7 @@ dependencies = [
 
 [[package]]
 name = "clanka-core"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "fastembed",
  "rusqlite",
@@ -800,7 +800,7 @@ dependencies = [
 
 [[package]]
 name = "clanka-protocol"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -809,7 +809,7 @@ dependencies = [
 
 [[package]]
 name = "clanka-py"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "anyhow",
  "clanka",

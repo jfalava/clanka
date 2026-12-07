@@ -56,10 +56,11 @@ Machine…** open this tab too.
 The app reaches another machine by running `clanka rpc` there over `ssh`, so
 the machine needs SSH with a key that works without a password or a
 question about the host key, and `clanka` in `~/.local/bin` or on its
-`PATH`. A machine whose clanka is too old or speaks another protocol says
-so; run `clanka upgrade` there. On this Mac the app runs `$CLANKA_BIN`, the
-`clanka` beside the app, `~/.local/bin/clanka` or the first on the `PATH`,
-in that order. See [`clanka rpc`](/cli/rpc/).
+`PATH`. The app runs the `ssh` and `scp` that your login shell finds, so
+they are the same as in Terminal. A machine whose clanka is too old or
+speaks another protocol says so; run `clanka upgrade` there. On this Mac
+the app runs `$CLANKA_BIN`, the `clanka` beside the app,
+`~/.local/bin/clanka` or the first on the `PATH`, in that order. See [`clanka rpc`](/cli/rpc/).
 
 ## About
 

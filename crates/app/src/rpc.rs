@@ -39,7 +39,7 @@ impl Ended {
     /// The ending in a sentence or two, with stderr's last lines when there are any.
     pub fn describe(&self) -> String {
         let mut why = match self.status {
-            Some(code) => format!("clanka rpc ended with exit status {code}."),
+            Some(code) => format!("Exit status {code}."),
             None => "The connection closed.".to_owned(),
         };
         if !self.stderr.is_empty() {

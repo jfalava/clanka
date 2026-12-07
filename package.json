@@ -30,7 +30,7 @@
       "build": {
         "@cloudflare/oxlint-config": "0.2.0",
         "@effect/tsgo": "0.76.0",
-        "@jfalava/ts-standard": "0.3.11",
+        "@jfalava/ts-standard": "0.3.12",
         "@oxlint/plugins": "1.96.0",
         "oxfmt": "0.81.0",
         "oxlint": "1.96.0",

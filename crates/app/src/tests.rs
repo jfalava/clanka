@@ -422,25 +422,19 @@ fn ended_by(script: &str) -> String {
 #[test]
 fn a_clanka_without_rpc_is_said_to_be_too_old_or_missing() {
     let why = ended_by("echo \"error: unrecognized subcommand 'rpc'\" >&2; exit 2");
-    assert!(
-        why.contains("too old for the app or not installed"),
-        "{why}"
-    );
+    assert!(why.contains("missing or too old for the app"), "{why}");
     assert!(why.contains("`clanka upgrade` there"), "{why}");
     assert!(
         why.contains("unrecognized subcommand 'rpc'"),
         "stderr is kept: {why}"
     );
     let why = ended_by("exit 127");
-    assert!(
-        why.contains("too old for the app or not installed"),
-        "{why}"
-    );
+    assert!(why.contains("missing or too old for the app"), "{why}");
     // Something else that ends it early is not blamed on the version.
     let why = ended_by("echo 'out of memory' >&2; exit 1");
     assert!(!why.contains("too old"), "{why}");
     assert!(
-        why.contains("exit status 1") && why.contains("out of memory"),
+        why.contains("Exit status 1.") && why.contains("out of memory"),
         "{why}"
     );
 }
@@ -1374,6 +1368,40 @@ fn a_strike_by_a_companion_is_counted_before_it_runs() {
     assert_eq!(then.len(), 1);
     assert_eq!(then[0]["dry_run"], json!(false));
     assert_eq!(then[0]["since"], asked_first[0]["since"]);
+}
+
+/// launchd's PATH finds Apple's `/usr/bin/ssh`, which may not know the key
+/// types `~/.ssh/config` names; the login shell's finds the one a terminal runs.
+#[test]
+fn ssh_and_scp_are_the_ones_on_the_login_shells_path() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::AtomicBool;
+    let scratch = Scratch::new("ssh-path");
+    std::fs::create_dir_all(&scratch.0).unwrap();
+    let ran = scratch.0.join("ran");
+    for name in ["ssh", "scp"] {
+        let fake = scratch.0.join(name);
+        std::fs::write(
+            &fake,
+            format!("#!/bin/sh\necho \"{name} $*\" >> '{}'\n", ran.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let path = scratch.0.to_str().unwrap();
+    let status = crate::machines::remote_command("oci-box", Some(path))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    actions::scp(
+        &["a".into(), "b".into()],
+        Some(path),
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    let ran = std::fs::read_to_string(&ran).unwrap();
+    assert!(ran.contains("ssh -o BatchMode=yes oci-box"), "{ran}");
+    assert!(ran.contains("scp -o BatchMode=yes a b"), "{ran}");
 }
 
 #[test]
@@ -2356,7 +2384,11 @@ fn move_over(rt: &mut Runtime<App>) {
 #[test]
 fn a_move_runs_its_steps_in_order_and_deletes_both_exports_once_it_opened() {
     static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    fn copied(args: &[String], _: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+    fn copied(
+        args: &[String],
+        _: Option<&str>,
+        _: &std::sync::atomic::AtomicBool,
+    ) -> Result<(), String> {
         LOG.lock().unwrap().push(format!("scp {}", args.join(" ")));
         Ok(())
     }
@@ -2403,7 +2435,11 @@ fn a_move_runs_its_steps_in_order_and_deletes_both_exports_once_it_opened() {
 #[test]
 fn a_refused_import_unfreezes_the_source_and_deletes_nothing() {
     static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    fn copied(_: &[String], _: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+    fn copied(
+        _: &[String],
+        _: Option<&str>,
+        _: &std::sync::atomic::AtomicBool,
+    ) -> Result<(), String> {
         LOG.lock().unwrap().push("scp".into());
         Ok(())
     }
@@ -2461,7 +2497,11 @@ fn a_refused_import_unfreezes_the_source_and_deletes_nothing() {
 #[test]
 fn a_machine_dropped_after_the_import_leaves_the_source_frozen() {
     static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    fn copied(_: &[String], _: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+    fn copied(
+        _: &[String],
+        _: Option<&str>,
+        _: &std::sync::atomic::AtomicBool,
+    ) -> Result<(), String> {
         LOG.lock().unwrap().push("scp".into());
         Ok(())
     }
@@ -2514,7 +2554,11 @@ fn a_machine_dropped_after_the_import_leaves_the_source_frozen() {
 #[test]
 fn an_unchecked_import_says_the_copy_arrived_frozen() {
     static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    fn copied(_: &[String], _: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+    fn copied(
+        _: &[String],
+        _: Option<&str>,
+        _: &std::sync::atomic::AtomicBool,
+    ) -> Result<(), String> {
         LOG.lock().unwrap().push("scp".into());
         Ok(())
     }
@@ -2544,7 +2588,11 @@ fn an_unchecked_import_says_the_copy_arrived_frozen() {
 #[test]
 fn a_companion_frozen_before_the_move_stays_frozen() {
     static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    fn copied(_: &[String], _: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+    fn copied(
+        _: &[String],
+        _: Option<&str>,
+        _: &std::sync::atomic::AtomicBool,
+    ) -> Result<(), String> {
         LOG.lock().unwrap().push("scp".into());
         Ok(())
     }
@@ -2581,7 +2629,11 @@ fn a_companion_frozen_before_the_move_stays_frozen() {
 #[test]
 fn a_move_to_a_machine_that_has_the_companion_sends_nothing() {
     static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    fn copied(_: &[String], _: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+    fn copied(
+        _: &[String],
+        _: Option<&str>,
+        _: &std::sync::atomic::AtomicBool,
+    ) -> Result<(), String> {
         LOG.lock().unwrap().push("scp".into());
         Ok(())
     }
@@ -2599,7 +2651,11 @@ fn a_move_to_a_machine_that_has_the_companion_sends_nothing() {
 #[test]
 fn a_move_stopped_during_the_copy_imports_nothing_and_unfreezes() {
     static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    fn held(_: &[String], stop: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+    fn held(
+        _: &[String],
+        _: Option<&str>,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<(), String> {
         LOG.lock().unwrap().push("scp".into());
         while !stop.load(std::sync::atomic::Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(5));
@@ -2633,7 +2689,11 @@ fn a_move_stopped_during_the_copy_imports_nothing_and_unfreezes() {
 #[test]
 fn a_freeze_answered_after_stop_is_undone() {
     static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    fn copied(_: &[String], _: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+    fn copied(
+        _: &[String],
+        _: Option<&str>,
+        _: &std::sync::atomic::AtomicBool,
+    ) -> Result<(), String> {
         LOG.lock().unwrap().push("scp".into());
         Ok(())
     }
@@ -2657,7 +2717,11 @@ fn a_freeze_answered_after_stop_is_undone() {
 #[test]
 fn an_export_answered_after_stop_is_named() {
     static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    fn copied(_: &[String], _: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+    fn copied(
+        _: &[String],
+        _: Option<&str>,
+        _: &std::sync::atomic::AtomicBool,
+    ) -> Result<(), String> {
         LOG.lock().unwrap().push("scp".into());
         Ok(())
     }
@@ -2710,11 +2774,16 @@ fn the_real_scp_copies_a_directory_and_says_why_it_could_not() {
             b.display().to_string(),
         ]
     };
-    actions::scp(&args(&from, &to), &AtomicBool::new(false)).unwrap();
+    actions::scp(&args(&from, &to), None, &AtomicBool::new(false)).unwrap();
     assert_eq!(std::fs::read_to_string(to.join("key")).unwrap(), "k");
 
     let missing = root.join("not-there");
-    let why = actions::scp(&args(&missing, &root.join("x")), &AtomicBool::new(false)).unwrap_err();
+    let why = actions::scp(
+        &args(&missing, &root.join("x")),
+        None,
+        &AtomicBool::new(false),
+    )
+    .unwrap_err();
     assert!(why.contains("No such file"), "scp's own words: {why}");
     let _ = std::fs::remove_dir_all(root);
 }

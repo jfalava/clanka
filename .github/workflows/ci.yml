@@ -1,7 +1,7 @@
 name: CI
 
 # clanka: only main and stable, and pull requests into them, so a push to a branch with an open
-# pull request runs once, as that pull request. An exception in standard.config.ts allows it.
+# pull request runs once, as that pull request. `ci.branches` in standard.config.ts declares it.
 on:
   push:
     branches: [main, stable]
