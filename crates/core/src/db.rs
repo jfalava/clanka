@@ -2,7 +2,7 @@
 //! sqlite-vec, and schema migrations tracked in `PRAGMA user_version`.
 
 use crate::{Error, Result};
-use rusqlite::{Connection, OpenFlags, ffi};
+use rusqlite::{Connection, OpenFlags, TransactionBehavior, ffi};
 use std::path::Path;
 use std::sync::Once;
 use std::time::Duration;
@@ -26,10 +26,14 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub fn open(path: &Path, key: &str) -> Result<Connection> {
     register_sqlite_vec();
-    let conn = Connection::open_with_flags(
+    let mut conn = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
     )?;
+    // Every transaction takes the write lock at BEGIN, waiting for it like any
+    // write. A DEFERRED one that reads first fails its write with
+    // SQLITE_BUSY_SNAPSHOT, without waiting, when another process wrote since.
+    conn.set_transaction_behavior(TransactionBehavior::Immediate);
     conn.pragma_update(None, "key", key)?;
     // Before the first read: other processes may hold the lock already.
     conn.busy_timeout(BUSY_TIMEOUT)?;
@@ -116,4 +120,33 @@ fn register_sqlite_vec() {
             sqlite_vec::sqlite3_vec_init as *const (),
         )));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two processes on one companion: a transaction that reads before it
+    /// writes, while the other commits a write. A DEFERRED transaction's read
+    /// takes a snapshot, and its write then fails at once with
+    /// SQLITE_BUSY_SNAPSHOT, which no busy timeout waits out.
+    #[test]
+    fn a_transaction_that_reads_then_writes_waits_for_another_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("companion.db");
+        let a = open(&path, "k").unwrap();
+        let b = open(&path, "k").unwrap();
+        let tx = a.unchecked_transaction().unwrap();
+        let _: i64 = tx
+            .query_row("SELECT count(*) FROM meta", [], |r| r.get(0))
+            .unwrap();
+        let other = std::thread::spawn(move || {
+            b.execute("INSERT INTO meta (key, value) VALUES ('b', '1')", [])
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        tx.execute("INSERT INTO meta (key, value) VALUES ('a', '1')", [])
+            .unwrap();
+        tx.commit().unwrap();
+        other.join().unwrap().unwrap();
+    }
 }
