@@ -22,6 +22,10 @@ use uuid::Uuid;
 const KEYRING_SERVICE: &str = "clanka";
 const UPLOAD_TOKEN_ENTRY: &str = "diagnostics-upload-token";
 
+/// [`Embedding::Nomic`]'s `duplicate_similarity`, tuned on restatements of
+/// the recall eval's memories against the distinct memories nearest them.
+const NOMIC_DUPLICATE_SIMILARITY: f32 = 0.87;
+
 /// The local model that turns text into vectors for recall. Its ID is stored
 /// with every vector: a companion whose vectors came from another model
 /// refuses to open until `clanka doctor reembed` rebuilds them.
@@ -34,6 +38,9 @@ pub enum Embedding {
     /// The multilingual MiniLM, for conversations in other languages: about
     /// ten times the download and slower per text.
     Multilingual,
+    /// nomic-embed-text-v1.5, a larger English model that recalls better:
+    /// about 550 MB to download, and about 30 ms and 1.8 GB per process.
+    Nomic,
 }
 
 impl Embedding {
@@ -42,6 +49,7 @@ impl Embedding {
         match self {
             Self::English => "english",
             Self::Multilingual => "multilingual",
+            Self::Nomic => "nomic",
         }
     }
 
@@ -49,6 +57,7 @@ impl Embedding {
         match self {
             Self::English => "all-MiniLM-L6-v2-q",
             Self::Multilingual => "paraphrase-multilingual-MiniLM-L12-v2-q",
+            Self::Nomic => "nomic-embed-text-v1.5",
         }
     }
 
@@ -56,6 +65,26 @@ impl Embedding {
         match self {
             Self::English => EmbeddingModel::AllMiniLML6V2Q,
             Self::Multilingual => EmbeddingModel::ParaphraseMLMiniLML12V2Q,
+            Self::Nomic => EmbeddingModel::NomicEmbedTextV15,
+        }
+    }
+
+    /// `[recall] min_relevance` when config.toml leaves it out. Each model
+    /// spreads its similarities differently: nomic scores unrelated text
+    /// about as high as MiniLM scores related text. Nomic's was tuned on a
+    /// recall eval of 240 memories and 72 labelled messages.
+    pub fn min_relevance(self) -> f64 {
+        match self {
+            Self::English | Self::Multilingual => Ranking::default().min_relevance,
+            Self::Nomic => 0.6,
+        }
+    }
+
+    /// `[embedding] duplicate_similarity` when config.toml leaves it out.
+    pub fn duplicate_similarity(self) -> f32 {
+        match self {
+            Self::English | Self::Multilingual => clanka_core::memory::DUPLICATE_SIMILARITY,
+            Self::Nomic => NOMIC_DUPLICATE_SIMILARITY,
         }
     }
 
@@ -68,6 +97,9 @@ impl Embedding {
             }
             Self::Multilingual => {
                 "https://huggingface.co/Qdrant/paraphrase-multilingual-MiniLM-L12-v2-onnx-Q/resolve/faf4aa4225822f3bc6376869cb1164e8e3feedd0"
+            }
+            Self::Nomic => {
+                "https://huggingface.co/nomic-ai/nomic-embed-text-v1.5/resolve/e9b6763023c676ca8431644204f50c2b100d9aab"
             }
         }
     }
@@ -129,6 +161,33 @@ impl Embedding {
                     "tokenizer_config.json",
                     "tokenizer_config.json",
                     "0666eebf692422757e1dddf3c9fb1ded73ba3dc726c5828671fc89e45bf3609f",
+                ),
+            ],
+            Self::Nomic => [
+                (
+                    "model.onnx",
+                    "onnx/model.onnx",
+                    "147d5aa88c2101237358e17796cf3a227cead1ec304ec34b465bb08e9d952965",
+                ),
+                (
+                    "tokenizer.json",
+                    "tokenizer.json",
+                    "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+                ),
+                (
+                    "config.json",
+                    "config.json",
+                    "9ab00bd92cee80a569f708140b7b6c1661a65891ff3765b1519e181ba2f2c92b",
+                ),
+                (
+                    "special_tokens_map.json",
+                    "special_tokens_map.json",
+                    "5d5b662e421ea9fac075174bb0688ee0d9431699900b90662acd44b2a350503a",
+                ),
+                (
+                    "tokenizer_config.json",
+                    "tokenizer_config.json",
+                    "d7e0000bcc80134debd2222220427e6bf5fa20a669f40a0d0d1409cc18e0a9bc",
                 ),
             ],
         }
@@ -215,9 +274,9 @@ pub struct Config {
     pub companions: HashMap<Uuid, CompanionConfig>,
     #[serde(default)]
     pub embedding: EmbeddingConfig,
-    /// Recall's tuning: any of [`Ranking`]'s fields; the rest keep their defaults.
+    /// Recall's tuning; [`Self::ranking`] is what a companion recalls with.
     #[serde(default)]
-    pub recall: Ranking,
+    pub recall: RecallConfig,
     #[serde(default)]
     pub keys: KeysConfig,
     #[serde(default)]
@@ -281,7 +340,46 @@ fn lore_tokens() -> usize {
     clanka_core::lore::LORE_TOKENS
 }
 
+/// `[recall]`: any of [`Ranking`]'s fields; the rest keep their defaults, but
+/// `min_relevance` left out is the embedding model's own.
+#[derive(Debug, Default)]
+pub struct RecallConfig {
+    pub ranking: Ranking,
+    min_relevance_set: bool,
+}
+
+impl<'de> Deserialize<'de> for RecallConfig {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let table = toml::Table::deserialize(d)?;
+        let min_relevance_set = table.contains_key("min_relevance");
+        let ranking = toml::Value::Table(table)
+            .try_into()
+            .map_err(serde::de::Error::custom)?;
+        Ok(Self {
+            ranking,
+            min_relevance_set,
+        })
+    }
+}
+
 impl Config {
+    /// What a companion recalls with: `[recall]`, with the embedding model's
+    /// own `min_relevance` unless the file sets one.
+    pub fn ranking(&self) -> Ranking {
+        let mut ranking = self.recall.ranking.clone();
+        if !self.recall.min_relevance_set {
+            ranking.min_relevance = self.embedding.model.min_relevance();
+        }
+        ranking
+    }
+
+    /// `[embedding] duplicate_similarity`, or the embedding model's own.
+    pub fn duplicate_similarity(&self) -> f32 {
+        self.embedding
+            .duplicate_similarity
+            .unwrap_or(self.embedding.model.duplicate_similarity())
+    }
+
     /// The lore as config.toml sets it up.
     pub fn lore(&self, paths: &Paths) -> clanka_core::Lore {
         let dir = match &self.lore.dir {
@@ -1382,7 +1480,7 @@ fn open_as(
     // Plain messages, not core errors: a bad setting isn't a broken companion.
     let config_file = paths.config_file();
     let bad = |e: clanka_core::Error| anyhow::anyhow!("{}: {e}", config_file.display());
-    companion.set_ranking(config.recall).map_err(bad)?;
+    companion.set_ranking(config.ranking()).map_err(bad)?;
     companion
         .set_session_tokens(config.session.tokens)
         .map_err(bad)?;
@@ -1391,11 +1489,9 @@ fn open_as(
             "[lore] tokens is 0; lore needs some room".into(),
         )));
     }
-    if let Some(similarity) = config.embedding.duplicate_similarity {
-        companion
-            .set_duplicate_similarity(similarity)
-            .map_err(bad)?;
-    }
+    companion
+        .set_duplicate_similarity(config.duplicate_similarity())
+        .map_err(bad)?;
     Ok(companion)
 }
 
@@ -1488,9 +1584,12 @@ mod tests {
         .unwrap();
         assert_eq!(config.embedding.model, Embedding::Multilingual);
         assert_eq!(config.embedding.duplicate_similarity, Some(0.9));
-        assert_eq!(config.recall.limit, 3);
+        assert_eq!(config.ranking().limit, 3);
         // A field the file leaves out keeps its default.
-        assert_eq!(config.recall.seared_limit, Ranking::default().seared_limit);
+        assert_eq!(
+            config.ranking().seared_limit,
+            Ranking::default().seared_limit
+        );
         assert_eq!(config.keys.store, KeyStore::File);
         assert_eq!(config.ui.glyphs, crate::ui::GlyphSetting::Unicode);
         assert!(config.diagnostics.enabled);
@@ -1516,6 +1615,21 @@ mod tests {
         assert!(toml::from_str::<Config>("[ui]\nglyphs = \"emoji\"\n").is_err());
         // A misspelt setting is an error, not silently ignored.
         assert!(toml::from_str::<Config>("[recall]\nlimits = 3\n").is_err());
+
+        // The thresholds a file leaves out are the model's own; one it sets,
+        // even to the English model's value, is kept.
+        let nomic: Config = toml::from_str("[embedding]\nmodel = \"nomic\"\n").unwrap();
+        assert_eq!(nomic.ranking().min_relevance, 0.6);
+        assert_eq!(nomic.duplicate_similarity(), NOMIC_DUPLICATE_SIMILARITY);
+        assert_eq!(empty.ranking().min_relevance, 0.25);
+        assert_eq!(empty.duplicate_similarity(), 0.92);
+        let set: Config = toml::from_str(
+            "[embedding]\nmodel = \"nomic\"\nduplicate_similarity = 0.92\n\
+             [recall]\nmin_relevance = 0.25\n",
+        )
+        .unwrap();
+        assert_eq!(set.ranking().min_relevance, 0.25);
+        assert_eq!(set.duplicate_similarity(), 0.92);
     }
 
     #[test]
