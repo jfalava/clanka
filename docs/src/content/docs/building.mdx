@@ -3,7 +3,7 @@ title: Building from source
 description: What building and testing clanka needs on Windows, macOS and Linux, and the commands CI runs.
 ---
 
-Every system needs **Rust 1.95**, the `rust-version` in `Cargo.toml`, with
+Every system needs **Rust 1.99**, the `rust-version` in `Cargo.toml`, with
 `clippy` and `rustfmt`, and **Python 3.11 or newer** for `crates/py`, the
 extension the [Hermes plugin](/plugins/hermes/) loads. Set `PYO3_PYTHON` to
 that Python when the one on the `PATH` is older.
@@ -27,7 +27,7 @@ The linker's `LNK4099` warnings about the vendored OpenSSL are expected.
 
 Apple Silicon only. Install:
 
-- Rust through [rustup](https://rustup.rs) or any other way that gives 1.95.
+- Rust through [rustup](https://rustup.rs) or any other way that gives 1.99.
 - A C toolchain and `perl`.
 
 The app (`crates/app`) builds only here. Build `clanka` beside it, since it

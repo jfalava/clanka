@@ -1381,10 +1381,11 @@ pub fn lore_index() -> LoreIndex {
 pub fn lore_lint() -> LoreLint {
     LoreLint {
         errors: vec!["ashford/chapel: TOML parse error at line 2, column 7: expected `=`".into()],
-        warnings: vec![format!(
+        warnings: vec![
             "/Users/jfa/Library/Application Support/clanka/wren.md: grants \"harbour/\", which \
              names no entry"
-        )],
+                .to_string(),
+        ],
         entries: 5,
     }
 }

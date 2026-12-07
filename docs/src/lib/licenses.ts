@@ -74,7 +74,7 @@ export const crates = [
     "name": "jfalava-ui-rune",
     "version": "0.1.0",
     "license": "MIT AND OFL-1.1",
-    "licenseUrl": "https://github.com/jfalava/ui/blob/ccf2e5d26ffceba82e47282b8e6446c077df708a/rune/LICENSE",
+    "licenseUrl": "https://github.com/jfalava/ui/blob/5783f9be3087fe070155836cdd5eb3084c5641e5/rune/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2026 Jorge Fernando Álava\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
   },
   {
@@ -123,14 +123,14 @@ export const crates = [
     "name": "rune",
     "version": "0.0.1",
     "license": "MIT",
-    "licenseUrl": "https://github.com/anomalyco/rune/blob/8011712f6cda04c94f62134b30dba14c8e2b761f/LICENSE",
+    "licenseUrl": "https://github.com/anomalyco/rune/blob/e821b305da3f5955a15e6a74e39e15c20fbdd67e/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2026 Anomaly\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
   },
   {
     "name": "rune-kit",
     "version": "0.0.1",
     "license": "MIT",
-    "licenseUrl": "https://github.com/anomalyco/rune/blob/8011712f6cda04c94f62134b30dba14c8e2b761f/LICENSE",
+    "licenseUrl": "https://github.com/anomalyco/rune/blob/e821b305da3f5955a15e6a74e39e15c20fbdd67e/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2026 Anomaly\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
   },
   {
