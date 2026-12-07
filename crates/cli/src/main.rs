@@ -297,13 +297,15 @@ enum Command {
     ///
     /// The model turns text into the vectors recall searches. The default is a small
     /// English one (about 23 MB); `[embedding] model = "multilingual"` in config.toml picks
-    /// a multilingual one (about 250 MB) for companions that talk in other languages. A
+    /// a multilingual one (about 250 MB) for companions that talk in other languages, and
+    /// `model = "nomic"` a larger English one (about 550 MB) that recalls better. A
     /// companion keeps the model its vectors were built with: after changing the setting,
     /// run this, then `clanka doctor reembed` on each companion.
     ///
-    /// `[embedding] duplicate_similarity` (above 0, at most 1; 0.92 unless set) is how alike
-    /// a new memory and one already kept must be for the new one to be refused as a copy. Models spread similar texts differently, so it may need changing with the
-    /// model.
+    /// `[embedding] duplicate_similarity` (above 0, at most 1; 0.92 unless set, 0.87 with
+    /// nomic) is how alike a new memory and one already kept must be for the new one to be
+    /// refused as a copy. Models spread similar texts differently, so it may need changing
+    /// with the model.
     #[command(after_long_help = "Example:\n  clanka embedding")]
     Embedding,
     /// Run companions on Hermes: a profile per companion, and Nightshade, the agent that

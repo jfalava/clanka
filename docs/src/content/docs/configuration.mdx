@@ -137,8 +137,19 @@ duplicate_similarity = 0.9
 
 `english` is a small English model (about 23 MB). `multilingual` is for
 companions that talk in other languages (about 250 MB, and slower per text).
+`nomic` is a larger English model that recalls better: about 550 MB to
+download, about 30 ms per text, and about 1.8 GB of memory in each process
+that has a companion open, against about 250 MB for `english`. On an eval of
+240 memories and 72 messages it brought up 120 of the 184 memories the
+messages should recall, against 106 for `english`, and nothing for small
+talk such as "hi" or "ok".
 
 - Default: `english`
+
+`nomic` comes with its own defaults for
+[`duplicate_similarity`](#duplicate_similarity) and
+[`min_relevance`](#min_relevance), because it scores every pair of texts
+higher than the MiniLM models do.
 
 A companion keeps the model its vectors were built with, and refuses to open
 until they match. After changing this setting, run
@@ -150,7 +161,7 @@ until they match. After changing this setting, run
 How alike a new memory and one already kept must be for the new one to be
 refused as a copy. Above 0, at most 1.
 
-- Default: `0.92`
+- Default: `0.92`, or `0.87` with `model = "nomic"`
 
 Models spread similar texts differently, so it may need changing with the
 model.
@@ -182,7 +193,7 @@ Most seared memories per turn, so the same moments do not come up forever.
 
 Below this relevance a memory is never recalled, seared or not.
 
-- Default: `0.25`
+- Default: `0.25`, or `0.6` with [`[embedding]`](#embedding) `model = "nomic"`
 
 ### `min_score`
 

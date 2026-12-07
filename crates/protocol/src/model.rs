@@ -728,7 +728,7 @@ words! {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelState {
-    /// `[embedding] model`: `english` or `multilingual`.
+    /// `[embedding] model`: `english`, `multilingual` or `nomic`.
     pub setting: String,
     /// The model's ID, as stored with the vectors it makes.
     pub model: String,
