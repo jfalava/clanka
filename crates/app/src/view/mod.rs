@@ -2,6 +2,7 @@
 //! picked, its tabs. Each tab is a module of its own; `dialogs.rs` asks
 //! before a repair and adds machines.
 
+pub mod accent;
 mod companions;
 mod dialogs;
 mod doctor;
@@ -21,9 +22,7 @@ use crate::state::{App, CompanionKey, Link, Machine, Open, Repair, Selected, Tab
 use crate::text;
 use crate::update::{Checked, Step, Update};
 use clanka_protocol::model::{Listed, Session};
-use jfalava_ui_rune::{
-    Callout, KbdGroup, KbdSize, SERIF, Tabs, Tone, UpdateBadge, UpdateState, code, display,
-};
+use jfalava_ui_rune::{Callout, KbdGroup, KbdSize, Tabs, Tone, UpdateBadge, UpdateState, code};
 use parts::{dot, meta, notice, para};
 use rune::{Color, Cx, El, TextStyle, col, row, text as label};
 use rune_kit::shell::SplitView;
@@ -33,7 +32,7 @@ use rune_kit::{
 };
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
-    let k = jfalava_ui_rune::kit(s.dark(cx.system_dark()));
+    let k = accent::kit(s, cx);
     // Settings' Size, on every run, as Rune asks.
     cx.zoom(s.prefs.zoom);
     let mut layer = Vec::new();
@@ -323,7 +322,7 @@ fn companion_row(s: &App, m: &Machine, listed: &Listed, k: &Kit) -> El {
                 weight: 600.0,
                 ..k.ty.ui
             }
-            .family(SERIF),
+            .family(parts::serif(s)),
         )
         .detail(detail)
         .selected(selected);
@@ -437,7 +436,6 @@ fn sidebar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     SidebarRow::new("Lore")
                         .icon(&parts::LORE)
                         .title_style(k.ty.ui_medium)
-                        .detail("the world")
                         .selected(selected)
                         .height(parts::FILLED)
                         .on_select(move |s: &mut App, _| actions::select_lore(s, name.clone()))
@@ -451,7 +449,6 @@ fn sidebar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     SidebarRow::new("Tidy")
                         .icon(&parts::TIDY)
                         .title_style(k.ty.ui_medium)
-                        .detail("chores")
                         .selected(selected)
                         .height(parts::FILLED)
                         .on_select(move |s: &mut App, _| actions::select_tidy(s, name.clone()))
@@ -626,7 +623,7 @@ fn header(s: &App, open: &Open, k: &Kit) -> El {
         .gap(2.0)
         .window_drag()
         .child(jfalava_ui_rune::label(k, open.key.machine.clone()))
-        .child(display(k, open.name.clone()).key("companion-name"));
+        .child(parts::display(s, k, open.name.clone()).key("companion-name"));
     if let Some(o) = &open.overview.value {
         let session = SESSION
             .iter()

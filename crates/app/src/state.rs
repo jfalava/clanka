@@ -1179,6 +1179,10 @@ pub struct App {
     /// Set when the window is ready. Until then (and always in scenes and
     /// tests) the app starts no process and reads or writes no file.
     pub live: bool,
+    /// The accent's step in its drift (`view::accent`), 0 the brand's own.
+    pub accent: usize,
+    /// The family behind the sans slot now, so the poll sets it only on a change.
+    pub sans: &'static str,
     pub machines: Vec<Machine>,
     /// Where the SSH targets are kept. Set when the window is ready, so
     /// scenes and tests neither read nor write it.
@@ -1196,6 +1200,8 @@ pub struct App {
     pub adding: Option<Adding>,
     /// The Draft dialog, while it is open.
     pub drafting: Option<Drafting>,
+    /// Whether Settings' Theme menu is open.
+    pub theme_menu: bool,
     /// The machine whose + menu is open.
     pub add_menu: Option<String>,
     pub creating: Option<Creating>,
@@ -1295,6 +1301,8 @@ impl App {
         Self {
             waker: None,
             live: false,
+            accent: 0,
+            sans: jfalava_ui_rune::FAMILIES.0,
             machines: vec![Machine::new(crate::machines::THIS_MAC, false)],
             machines_file: None,
             sidebar: PaneState::new(250.0).range(200.0, 400.0),
@@ -1306,6 +1314,7 @@ impl App {
             doctor: HashSet::new(),
             adding: None,
             drafting: None,
+            theme_menu: false,
             add_menu: None,
             creating: None,
             exporting: None,
@@ -1350,7 +1359,7 @@ impl App {
 
     /// Whether the windows draw dark, given whether macOS is.
     pub fn dark(&self, system_dark: bool) -> bool {
-        self.prefs.theme.dark(system_dark)
+        self.prefs.appearance.dark(system_dark)
     }
 
     /// The sidebar's entry for a companion, from its machine's list.

@@ -40,7 +40,6 @@ pub fn page(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .pt(20.0)
         .gap(2.0)
         .window_drag()
-        .child(jfalava_ui_rune::label(k, "The app"))
         .child(super::parts::title(k, "Toolbox"));
     let labels: Vec<&str> = ToolboxTab::ALL.iter().map(|t| t.label()).collect();
     let current = ToolboxTab::ALL

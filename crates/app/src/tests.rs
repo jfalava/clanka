@@ -603,12 +603,13 @@ fn the_menu_items_have_their_shortcuts() {
 
 #[test]
 fn settings_are_kept_and_a_missing_or_broken_file_keeps_the_defaults() {
-    use crate::prefs::{self, Prefs, Theme};
+    use crate::prefs::{self, Appearance, Palette, Prefs};
     let dir = std::env::temp_dir().join(format!("clanka-prefs-{}", std::process::id()));
     let file = dir.join("app/settings.json");
     assert_eq!(prefs::load(&file), Prefs::default());
     let kept = Prefs {
-        theme: Theme::Light,
+        appearance: Appearance::Dark,
+        palette: Palette::Plain,
         zoom: 1.25,
         check_at_launch: false,
         chores_at_launch: true,
@@ -621,7 +622,8 @@ fn settings_are_kept_and_a_missing_or_broken_file_keeps_the_defaults() {
     assert_eq!(prefs::load(&file), Prefs::default());
     // A file from an older app, without a later setting, keeps what it has.
     std::fs::write(&file, r#"{"theme":"dark"}"#).unwrap();
-    assert_eq!(prefs::load(&file).theme, Theme::Dark);
+    assert_eq!(prefs::load(&file).appearance, Appearance::Dark);
+    assert_eq!(prefs::load(&file).palette, Palette::Clanka);
     assert!(prefs::load(&file).check_at_launch);
     assert_eq!(prefs::load(&file).editor, None);
     assert!(prefs::load(&file).collapsed.is_empty());
@@ -2938,7 +2940,8 @@ fn launch_asks_for_the_list_and_the_model_and_looks_for_chores_only_with_the_swi
             assert!(says(&rt, "11 chores left:"));
         } else {
             assert_eq!(names, ["hello", "list", "embedding.state"]);
-            assert!(says(&rt, "Open Tidy to look for chores."));
+            assert!(says(&rt, "Open Tidy"));
+            assert!(!says(&rt, "chores left"));
         }
     }
 }
@@ -3051,7 +3054,7 @@ fn a_list_that_fails_leaves_no_spinner_on_home() {
     });
     settle(&mut rt);
     assert!(!says(&rt, "Looking for chores…"));
-    assert!(says(&rt, "Open Tidy to look for chores."));
+    assert!(!says(&rt, "chores left"));
     assert!(sent(&asked, "tidy").is_empty());
 }
 
@@ -3110,4 +3113,51 @@ fn a_failed_this_mac_says_what_to_do_and_try_again_starts_nothing_in_a_test() {
     let mac = &rt.state.machines[0];
     assert!(mac.client.is_none(), "a test's app started clanka rpc");
     assert!(matches!(mac.link, Link::Failed(_)));
+}
+
+#[test]
+fn the_accent_drifts_out_and_back_a_step_at_a_time() {
+    use crate::view::accent::{STEP, step_at};
+    let at = |n: usize| step_at(n as f64 * STEP.as_secs_f64() + 0.1);
+    let steps: Vec<usize> = (0..=44).map(at).collect();
+    assert_eq!(steps[0], 0, "it starts on the brand's own");
+    // Never two steps at once, nor the same one twice, even where it turns.
+    for pair in steps.windows(2) {
+        assert_eq!(pair[0].abs_diff(pair[1]), 1, "{steps:?}");
+    }
+    assert_eq!(steps.iter().max(), Some(&11));
+    assert_eq!(steps[22], 0, "back on the brand's own after one round");
+}
+
+#[test]
+fn the_plain_theme_swaps_the_fonts_and_back() {
+    use crate::prefs::Palette;
+    let mut rt = runtime(App::new());
+    assert_eq!(rt.font_families().0, jfalava_ui_rune::FAMILIES.0);
+    rt.state.prefs.palette = Palette::Plain;
+    settle(&mut rt);
+    assert_eq!(rt.font_families().0, "System Font");
+    assert_eq!(
+        rt.font_families().1,
+        jfalava_ui_rune::FAMILIES.1,
+        "mono stays"
+    );
+    // A family that is not registered measures as the sans slot does.
+    let width = |family| {
+        rune::text::measure(
+            "Kestrel",
+            &[],
+            rune::TextStyle::new(34.0, 600.0).family(family),
+            None,
+        )
+        .0
+    };
+    assert_ne!(
+        width(crate::view::parts::serif(&rt.state)),
+        width(rune::Family::Sans),
+        "names are in New York"
+    );
+    rt.state.prefs.palette = Palette::Clanka;
+    settle(&mut rt);
+    assert_eq!(rt.font_families().0, jfalava_ui_rune::FAMILIES.0);
 }

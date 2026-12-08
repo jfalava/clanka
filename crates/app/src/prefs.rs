@@ -1,14 +1,15 @@
-//! What Settings keeps: the theme, the zoom, whether to look for an update at launch, the
-//! editor and the machines folded in the sidebar, as JSON in
+//! What Settings keeps: the appearance, the theme, the zoom, whether to look for an update at
+//! launch, the editor and the machines folded in the sidebar, as JSON in
 //! `settings.json` beside `machines.json`. A file that is not there or does not read keeps
 //! the defaults.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+/// Settings' Appearance: light or dark.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Theme {
+pub enum Appearance {
     /// As macOS is.
     #[default]
     System,
@@ -16,31 +17,53 @@ pub enum Theme {
     Dark,
 }
 
-impl Theme {
-    pub const ALL: [Theme; 3] = [Theme::System, Theme::Light, Theme::Dark];
+impl Appearance {
+    pub const ALL: [Appearance; 3] = [Appearance::System, Appearance::Light, Appearance::Dark];
 
     pub fn label(self) -> &'static str {
         match self {
-            Theme::System => "System",
-            Theme::Light => "Light",
-            Theme::Dark => "Dark",
+            Appearance::System => "System",
+            Appearance::Light => "Light",
+            Appearance::Dark => "Dark",
         }
     }
 
     /// Whether the window draws dark, given whether macOS is.
     pub fn dark(self, system_dark: bool) -> bool {
         match self {
-            Theme::System => system_dark,
-            Theme::Light => false,
-            Theme::Dark => true,
+            Appearance::System => system_dark,
+            Appearance::Light => false,
+            Appearance::Dark => true,
         }
     }
 
     pub fn scheme(self) -> rune::ColorScheme {
         match self {
-            Theme::System => rune::ColorScheme::System,
-            Theme::Light => rune::ColorScheme::Light,
-            Theme::Dark => rune::ColorScheme::Dark,
+            Appearance::System => rune::ColorScheme::System,
+            Appearance::Light => rune::ColorScheme::Light,
+            Appearance::Dark => rune::ColorScheme::Dark,
+        }
+    }
+}
+
+/// Settings' Theme: the colours and fonts, in either appearance.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Palette {
+    /// The brand's: its indigo, drifting, and its fonts.
+    #[default]
+    Clanka,
+    /// Black and white, in the system's font.
+    Plain,
+}
+
+impl Palette {
+    pub const ALL: [Palette; 2] = [Palette::Clanka, Palette::Plain];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Palette::Clanka => "Clanka",
+            Palette::Plain => "Plain",
         }
     }
 }
@@ -48,7 +71,10 @@ impl Theme {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
-    pub theme: Theme,
+    /// Kept under `theme`, the key it had before there was a [`Palette`].
+    #[serde(rename = "theme")]
+    pub appearance: Appearance,
+    pub palette: Palette,
     /// How large the windows draw everything, 1 as designed: one of [`ZOOMS`].
     pub zoom: f32,
     pub check_at_launch: bool,
@@ -75,7 +101,8 @@ pub fn zoom_step(zoom: f32) -> usize {
 impl Default for Prefs {
     fn default() -> Self {
         Self {
-            theme: Theme::System,
+            appearance: Appearance::System,
+            palette: Palette::Clanka,
             zoom: 1.0,
             check_at_launch: true,
             chores_at_launch: false,

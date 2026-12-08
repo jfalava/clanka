@@ -22,8 +22,10 @@ pub fn tab(s: &App, open: &Open, k: &Kit) -> El {
     if let Some(o) = overview.filter(|_| opened) {
         if o.archived {
             c = c.child(
-                SettingsGroup::titled("A fork that did not finish")
-                    .row(
+                super::parts::group(
+                    k,
+                    "A fork that did not finish",
+                    SettingsGroup::new().row(
                         SettingsRow::new("Finish the fork")
                             .description(
                                 "This memory is archived, but the soul.md still names it: a \
@@ -31,16 +33,17 @@ pub fn tab(s: &App, open: &Open, k: &Kit) -> El {
                                  ID.",
                             )
                             .control(fork_button(k, busy, "Finish the fork…")),
-                    )
-                    .build(k)
-                    .key("soul-archived"),
+                    ),
+                )
+                .key("soul-archived"),
             );
         } else if o.persona_changed || open.update_stopped() {
-            let mut group = SettingsGroup::titled(if o.persona_changed {
+            let title = if o.persona_changed {
                 "The persona changed"
             } else {
                 "The update stopped partway"
-            });
+            };
+            let mut group = SettingsGroup::new();
             if o.persona_changed {
                 group = group.row(
                     SettingsRow::new("Continue")
@@ -90,7 +93,7 @@ pub fn tab(s: &App, open: &Open, k: &Kit) -> El {
                         .control(fork_button(k, busy, "Fork…")),
                 );
             }
-            c = c.child(group.build(k).key("soul-choices"));
+            c = c.child(super::parts::group(k, title, group).key("soul-choices"));
         }
     }
 
@@ -101,17 +104,19 @@ pub fn tab(s: &App, open: &Open, k: &Kit) -> El {
     let settled = overview.is_some_and(|o| !o.archived && !o.persona_changed);
     if opened && settled {
         c = c.child(
-            SettingsGroup::titled("Start over")
-                .row(
+            super::parts::group(
+                k,
+                "Start over",
+                SettingsGroup::new().row(
                     SettingsRow::new("Fork")
                         .description(
                             "Archive this memory, read-only for good, and start a new companion \
                              from this soul.md with no memories.",
                         )
                         .control(fork_button(k, busy, "Fork…")),
-                )
-                .build(k)
-                .key("soul-start-over"),
+                ),
+            )
+            .key("soul-start-over"),
         );
     }
     scroll("soul-tab", c)
@@ -158,15 +163,7 @@ fn editing(s: &App, open: &Open, k: &Kit) -> El {
         .w_full()
         .gap(8.0)
         .child(r.child(guide))
-        .child(match elsewhere {
-            Some(name) => meta(k, format!("Finish editing {name} first.")),
-            None => meta(
-                k,
-                "Opens in the editor set in Settings, else your shell's `$VISUAL`, else \
-                 `$EDITOR` in Terminal. Each save is checked and written back; one that would \
-                 break the soul.md is refused.",
-            ),
-        })
+        .children(elsewhere.map(|name| meta(k, format!("Finish editing {name} first."))))
         .key("soul-edit")
 }
 
@@ -335,12 +332,7 @@ fn persona(open: &Open, k: &Kit) -> El {
     col()
         .w_full()
         .gap(8.0)
-        .child(meta(
-            k,
-            "What the chat model gets: the soul.md without its frontmatter and comments, ending \
-             with the paragraph clanka adds to every persona (\"You are talking, not \
-             interviewing…\"), which is not in the file.",
-        ))
+        .child(row().child(super::parts::docs(k, "/app/companions/#soul").key("persona-docs")))
         .child(
             col()
                 .w_full()

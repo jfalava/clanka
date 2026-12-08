@@ -223,8 +223,16 @@ fn soul_section(open: &Open, name: Section, k: &Kit) -> El {
 const LEVEL_WIDTH: f32 = 64.0;
 
 fn by_kind(memories: &[Memory], k: &Kit) -> El {
+    // Counts in mono, so they line up; the words in the sans.
     let cell = |t: String, ink, w: Option<f32>| {
-        let e = label(t).font(k.ty.small.mono()).color(ink);
+        let number = t.chars().all(|c| c.is_ascii_digit());
+        let e = label(t)
+            .font(if number {
+                k.ty.small.mono()
+            } else {
+                k.ty.small
+            })
+            .color(ink);
         match w {
             Some(w) => row().w(w).child(e),
             None => row().grow(1.0).child(e),

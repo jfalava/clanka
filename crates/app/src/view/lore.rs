@@ -97,18 +97,12 @@ pub fn page(s: &App, k: &Kit, wide: bool) -> El {
         })
         .build(k)
         .key("new-entry");
-    let mut bar = row().w_full().gap(12.0).center_y().child(new);
-    if wide {
-        bar = bar.child(
-            meta(
-                k,
-                "What every companion on this machine may know of the world: you write the \
-                 entries; companions add lines to their ledgers, which you strike.",
-            )
-            .grow(1.0)
-            .shrink(),
-        );
-    }
+    let bar = row()
+        .w_full()
+        .gap(12.0)
+        .center_y()
+        .child(new)
+        .child(super::parts::docs(k, "/app/lore/").key("lore-docs"));
     c = c.child(bar);
     let Some(index) = &page.index.value else {
         return c.child(match &page.index.error {
@@ -528,8 +522,10 @@ pub fn tab(s: &App, open: &Open, k: &Kit, layer: &mut Vec<El>) -> El {
             }
         })
         .build(k, layer);
-    let strike = SettingsGroup::titled("Strike what it added")
-        .row(
+    let strike = super::parts::group(
+        k,
+        "Strike what it added",
+        SettingsGroup::new().row(
             SettingsRow::new("Strike its lines")
                 .description(format!(
                     "Hides every line {} added to the lore in that time, in every entry, from \
@@ -547,9 +543,9 @@ pub fn tab(s: &App, open: &Open, k: &Kit, layer: &mut Vec<El>) -> El {
                             .key("ask-strike-by"),
                     ),
                 ),
-        )
-        .build(k)
-        .key("strike-by");
+        ),
+    )
+    .key("strike-by");
     scroll(
         "lore-tab",
         col()
