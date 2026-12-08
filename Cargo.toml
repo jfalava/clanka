@@ -24,12 +24,12 @@ uuid = { version = "1.29.0", features = ["v7"] }
 # Rune's own list is repeated here at the same rev; when bumping the rev, copy
 # the list from that rev's Cargo.toml. Only the app builds these crates.
 [patch.crates-io]
-winit = { git = "https://github.com/anomalyco/rune", rev = "e821b305da3f5955a15e6a74e39e15c20fbdd67e" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "e821b305da3f5955a15e6a74e39e15c20fbdd67e" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "e821b305da3f5955a15e6a74e39e15c20fbdd67e" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "e821b305da3f5955a15e6a74e39e15c20fbdd67e" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "e821b305da3f5955a15e6a74e39e15c20fbdd67e" }
-accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "e821b305da3f5955a15e6a74e39e15c20fbdd67e" }
-accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "e821b305da3f5955a15e6a74e39e15c20fbdd67e" }
-accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "e821b305da3f5955a15e6a74e39e15c20fbdd67e" }
-accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "e821b305da3f5955a15e6a74e39e15c20fbdd67e" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "554c6fd612efe7aaf74118b2cc256e5b63cd0b98" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "554c6fd612efe7aaf74118b2cc256e5b63cd0b98" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "554c6fd612efe7aaf74118b2cc256e5b63cd0b98" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "554c6fd612efe7aaf74118b2cc256e5b63cd0b98" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "554c6fd612efe7aaf74118b2cc256e5b63cd0b98" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "554c6fd612efe7aaf74118b2cc256e5b63cd0b98" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "554c6fd612efe7aaf74118b2cc256e5b63cd0b98" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "554c6fd612efe7aaf74118b2cc256e5b63cd0b98" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "554c6fd612efe7aaf74118b2cc256e5b63cd0b98" }
