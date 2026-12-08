@@ -229,8 +229,8 @@ Rebuilds every memory's vector with the embedding model in `config.toml`.
 
 Use it after changing [`[embedding] model`](/configuration/#embedding): the
 companion refuses to open until its vectors come from the configured model.
-All vectors are replaced at once or not at all, at a few seconds per
-thousand memories.
+All vectors are replaced at once or not at all. It can take a while: with
+`nomic` on a 4-core ARM server, 570 memories took 9 minutes.
 
 When the model changed, a process that had the companion open (a Hermes
 gateway, `clanka mcp`) still holds the old one, and its turns fail until you

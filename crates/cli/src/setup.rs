@@ -39,7 +39,9 @@ pub enum Embedding {
     /// ten times the download and slower per text.
     Multilingual,
     /// nomic-embed-text-v1.5, a larger English model that recalls better:
-    /// about 550 MB to download, and about 30 ms and 1.8 GB per process.
+    /// about 550 MB to download. On a Mac mini a query took about 33 ms and a
+    /// process held about 1.8 GB; on a 4-core ARM server a reembed of 570
+    /// memories took 9 minutes.
     Nomic,
 }
 

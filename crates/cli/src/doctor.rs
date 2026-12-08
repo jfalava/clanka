@@ -130,9 +130,10 @@ pub enum DoctorCommand {
     ///
     /// For after changing `[embedding] model`: the companion refuses to open until its
     /// vectors come from the configured model. All vectors are replaced at once or not at
-    /// all, a few seconds per thousand memories. A process that had the companion open (a
-    /// Hermes gateway, `clanka mcp`) still holds the old model; its turns fail until you
-    /// restart it. Does the work again, harmlessly, if the model did not change.
+    /// all. It can take a while: with nomic on a 4-core ARM server, 570 memories took 9
+    /// minutes. A process that had the companion open (a Hermes gateway, `clanka mcp`)
+    /// still holds the old model; its turns fail until you restart it. Does the work
+    /// again, harmlessly, if the model did not change.
     #[command(
         after_long_help = "Example, after setting [embedding] model = \"multilingual\":\n  \
         clanka embedding\n  \
