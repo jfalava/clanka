@@ -61,7 +61,7 @@ fn filters(s: &App, open: &Open, k: &Kit, layer: &mut Vec<El>) -> El {
     let close = |s: &mut App| s.menu = None;
     let find = TextInput::new(&open.find)
         // What people type, in the brand's serif, as jfa.dev sets inputs.
-        .text_style(jfalava_ui_rune::input(k))
+        .text_style(super::parts::input(s, k))
         .label("Find")
         .placeholder("Words in a memory or its facts, or #12")
         .width(Some(250.0))
@@ -274,7 +274,7 @@ fn table(s: &App, k: &Kit) -> El {
                 }
                 "id" => Cell::text(format!("#{}", m.id)).mono().muted(),
                 "kind" => plain(text::words(m.kind.as_str())),
-                "level" => Cell::el(level(&kit, m.level)),
+                "level" => Cell::el(level(&kit, m.level).unwrap_or_else(rune::el)),
                 "written" => plain(text::day(m.created_at)),
                 _ => plain(m.interpretation.clone()),
             }
@@ -314,11 +314,7 @@ fn facts(open: &Open, m: &Memory, k: &Kit) -> El {
             .w_full()
             .gap(8.0)
             .center_y()
-            .child(
-                label(name.clone())
-                    .font(k.ty.small.mono())
-                    .color(k.c.text_muted),
-            )
+            .child(label(name.clone()).font(k.ty.small).color(k.c.text_muted))
             .child(para(k, text::fact(value)).grow(1.0).shrink());
         if unsaid {
             r = r.child(mark(k, "never said", Tone::Danger));
@@ -438,7 +434,7 @@ fn said(open: &Open, k: &Kit) -> El {
                 .flex_wrap()
                 .child(meta(k, text::when(v.created_at)).w(130.0))
                 .child(mark(k, &v.reason, Tone::Neutral))
-                .child(level(k, v.level));
+                .children(level(k, v.level));
             if let Some(drift) = v.drift_magnitude {
                 head = head.child(meta(k, format!("drift {drift:.2}")).w(80.0));
             }
@@ -479,7 +475,7 @@ fn opened(s: &App, open: &Open, m: &Memory, k: &Kit) -> El {
                         .font(k.ty.ui)
                         .color(k.c.text_muted),
                 )
-                .child(level(k, m.level))
+                .children(level(k, m.level))
                 .child(rune::el().grow(1.0))
                 .child(
                     IconButton::new(k.glyph.close)

@@ -8,7 +8,6 @@ use super::{advice, link_word};
 use crate::actions;
 use crate::state::{App, Link, Machine, SettingsTab, whose};
 use clanka_protocol::model::ChoreState;
-use jfalava_ui_rune::label;
 use rune::{El, col, row};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Spinner};
 
@@ -24,11 +23,6 @@ pub fn page(s: &App, k: &Kit) -> El {
         .window_drag()
         // The logo goes here, above the title, once there is one.
         .child(super::parts::title(k, "Clanka"))
-        .child(meta(
-            k,
-            "A macOS app for reading and repairing your companions, on this Mac and on other \
-             machines over SSH.",
-        ))
         .child(
             row()
                 .gap(6.0)
@@ -82,7 +76,7 @@ fn start_here(s: &App, k: &Kit) -> Option<El> {
             .key("home-start")
             .w_full()
             .gap(8.0)
-            .child(label(k, "Start here").ml(16.0))
+            .child(super::parts::heading(k, "Start here").ml(16.0))
             .child(
                 col()
                     .w_full()
@@ -123,7 +117,7 @@ fn machines(s: &App, k: &Kit) -> El {
     col()
         .w_full()
         .gap(8.0)
-        .child(label(k, "Machines").ml(16.0))
+        .child(super::parts::heading(k, "Machines").ml(16.0))
         .child(list)
         .child(
             row().w_full().justify_end().child(
@@ -263,7 +257,8 @@ fn connected_lines(s: &App, m: &Machine, k: &Kit, mut lines: El) -> El {
         ));
     }
     let Some(report) = chores.value.as_ref().filter(|_| on) else {
-        // With no report and nothing out, what `list` said.
+        // With no report and nothing out, what `list` said: only souls that
+        // do not load, since the row's Open Tidy says the rest.
         if missing {
             return lines;
         }
@@ -272,14 +267,11 @@ fn connected_lines(s: &App, m: &Machine, k: &Kit, mut lines: El) -> El {
             .value
             .as_ref()
             .map_or(0, |l| l.iter().filter(|c| c.id.is_none()).count());
-        return lines.child(meta(
-            k,
-            match unloaded {
-                0 => "Open Tidy to look for chores.".to_owned(),
-                1 => "1 soul.md does not load.".to_owned(),
-                n => format!("{n} soul.md files do not load."),
-            },
-        ));
+        return match unloaded {
+            0 => lines,
+            1 => lines.child(meta(k, "1 soul.md does not load.")),
+            n => lines.child(meta(k, format!("{n} soul.md files do not load."))),
+        };
     };
     if report.left == 0 {
         return lines.child(meta(k, "Nothing to do."));

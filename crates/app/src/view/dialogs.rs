@@ -721,7 +721,7 @@ pub fn guide(s: &App, k: &Kit, layer: &mut Vec<El>) {
                 let block = block.trim();
                 c = c.child(match block.strip_prefix('#') {
                     Some(heading) => {
-                        jfalava_ui_rune::label(k, heading.trim_start_matches('#').trim())
+                        super::parts::heading(k, heading.trim_start_matches('#').trim())
                     }
                     None if block.starts_with("```") || block.starts_with("    ") => {
                         jfalava_ui_rune::code(k, block.trim_matches('`').trim())

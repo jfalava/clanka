@@ -30,8 +30,23 @@ pub fn spec() -> AppSpec<App> {
         scenes: fixtures::SCENES,
         min_size: Some((820.0, 560.0)),
         setup: Some(|s: &mut App, waker| s.waker = Some(waker)),
-        poll: Some(|s: &mut App, _, tx: &mut Tx| {
-            let changed = actions::poll(s);
+        poll: Some(|s: &mut App, clock, tx: &mut Tx| {
+            let mut changed = actions::poll(s);
+            let step = view::accent::step_at(clock);
+            changed |= std::mem::replace(&mut s.accent, step) != step;
+            tx.wake_after(view::accent::until_next(clock));
+            // The Plain theme's fonts: SF Pro behind the sans slot of every window, and New
+            // York, registered once read (again is free), for `parts::serif`.
+            let sans = view::parts::sans(s);
+            if std::mem::replace(&mut s.sans, sans) != sans {
+                if s.prefs.palette == prefs::Palette::Plain
+                    && let Ok(bytes) = std::fs::read(view::parts::NEW_YORK.1)
+                {
+                    tx.add_font(bytes);
+                }
+                tx.set_font_families(sans, jfalava_ui_rune::FAMILIES.1);
+                changed = true;
+            }
             // An edit in the user's editor is looked for twice a second.
             if s.editing.as_ref().is_some_and(editor::Edit::watching) {
                 tx.wake_after(std::time::Duration::from_millis(500));

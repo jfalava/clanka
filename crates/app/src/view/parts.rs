@@ -5,7 +5,7 @@
 //! it as inline code rather than showing the backticks.
 
 use clanka_protocol::model::{Level, Memory};
-use jfalava_ui_rune::{Callout, Mark, Tone, label};
+use jfalava_ui_rune::{Callout, Mark, Tone};
 use rune::{Color, El, ScrollSpec, Span, Tx, col, el, rich, row};
 use rune_kit::Kit;
 
@@ -60,8 +60,27 @@ pub fn section(k: &Kit, title: &str, content: El) -> El {
     col()
         .w_full()
         .gap(8.0)
-        .child(label(k, title))
+        .child(heading(k, title))
         .child(content)
+}
+
+/// A section's heading: the sans at 15 and 600, tracked tight (−0.025em), in the
+/// case it is given. Mono labels are kept for the machine above a page's
+/// title, and mono for what can be typed or is a number.
+pub fn heading(k: &Kit, t: impl Into<String>) -> El {
+    rune::text(t.into())
+        .font(rune::TextStyle::new(15.0, 600.0).tracking(-0.375).lh(20.0))
+        .color(k.c.text_base)
+}
+
+/// A settings group under a [`heading`], inset to line up with its rows'
+/// text, as `SettingsGroup::titled` places its own mono one.
+pub fn group(k: &Kit, title: impl Into<String>, group: jfalava_ui_rune::SettingsGroup) -> El {
+    col()
+        .w_full()
+        .gap(8.0)
+        .child(heading(k, title).key("heading").ml(14.0))
+        .child(group.build(k))
 }
 
 /// A column that scrolls inside the tab.
@@ -85,6 +104,43 @@ pub fn title(k: &Kit, t: impl Into<String>) -> El {
     // `DISPLAY`'s size and leading, `PAGE_TITLE`'s tracking of −0.05em.
     jfalava_ui_rune::page_title(k, t)
         .font(rune::TextStyle::new(34.0, 600.0).tracking(-1.7).lh(38.0))
+}
+
+/// The sans slot's family: the brand's, or the system's in the Plain theme. The poll
+/// puts it behind the slot when it changes.
+pub fn sans(s: &crate::state::App) -> &'static str {
+    if s.prefs.palette == crate::prefs::Palette::Plain {
+        // CoreText's name for SF Pro, the app's only platform.
+        "System Font"
+    } else {
+        jfalava_ui_rune::FAMILIES.0
+    }
+}
+
+/// New York, macOS's own serif, by its family name and its file. The poll reads it from the
+/// system when the Plain theme turns on; Apple's licence keeps it out of the app.
+pub const NEW_YORK: (&str, &str) = (".New York", "/System/Library/Fonts/NewYork.ttf");
+
+/// The family for names and what people type: the brand's serif, or New York in the Plain
+/// theme (the sans slot, SF Pro, where it is missing).
+pub fn serif(s: &crate::state::App) -> rune::Family {
+    if s.prefs.palette == crate::prefs::Palette::Plain {
+        rune::Family::Named(NEW_YORK.0)
+    } else {
+        jfalava_ui_rune::SERIF
+    }
+}
+
+/// A companion's name at the head of its page, in [`jfalava_ui_rune::DISPLAY`]'s size.
+pub fn display(s: &crate::state::App, k: &Kit, t: impl Into<String>) -> El {
+    rune::text(t.into())
+        .font(jfalava_ui_rune::DISPLAY.family(serif(s)))
+        .color(k.c.text_base)
+}
+
+/// The style of a field people type in, as `jfalava_ui_rune::input`, in [`serif`]'s family.
+pub fn input(s: &crate::state::App, k: &Kit) -> rune::TextStyle {
+    jfalava_ui_rune::input(k).family(serif(s))
 }
 
 /// The docs' site, which the app links to rather than quoting the CLI.
@@ -216,13 +272,14 @@ pub fn mark(k: &Kit, label: &str, tone: Tone) -> El {
     Mark::new(label).tone(tone).build(k)
 }
 
-pub fn level(k: &Kit, level: Level) -> El {
+/// A memory's level, marked only when it is not normal: most memories are.
+pub fn level(k: &Kit, level: Level) -> Option<El> {
     let tone = match level {
         Level::Faint => Tone::Subtle,
-        Level::Normal => Tone::Neutral,
+        Level::Normal => return None,
         Level::Vivid | Level::Seared => Tone::Accent,
     };
-    mark(k, level.as_str(), tone)
+    Some(mark(k, level.as_str(), tone))
 }
 
 /// What a memory is besides its type and level.

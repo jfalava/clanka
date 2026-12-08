@@ -33,10 +33,7 @@ pub fn tab(s: &App, open: &Open, k: &Kit) -> El {
             .child(notice(
                 k,
                 Tone::Neutral,
-                "Repairs are off. Turn on the Doctor switch in the toolbar to freeze, end a \
-                 conversation, delete, re-read, roll back, or take and restore snapshots of this \
-                 companion's memory; it stays on for this companion until you turn it off or quit. The same repairs are in \
-                 `clanka doctor`.",
+                "Repairs are off. Turn on Doctor in the toolbar to make them.",
             ))
             .child(para(k, frozen_line(o.frozen)).key("frozen-line"));
         return scroll("doctor", c);
@@ -160,15 +157,16 @@ pub fn tab(s: &App, open: &Open, k: &Kit) -> El {
             .key("doctor-on")
             .w_full()
             .gap(24.0)
-            .child(
-                SettingsGroup::titled("Repairs")
+            .child(super::parts::group(
+                k,
+                "Repairs",
+                SettingsGroup::new()
                     .row(freeze)
                     .row(session)
                     .row(memories)
                     .row(rollback)
-                    .row(rebuild)
-                    .build(k),
-            )
+                    .row(rebuild),
+            ))
             .child(snapshots(open, busy, k))
             .child(section(k, "Delete everything", everything).key("card-delete-all")),
     )
@@ -254,9 +252,6 @@ fn snapshots(open: &Open, busy: bool, k: &Kit) -> El {
             vec![SettingsRow::new(said).key("no-snapshots")]
         }
     };
-    SettingsGroup::titled("Snapshots")
-        .row(take)
-        .rows(listed)
-        .build(k)
+    super::parts::group(k, "Snapshots", SettingsGroup::new().row(take).rows(listed))
         .key("snapshots")
 }

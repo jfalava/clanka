@@ -5,14 +5,14 @@
 use super::parts::{self, dot, meta};
 use super::{dialogs, link_word, status_line};
 use crate::actions;
-use crate::prefs::Theme;
 use crate::prefs::ZOOMS;
+use crate::prefs::{Appearance, Palette};
 use crate::state::{App, Link, Machine, SettingsTab};
 use crate::update::Checked;
 use jfalava_ui_rune::{KbdGroup, SettingsGroup, SettingsRow, Tabs};
 use rune::{Cx, El, SharedWindowSpec, col, row};
 use rune_kit::{
-    Badge, Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit,
+    Badge, Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem,
     SegmentedControl, Switch, TextInput, glyphs,
 };
 
@@ -39,7 +39,7 @@ pub fn window() -> SharedWindowSpec<App> {
 }
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
-    let k = jfalava_ui_rune::kit(s.dark(cx.system_dark()));
+    let k = super::accent::kit(s, cx);
     // Settings' Size, as the main window has it.
     cx.zoom(s.prefs.zoom);
     let mut layer = Vec::new();
@@ -55,7 +55,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .on_select(|s: &mut App, i, _| s.settings_tab = SettingsTab::ALL[i])
         .build(k);
     let content = match s.settings_tab {
-        SettingsTab::General => general(s, k),
+        SettingsTab::General => general(s, k, cx.system_dark(), &mut layer),
         SettingsTab::Machines => machines(s, k, &mut layer),
         SettingsTab::About => about(s, k),
         SettingsTab::Licenses => licenses(s, k),
@@ -81,14 +81,79 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     rune_kit::root(body, layer)
 }
 
-fn general(s: &App, k: &Kit) -> El {
-    let labels = Theme::ALL.map(Theme::label);
-    let theme = SegmentedControl::new(&labels, Theme::ALL.iter().position(|t| *t == s.prefs.theme))
+/// A theme's colours in a card: its accent down the side, then a line of it, a paler one and
+/// a faint one on the page, in the window's light or dark.
+fn swatch(palette: Palette, dark: bool) -> El {
+    let token = |name| jfalava_ui_rune::color(dark, name);
+    let accent = match palette {
+        Palette::Clanka => token("primary"),
+        Palette::Plain => token("foreground"),
+    };
+    let page = token("background");
+    let bar = |w: f32, c: rune::Color| rune::el().w(w).h(4.0).radius(2.0).fill(c);
+    row()
+        .w(40.0)
+        .h(26.0)
+        .radius(5.0)
+        .fill(page)
+        .border(1.0, token("border"))
+        .child(
+            rune::el()
+                .w(6.0)
+                .h_full()
+                .fill(accent)
+                .corners([5.0, 0.0, 0.0, 5.0]),
+        )
+        .child(
+            col()
+                .gap(3.0)
+                .pl(5.0)
+                .child(bar(20.0, accent))
+                .child(bar(14.0, accent.mix(page, 0.7)))
+                .child(bar(24.0, accent.mix(page, 0.9))),
+        )
+        .center_y()
+        .a11y_hidden()
+}
+
+fn general(s: &App, k: &Kit, system_dark: bool, layer: &mut Vec<El>) -> El {
+    let labels = Appearance::ALL.map(Appearance::label);
+    let appearance = SegmentedControl::new(
+        &labels,
+        Appearance::ALL
+            .iter()
+            .position(|a| *a == s.prefs.appearance),
+    )
+    .label("Mode")
+    .fit()
+    .on_pick(|s: &mut App, i, _| actions::set_appearance(s, Appearance::ALL[i]))
+    .build(k)
+    .key("appearance");
+    let dark = s.dark(system_dark);
+    let mut theme = Menu::new("theme-menu")
         .label("Theme")
-        .fit()
-        .on_pick(|s: &mut App, i, _| actions::set_theme(s, Theme::ALL[i]))
-        .build(k)
-        .key("theme");
+        .trigger(
+            Button::new(s.prefs.palette.label())
+                .variant(ButtonVariant::Neutral)
+                .leading(swatch(s.prefs.palette, dark))
+                .trailing(rune::icon(&glyphs::CHEVRON_DOWN, 12.0).color(k.c.icon_muted))
+                .expanded(s.theme_menu)
+                .on_press(|s: &mut App| s.theme_menu = !s.theme_menu)
+                .build(k)
+                .key("theme"),
+        )
+        .open(s.theme_menu)
+        .on_close(|s: &mut App| s.theme_menu = false);
+    for palette in Palette::ALL {
+        theme = theme.item(
+            MenuItem::new(palette.label())
+                .key(format!("theme-{}", palette.label().to_lowercase()))
+                .lead(swatch(palette, dark))
+                .checked(s.prefs.palette == palette)
+                .on_select(move |s: &mut App| actions::set_palette(s, palette)),
+        );
+    }
+    let theme = theme.build(k, layer);
     // A stepper, not a slider: a press zooms both windows at once, where zooming this one
     // mid-drag would move a slider out from under the pointer.
     let step = crate::prefs::zoom_step(s.prefs.zoom);
@@ -139,66 +204,46 @@ fn general(s: &App, k: &Kit) -> El {
     col()
         .w_full()
         .gap(24.0)
-        .child(
-            SettingsGroup::titled("Appearance")
-                .row(
-                    SettingsRow::new("Theme")
-                        .description("Follow macOS, or keep Clanka light or dark.")
-                        .control(theme),
-                )
-                .row(
-                    SettingsRow::new("Size")
-                        .description(
-                            "Everything in both windows, larger or smaller. View › Zoom In and \
-                             Zoom Out step through the same sizes.",
-                        )
-                        .control(size),
-                )
-                .build(k),
-        )
-        .child(
-            SettingsGroup::titled("Editing")
-                .row(
-                    SettingsRow::new("Editor")
-                        .description(
-                            "The command a soul.md or a lore entry opens in, such as `zed --wait` or \
-                             `code --wait`; the file goes after it. Empty: your shell's \
-                             `$VISUAL`, else `$EDITOR` in Terminal.",
-                        )
-                        .control(
-                            TextInput::new(&s.editor_field)
-                                .label("Editor")
-                                .placeholder("$VISUAL")
-                                .width(Some(200.0))
-                                .on_edit(|s: &mut App| &mut s.editor_field)
-                                .on_change(|s: &mut App, _| actions::set_editor(s))
-                                .build(k)
-                                .key("editor"),
-                        ),
-                )
-                .build(k),
-        )
+        .child(super::parts::group(
+            k,
+            "Appearance",
+            SettingsGroup::new()
+                .row(SettingsRow::new("Mode").control(appearance))
+                .row(SettingsRow::new("Theme").control(theme))
+                .row(SettingsRow::new("Size").control(size)),
+        ))
+        .child(super::parts::group(
+            k,
+            "Editing",
+            SettingsGroup::new().row(
+                SettingsRow::new("Editor")
+                    .description("For soul.md files and lore entries, such as `zed --wait`.")
+                    .control(
+                        TextInput::new(&s.editor_field)
+                            .label("Editor")
+                            .placeholder("$VISUAL")
+                            .width(Some(200.0))
+                            .on_edit(|s: &mut App| &mut s.editor_field)
+                            .on_change(|s: &mut App, _| actions::set_editor(s))
+                            .build(k)
+                            .key("editor"),
+                    ),
+            ),
+        ))
         .child(keyboard(k))
         .child(
             // Both switches act when the app opens.
-            SettingsGroup::titled("At launch")
-                .row(
-                    SettingsRow::new("Check for updates at launch")
-                        .description(
-                            "Asks GitHub for a newer release when Clanka opens. Check for \
-                             Updates… in the Clanka menu asks whenever you pick it.",
-                        )
-                        .control(check),
-                )
-                .row(
-                    SettingsRow::new("Look for chores at launch")
-                        .description(
-                            "Home lists what Tidy finds on each connected machine. Each look \
-                             opens every companion there, which loads its embedding model.",
-                        )
-                        .control(chores),
-                )
-                .build(k),
+            super::parts::group(
+                k,
+                "At launch",
+                SettingsGroup::new()
+                    .row(SettingsRow::new("Check for updates at launch").control(check))
+                    .row(
+                        SettingsRow::new("Look for chores at launch")
+                            .description("Makes opening slower on machines with many companions.")
+                            .control(chores),
+                    ),
+            ),
         )
         .key("general")
 }
@@ -206,33 +251,23 @@ fn general(s: &App, k: &Kit) -> El {
 /// The app's shortcuts, as the menu bar binds them (`menu.rs`).
 fn keyboard(k: &Kit) -> El {
     let keys = |keys: &[&str]| KbdGroup::new(keys.iter().copied()).build(k);
-    let shortcut = |title: &str, description: &str, control: El| {
-        SettingsRow::new(title)
-            .description(description)
-            .control(control)
-    };
-    SettingsGroup::titled("Keyboard")
-        .row(shortcut(
-            "Settings",
-            "Opens this window.",
-            keys(&["⌘", ","]),
-        ))
-        .row(shortcut(
-            "Toggle sidebar",
-            "Shows or hides the machines and companions.",
-            keys(&["⌘", "B"]),
-        ))
-        .row(shortcut(
-            "Zoom",
-            "Larger, smaller and actual size, as Size above.",
-            row()
-                .gap(8.0)
-                .child(keys(&["⌘", "+"]))
-                .child(keys(&["⌘", "−"]))
-                .child(keys(&["⌘", "0"])),
-        ))
-        .build(k)
-        .key("keyboard")
+    let shortcut = |title: &str, control: El| SettingsRow::new(title).control(control);
+    super::parts::group(
+        k,
+        "Keyboard",
+        SettingsGroup::new()
+            .row(shortcut("Settings", keys(&["⌘", ","])))
+            .row(shortcut("Toggle sidebar", keys(&["⌘", "B"])))
+            .row(shortcut(
+                "Zoom",
+                row()
+                    .gap(8.0)
+                    .child(keys(&["⌘", "+"]))
+                    .child(keys(&["⌘", "−"]))
+                    .child(keys(&["⌘", "0"])),
+            )),
+    )
+    .key("keyboard")
 }
 
 fn machines(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -257,14 +292,10 @@ fn machines(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             col()
                 .w_full()
                 .gap(8.0)
-                .child(jfalava_ui_rune::label(k, "Machines").ml(16.0))
+                .child(parts::heading(k, "Machines").ml(16.0))
                 .child(list),
         )
-        .child(meta(
-            k,
-            "This Mac runs `$CLANKA_BIN`, a clanka beside the app, `~/.local/bin/clanka` or the \
-             first on the `PATH`, in that order. Other machines are reached over `ssh`.",
-        ));
+        .child(row().child(parts::docs(k, "/app/settings/#machines").key("machines-docs")));
     dialogs::add_machine(s, k, layer);
     c.child(
         row().w_full().justify_end().child(

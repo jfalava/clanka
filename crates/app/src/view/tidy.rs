@@ -319,10 +319,7 @@ fn model(s: &App, page: &TidyPage, k: &Kit) -> El {
                 first.make_ascii_uppercase();
             }
             SettingsRow::new(format!("{setting}: {}", m.model))
-                .description(format!(
-                    "The model config.toml names, which every companion here embeds its \
-                     memories with. {here}"
-                ))
+                .description(here)
                 .control(
                     button
                         .disabled(page.busy())
@@ -340,15 +337,11 @@ fn model(s: &App, page: &TidyPage, k: &Kit) -> El {
         .key("tidy-model")
         .w_full()
         .gap(8.0)
-        .child(SettingsGroup::titled(title).row(row).build(k))
-        .child(meta(
-            k,
-            format!(
-                "To use the other model, change `[embedding] model` in config.toml on {}; \
-                 Do the chores… then rebuilds every companion's vectors with it.",
-                page.machine
-            ),
-        ))
+        .child(super::parts::group(k, title, SettingsGroup::new().row(row)))
+        .child(
+            rune::row()
+                .child(super::parts::docs(k, "/app/tidy/#the-embedding-model").key("tidy-docs")),
+        )
 }
 
 /// The companions the picker offers: every one listed with an ID.
@@ -494,20 +487,15 @@ fn sections(s: &App, page: &TidyPage, report: &TidyReport, k: &Kit) -> Vec<El> {
         let lore = matches!(section.head, TidyHead::Lore { .. });
         let rows = section.chores.iter().enumerate().map(|(j, chore)| {
             let (title, says, go) = worded(chore, model_missing);
-            let (word, tone) = match chore.state() {
-                ChoreState::Left => ("to do", Tone::Warning),
-                ChoreState::Done => ("done", Tone::Success),
-                ChoreState::Note => ("note", Tone::Subtle),
+            // A chore left is what the report is for, so only the others are marked.
+            let state = match chore.state() {
+                ChoreState::Left => None,
+                ChoreState::Done => Some(mark(k, "done", Tone::Success)),
+                ChoreState::Note => Some(mark(k, "note", Tone::Subtle)),
             };
             let go = go_button(k, page, go, key.as_ref(), lore, (i, j));
             let mut r = SettingsRow::new(title)
-                .control(
-                    row()
-                        .gap(8.0)
-                        .center_y()
-                        .children(go)
-                        .child(mark(k, word, tone)),
-                )
+                .control(row().gap(8.0).center_y().children(go).children(state))
                 .key(format!("chore/{i}/{j}"));
             if !says.is_empty() {
                 r = r.description(says);
@@ -515,9 +503,7 @@ fn sections(s: &App, page: &TidyPage, report: &TidyReport, k: &Kit) -> Vec<El> {
             r
         });
         out.push(
-            SettingsGroup::titled(whose(&section.head))
-                .rows(rows)
-                .build(k)
+            super::parts::group(k, whose(&section.head), SettingsGroup::new().rows(rows))
                 .key(format!("tidy-section/{i}")),
         );
     }

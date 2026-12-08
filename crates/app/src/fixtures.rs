@@ -1208,6 +1208,22 @@ pub const SCENES: &[Scene] = &[
         base(app);
         actions::set_zoom(app, 1.25);
     }),
+    // The Plain theme: black and white, in the system font.
+    ("plain", |app| {
+        base(app);
+        app.prefs.palette = crate::prefs::Palette::Plain;
+    }),
+    ("settings-plain", |app| {
+        base(app);
+        app.settings_tab = SettingsTab::General;
+        app.prefs.palette = crate::prefs::Palette::Plain;
+    }),
+    // Settings' Theme menu, open.
+    ("settings-theme", |app| {
+        base(app);
+        app.settings_tab = SettingsTab::General;
+        app.theme_menu = true;
+    }),
     ("progress", |app| {
         no_model(app);
         open(app).repair = running(

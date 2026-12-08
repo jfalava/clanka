@@ -84,7 +84,7 @@ fn found_table(k: &Kit) -> Table<App> {
             "score" => Cell::text(format!("{:.2}", r.score)).mono(),
             "id" => Cell::text(format!("#{}", r.memory.id)).mono().muted(),
             "kind" => Cell::text(text::words(r.memory.kind.as_str())),
-            "level" => Cell::el(level(&kit, r.memory.level)),
+            "level" => Cell::el(level(&kit, r.memory.level).unwrap_or_else(rune::el)),
             _ => Cell::text(r.memory.interpretation.clone()),
         }
     })
@@ -100,7 +100,7 @@ fn found_table(k: &Kit) -> Table<App> {
 pub fn recall(s: &App, open: &Open, k: &Kit) -> El {
     let field = TextInput::new(&open.query)
         // What people type, in the brand's serif, as jfa.dev sets inputs.
-        .text_style(jfalava_ui_rune::input(k))
+        .text_style(parts::input(s, k))
         .label("What you would say")
         .placeholder("What you would say, such as: how was the concert")
         .width(None)

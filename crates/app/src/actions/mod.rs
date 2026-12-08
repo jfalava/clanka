@@ -3,7 +3,7 @@
 
 use crate::editor::{self, Target};
 use crate::machines::{self, INSTALL, THIS_MAC};
-use crate::prefs::Theme;
+use crate::prefs::{Appearance, Palette};
 use crate::rpc::{Client, Ended, Event};
 use crate::state::{
     Adding, App, Asking, CompanionKey, Data, Link, Machine, Open, Period, Purpose, Repair,
@@ -46,7 +46,7 @@ pub fn start(app: &mut App) {
         app.prefs = crate::prefs::load(file);
     }
     if let Some(handle) = &app.menu_bar {
-        handle.set_color_scheme(app.prefs.theme.scheme());
+        handle.set_color_scheme(app.prefs.appearance.scheme());
     }
     app.editor_field = rune::TextEdit::new(app.prefs.editor.clone().unwrap_or_default());
     app.machines_file = machines::machines_file();
@@ -995,12 +995,19 @@ pub fn open_settings(app: &mut App, tx: &mut rune::Tx, tab: Option<SettingsTab>)
     app.settings = Some(tx.open_shared_window(crate::view::settings::window()));
 }
 
-/// Settings' Theme: every window, at once, and kept.
-pub fn set_theme(app: &mut App, theme: Theme) {
-    app.prefs.theme = theme;
+/// Settings' Appearance: every window, at once, and kept.
+pub fn set_appearance(app: &mut App, appearance: Appearance) {
+    app.prefs.appearance = appearance;
     if let Some(handle) = &app.menu_bar {
-        handle.set_color_scheme(theme.scheme());
+        handle.set_color_scheme(appearance.scheme());
     }
+    save_prefs(app);
+}
+
+/// Settings' Theme: every window, at once, and kept.
+pub fn set_palette(app: &mut App, palette: Palette) {
+    app.prefs.palette = palette;
+    app.theme_menu = false;
     save_prefs(app);
 }
 
