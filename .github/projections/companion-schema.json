@@ -1,0 +1,15 @@
+{
+  "id": "companion-schema",
+  "title": "Companion database",
+  "description": "One companion's SQLite database, as the core's migrations build it: tables, columns with their CHECKs, keys, indexes and the triggers that keep the transcript and seared memories immutable.",
+  "extractor": {
+    "sources": [".github/projections/companion-schema/extract.py"],
+    "access": "files",
+    "command": ["python3", ".github/projections/companion-schema/extract.py"]
+  },
+  "execution": {
+    "determinism": "environmental",
+    "scope": ["crates/core/src/db.rs", "crates/core/src/migrations", "crates/core/src/companion.rs"]
+  },
+  "renderer": "database"
+}

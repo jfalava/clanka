@@ -1,0 +1,97 @@
+{
+  "format": "projections.bookmarks",
+  "version": 0,
+  "bookmarks": [
+    {
+      "id": "github-actions-jobs-ci-0bed403c",
+      "title": "ci: path-filtered check, advisories and rust jobs, actions pinned by SHA",
+      "projectionId": "github-actions-jobs-ci",
+      "before": "640896702e0d462f479ac78def701adc43e18237",
+      "after": "0bed403cdae7cef15c39c42ceebe08448e1f56d9"
+    },
+    {
+      "id": "github-actions-jobs-ci-pr-12",
+      "title": "#12 Windows support: CLI, core, Hermes plugin, release and installer",
+      "projectionId": "github-actions-jobs-ci",
+      "before": "fd78cb14f675814ae5ac6090ed98962aa7f0b04b",
+      "after": "e6a7f8c56752df4781b6179ca4b58d138d716da5"
+    },
+    {
+      "id": "github-actions-jobs-ci-a588960b",
+      "title": "ci: the macOS jobs run on the owner's Mac when it is online",
+      "projectionId": "github-actions-jobs-ci",
+      "before": "713144268c6bb0b377161b4e176fe8ab87110a87",
+      "after": "a588960b134ec9d748d697b63ad764096d5b3362"
+    },
+    {
+      "id": "github-actions-jobs-release-a588960b",
+      "title": "ci: the macOS jobs run on the owner's Mac when it is online",
+      "projectionId": "github-actions-jobs-release",
+      "before": "713144268c6bb0b377161b4e176fe8ab87110a87",
+      "after": "a588960b134ec9d748d697b63ad764096d5b3362"
+    },
+    {
+      "id": "github-actions-jobs-release-pr-12",
+      "title": "#12 Windows support: CLI, core, Hermes plugin, release and installer",
+      "projectionId": "github-actions-jobs-release",
+      "before": "fd78cb14f675814ae5ac6090ed98962aa7f0b04b",
+      "after": "e6a7f8c56752df4781b6179ca4b58d138d716da5"
+    },
+    {
+      "id": "github-actions-jobs-release-pr-3",
+      "title": "#3 build: check the standard with @jfalava/ts-standard 0.2.2",
+      "projectionId": "github-actions-jobs-release",
+      "before": "fd9b7de9c5f831e2b763688d97da607bf29eda20",
+      "after": "9a96d9c17c07172e73d83622d5ee8716ac08250f"
+    },
+    {
+      "id": "cargo-dependencies-9e7046fd",
+      "title": "deps: rusqlite 0.43.0, with its use-after-free fixes",
+      "projectionId": "cargo-dependencies",
+      "before": "8ee3c441927eea9b6dc4dc7c4c035a9ebc2af2db",
+      "after": "9e7046fd917dde4a78bc30c05fd25a17e3596668"
+    },
+    {
+      "id": "cargo-dependencies-2f88b1e5",
+      "title": "cli: the commands that take a while report program status to the terminal",
+      "projectionId": "cargo-dependencies",
+      "before": "d4d7bf9d8e2c5117a2a3d4cde65c1d81a88f0358",
+      "after": "2f88b1e575f06f6bb551349832688c8a325bc270"
+    },
+    {
+      "id": "cargo-dependencies-910ca90b",
+      "title": "app: commands in Settings' descriptions in mono, About's title at full size",
+      "projectionId": "cargo-dependencies",
+      "before": "3e196e7600fb3ac4b3d8e96e2757a5b88bb7f48c",
+      "after": "910ca90b2434784de85d06fb549d1368f7efa141"
+    },
+    {
+      "id": "companion-schema-2634c9cc",
+      "title": "core, cli, hermes, docs: lore, shared world reference companions add to",
+      "projectionId": "companion-schema",
+      "before": "a946841d5bc51794bbdfd84345f6a6f3b995ee53",
+      "after": "2634c9cc6fe39679cab6eee3bee00195dba5b14e"
+    },
+    {
+      "id": "companion-schema-518ffd71",
+      "title": "Companions dream: ~~ starts a dream, << shows an echo, || is out of earshot",
+      "projectionId": "companion-schema",
+      "before": "1c0dd18a692015f21c24e0b0228f757d6270bff7",
+      "after": "518ffd7109c332b9d52b43cfa9b2aa5fbde155dc"
+    },
+    {
+      "id": "app-parity-1cf1c163",
+      "title": "app: souls, lore and Draft, over rpc protocol 2",
+      "projectionId": "app-parity",
+      "before": "6bff6f37dd8b4b46364507e92cfdfd07c974b384",
+      "after": "1cf1c163a1afc6fac3eb4a7898070865844cb23f"
+    },
+    {
+      "id": "app-parity-7964fe89",
+      "title": "app: snapshots, Move, Check recall, and commands in mono",
+      "projectionId": "app-parity",
+      "before": "a8516d911ff35449552fb8d78e1e6a29d6d24c7f",
+      "after": "7964fe89237aeb9b606c2f1862a20529d38d3ec4"
+    }
+  ]
+}
