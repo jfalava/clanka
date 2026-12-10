@@ -69,7 +69,6 @@ pub struct Server {
     /// Whether the client's model has been given context yet. The client
     /// replays it on every later turn, so later turns carry only what is new.
     seen: Arc<AtomicBool>,
-    budget: usize,
 }
 
 /// Runs core work off the async runtime: it blocks on SQLite and the embedder.
@@ -89,13 +88,12 @@ impl Server {
     /// A server for one companion. `writer` is a second handle to the same
     /// companion, on its model; without one, turns are recorded but never
     /// reflected on.
-    pub fn new(chat: Companion, writer: Option<Companion>, budget: usize) -> Self {
+    pub fn new(chat: Companion, writer: Option<Companion>) -> Self {
         Self {
             chat: Arc::new(Mutex::new(chat)),
             writer: writer.map(|w| Arc::new(Mutex::new(w))),
             pending: Arc::default(),
             seen: Arc::default(),
-            budget,
         }
     }
 }
@@ -109,19 +107,14 @@ impl Server {
         &self,
         Parameters(BeginTurn { message }): Parameters<BeginTurn>,
     ) -> Result<String, String> {
-        let (chat, pending, seen, budget) = (
-            self.chat.clone(),
-            self.pending.clone(),
-            self.seen.clone(),
-            self.budget,
-        );
+        let (chat, pending, seen) = (self.chat.clone(), self.pending.clone(), self.seen.clone());
         blocking(move || {
             let first = !seen.load(Ordering::Relaxed);
             // A turn the host never ended can't be ended now: a refusal sent
             // as this turn's reply would be saved as the answer to it.
             *lock(&pending) = None;
-            let begun = turn::begin(&mut lock(&chat), &message, budget, first)
-                .map_err(|e| e.to_string())?;
+            let begun =
+                turn::begin(&mut lock(&chat), &message, first).map_err(|e| e.to_string())?;
             Ok(match begun {
                 Begin::Doctor => "Doctor mode: memory is now frozen and this message was not \
                      recorded. Reply only: \"Memory frozen.\" Do not call end_turn."
@@ -358,8 +351,8 @@ fn settle_behind(writer: Option<Arc<Mutex<Companion>>>) {
     });
 }
 
-pub fn serve(chat: Companion, writer: Option<Companion>, budget: usize) -> Result<()> {
-    let server = Server::new(chat, writer, budget);
+pub fn serve(chat: Companion, writer: Option<Companion>) -> Result<()> {
+    let server = Server::new(chat, writer);
     // One thread serves stdio; core work runs on the blocking pool.
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

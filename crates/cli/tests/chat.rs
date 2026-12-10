@@ -75,7 +75,6 @@ fn a_message_whose_reply_failed_goes_out_with_the_next() {
     converse(
         chat,
         writer,
-        4000,
         None,
         "my dad died\n\nare you there?\nthanks\n".as_bytes(),
         &mut out,
@@ -164,7 +163,6 @@ fn the_doctor_token_ends_the_chat_and_frozen_memory_refuses_one() {
     converse(
         chat,
         open(dir.path()),
-        4000,
         None,
         format!("/triage\nhi\n{TOKEN}\nstill there?\n").as_bytes(),
         Vec::new(),
@@ -189,7 +187,6 @@ fn the_doctor_token_ends_the_chat_and_frozen_memory_refuses_one() {
     let refused = converse(
         open_with(dir.path(), model),
         open(dir.path()),
-        4000,
         None,
         "hi\n".as_bytes(),
         Vec::new(),
@@ -210,7 +207,6 @@ fn a_closed_terminal_ends_the_chat_without_a_model_call() {
     converse(
         open_with(dir.path(), model),
         open(dir.path()),
-        4000,
         None,
         "hi\n".as_bytes(),
         Vec::new(),
@@ -296,7 +292,6 @@ fn a_dream_wakes_by_the_companions_choice_and_the_chat_goes_on_awake() {
     converse(
         chat,
         writer,
-        4000,
         None,
         "~~ You're in your mother's kitchen.\nThe kettle screams.\n\
          Her voice, from nowhere: the ring went with her to the grave.\nhi\n"
@@ -351,7 +346,6 @@ fn leaving_mid_dream_keeps_nothing_of_it() {
     converse(
         open_with(dir.path(), model),
         open(dir.path()),
-        4000,
         None,
         "~~ You're on a pier.\n".as_bytes(),
         Vec::new(),
@@ -430,7 +424,6 @@ fn a_companion_with_lore_reads_it_itself() {
     converse(
         chat,
         open(dir.path()),
-        4000,
         None,
         "what does the sickness look like?\n".as_bytes(),
         &mut out,
@@ -485,7 +478,6 @@ fn a_companion_with_lore_reads_it_itself() {
     converse(
         open_with(dir.path(), model),
         open(dir.path()),
-        4000,
         None,
         "hi\n".as_bytes(),
         Vec::new(),

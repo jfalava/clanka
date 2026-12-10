@@ -288,6 +288,8 @@ pub struct Config {
     #[serde(default)]
     pub session: SessionConfig,
     #[serde(default)]
+    pub memory: MemoryConfig,
+    #[serde(default)]
     pub lore: LoreConfig,
     #[serde(default)]
     pub snapshots: SnapshotsConfig,
@@ -417,6 +419,31 @@ impl Default for SessionConfig {
 
 fn session_tokens() -> usize {
     clanka_core::SESSION_TOKENS
+}
+
+/// The memory budget, for every companion on this machine. A front end's own
+/// setting (`--budget`, the Hermes profile's `memory_tokens`) wins over it
+/// for one companion.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryConfig {
+    /// Estimated tokens the memory context of one turn may use: the persona,
+    /// the soul's sections, what the user told, mood, the note, recalled
+    /// memories and hot threads.
+    #[serde(default = "memory_tokens")]
+    pub tokens: usize,
+}
+
+impl Default for MemoryConfig {
+    fn default() -> Self {
+        Self {
+            tokens: memory_tokens(),
+        }
+    }
+}
+
+fn memory_tokens() -> usize {
+    clanka_core::MEMORY_TOKENS
 }
 
 #[derive(Debug, Deserialize)]
@@ -1486,6 +1513,9 @@ fn open_as(
     companion
         .set_session_tokens(config.session.tokens)
         .map_err(bad)?;
+    companion
+        .set_memory_tokens(config.memory.tokens)
+        .map_err(bad)?;
     if config.lore.tokens == 0 {
         return Err(bad(clanka_core::Error::Invalid(
             "[lore] tokens is 0; lore needs some room".into(),
@@ -1599,6 +1629,9 @@ mod tests {
         assert_eq!(config.session.tokens, clanka_core::SESSION_TOKENS);
         let long: Config = toml::from_str("[session]\ntokens = 128000\n").unwrap();
         assert_eq!(long.session.tokens, 128_000);
+        assert_eq!(config.memory.tokens, clanka_core::MEMORY_TOKENS);
+        let more: Config = toml::from_str("[memory]\ntokens = 40000\n").unwrap();
+        assert_eq!(more.memory.tokens, 40_000);
         let upload = "[diagnostics.upload]\nurl = \"https://example.com/v1/events\"\n";
         let sending: Config = toml::from_str(upload).unwrap();
         let url = sending.diagnostics.upload.unwrap().url;

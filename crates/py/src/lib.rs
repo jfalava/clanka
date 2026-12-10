@@ -87,7 +87,6 @@ struct PyCompanion {
     chat: Arc<Mutex<Companion>>,
     writer: Arc<Mutex<Companion>>,
     pending: Mutex<Option<Pending>>,
-    budget: usize,
     #[pyo3(get)]
     name: String,
     /// The persona text, without the frontmatter (which holds the doctor token).
@@ -98,14 +97,15 @@ struct PyCompanion {
 #[pymethods]
 impl PyCompanion {
     #[new]
-    /// `session_tokens`, the profile's own conversation allowance, wins over
-    /// `[session] tokens` in config.toml.
-    #[pyo3(signature = (soul, model, budget = 6000, session_tokens = None))]
+    /// `memory_tokens` and `session_tokens`, the profile's own memory budget
+    /// and conversation allowance, win over `[memory] tokens` and `[session]
+    /// tokens` in config.toml.
+    #[pyo3(signature = (soul, model, memory_tokens = None, session_tokens = None))]
     fn new(
         py: Python<'_>,
         soul: PathBuf,
         model: Py<PyAny>,
-        budget: usize,
+        memory_tokens: Option<usize>,
         session_tokens: Option<usize>,
     ) -> PyResult<Self> {
         // Both handles call the same host model.
@@ -122,13 +122,15 @@ impl PyCompanion {
                 chat.set_session_tokens(tokens).map_err(err)?;
                 writer.set_session_tokens(tokens).map_err(err)?;
             }
+            if let Some(tokens) = memory_tokens {
+                chat.set_memory_tokens(tokens).map_err(err)?;
+            }
             Ok(Self {
                 name: chat.soul().traits.name.clone(),
                 persona: chat.soul().persona(),
                 chat: Arc::new(Mutex::new(chat)),
                 writer: Arc::new(Mutex::new(writer)),
                 pending: Mutex::new(None),
-                budget,
             })
         })
     }
@@ -156,8 +158,7 @@ impl PyCompanion {
             // now: Hermes calls end_turn for a blocked turn too, and would save
             // its notice as the answer to it.
             *lock(&self.pending) = None;
-            let begun =
-                turn::begin(&mut lock(&self.chat), message, self.budget, first).map_err(err)?;
+            let begun = turn::begin(&mut lock(&self.chat), message, first).map_err(err)?;
             Ok(match begun {
                 Begin::Doctor => ("doctor", String::new()),
                 Begin::Frozen => ("frozen", String::new()),

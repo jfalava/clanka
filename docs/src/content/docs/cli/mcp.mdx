@@ -34,12 +34,13 @@ clanka mcp ~/.config/clanka/souls/<id>.md
 
 ### `--budget <tokens>`
 
-Estimated tokens the memory context may use per turn.
+Estimated tokens the memory context may use per turn, for this companion.
+Wins over [`[memory] tokens`](/configuration/#memory).
 
-- Default: `6000`
+- Default: `[memory] tokens`, or `16000`
 
 ```sh
-clanka mcp --budget 4000 ~/.config/clanka/souls/<id>.md
+clanka mcp --budget 40000 ~/.config/clanka/souls/<id>.md
 ```
 
 ### `--session-tokens <tokens>`

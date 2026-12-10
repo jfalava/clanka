@@ -267,6 +267,31 @@ conversation in Chinese or Japanese, needs less.
 
 - Default: `64000`
 
+## `[memory]`
+
+The memory budget, for every companion on this machine: how much of what a
+companion keeps one turn may carry.
+
+```toml
+[memory]
+tokens = 40000
+```
+
+### `tokens`
+
+Estimated tokens (one per 3 characters) of the persona, the sections about
+you and your relationship, what you told it about yourself, its mood, its
+note, the memories your message brings up and its hot threads, on one turn.
+The memories your message brings up are fitted before the hot threads, so
+however many threads it carries they never crowd those out. On a host that
+replays the conversation, such as Hermes, a later turn spends it only on what
+the model hasn't seen yet. `--budget` and a Hermes profile's `memory_tokens`
+win over it for one companion. With the conversation's allowance and the
+lore it fits a model with a 128,000-token window; a model with a window of a
+million tokens can take more.
+
+- Default: `16000`
+
 ## `[lore]`
 
 Where the [lore](/lore/reading/) lives and how much of it a turn shows, for

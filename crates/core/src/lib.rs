@@ -24,7 +24,9 @@ pub mod state;
 pub mod tics;
 pub mod writer;
 
-pub use companion::{Companion, PersonaStatus, RestorePlan, Restored, SESSION_TOKENS, Storage};
+pub use companion::{
+    Companion, MEMORY_TOKENS, PersonaStatus, RestorePlan, Restored, SESSION_TOKENS, Storage,
+};
 pub use context::{Context, Fatigue, TimeAway, Turn};
 pub use deps::Deps;
 pub use doctor::{DeleteAll, Rollback};

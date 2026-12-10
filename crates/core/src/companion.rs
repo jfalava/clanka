@@ -32,6 +32,11 @@ pub struct Restored {
 /// real tokens of English, which fits a model with a 128,000-token window.
 pub const SESSION_TOKENS: usize = 64_000;
 
+/// The memory budget a turn is assembled in by default, in estimated tokens:
+/// with [`SESSION_TOKENS`], the lore's allotment and the reply it still fits
+/// a model with a 128,000-token window.
+pub const MEMORY_TOKENS: usize = 16_000;
+
 /// One companion: its soul.md and its database file `<data_dir>/<id>.db`.
 ///
 /// Several processes may hold a handle to the same companion at once, so any
@@ -51,6 +56,8 @@ pub struct Companion {
     /// Estimated tokens of conversation a session holds before the companion
     /// is too tired to go on; also how much of the night sleep and waking read.
     pub(crate) session_tokens: usize,
+    /// Estimated tokens the memory context of a turn may use.
+    memory_tokens: usize,
     /// The dream this handle started. A dream belongs to the handle that
     /// dreams it: another one that takes a turn finds it lost and drops it.
     pub(crate) dream: Option<i64>,
@@ -178,6 +185,7 @@ impl Companion {
             ranking: Ranking::default(),
             duplicate_similarity: DUPLICATE_SIMILARITY,
             session_tokens: SESSION_TOKENS,
+            memory_tokens: MEMORY_TOKENS,
             dream: None,
             lore: None,
             rebuilt_from: None,
@@ -243,6 +251,24 @@ impl Companion {
             ));
         }
         self.session_tokens = tokens;
+        Ok(())
+    }
+
+    /// The memory budget a turn is assembled in: [`MEMORY_TOKENS`] unless set.
+    pub fn memory_tokens(&self) -> usize {
+        self.memory_tokens
+    }
+
+    /// Sets the memory budget, in estimated tokens: what the persona, the
+    /// soul's sections, told facts, mood, the note, recalled memories and hot
+    /// threads of one turn may use. The conversation has its own allowance.
+    pub fn set_memory_tokens(&mut self, tokens: usize) -> Result<()> {
+        if tokens == 0 {
+            return Err(Error::Invalid(
+                "memory tokens is 0; a turn needs room for its memory".into(),
+            ));
+        }
+        self.memory_tokens = tokens;
         Ok(())
     }
 

@@ -66,7 +66,7 @@ pub enum DoctorCommand {
     ///
     /// Undoes every write logged at that time or later: memories written since are removed,
     /// memories changed since get their earlier text and level back, threads resolved since
-    /// are open again, and the mood, notes and soul sections return to what they were.
+    /// are open again and hot threads cooled since are hot again, and the mood, notes and soul sections return to what they were.
     /// Seared memories are never touched, and the transcript and the write log are kept, so
     /// nothing said is lost. The exchanges are not reflected on again. Check what will go
     /// with `clanka doctor log --since` the same time first; there is no undo.
@@ -287,7 +287,7 @@ pub fn run(paths: &Paths, command: DoctorCommand) -> Result<()> {
             let report = actions::rollback(&mut open(&soul)?, to, None)?;
             clanka::ui::success(&format!(
                 "Rolled {} back to {} UTC: {} memories removed, {} restored to their earlier \
-                 text, {} threads reopened, {} mood, note and section entries dropped.",
+                 text, {} threads reopened or made hot again, {} mood, note and section entries dropped.",
                 soul.display(),
                 date_time(to),
                 report.removed.len(),

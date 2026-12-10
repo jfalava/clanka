@@ -223,7 +223,7 @@ fn question(s: &App, open: &Open, k: &Kit) -> Option<Question> {
                             .child(para(k, format!("{}.", text::rollback_summary(r))))
                             .children(ids_line(k, "Removed", &r.removed))
                             .children(ids_line(k, "Restored", &r.restored))
-                            .children(ids_line(k, "Reopened", &r.reopened))
+                            .children(ids_line(k, "Reopened or hot again", &r.reopened))
                             .children(ids_line(k, "Seared, so left as they are", &r.kept_seared))
                     }),
                     col()

@@ -6,7 +6,7 @@ use clanka_core::{Companion, MemoryDraft};
 use common::{TOKEN, open};
 
 fn begin(c: &mut Companion, message: &str, first: bool) -> (String, turn::Pending) {
-    match turn::begin(c, message, 4000, first).unwrap() {
+    match turn::begin(c, message, first).unwrap() {
         Begin::Open { context, pending } => (context, pending),
         other => panic!("not open: {other:?}"),
     }
@@ -19,14 +19,11 @@ fn the_doctor_token_freezes_memory_and_is_never_recorded() {
 
     // Surrounding whitespace doesn't hide the token.
     assert_eq!(
-        turn::begin(&mut c, &format!(" {TOKEN}\n"), 4000, true).unwrap(),
+        turn::begin(&mut c, &format!(" {TOKEN}\n"), true).unwrap(),
         Begin::Doctor
     );
     assert!(c.is_frozen().unwrap());
-    assert_eq!(
-        turn::begin(&mut c, "hello?", 4000, true).unwrap(),
-        Begin::Frozen
-    );
+    assert_eq!(turn::begin(&mut c, "hello?", true).unwrap(), Begin::Frozen);
 
     // Neither message reached the transcript: the first turn after unfreezing is turn 1.
     c.set_frozen(false).unwrap();
@@ -142,7 +139,7 @@ fn a_leading_stretch_marker_lifts_the_length_rule_for_one_reply() {
 fn an_opened_turn_carries_the_history_before_the_message() {
     let dir = tempfile::tempdir().unwrap();
     let mut c = open(dir.path());
-    let first = match turn::open(&mut c, "hi", 4000, true).unwrap() {
+    let first = match turn::open(&mut c, "hi", true).unwrap() {
         turn::Opened::Open(open) => *open,
         other => panic!("not open: {other:?}"),
     };
@@ -150,7 +147,7 @@ fn an_opened_turn_carries_the_history_before_the_message() {
     assert!(first.context.render().contains("Nova"));
     assert_eq!(turn::end(&mut c, first.pending, "hello").unwrap(), (1, 2));
 
-    let second = match turn::open(&mut c, ">>3 and then?", 4000, true).unwrap() {
+    let second = match turn::open(&mut c, ">>3 and then?", true).unwrap() {
         turn::Opened::Open(open) => *open,
         other => panic!("not open: {other:?}"),
     };

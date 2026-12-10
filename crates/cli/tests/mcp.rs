@@ -17,7 +17,7 @@ type Client = RunningService<RoleClient, ()>;
 /// An MCP client talking to a server for the companion, as a host would.
 async fn connect(chat: Companion, writer: Option<Companion>) -> Client {
     let (server_io, client_io) = tokio::io::duplex(4096);
-    let server = Server::new(chat, writer, 4000);
+    let server = Server::new(chat, writer);
     tokio::spawn(async move {
         let service = server.serve(server_io).await.unwrap();
         service.waiting().await.unwrap();

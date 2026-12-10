@@ -373,6 +373,73 @@ fn threads_left_open_escalate_with_persistence_up_to_vivid() {
     );
 }
 
+#[test]
+fn hot_threads_left_alone_cool_to_simmering() {
+    use clanka_core::model::Urgency::{Hot, Simmering};
+    let f = fixture();
+    // A soul that forgets and forgives: a hot thread cools after 4 conversations.
+    let soul = soul_text(f.id, 0.7, &["Honesty over comfort"]);
+    std::fs::write(
+        &f.soul,
+        soul.replace("persistence = 0.7", "persistence = 0.0"),
+    )
+    .unwrap();
+    let combos = [
+        "laura",
+        "concert",
+        "dad",
+        "laura concert",
+        "laura dad",
+        "concert dad",
+    ];
+    let nights = combos
+        .iter()
+        .map(|t| vec![episode(&format!("night of {t}"))])
+        .collect();
+    let time = clock();
+    let mut c = open_full(&f, sleeper(nights, Arc::default()), time.clone());
+    let thread = |c: &mut Companion, text: &str, urgency| {
+        let mut d = MemoryDraft::new(MemoryType::OpenThread, Level::Normal, text);
+        d.urgency = Some(urgency);
+        c.write(Actor::Writer, &d).unwrap()
+    };
+
+    let mut s = c.open_session().unwrap();
+    let old = thread(&mut c, "Why did Sam skip dinner?", Hot);
+    let quiet = thread(&mut c, "Who took the concert tickets?", Simmering);
+    let mut later = None;
+    let mut before_cooling = 0;
+    let mut urgencies = Vec::new();
+    for night in 0..combos.len() {
+        if night > 0 {
+            s = c.open_session().unwrap();
+        }
+        if night == 4 {
+            before_cooling = time.load(Ordering::SeqCst);
+        }
+        if night == 2 {
+            later = Some(thread(&mut c, "Whether Sam's dad calls back", Hot));
+        }
+        c.sleep(s).unwrap();
+        urgencies.push(c.memory(old).unwrap().urgency.unwrap());
+    }
+    // The conversation it was written in doesn't count.
+    assert_eq!(urgencies, [Hot, Hot, Hot, Hot, Simmering, Simmering]);
+    assert!(
+        c.memory(old).unwrap().resolved_at.is_none(),
+        "cooled, not closed"
+    );
+    assert_eq!(c.memory(later.unwrap()).unwrap().urgency, Some(Hot));
+    assert_eq!(c.memory(quiet).unwrap().urgency, Some(Simmering));
+
+    // A rollback to before that sleep heats it again, and says so first.
+    c.set_frozen(true).unwrap();
+    assert_eq!(c.rollback_plan(before_cooling).unwrap().reopened, [old]);
+    assert_eq!(c.rollback_to(before_cooling).unwrap().reopened, [old]);
+    assert_eq!(c.memory(old).unwrap().urgency, Some(Hot));
+    assert_eq!(c.memory(quiet).unwrap().urgency, Some(Simmering));
+}
+
 fn parting(f: &common::Fixture, time: &Arc<AtomicI64>, valence: f64, warmth: f64) -> Companion {
     let mut c = open_full(f, |_: &LlmRequest| LlmResponse::default(), time.clone());
     let s = c.open_session().unwrap();

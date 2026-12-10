@@ -40,7 +40,8 @@ pub struct Rollback {
     pub removed: Vec<i64>,
     /// Memories changed after the point, now as they were.
     pub restored: Vec<i64>,
-    /// Threads closed after the point, open again.
+    /// Threads closed after the point, open again, and hot threads sleep
+    /// cooled after it, hot again.
     pub reopened: Vec<i64>,
     /// Seared memories written or seared after the point. They never change;
     /// delete them from the CLI if they shouldn't exist.
@@ -198,6 +199,11 @@ impl Companion {
         tx.execute(
             "UPDATE memories SET resolved_at = NULL, updated_at = ?1 WHERE resolved_at > ?2",
             params![now, to],
+        )?;
+        // Cooling is logged, not versioned: the log says which threads to heat.
+        tx.execute(
+            &format!("UPDATE memories SET urgency = 'hot', updated_at = ?2 WHERE id IN ({COOLED})"),
+            params![to, now],
         )?;
         for table in ROLLED_BACK_STATE {
             report.state_rows +=
@@ -564,15 +570,24 @@ impl Undo {
     }
 }
 
-/// Threads closed after the point, which a rollback opens again. A thread
-/// the rollback removes is not one of them, before it is removed or after.
+/// The threads sleep cooled after the point `?1`, from the write log. A
+/// rollback deletes rows and SQLite may hand their IDs to new memories, so
+/// only a thread that already existed when it was cooled counts.
+const COOLED: &str = "SELECT w.target_id FROM write_log w JOIN memories m ON m.id = w.target_id
+     WHERE w.action = 'cool_thread' AND w.created_at > ?1
+       AND m.type = 'open_thread' AND m.created_at <= w.created_at";
+
+/// Threads closed after the point, which a rollback opens again, and hot
+/// threads cooled after it, which it heats again. A thread the rollback
+/// removes is not one of them, before it is removed or after.
 fn reopening(conn: &Connection, to: i64) -> Result<Vec<i64>> {
     let ids = conn
-        .prepare(
+        .prepare(&format!(
             "SELECT id FROM memories
-             WHERE resolved_at > ?1 AND NOT (created_at > ?1 AND level != 'seared')
-             ORDER BY id",
-        )?
+             WHERE (resolved_at > ?1 OR id IN ({COOLED}))
+               AND NOT (created_at > ?1 AND level != 'seared')
+             ORDER BY id"
+        ))?
         .query_map([to], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     Ok(ids)

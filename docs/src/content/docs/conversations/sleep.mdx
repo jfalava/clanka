@@ -103,8 +103,9 @@ offered to stay:
   ]}
 />
 
-Memory has a separate budget (`--budget`, 6000 estimated tokens per turn), so
-a companion with many memories doesn't tire sooner than a new one.
+Memory has a separate budget ([`[memory] tokens`](/configuration/#memory),
+16,000 estimated tokens per turn by default), so a companion with many
+memories doesn't tire sooner than a new one.
 
 Set the allowance for every companion with
 [`[session] tokens`](/configuration/#session), or for one with
@@ -114,4 +115,4 @@ a turn of about 200 tokens each way, the companion tires after about 220
 exchanges; at 128,000, about 450. On a host that keeps its own history, such
 as Hermes, every turn resends the conversation so far, so a long night costs
 more per turn as it grows. A model with a window under 128,000 tokens needs a
-lower allowance.
+lower allowance and a lower memory budget.

@@ -148,7 +148,7 @@ pub fn fact(value: &serde_json::Value) -> String {
 /// What a rollback does, in the words `clanka doctor rollback` prints.
 pub fn rollback_summary(r: &Rollback) -> String {
     format!(
-        "{} removed, {} restored to their earlier text, {} reopened, {} dropped",
+        "{} removed, {} restored to their earlier text, {} reopened or made hot again, {} dropped",
         plural(r.removed.len(), "memory", "memories"),
         r.restored.len(),
         plural(r.reopened.len(), "thread", "threads"),

@@ -58,7 +58,7 @@ fn an_evening_is_counted_and_nothing_said_is_kept() {
     let mut c = open_noting(dir.path(), model, Log::to(file.clone()));
 
     let said = "My sister Marisol moved to Reykjavik";
-    let Begin::Open { pending, .. } = turn::begin(&mut c, said, 4000, true).unwrap() else {
+    let Begin::Open { pending, .. } = turn::begin(&mut c, said, true).unwrap() else {
         panic!("the turn did not open");
     };
     let reply = "Reykjavik \u{2014} that far? It isn't a move. It's an escape.";
@@ -136,7 +136,7 @@ fn a_message_that_got_no_reply_shows_on_the_next_turn() {
     let file = dir.path().join("diagnostics.jsonl");
     let mut c = open_noting(dir.path(), Dummy, Log::to(file.clone()));
     let mut begin = |said: &str, reply: Option<&str>| {
-        let Begin::Open { pending, .. } = turn::begin(&mut c, said, 4000, false).unwrap() else {
+        let Begin::Open { pending, .. } = turn::begin(&mut c, said, false).unwrap() else {
             panic!("the turn did not open");
         };
         if let Some(reply) = reply {
@@ -162,7 +162,7 @@ fn a_reflection_refused_before_its_model_call_is_a_failed_pass() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("diagnostics.jsonl");
     let mut c = open_noting(dir.path(), Dummy, Log::to(file.clone()));
-    let Begin::Open { pending, .. } = turn::begin(&mut c, "Goodbye.", 4000, true).unwrap() else {
+    let Begin::Open { pending, .. } = turn::begin(&mut c, "Goodbye.", true).unwrap() else {
         panic!("the turn did not open");
     };
     let (user, companion) = turn::end(&mut c, pending, "Until tomorrow.").unwrap();
@@ -187,7 +187,7 @@ fn a_go_to_sleep_call_is_noted_with_why() {
     let file = dir.path().join("diagnostics.jsonl");
     let mut c = open_noting(dir.path(), Dummy, Log::to(file.clone()));
     let call = |c: &mut clanka_core::Companion, said: &str| {
-        let Begin::Open { pending, .. } = turn::begin(c, said, 4000, false).unwrap() else {
+        let Begin::Open { pending, .. } = turn::begin(c, said, false).unwrap() else {
             panic!("the turn did not open");
         };
         turn::go_to_sleep(c, Some(&pending));
@@ -225,12 +225,11 @@ fn a_wake_up_call_is_noted_and_never_contradicts_a_dream_that_is_ending() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("diagnostics.jsonl");
     let mut c = open_noting(dir.path(), Dummy, Log::to(file.clone()));
-    let begin = |c: &mut clanka_core::Companion, said: &str| match turn::begin(c, said, 4000, false)
-        .unwrap()
-    {
-        Begin::Open { context, pending } => (context, pending),
-        other => panic!("the turn did not open: {other:?}"),
-    };
+    let begin =
+        |c: &mut clanka_core::Companion, said: &str| match turn::begin(c, said, false).unwrap() {
+            Begin::Open { context, pending } => (context, pending),
+            other => panic!("the turn did not open: {other:?}"),
+        };
 
     // Something it made up wakes nothing, and the dream goes on.
     let (_, mut pending) = begin(&mut c, "~~ The stairs go down into the sea.");

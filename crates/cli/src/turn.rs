@@ -308,9 +308,9 @@ pub fn go_to_sleep(c: &Companion, pending: Option<&Pending>) {
 ///
 /// A dream another handle left open (its front end exited or died) is lost
 /// and dropped first. A dream this handle started goes on.
-pub fn open(c: &mut Companion, message: &str, budget: usize, first: bool) -> Result<Opened> {
+pub fn open(c: &mut Companion, message: &str, first: bool) -> Result<Opened> {
     let started = Instant::now();
-    let opened = open_turn(c, message, budget, first);
+    let opened = open_turn(c, message, first);
     let open = match &opened {
         Ok(Opened::Open(open)) => Some(open),
         _ => None,
@@ -353,7 +353,7 @@ pub fn open(c: &mut Companion, message: &str, budget: usize, first: bool) -> Res
     opened
 }
 
-fn open_turn(c: &mut Companion, message: &str, budget: usize, first: bool) -> Result<Opened> {
+fn open_turn(c: &mut Companion, message: &str, first: bool) -> Result<Opened> {
     c.refresh()?;
     if c.soul().is_doctor_token(message) {
         c.set_frozen(true)?;
@@ -379,10 +379,12 @@ fn open_turn(c: &mut Companion, message: &str, budget: usize, first: bool) -> Re
     };
     let (stretch, message) = stretch(message);
     let ranking = c.ranking().clone();
-    let mut context = c.assemble(message, budget, &ranking)?;
-    if !first {
-        c.keep_new(&mut context)?;
-    }
+    let budget = c.memory_tokens();
+    let mut context = if first {
+        c.assemble(message, budget, &ranking)?
+    } else {
+        c.assemble_new(message, budget, &ranking)?
+    };
     // In a dream, goodnight wakes the companion: the dream ends with this
     // reply, as when it fills the session.
     if goodnight && dream.is_some() {
@@ -434,13 +436,13 @@ fn open_turn(c: &mut Companion, message: &str, budget: usize, first: bool) -> Re
 
 /// [`open`] for a host that keeps the persona and the history itself: the
 /// turn's memory comes back as one text to put in front of the model.
-pub fn begin(c: &mut Companion, message: &str, budget: usize, first: bool) -> Result<Begin> {
-    let open = match open(c, message, budget, first)? {
+pub fn begin(c: &mut Companion, message: &str, first: bool) -> Result<Begin> {
+    let open = match open(c, message, first)? {
         Opened::Doctor => return Ok(Begin::Doctor),
         Opened::Frozen => return Ok(Begin::Frozen),
         Opened::Open(open) => *open,
     };
-    // Added after `keep_new`, so even a turn with nothing new carries them.
+    // Added after the context, so even a turn with nothing new carries them.
     let hints = open.hints();
     let mut context = render(open.context);
     for hint in hints {
