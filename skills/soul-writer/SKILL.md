@@ -167,7 +167,7 @@ user, which belongs in the companion's memory, not its soul.
 | key | range | effect |
 |---|---|---|
 | `contrariness` | 0–1 | how often it pushes back; 0.5 argues sometimes, 0.8 is a handful |
-| `persistence` | 0–1 | 0 forgets and forgives; 1 chases unresolved things until closed |
+| `persistence` | 0–1 | 0 forgets and forgives; 1 chases unresolved things hardest and longest |
 | `time_sense` | bool | time away shifts its warmth: warmer after a good parting, cooler after a bad one |
 | `recall_window` | 1–5 | how many of the user's recent messages are used to search memory |
 | `drift` | 0–1 | how much memories blur while it sleeps; 0 is a tape recorder |

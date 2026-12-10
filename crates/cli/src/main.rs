@@ -183,9 +183,8 @@ enum Command {
     Chat {
         #[arg(help = SOUL_HELP)]
         soul: PathBuf,
-        /// Estimated tokens the memory context may use per turn.
-        #[arg(long, default_value_t = 6000)]
-        budget: usize,
+        #[arg(long, help = BUDGET_HELP)]
+        budget: Option<usize>,
         #[arg(long, help = SESSION_TOKENS_HELP)]
         session_tokens: Option<usize>,
     },
@@ -202,9 +201,8 @@ enum Command {
     Mcp {
         #[arg(help = SOUL_HELP)]
         soul: PathBuf,
-        /// Estimated tokens the memory context may use per turn.
-        #[arg(long, default_value_t = 6000)]
-        budget: usize,
+        #[arg(long, help = BUDGET_HELP)]
+        budget: Option<usize>,
         #[arg(long, help = SESSION_TOKENS_HELP)]
         session_tokens: Option<usize>,
     },
@@ -555,6 +553,9 @@ enum DebugCommand {
 }
 
 const SOUL_HELP: &str = "The companion's soul.md, as printed by `clanka init`";
+
+const BUDGET_HELP: &str = "Estimated tokens the memory context may use per turn, for this \
+    companion; wins over [memory] tokens in config.toml (default 16000)";
 
 const SESSION_TOKENS_HELP: &str = "Estimated tokens of conversation before the companion \
     tires, for this companion; wins over [session] tokens in config.toml (default 64000)";
@@ -1075,13 +1076,12 @@ fn run(command: Command) -> Result<bool> {
                     paths.config_file().display()
                 );
             }
-            let (chat, writer) = open_pair(&paths, &soul, &config, session_tokens)?;
+            let (chat, writer) = open_pair(&paths, &soul, &config, budget, session_tokens)?;
             let log = config
                 .diagnostics
                 .enabled
                 .then(|| clanka::diagnostics::Log::file(&paths));
-            let chatted =
-                clanka::chat::run(chat, writer.expect("a model is configured"), budget, log);
+            let chatted = clanka::chat::run(chat, writer.expect("a model is configured"), log);
             send_quietly(&paths, &config);
             chatted
         }
@@ -1104,8 +1104,8 @@ fn run(command: Command) -> Result<bool> {
                     paths.config_file().display()
                 )),
             }
-            let (chat, writer) = open_pair(&paths, &soul, &config, session_tokens)?;
-            let served = clanka::mcp::serve(chat, writer, budget);
+            let (chat, writer) = open_pair(&paths, &soul, &config, budget, session_tokens)?;
+            let served = clanka::mcp::serve(chat, writer);
             send_quietly(&paths, &config);
             served
         }
@@ -1149,11 +1149,12 @@ fn run(command: Command) -> Result<bool> {
 /// Two handles to one companion on the same model: one for the hot path and
 /// one for reflection and sleep, so a slow reflection never blocks a turn.
 /// The second is `None` without a model.
-/// `session_tokens`, the front end's own allowance, wins over config.toml's.
+/// `budget` and `session_tokens`, the front end's own, win over config.toml's.
 fn open_pair(
     paths: &Paths,
     soul: &Path,
     config: &Config,
+    budget: Option<usize>,
     session_tokens: Option<usize>,
 ) -> Result<(clanka_core::Companion, Option<clanka_core::Companion>)> {
     let embedder = SharedEmbedder::load(paths)?;
@@ -1167,6 +1168,9 @@ fn open_pair(
         for c in std::iter::once(&mut chat).chain(writer.as_mut()) {
             c.set_session_tokens(tokens).context("--session-tokens")?;
         }
+    }
+    if let Some(tokens) = budget {
+        chat.set_memory_tokens(tokens).context("--budget")?;
     }
     Ok((chat, writer))
 }

@@ -3,7 +3,7 @@ mod common;
 use clanka_core::context::{estimate_tokens, hints_reserve};
 use clanka_core::model::{Actor, Level, MemoryType, Section, Speaker, Urgency};
 use clanka_core::{Companion, Context, Error, Fatigue, MemoryDraft, Mood, Ranking};
-use common::{fixture, open, soul_text};
+use common::{fixture, open, raw, soul_text};
 
 const MESSAGE: &str = "What about Laura?";
 
@@ -221,10 +221,11 @@ fn a_replaying_host_hears_each_step_of_tiredness_once() {
         .sum::<usize>() as f64;
     let mut kept = |allowance: f64| {
         c.set_session_tokens(allowance.round() as usize).unwrap();
-        let mut ctx = assemble(&c, 100_000);
-        let now = ctx.fatigue;
-        c.keep_new(&mut ctx).unwrap();
-        (now, ctx.fatigue)
+        let now = assemble(&c, 100_000).fatigue;
+        let kept = c
+            .assemble_new(MESSAGE, 100_000, &Ranking::default())
+            .unwrap();
+        (now, kept.fatigue)
     };
 
     // Tiredness began with this exchange: the hint is new, so it stays.
@@ -238,6 +239,115 @@ fn a_replaying_host_hears_each_step_of_tiredness_once() {
     // Tired then, sleepy now: a new step, said once more.
     let (now, after) = kept((before / 0.9 + session / 0.9) / 2.0);
     assert_eq!((now, after), (Fatigue::Sleepy, Fatigue::Sleepy));
+}
+
+/// Long sections, 12 told facts and 30 long hot threads fill a budget that
+/// still leaves recall its room, on the first turn and on a replaying host's
+/// later one, which pays only for what its model hasn't seen.
+#[test]
+fn hot_threads_and_what_was_seen_never_starve_recall() {
+    let f = fixture();
+    let mut c = open(&f, "k").unwrap();
+    c.write_section(
+        Actor::Writer,
+        Section::AboutUser,
+        &"Sam works at the mill. ".repeat(80),
+    )
+    .unwrap();
+    c.write_section(
+        Actor::Writer,
+        Section::Relationship,
+        &"Easy, slow to trust. ".repeat(80),
+    )
+    .unwrap();
+    // Without vectors: never recalled, and no duplicate check among them.
+    let db = raw(c.db_path(), "k");
+    for (kind, urgency, text, n) in [
+        ("user_fact", None, "Sam keeps a notebook, page ", 12),
+        (
+            "open_thread",
+            Some("hot"),
+            "Sam still owes the miller an answer about the east field, the dam and the cart, \
+             and it weighs on them more each week, number ",
+            30,
+        ),
+    ] {
+        db.execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?4)
+             INSERT INTO memories (type, level, urgency, interpretation, persona_hash, created_at, updated_at)
+             SELECT ?1, 'normal', ?2, ?3 || i, 'h', 0, 0 FROM n",
+            rusqlite::params![kind, urgency, text, n],
+        )
+        .unwrap();
+    }
+    for text in [
+        "Laura moved away",
+        "Laura went to the concert",
+        "Laura and dad made up",
+        "Laura, dad and the concert ticket",
+    ] {
+        c.write(
+            Actor::Writer,
+            &MemoryDraft::new(MemoryType::Episode, Level::Normal, text),
+        )
+        .unwrap();
+    }
+    let ranking = Ranking {
+        limit: 2,
+        ..Ranking::default()
+    };
+    // Exactly what everything but recall takes.
+    let nothing = Ranking {
+        min_relevance: 2.0,
+        ..Ranking::default()
+    };
+    let fixed = c.assemble(MESSAGE, 1_000_000, &nothing).unwrap();
+    assert_eq!((fixed.told.len(), fixed.hot_threads.len()), (12, 30));
+    let budget = fixed.tokens;
+
+    let first = c.assemble(MESSAGE, budget, &ranking).unwrap();
+    assert_eq!(first.memories.len(), 2, "recall gets its room first");
+    assert!(
+        (1..30).contains(&first.hot_threads.len()),
+        "the threads take the rest"
+    );
+    assert_eq!(first.told.len(), 12);
+    assert!(first.tokens <= budget);
+
+    // The host shows the first turn and replays it from then on.
+    let s = c.open_session().unwrap();
+    c.record_turn(s, Speaker::User, MESSAGE).unwrap();
+    c.record_turn(s, Speaker::Companion, "She's gone quiet.")
+        .unwrap();
+    let shown: Vec<i64> = first
+        .told
+        .iter()
+        .chain(&first.hot_threads)
+        .chain(first.memories.iter().map(|r| &r.memory))
+        .map(|m| m.id)
+        .collect();
+    c.mark_recalled(s, &shown).unwrap();
+
+    // The same question brings up the same two, already in the model's history,
+    // and nothing ranked below them in their stead.
+    let again = c.assemble_new(MESSAGE, budget, &ranking).unwrap();
+    assert!(again.memories.is_empty(), "{:?}", again.memories);
+    // A new one brings up what the model hasn't seen.
+    let later = c
+        .assemble_new("And the concert?", budget, &ranking)
+        .unwrap();
+    assert!(later.sections.is_empty() && later.told.is_empty());
+    let recalled: Vec<i64> = later.memories.iter().map(|r| r.memory.id).collect();
+    assert!(!recalled.is_empty(), "recall has its room on a later turn");
+    assert!(
+        recalled.iter().all(|id| !shown.contains(id)),
+        "{recalled:?}"
+    );
+    assert!(
+        !later.hot_threads.is_empty(),
+        "the threads not shown yet fit now"
+    );
+    assert!(later.hot_threads.iter().all(|m| !shown.contains(&m.id)));
 }
 
 #[test]

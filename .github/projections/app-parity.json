@@ -1,0 +1,21 @@
+{
+  "id": "app-parity",
+  "title": "App parity",
+  "description": "Where each clanka command lives: in the app through a clanka rpc method, coming to the app in a later release, or in the terminal only; and the rpc methods grouped by area under the PROTOCOL version.",
+  "extractor": {
+    "sources": [".github/projections/app-parity/extract.py"],
+    "access": "files",
+    "command": ["python3", ".github/projections/app-parity/extract.py"]
+  },
+  "execution": {
+    "determinism": "pure",
+    "scope": ["crates/protocol/src/lib.rs", "crates/cli/src/main.rs"]
+  },
+  "renderer": "architecture",
+  "presentation": {
+    "rendererOptions": {
+      "icon": "/data/icon",
+      "subtitle": "/data/detail"
+    }
+  }
+}

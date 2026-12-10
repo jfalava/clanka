@@ -49,7 +49,7 @@ The frontmatter holds the companion's ID, its name and its traits.
 | Key               | Range             | Default   | Effect                                                                                                                                              |
 | ----------------- | ----------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `contrariness`    | 0 to 1            | `0.5`     | How often it pushes back. 0.5 argues sometimes; 0.8 is a handful.                                                                                   |
-| `persistence`     | 0 to 1            | `0.5`     | 0 forgets and forgives; 1 chases unresolved things until they are closed.                                                                           |
+| `persistence`     | 0 to 1            | `0.5`     | 0 forgets and forgives; 1 chases unresolved things hardest and longest.                                                                             |
 | `time_sense`      | bool              | `true`    | Time away shifts its warmth: warmer after a good parting, cooler after a bad one.                                                                   |
 | `recall_window`   | 1 to 5            | `2`       | How many of the user's recent messages are used to search memory.                                                                                   |
 | `drift`           | 0 to 1            | `0.3`     | How much memories blur while it sleeps. 0 is a tape recorder.                                                                                       |
@@ -144,13 +144,16 @@ An open thread, something left unresolved, grows one level in sleep (faint,
 then normal, then vivid; never seared) once it has stayed open for a number of
 conversations:
 
-| `persistence` | Conversations per level | A faint thread is vivid after |
-| ------------- | ----------------------- | ----------------------------- |
-| 0.0           | 5                       | 10 conversations              |
-| 0.5           | 3                       | 6 conversations               |
-| 1.0           | 1                       | 2 conversations               |
+| `persistence` | Conversations per level | A faint thread is vivid after | A hot thread cools after |
+| ------------- | ----------------------- | ----------------------------- | ------------------------ |
+| 0.0           | 5                       | 10 conversations              | 4 conversations          |
+| 0.5           | 3                       | 6 conversations               | 8 conversations          |
+| 1.0           | 1                       | 2 conversations               | 12 conversations         |
 
-A thread stops growing once you resolve it, and at vivid.
+A thread stops growing once you resolve it, and at vivid. A hot thread, one
+that is in every turn, cools to simmering in sleep once that many
+conversations went by since it was written: it stays open and grows as
+before, but comes up only when a message brings it up.
 
 After one evening, Kestrel had an open thread at normal: Corvin wants the Old
 well opened. The next morning the user mentioned neither the well nor

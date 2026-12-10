@@ -183,6 +183,19 @@ plugins:
         session_tokens: 128000
 ```
 
+How much of its memory one turn may carry is its
+[memory budget](/configuration/#memory).
+`plugins.entries.clanka.settings.memory_tokens` sets it for this companion,
+over `[memory] tokens`:
+
+```yaml
+plugins:
+  entries:
+    clanka:
+      settings:
+        memory_tokens: 40000
+```
+
 ## Let Nightshade write the soul
 
 Nightshade is a Hermes agent that interviews you about the companion you

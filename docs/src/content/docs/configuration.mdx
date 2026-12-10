@@ -137,12 +137,14 @@ duplicate_similarity = 0.9
 
 `english` is a small English model (about 23 MB). `multilingual` is for
 companions that talk in other languages (about 250 MB, and slower per text).
-`nomic` is a larger English model that recalls better: about 550 MB to
-download, about 30 ms per text, and about 1.8 GB of memory in each process
-that has a companion open, against about 250 MB for `english`. On an eval of
+`nomic` is a larger English model (about 550 MB to download). On an eval of
 240 memories and 72 messages it brought up 120 of the 184 memories the
 messages should recall, against 106 for `english`, and nothing for small
-talk such as "hi" or "ok".
+talk such as "hi" or "ok". It costs more to run. On a Mac mini a query took
+about 33 ms and a process with a companion open held about 1.8 GB of
+memory, against 6 ms and 250 MB for `english`. On a 4-core ARM server,
+[`clanka doctor reembed`](/cli/doctor/#reembed) took 9 minutes for a
+companion of 570 memories.
 
 - Default: `english`
 
@@ -264,6 +266,31 @@ for one companion. A model with a window under 128,000 tokens, or a
 conversation in Chinese or Japanese, needs less.
 
 - Default: `64000`
+
+## `[memory]`
+
+The memory budget, for every companion on this machine: how much of what a
+companion keeps one turn may carry.
+
+```toml
+[memory]
+tokens = 40000
+```
+
+### `tokens`
+
+Estimated tokens (one per 3 characters) of the persona, the sections about
+you and your relationship, what you told it about yourself, its mood, its
+note, the memories your message brings up and its hot threads, on one turn.
+The memories your message brings up are fitted before the hot threads, so
+however many threads it carries they never crowd those out. On a host that
+replays the conversation, such as Hermes, a later turn spends it only on what
+the model hasn't seen yet. `--budget` and a Hermes profile's `memory_tokens`
+win over it for one companion. With the conversation's allowance and the
+lore it fits a model with a 128,000-token window; a model with a window of a
+million tokens can take more.
+
+- Default: `16000`
 
 ## `[lore]`
 

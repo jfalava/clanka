@@ -66,6 +66,9 @@ A general plugin on Hermes's public plugin API only:
 - ``plugins.entries.clanka.settings.session_tokens`` sets how much
   conversation this companion holds before it tires, in estimated tokens;
   it wins over ``[session] tokens`` in clanka's config.toml.
+- ``plugins.entries.clanka.settings.memory_tokens`` sets how much memory one
+  turn may carry, in estimated tokens; it wins over ``[memory] tokens`` in
+  clanka's config.toml.
 
 The companion is the soul.md named by ``plugins.entries.clanka.settings.soul``
 in the profile's config.yaml (``$CLANKA_SOUL`` as a fallback). Put its persona in
@@ -301,16 +304,18 @@ class _Plugin:
         # .env doesn't reach a plugin's os.environ.
         return self._ctx.get_config("soul") or os.environ.get("CLANKA_SOUL")
 
-    def _session_tokens(self):
-        """This profile's conversation allowance, which wins over ``[session]
-        tokens`` in clanka's config.toml; ``None`` when the profile sets none."""
-        tokens = self._ctx.get_config("session_tokens")
+    def _tokens(self, key):
+        """This profile's ``session_tokens`` (the conversation allowance) or
+        ``memory_tokens`` (the memory budget), which win over ``[session]`` and
+        ``[memory] tokens`` in clanka's config.toml; ``None`` when the profile
+        sets none."""
+        tokens = self._ctx.get_config(key)
         if tokens in (None, ""):
             return None
         try:
             return int(tokens)
         except (TypeError, ValueError):
-            logger.warning("clanka: session_tokens %r is not a number; ignored", tokens)
+            logger.warning("clanka: %s %r is not a number; ignored", key, tokens)
             return None
 
     def _note(self, what):
@@ -329,7 +334,12 @@ class _Plugin:
             from . import _clanka
 
             opening.set_result(
-                _clanka.Companion(soul, self._model, session_tokens=self._session_tokens())
+                _clanka.Companion(
+                    soul,
+                    self._model,
+                    memory_tokens=self._tokens("memory_tokens"),
+                    session_tokens=self._tokens("session_tokens"),
+                )
             )
         except BaseException as e:
             opening.set_exception(e)

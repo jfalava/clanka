@@ -11,11 +11,17 @@
 //! 8. The current session's turns, newest first, within the conversation's
 //!    own allowance ([`Companion::session_tokens`]).
 //!
-//! Parts 1–7 share the memory budget. Each is included only if it fits in what
-//! earlier parts left over; a list stops at its first item that doesn't fit, so
-//! lower-ranked items go first. The conversation is measured against its own
-//! allowance, so a companion with more memories doesn't tire sooner. Hosts that keep their own history (Hermes) take the parts they need
-//! from [`Context`] instead of [`Context::render`].
+//! Parts 1–7 share the memory budget ([`Companion::memory_tokens`]). Each is
+//! included only if it fits in what earlier parts left over, in the order
+//! above except that recalled memories take theirs before hot threads, so
+//! the threads, the same on every turn, never crowd out what this message
+//! brings up. A list stops at its first item that doesn't fit, so
+//! lower-ranked items go first. For a host that replays its history,
+//! [`Companion::assemble_new`] leaves out what the model already saw before
+//! anything takes the budget. The conversation is measured against its own
+//! allowance, so a companion with more memories doesn't tire sooner. Hosts
+//! that keep their own history (Hermes) take the parts they need from
+//! [`Context`] instead of [`Context::render`].
 
 use crate::companion::meta;
 use crate::model::{Level, MemoryType, Section, Speaker, Urgency};
@@ -90,7 +96,7 @@ pub struct Context {
     pub dreaming: bool,
     /// In a dream, what the reply model is told after the persona (see
     /// [`crate::dream::hint`]). Left out on later turns for a host that
-    /// replays it ([`Companion::keep_new`]).
+    /// replays it ([`Companion::assemble_new`]).
     pub dream: Option<String>,
     /// The lore open in the conversation and an index of the rest, within
     /// its own allotment ([`Companion::lore_context`]). Set by the front end,
@@ -116,7 +122,7 @@ pub struct Context {
     pub omitted_turns: usize,
     pub fatigue: Fatigue,
     /// Fatigue as it was for the previous exchange of this session, so a host
-    /// that replays its history ([`Companion::keep_new`]) shows each step
+    /// that replays its history ([`Companion::assemble_new`]) shows each step
     /// (tired, then sleepy) once instead of on every turn after it.
     pub fatigue_before: Fatigue,
     /// The session fills its whole allowance. A dream ends with this reply.
@@ -148,13 +154,43 @@ impl Companion {
     /// recorded): memory within `budget` estimated tokens, and the session's
     /// turns within the conversation's allowance ([`Companion::session_tokens`]).
     pub fn assemble(&self, message: &str, budget: usize, ranking: &Ranking) -> Result<Context> {
+        self.build(message, budget, ranking, false)
+    }
+
+    /// [`Companion::assemble`] for a host that keeps its own history and
+    /// replays every message, so whatever one turn injects is paid for again
+    /// on every later turn: what the model already saw earlier in the open
+    /// session is left out before it takes any of the budget. The session's
+    /// first message gets everything; later ones only what changed since the
+    /// last time you spoke, plus memories not yet recalled this session. Hot
+    /// threads and memories count as seen once [`Companion::mark_recalled`]
+    /// records them.
+    pub fn assemble_new(&self, message: &str, budget: usize, ranking: &Ranking) -> Result<Context> {
+        self.build(message, budget, ranking, true)
+    }
+
+    fn build(
+        &self,
+        message: &str,
+        budget: usize,
+        ranking: &Ranking,
+        replay: bool,
+    ) -> Result<Context> {
         if meta(&self.conn, "persona_hash")?.as_deref() != Some(self.soul.hash.as_str()) {
             return Err(Error::PersonaUnresolved);
         }
         let persona = self.soul.persona();
         let dreaming = crate::dream::open_dream(&self.conn)?.is_some();
+        let seen = if replay { self.seen()? } else { None };
+        let unseen = |m: &Memory| seen.is_none_or(|s| m.last_recalled_session != Some(s.session));
+        let changed = |sql: &str, params: &[&dyn rusqlite::ToSql]| -> Result<bool> {
+            let Some(seen) = seen else { return Ok(true) };
+            let newest: Option<i64> = self.conn.query_row(sql, params, |r| r.get(0))?;
+            Ok(newest.is_some_and(|t| t >= seen.since))
+        };
         // Like the persona, never left out: it is what makes this a dream.
-        let dream = dreaming.then(|| crate::dream::hint(&self.soul));
+        // Said on the dream's first turn; a replaying host keeps saying it.
+        let dream = (dreaming && seen.is_none()).then(|| crate::dream::hint(&self.soul));
         let mut left = Budget {
             total: budget,
             used: estimate_tokens(&persona)
@@ -167,6 +203,10 @@ impl Companion {
         for section in [Section::AboutUser, Section::Relationship] {
             if let Some(content) = self.section(section)?
                 && !content.trim().is_empty()
+                && changed(
+                    "SELECT max(created_at) FROM soul_section_versions WHERE name = ?1",
+                    &[&section],
+                )?
             {
                 if !fits(&render_section(section, &content)) {
                     break;
@@ -182,38 +222,57 @@ impl Companion {
         };
         // A soul with a sense of time also knows how long ago something happened.
         let today = self.today().filter(|_| !dreaming);
+        let all_told = self.told()?;
         let mut told = Vec::new();
-        for memory in self.told()? {
+        for memory in all_told.iter().cloned() {
+            if !unseen(&memory) {
+                continue;
+            }
             if !fits(&render_memory(&memory, today)) {
                 break;
             }
             told.push(memory);
         }
-        let mood = mood.filter(|m| fits(&render_mood(m)));
+        // A time-away shift is this turn's own; otherwise the mood is as last shown.
+        let mood_new =
+            time_away.is_some() || changed("SELECT max(created_at) FROM mood_states", &[])?;
+        let mood = mood.filter(|m| mood_new && fits(&render_mood(m)));
         // The note is the writer's, for the next waking reply.
+        let note_new = changed("SELECT max(created_at) FROM turn_notes", &[])?;
         let turn_note = self
             .last_turn_note()?
             .map(|(_, note)| note)
-            .filter(|_| !dreaming)
+            .filter(|_| !dreaming && note_new)
             .filter(|n| fits(&render_note(n)));
 
-        let mut hot_threads = Vec::new();
-        for memory in self.hot_threads()? {
-            if !fits(&render_memory(&memory, today)) {
-                break;
-            }
-            hot_threads.push(memory);
-        }
+        // What this message brings up goes before the hot threads, which are
+        // the same on every turn: however many there are, they never crowd it
+        // out. A hot thread is shown as one and a told fact as told, never
+        // as a recalled memory, even when there was no room for them. A
+        // memory the model already saw still takes its place among the most
+        // relevant: it is in the replayed history, and what ranks below it
+        // isn't brought up in its stead.
+        let hot = self.hot_threads()?;
         let mut memories = Vec::new();
-        for recalled in self.recall(message, ranking)? {
-            let id = recalled.memory.id;
-            if hot_threads.iter().chain(&told).any(|t| t.id == id) {
+        let skip = |m: &Memory| all_told.iter().chain(&hot).any(|t| t.id == m.id);
+        for recalled in self.recall_skipping(message, ranking, skip)? {
+            if !unseen(&recalled.memory) {
                 continue;
             }
             if !fits(&render_memory(&recalled.memory, today)) {
                 break;
             }
             memories.push(recalled);
+        }
+        let mut hot_threads = Vec::new();
+        for memory in hot {
+            if !unseen(&memory) {
+                continue;
+            }
+            if !fits(&render_memory(&memory, today)) {
+                break;
+            }
+            hot_threads.push(memory);
         }
 
         // The conversation has an allowance of its own: however much memory a
@@ -235,7 +294,7 @@ impl Companion {
         turns.reverse();
 
         let traits = &self.soul.traits;
-        let now = fatigue(traits, session_tokens, allowance);
+        let mut now = fatigue(traits, session_tokens, allowance);
         // The previous exchange saw the session up to your last message.
         let last_user = session.iter().rposition(|t| t.speaker == Speaker::User);
         let before: usize = session[..last_user.unwrap_or(0)]
@@ -243,6 +302,11 @@ impl Companion {
             .map(|t| estimate_tokens(&t.content))
             .sum();
         let fatigue_before = fatigue(traits, before, allowance);
+        // A step of tiredness is said once; a replaying host keeps saying it.
+        if seen.is_some() && std::mem::discriminant(&now) == std::mem::discriminant(&fatigue_before)
+        {
+            now = Fatigue::Rested;
+        }
 
         let (pushbacks, limit) = self.pushback_pressure()?;
         Ok(Context {
@@ -271,13 +335,10 @@ impl Companion {
         })
     }
 
-    /// For a host that keeps its own history and replays every message, so
-    /// whatever one turn injects is paid for again on every later turn: drops
-    /// from `ctx` what the model already saw earlier in the open session. The
-    /// first turn gets everything; later ones only what changed since the last
-    /// time you spoke, plus memories not yet recalled this session. Hot threads
-    /// and memories count as seen once [`Companion::mark_recalled`] records them.
-    pub fn keep_new(&self, ctx: &mut Context) -> Result<()> {
+    /// What a replaying host's model already saw: the open session and when
+    /// you last spoke in it. `None` before your first message in it, when the
+    /// model has seen nothing of it.
+    fn seen(&self) -> Result<Option<Seen>> {
         let last: Option<(i64, i64)> = self
             .conn
             .query_row(
@@ -287,43 +348,7 @@ impl Companion {
                 |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?)),
             )
             .map(|(s, t)| s.zip(t))?;
-        let Some((session, since)) = last else {
-            return Ok(());
-        };
-        let changed = |sql: &str, params: &[&dyn rusqlite::ToSql]| -> Result<bool> {
-            let newest: Option<i64> = self.conn.query_row(sql, params, |r| r.get(0))?;
-            Ok(newest.is_some_and(|t| t >= since))
-        };
-        let mut sections = Vec::new();
-        for (section, content) in std::mem::take(&mut ctx.sections) {
-            if changed(
-                "SELECT max(created_at) FROM soul_section_versions WHERE name = ?1",
-                &[&section],
-            )? {
-                sections.push((section, content));
-            }
-        }
-        ctx.sections = sections;
-        // A time-away shift is this turn's own; otherwise the mood is as last shown.
-        if ctx.time_away.is_none() && !changed("SELECT max(created_at) FROM mood_states", &[])? {
-            ctx.mood = None;
-        }
-        if !changed("SELECT max(created_at) FROM turn_notes", &[])? {
-            ctx.turn_note = None;
-        }
-        // Said on the dream's first turn; the host's history keeps saying it.
-        ctx.dream = None;
-        ctx.told
-            .retain(|m| m.last_recalled_session != Some(session));
-        ctx.hot_threads
-            .retain(|m| m.last_recalled_session != Some(session));
-        ctx.memories
-            .retain(|r| r.memory.last_recalled_session != Some(session));
-        // A step of tiredness is said once; the host's history keeps saying it.
-        if std::mem::discriminant(&ctx.fatigue) == std::mem::discriminant(&ctx.fatigue_before) {
-            ctx.fatigue = Fatigue::Rested;
-        }
-        Ok(())
+        Ok(last.map(|(session, since)| Seen { session, since }))
     }
 
     /// Shifts warmth by how long the user was gone: warmer if the last session
@@ -466,6 +491,13 @@ pub fn fatigue(traits: &crate::soul::Traits, session_tokens: usize, allowance: u
     } else {
         Fatigue::Rested
     }
+}
+
+#[derive(Clone, Copy)]
+struct Seen {
+    session: i64,
+    /// When you last spoke in it.
+    since: i64,
 }
 
 struct Budget {

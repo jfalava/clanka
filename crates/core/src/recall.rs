@@ -128,13 +128,33 @@ impl Companion {
     /// session, up to the soul's `recall_window` messages in all. Only what the
     /// companion heard of them searches: nothing said out of earshot does.
     pub fn recall(&self, message: &str, ranking: &Ranking) -> Result<Vec<Recalled>> {
-        self.search(&self.recall_query(message)?, ranking)
+        self.recall_skipping(message, ranking, |_| false)
+    }
+
+    /// [`Companion::recall`] without the memories `skip` picks, which neither
+    /// come back nor take a place of the [`Ranking::limit`].
+    pub(crate) fn recall_skipping(
+        &self,
+        message: &str,
+        ranking: &Ranking,
+        skip: impl Fn(&Memory) -> bool,
+    ) -> Result<Vec<Recalled>> {
+        self.search_skipping(&self.recall_query(message)?, ranking, skip)
     }
 
     /// What `query` alone brings up, whatever was said in the open session:
     /// [`Companion::recall`] without the earlier messages. For looking into
     /// recall and measuring a [`Ranking`]; a turn uses `recall`.
     pub fn search(&self, query: &str, ranking: &Ranking) -> Result<Vec<Recalled>> {
+        self.search_skipping(query, ranking, |_| false)
+    }
+
+    fn search_skipping(
+        &self,
+        query: &str,
+        ranking: &Ranking,
+        skip: impl Fn(&Memory) -> bool,
+    ) -> Result<Vec<Recalled>> {
         ranking.check()?;
         let embedding = self.embed(query)?;
         let mood = self.mood()?.map(|m| m.valence);
@@ -208,14 +228,18 @@ impl Companion {
             if recalled.len() == ranking.limit {
                 break;
             }
+            if c.level == Level::Seared && seared == ranking.seared_limit {
+                continue;
+            }
+            let memory = self.memory(c.id)?;
+            if skip(&memory) {
+                continue;
+            }
             if c.level == Level::Seared {
-                if seared == ranking.seared_limit {
-                    continue;
-                }
                 seared += 1;
             }
             recalled.push(Recalled {
-                memory: self.memory(c.id)?,
+                memory,
                 relevance,
                 score,
             });

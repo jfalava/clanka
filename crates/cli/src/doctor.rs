@@ -66,7 +66,7 @@ pub enum DoctorCommand {
     ///
     /// Undoes every write logged at that time or later: memories written since are removed,
     /// memories changed since get their earlier text and level back, threads resolved since
-    /// are open again, and the mood, notes and soul sections return to what they were.
+    /// are open again and hot threads cooled since are hot again, and the mood, notes and soul sections return to what they were.
     /// Seared memories are never touched, and the transcript and the write log are kept, so
     /// nothing said is lost. The exchanges are not reflected on again. Check what will go
     /// with `clanka doctor log --since` the same time first; there is no undo.
@@ -130,9 +130,10 @@ pub enum DoctorCommand {
     ///
     /// For after changing `[embedding] model`: the companion refuses to open until its
     /// vectors come from the configured model. All vectors are replaced at once or not at
-    /// all, a few seconds per thousand memories. A process that had the companion open (a
-    /// Hermes gateway, `clanka mcp`) still holds the old model; its turns fail until you
-    /// restart it. Does the work again, harmlessly, if the model did not change.
+    /// all. It can take a while: with nomic on a 4-core ARM server, 570 memories took 9
+    /// minutes. A process that had the companion open (a Hermes gateway, `clanka mcp`)
+    /// still holds the old model; its turns fail until you restart it. Does the work
+    /// again, harmlessly, if the model did not change.
     #[command(
         after_long_help = "Example, after setting [embedding] model = \"multilingual\":\n  \
         clanka embedding\n  \
@@ -286,7 +287,7 @@ pub fn run(paths: &Paths, command: DoctorCommand) -> Result<()> {
             let report = actions::rollback(&mut open(&soul)?, to, None)?;
             clanka::ui::success(&format!(
                 "Rolled {} back to {} UTC: {} memories removed, {} restored to their earlier \
-                 text, {} threads reopened, {} mood, note and section entries dropped.",
+                 text, {} threads reopened or made hot again, {} mood, note and section entries dropped.",
                 soul.display(),
                 date_time(to),
                 report.removed.len(),

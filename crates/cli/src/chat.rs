@@ -35,11 +35,10 @@ const TOOL_ROUNDS: usize = 3;
 const KEPT: &str = "Your message was kept; go on and the next reply answers it too.";
 
 /// `log` is the diagnostics log `/triage` reads, or `None` when it is off.
-pub fn run(chat: Companion, writer: Companion, budget: usize, log: Option<PathBuf>) -> Result<()> {
+pub fn run(chat: Companion, writer: Companion, log: Option<PathBuf>) -> Result<()> {
     converse(
         chat,
         writer,
-        budget,
         log,
         std::io::stdin().lock(),
         std::io::stdout().lock(),
@@ -57,7 +56,6 @@ pub fn run(chat: Companion, writer: Companion, budget: usize, log: Option<PathBu
 pub fn converse(
     mut chat: Companion,
     writer: Companion,
-    budget: usize,
     log: Option<PathBuf>,
     input: impl BufRead,
     mut out: impl Write,
@@ -120,7 +118,7 @@ pub fn converse(
             break;
         }
 
-        let mut open = match turn::open(&mut chat, message, budget, true)? {
+        let mut open = match turn::open(&mut chat, message, true)? {
             Opened::Doctor => {
                 notes.say("Memory frozen for the doctor. Nothing was recorded.");
                 break;

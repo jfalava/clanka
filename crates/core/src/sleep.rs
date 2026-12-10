@@ -1,11 +1,11 @@
-//! Sleep: the only compaction. It escalates threads left open too long, then
-//! asks the companion, in its own voice, to write the night's episode, settle its mood and let
+//! Sleep: the only compaction. It escalates threads left open too long and
+//! cools hot ones left alone too long, then asks the companion, in its own voice, to write the night's episode, settle its mood and let
 //! the memories that came up tonight drift. Then the session ends.
 //!
 //! The night ends before sleep runs ([`Companion::close_night`]), so nobody
 //! waits on it; sleep closes a night still open itself. It can be retried: if
 //! it fails before the episode is written, the night waits for another pass
-//! ([`Companion::consolidate`]), escalation won't repeat, and a memory drifts
+//! ([`Companion::consolidate`]), escalation and cooling won't repeat, and a memory drifts
 //! at most once a session.
 //!
 //! Sleep reads as much of the night as the conversation's allowance
@@ -13,18 +13,26 @@
 //! ran, it tries once more with half of that: a prompt too large for the model
 //! then costs one extra call instead of every retry.
 
-use crate::companion::ensure_writable;
+use crate::companion::{ensure_writable, log};
 use crate::context::estimate_tokens;
 use crate::deps::{ToolCall, ToolSpec};
 use crate::diagnostics::Pass;
 use crate::memory::{count_failed_pass, heard, mark_consolidated, to_consolidate};
-use crate::model::{Actor, Level, MemoryType, Section, Speaker};
+use crate::model::{Actor, Level, MemoryType, Section, Speaker, Urgency};
 use crate::writer::{args, parse};
 use crate::{Companion, Error, MemoryDraft, Mood, Reflection, Result};
+use rusqlite::TransactionBehavior;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::time::Instant;
+
+/// Conversations after which a hot thread nobody wrote about again cools to
+/// simmering: 4 for a soul that forgets and forgives (`persistence` 0), 12
+/// for one that chases (1).
+fn cool_after(persistence: f64) -> i64 {
+    (4.0 + 8.0 * persistence).round() as i64
+}
 
 /// Drift caps per level: faint memories shift the most, vivid ones only in detail.
 const DRIFT_CAP: [f64; 3] = [1.0, 0.6, 0.25];
@@ -89,6 +97,7 @@ impl Companion {
             self.close_night(session)?;
         }
         let escalated = self.escalate_threads()?;
+        self.cool_threads()?;
         let offered = self.drift_offers(session, self.soul.traits.drift)?;
 
         let system = format!(
@@ -182,6 +191,54 @@ impl Companion {
             self.set_level(Actor::Sleep, id, level)?;
         }
         Ok(due)
+    }
+
+    /// Cools each hot thread to simmering once that many conversations went
+    /// by since it was written or rewritten ([`cool_after`]): it stays open,
+    /// and recall still ranks it higher, but it is no longer shown on every
+    /// turn. Only the writer, watching a conversation, closes a thread; one
+    /// the user never comes back to would otherwise stay hot forever.
+    fn cool_threads(&mut self) -> Result<()> {
+        let now = self.deps.clock.now_ms();
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        ensure_writable(&tx, &self.soul.hash)?;
+        let due: Vec<i64> = tx
+            .prepare(
+                "SELECT m.id FROM memories m
+                 WHERE m.type = ?1 AND m.urgency = ?2 AND m.status = 'active' AND m.resolved_at IS NULL
+                   AND (SELECT count(*) FROM sessions s
+                        WHERE s.dream = 0 AND s.started_at > m.created_at) >= ?3",
+            )?
+            .query_map(
+                rusqlite::params![
+                    MemoryType::OpenThread,
+                    Urgency::Hot,
+                    cool_after(self.soul.traits.persistence)
+                ],
+                |r| r.get(0),
+            )?
+            .collect::<rusqlite::Result<_>>()?;
+        for &id in &due {
+            tx.execute(
+                "UPDATE memories SET urgency = ?1, updated_at = ?2 WHERE id = ?3",
+                rusqlite::params![Urgency::Simmering, now, id],
+            )?;
+            let change =
+                json!({ "from": Urgency::Hot.as_str(), "to": Urgency::Simmering.as_str() });
+            log(
+                &tx,
+                Actor::Sleep.as_str(),
+                "cool_thread",
+                "memory",
+                Some(id),
+                &change,
+                now,
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Memories recalled this session that haven't drifted in it yet, each

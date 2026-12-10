@@ -622,12 +622,19 @@ impl Companion {
             .filter(|name| !name.is_empty()))
     }
 
+    /// The open threads the writer may close, newest first: every hot one,
+    /// which comes up on every turn until it is closed, and the newest
+    /// simmering ones.
     fn open_threads(&self) -> Result<Vec<Memory>> {
         let ids: Vec<i64> = self
             .conn
             .prepare(
                 "SELECT id FROM memories WHERE type = 'open_thread' AND status = 'active'
-                 AND resolved_at IS NULL ORDER BY id DESC LIMIT 10",
+                 AND resolved_at IS NULL
+                 AND (urgency = 'hot' OR id IN (
+                     SELECT id FROM memories WHERE type = 'open_thread' AND status = 'active'
+                     AND resolved_at IS NULL AND urgency IS NOT 'hot' ORDER BY id DESC LIMIT 10))
+                 ORDER BY id DESC",
             )?
             .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;

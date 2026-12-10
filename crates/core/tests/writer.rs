@@ -689,6 +689,42 @@ fn a_closed_thread_that_comes_up_again_is_listed_as_closed() {
     );
 }
 
+#[test]
+fn the_prompt_lists_every_hot_thread_and_the_newest_simmering_ones() {
+    let f = fixture();
+    let (model, requests) = script(vec![vec![]]);
+    let mut c = open_with_llm(&f, model);
+    // Two old hot threads, then eleven newer simmering ones: without vectors,
+    // so no duplicate check among them.
+    let db = raw(c.db_path(), "k");
+    for (urgency, n) in [("hot", 2), ("simmering", 11)] {
+        db.execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?2)
+             INSERT INTO memories (type, level, urgency, interpretation, persona_hash, created_at, updated_at)
+             SELECT 'open_thread', 'normal', ?1, ?1 || ' thread ' || i, 'h', 0, 0 FROM n",
+            rusqlite::params![urgency, n],
+        )
+        .unwrap();
+    }
+    let ids = |urgency: &str| -> Vec<i64> {
+        db.prepare("SELECT id FROM memories WHERE urgency = ?1 ORDER BY id")
+            .unwrap()
+            .query_map([urgency], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    let (hot, simmering) = (ids("hot"), ids("simmering"));
+    let (said, replied) = exchange(&mut c, "Long day.", "Sit down, then.");
+
+    c.reflect(said, replied).unwrap();
+    let prompt = &requests.lock().unwrap()[0].messages[0].content;
+    let listed = |id: &i64| prompt.contains(&format!("#{id} [open_thread"));
+    assert!(hot.iter().all(listed), "{prompt}");
+    assert!(!listed(&simmering[0]), "{prompt}");
+    assert!(simmering[1..].iter().all(listed), "{prompt}");
+}
+
 /// A model that fails while `down` is set and otherwise keeps nothing. Records
 /// which exchange each call was about: the user's words in its prompt.
 fn flaky(f: &common::Fixture) -> (Companion, Arc<AtomicBool>, Arc<Mutex<Vec<String>>>) {
