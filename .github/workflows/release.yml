@@ -158,7 +158,7 @@ jobs:
           case $TARGET in *-apple-darwin) lib=lib_clanka.dylib ;; *) lib=lib_clanka.so ;; esac
           cp "target/release/$lib" "$dir/hermes/clanka/_clanka.abi3.so"
           cp hermes/clanka/plugin.yaml hermes/clanka/__init__.py "$dir/hermes/clanka/"
-          cp skills/soul-writer/SKILL.md "$dir/skills/soul-writer/"
+          cp skills/clanka-soul-writer/SKILL.md "$dir/skills/soul-writer/"
           # Both halves start: the CLI reports the tagged version and the
           # extension imports.
           test "$("$dir/clanka" --version)" = "clanka ${GITHUB_REF_NAME#v}"
@@ -205,7 +205,7 @@ jobs:
           cp target/release/clanka.exe "$dir/"
           cp target/release/_clanka.dll "$dir/hermes/clanka/_clanka.pyd"
           cp hermes/clanka/plugin.yaml hermes/clanka/__init__.py "$dir/hermes/clanka/"
-          cp skills/soul-writer/SKILL.md "$dir/skills/soul-writer/"
+          cp skills/clanka-soul-writer/SKILL.md "$dir/skills/soul-writer/"
           # Both halves start: the CLI reports the tagged version and the extension imports.
           test "$("$dir/clanka.exe" --version)" = "clanka ${GITHUB_REF_NAME#v}"
           "$PYTHON" -c "import sys; sys.path.insert(0, '$dir/hermes/clanka'); import _clanka"

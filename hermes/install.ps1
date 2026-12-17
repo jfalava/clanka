@@ -171,7 +171,7 @@
                 Copy-Item -LiteralPath (Join-Path $release 'clanka.exe') -Destination $files
                 Copy-Item -LiteralPath (Join-Path $release '_clanka.dll') -Destination (Join-Path $files 'hermes\clanka\_clanka.pyd')
                 Copy-Item -LiteralPath (Join-Path $root 'hermes\clanka\plugin.yaml'), (Join-Path $root 'hermes\clanka\__init__.py') -Destination (Join-Path $files 'hermes\clanka')
-                Copy-Item -LiteralPath (Join-Path $root 'skills\soul-writer\SKILL.md') -Destination (Join-Path $files 'skills\soul-writer')
+                Copy-Item -LiteralPath (Join-Path $root 'skills\clanka-soul-writer\SKILL.md') -Destination (Join-Path $files 'skills\soul-writer')
             } else {
                 $url = $From
                 if (-not $url) { $url = 'https://github.com/jfalava/clanka/releases/latest/download' }

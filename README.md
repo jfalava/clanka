@@ -19,7 +19,7 @@ Documentation: <https://clanka.jfa.dev>
 | `crates/app`         | The macOS app, on [Rune](https://github.com/anomalyco/rune): companions here and on other machines over SSH.       |
 | `crates/py`          | Python bindings (`_clanka`) for host plugins.                                                                      |
 | `hermes/`            | The Hermes Agent plugin, its installer and the Nightshade persona.                                                 |
-| `skills/soul-writer` | An agent skill for writing a soul.md.                                                                              |
+| `skills/clanka-soul-writer` | An agent skill for writing a soul.md.                                                                              |
 | `docs/`              | The documentation site (Nimbus, Astro), served at `clanka.jfa.dev`.                                                |
 | `iac/`               | The Alchemy stack that builds and deploys `docs/` to Cloudflare.                                                   |
 

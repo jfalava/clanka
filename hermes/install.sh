@@ -41,7 +41,7 @@ if [ "${1-}" = --source ]; then
   cp "$root/target/release/clanka" "$files/"
   cp "$root/target/release/$lib" "$files/hermes/clanka/_clanka.abi3.so"
   cp "$root/hermes/clanka/plugin.yaml" "$root/hermes/clanka/__init__.py" "$files/hermes/clanka/"
-  cp "$root/skills/soul-writer/SKILL.md" "$files/skills/soul-writer/"
+  cp "$root/skills/clanka-soul-writer/SKILL.md" "$files/skills/soul-writer/"
   if [ "$(uname -s)" = Darwin ]; then
     cargo build --release -p clanka-app --manifest-path "$root/Cargo.toml"
     "$root/crates/app/bundle.sh" "$root/target/release" "$files"

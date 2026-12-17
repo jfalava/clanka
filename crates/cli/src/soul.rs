@@ -135,7 +135,7 @@ pub fn create(paths: &Paths, id: uuid::Uuid, text: &str) -> Result<PathBuf> {
 
 /// The soul-writing guide: the `clanka-soul-writer` skill without its frontmatter.
 pub fn guide() -> &'static str {
-    const SKILL: &str = include_str!("../../../skills/soul-writer/SKILL.md");
+    const SKILL: &str = include_str!("../../../skills/clanka-soul-writer/SKILL.md");
     SKILL
         .strip_prefix("---\n")
         .and_then(|rest| rest.split_once("\n---\n"))
