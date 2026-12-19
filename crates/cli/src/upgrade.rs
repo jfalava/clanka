@@ -135,6 +135,8 @@ struct Places {
     plugin: PathBuf,
     /// Where agent skills are installed.
     skills: PathBuf,
+    /// Where Hermes reads skills: its root's `skills`.
+    hermes_skills: PathBuf,
 }
 
 impl Places {
@@ -146,18 +148,21 @@ impl Places {
             .home_dir()
             .to_owned();
         let var = |name: &str, default: PathBuf| std::env::var_os(name).map_or(default, Into::into);
+        let hermes = hermes::home()?;
         Ok(Self {
             bin: var("CLANKA_BIN_DIR", home.join(".local/bin")),
             apps: var("CLANKA_APP_DIR", home.join("Applications")),
-            plugin: hermes::home()?.join("plugins").join("clanka"),
+            plugin: hermes.join("plugins").join("clanka"),
             skills: var("AGENT_SKILLS_HOME", home.join(".agents/skills")),
+            hermes_skills: hermes.join("skills"),
         })
     }
 }
 
 /// Puts the unpacked release in `files` in place: the binary at `exe`, then
 /// the app, the Hermes plugin and the soul-writer skill where they are
-/// installed. Says whether the plugin was.
+/// installed, and a link to the skill where Hermes reads skills when both are
+/// installed and nothing is there yet. Says whether the plugin was.
 fn place(files: &Path, exe: &Path, places: &Places) -> Result<bool> {
     let new_exe = files.join(format!("clanka{}", std::env::consts::EXE_SUFFIX));
     let new_app = files.join("Clanka.app");
@@ -204,8 +209,49 @@ fn place(files: &Path, exe: &Path, places: &Places) -> Result<bool> {
     let skill = places.skills.join("clanka-soul-writer/SKILL.md");
     if skill.is_file() {
         replace(&files.join("skills/soul-writer/SKILL.md"), &skill)?;
+        // Hermes reads skills only from its own `skills`, so it gets the link
+        // the installers make, to this one copy. Anything already there, a
+        // link or someone's own copy, is left alone.
+        let link = places.hermes_skills.join("clanka-soul-writer");
+        let free = std::fs::symlink_metadata(&link)
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
+        if has_plugin && free {
+            std::fs::create_dir_all(&places.hermes_skills)?;
+            link_dir(&places.skills.join("clanka-soul-writer"), &link)?;
+            clanka::ui::success(&format!(
+                "Hermes reads the soul-writer skill through {}",
+                link.display()
+            ));
+        }
     }
     Ok(has_plugin)
+}
+
+/// Makes `link` a link to the directory `target`: a symbolic link, or on
+/// Windows a junction, which unlike a symbolic link needs no admin rights or
+/// Developer Mode.
+fn link_dir(target: &Path, link: &Path) -> Result<()> {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link)
+        .with_context(|| format!("linking {} to {}", link.display(), target.display()))?;
+    #[cfg(windows)]
+    {
+        let made = Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .context("running mklink")?;
+        if !made.success() {
+            bail!(
+                "mklink could not link {} to {}",
+                link.display(),
+                target.display()
+            );
+        }
+    }
+    Ok(())
 }
 
 /// The app bundle `exe` is in, when it is `<bundle>.app/Contents/MacOS/<exe>`.
@@ -492,6 +538,7 @@ mod tests {
             apps: dir.join("Applications"),
             plugin: dir.join("hermes").join("plugins").join("clanka"),
             skills: dir.join("skills"),
+            hermes_skills: dir.join("hermes").join("skills"),
         }
     }
 
@@ -510,6 +557,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new");
         assert!(!places.plugin.exists());
         assert!(!places.skills.exists());
+        assert!(!places.hermes_skills.exists());
 
         // Both installed: every file of each is replaced.
         let plugin_files = ["plugin.yaml", "__init__.py", hermes::EXTENSION];
@@ -530,6 +578,22 @@ mod tests {
                 "{file}"
             );
         }
+        assert_eq!(std::fs::read_to_string(&skill).unwrap(), "new");
+        // Hermes reads the skill through a link to that copy.
+        let linked = places.hermes_skills.join("clanka-soul-writer");
+        let through = linked.join("SKILL.md");
+        assert_eq!(std::fs::read_to_string(&through).unwrap(), "new");
+        std::fs::write(&skill, "old").unwrap();
+        assert_eq!(std::fs::read_to_string(&through).unwrap(), "old");
+
+        // Hermes's own directory of that name stays as it is.
+        std::fs::remove_dir(&linked)
+            .or_else(|_| std::fs::remove_file(&linked))
+            .unwrap();
+        std::fs::create_dir(&linked).unwrap();
+        std::fs::write(&through, "mine").unwrap();
+        place(&files, &exe, &places).unwrap();
+        assert_eq!(std::fs::read_to_string(&through).unwrap(), "mine");
         assert_eq!(std::fs::read_to_string(&skill).unwrap(), "new");
     }
 

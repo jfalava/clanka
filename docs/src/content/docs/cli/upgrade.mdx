@@ -19,7 +19,9 @@ Silicon and for Windows on x64. On any other machine,
 If the Hermes plugin is installed under `plugins/clanka` in Hermes's root
 (`~/.hermes`, or `%LOCALAPPDATA%\hermes` on Windows), the command replaces it
 too. It also replaces the soul-writer skill under
-`~/.agents/skills/clanka-soul-writer` if the skill is there. Then the new
+`~/.agents/skills/clanka-soul-writer` if the skill is there. With both
+installed, Hermes's `skills` gets a link to that skill if it has nothing of
+that name, since Hermes reads skills only from there. Then the new
 clanka runs [`clanka hermes refresh`](/cli/hermes/#refresh), which gives each
 profile the new plugin and restarts the gateway.
 

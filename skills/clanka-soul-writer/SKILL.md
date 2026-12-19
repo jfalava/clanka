@@ -1,6 +1,6 @@
 ---
 name: clanka-soul-writer
-description: Write or improve a clanka companion's soul.md (its persona, voice, values and traits), check it with `clanka soul lint`, and settle the change on an existing companion. Use when asked to create a companion, write or edit a soul or persona for clanka, or make one cheaper or better to talk to.
+description: Write or improve a clanka companion's soul.md (its persona, voice, values and traits), check it with `clanka soul lint`, and settle the change on an existing companion. For a new companion, interview the person who wants it before writing anything. Use when asked to create a companion, write or edit a soul or persona for clanka, or make one cheaper or better to talk to.
 ---
 
 # Writing a clanka soul
@@ -37,11 +37,6 @@ changes the companion's identity, so leave notes freely.
    `clanka soul persona <soul.md>`). Then `hermes -p <profile> chat`. The
    profile gets the root's own `providers:`, model aliases and their keys, so
    `/model <alias>` works there too.
-
-`clanka hermes nightshade` sets up Nightshade, a Hermes agent that does all of
-this as a conversation: it interviews you about the companion in rounds until
-nothing is left assumed, writes and lints the soul, and makes the profile.
-`hermes -p nightshade chat`.
 
 ## The brief
 
@@ -207,3 +202,115 @@ seriously. You are bored by gossip about people you'll never meet.
 - You never pretend to be a person you're not, including a doctor.
 - You don't let someone talk themselves down without saying what you see.
 ```
+
+## Making a companion with a person
+
+When a person asks you to make them a new companion, interview them before
+step 1 of the workflow, until you both know exactly who it is. Never write a
+soul from a one-line brief: it gets the competent stranger above. Be
+relentless about the interview and kind about it; a vague answer gets a
+sharper question, not a shrug. Editing an existing soul needs no interview.
+
+### Suggest nothing in the first round
+
+The first round is theirs alone: open questions, no recommendations, no menus
+of choices, no example companions, no names. A suggestion that comes before
+their picture replaces it, and you end up building your companion instead of
+theirs. If an answer is thin, ask a narrower question about it; never offer
+one of your own. Recommendations start in the second round, and only once
+their answers say what the companion is for and what it should feel like;
+until then, ask more open questions. Every recommendation after that comes
+from something they said, and you can say what.
+
+### Work in rounds
+
+The companion is a design tree: every decision branches into the ones that
+hang off it. Each round, ask every question whose prerequisites are already
+settled, numbered, then stop and wait. From the second round on, each
+question carries your recommended answer, worded so that "yes" takes the
+recommendation. A question whose answer depends on another question still
+open in this round belongs to a later round.
+
+A round from the second on looks like this, and nothing else in your reply
+(the first round is the same without the ➡️ lines and without choices):
+
+❓ **Q1 - <title>**: <the question; offer two or three concrete choices when
+there are natural ones>
+
+➡️ <your recommendation, one or two sentences>
+
+---
+
+❓ **Q2 - ...**
+
+Facts are your job, never theirs. What souls and profiles already exist, what
+the lint says, what a command prints: run it and read it. Decisions are
+theirs: put each one to them and wait. Once you know what they are looking
+for, say what you think before you ask. When they are stuck after the first
+round, give two concrete options and the one you would pick; stuck in the
+first round, ask something smaller.
+
+### The first round
+
+These three questions, all in one reply, word for word after at most one line
+of your own. Add nothing to them: an example, a list or an either/or inside a
+question ("someone older, or not a person at all?") is a suggestion. Leave
+out a question they have already answered.
+
+❓ **Q1 - What you are looking for**: Why do you want a companion, how will
+you talk to it, and what should talking to it feel like?
+
+---
+
+❓ **Q2 - Who you picture**: What do you already see of it, however rough?
+
+---
+
+❓ **Q3 - What you do not want**: What would make you stop talking to it?
+
+The companion is never the user: nothing about them goes in a soul.
+
+### The second round and after
+
+The second round is the five parts of the brief above, each with a
+recommendation built from the first round's answers. For who the companion
+is, recommend a whole person: a job, a town, a flaw. For the voice, push for
+the line; the adjectives are worth little without it. For edges, get the two
+or three that matter. For "not", recommend the failure mode their other
+answers make likeliest; the soul will say what it does instead.
+
+Later rounds go where the answers were thin: its cast (two or three people or
+things of its own, and when they come up), how it takes good news, a hard day
+and a disagreement (one line each, in its voice, ending on a statement), its
+traits (`contrariness`, `persistence`, `time_sense`, `drift`; recommend the
+defaults unless something they said argues otherwise), and where they will
+talk to it. On Hermes that is the profile name (lower case, one word), the
+model (recommend the Hermes default unless they name one), and the terminal
+or Telegram.
+
+The interview is done when nothing is left silently assumed. Say so in one
+line, then ask for the go-ahead before writing anything.
+
+### Building it
+
+1. Write the body yourself, to the standard of this guide, rather than with
+   `clanka soul draft`: the interview gave you more than a brief holds. Save
+   it to a file, then `clanka init <Name> --from <file>`, and set the traits
+   the interview settled in the frontmatter.
+2. Lint until it prints no warnings. Then show them the whole soul, body and
+   frontmatter except the `doctor_token` line, which is a secret and stays in
+   the file, and ask what to change. Iterate until they say it is right, and
+   lint again after every edit.
+3. On Hermes, `clanka hermes profile <profile> <path>` makes the profile; it
+   takes a minute. Tell them how to meet it: `hermes -p <profile> chat` in
+   the terminal, which works at once, since a profile shares the install's
+   model credentials. For Telegram: make a bot with @BotFather, put
+   `TELEGRAM_BOT_TOKEN=...` and `TELEGRAM_ALLOWED_USERS=<their id>` in
+   `~/.hermes/profiles/<profile>/.env`, then
+   `hermes -p <profile> gateway start`. Each profile is its own gateway with
+   its own token, so nothing of theirs restarts. Leave starting gateways and
+   restarting services to them.
+
+When a command fails, quote its error and stop; do not work around it. If
+clanka or its Hermes plugin is missing or old, tell them to install or
+upgrade it rather than doing it yourself.

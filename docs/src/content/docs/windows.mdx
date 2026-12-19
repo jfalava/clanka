@@ -36,7 +36,8 @@ does:
 - installs the [Hermes plugin](/plugins/hermes/) under
   `%LOCALAPPDATA%\hermes\plugins\clanka` (under `HERMES_HOME` when that is set),
 - installs the soul-writer skill under `.agents\skills\clanka-soul-writer` in
-  your profile,
+  your profile, with a junction to it in `%LOCALAPPDATA%\hermes\skills`,
+  where Hermes looks for skills,
 - runs [`clanka hermes refresh`](/cli/hermes/#refresh). Arguments after the
   script's name go to it, so `hermes\install.ps1 --no-restart` leaves the
   gateway running.
@@ -117,9 +118,6 @@ MSIX package, has not been tried.
 - The extension is `_clanka.pyd` instead of `_clanka.abi3.so`.
 - clanka runs the first `hermes.exe` on the `PATH`, else
   `%LOCALAPPDATA%\hermes\bin\hermes.exe`.
-- Hermes's agent runs commands in Git Bash, so
-  [Nightshade](/plugins/hermes/#let-nightshade-write-the-soul) writes
-  clanka's path with forward slashes.
 - Deleting a companion's profile takes two tries while the gateway serves
   it. Windows keeps a loaded `_clanka.pyd` from being deleted, so
   `hermes profile delete <profile>` fails with "Access is denied" on that

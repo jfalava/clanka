@@ -2,8 +2,9 @@
 # Installs clanka's latest GitHub release: the clanka CLI into
 # $CLANKA_BIN_DIR (default ~/.local/bin), the Hermes plugin into
 # $HERMES_HOME/plugins/clanka (default ~/.hermes), and the soul-writer skill
-# into ~/.agents/skills so any agent on this machine (Hermes, Amp, Claude
-# Code…) can write a soul the same way `clanka soul guide` describes. On a
+# into ~/.agents/skills so any agent on this machine (Amp, Codex…) can
+# interview you and write a soul, with a link to it in $HERMES_HOME/skills,
+# the only place Hermes looks unless its config names others. On a
 # Mac it also installs the app, Clanka.app, into $CLANKA_APP_DIR (default
 # ~/Applications). The
 # release archive is checked against the release's SHA256SUMS before anything
@@ -89,7 +90,18 @@ mv -f "$dest/.clanka.so.new" "$dest/_clanka.abi3.so"
 skills=${AGENT_SKILLS_HOME:-$HOME/.agents/skills}/clanka-soul-writer
 mkdir -p "$skills"
 cp "$files/skills/soul-writer/SKILL.md" "$skills/SKILL.md"
-echo "Installed $("$bin/clanka" --version) to $bin, the plugin to $dest, the soul-writer skill to $skills"
+# A link, so `clanka upgrade` replacing the one copy updates Hermes's too. A
+# directory of its own there may be someone's own copy and is left alone.
+link=$home/skills/clanka-soul-writer
+mkdir -p "$home/skills"
+if [ -L "$link" ] || [ ! -e "$link" ]; then
+  ln -sfn "$skills" "$link"
+  linked=" (linked from $link)"
+else
+  linked=""
+  echo "$link is a directory, not a link to $skills; left as it is."
+fi
+echo "Installed $("$bin/clanka" --version) to $bin, the plugin to $dest, the soul-writer skill to $skills$linked"
 case :$PATH: in *:"$bin":*) ;; *) echo "$bin is not on your PATH; add it to run clanka." ;; esac
 # The macOS archive has the app too. Downloaded with curl, it carries no
 # quarantine, so the ad hoc signature is enough to open it. A running copy

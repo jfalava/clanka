@@ -1,6 +1,6 @@
 ---
 title: hermes
-description: Run companions on Hermes, with a profile per companion and Nightshade, the agent that interviews you and makes one.
+description: Run companions on Hermes, with a profile per companion.
 ---
 
 ```sh
@@ -115,42 +115,6 @@ Without the flags the profile keeps what it has, so running the command
 again, or [`clanka hermes refresh`](#refresh), never moves a companion to
 another model or changes an effort it has.
 
-## nightshade
-
-```sh
-clanka hermes nightshade [--profile <profile>] [--model <model>]
-```
-
-Makes the Nightshade profile: an agent that interviews you about the
-companion you want, writes its `soul.md`, lints it and wires it in with
-`clanka hermes profile`.
-
-The terminal and file tools are all it has. The root's own `providers:`,
-model aliases and their keys are shared with it, so `/model <alias>` works
-in its chat.
-
-### `--profile <profile>`
-
-The Hermes profile to make or refresh.
-
-- Default: `nightshade`
-
-```sh
-clanka hermes nightshade --profile soulwriter
-```
-
-### `--model <model>`
-
-The model it runs on, as Hermes names it. A stronger model interviews
-better, and the session is short.
-
-- Default: the Hermes default
-
-```sh
-clanka hermes nightshade --model claude-opus-5-5
-hermes -p nightshade chat
-```
-
 ## refresh
 
 ```sh
@@ -166,9 +130,9 @@ the plugin and a running gateway keeps the build it loaded.
   `clanka hermes profile` does with that soul, on the model and the effort
   it has. If its replies have an effort and its memory task has none, the
   task gets the replies'.
-- A profile whose `SOUL.md` is Nightshade's gets what
-  `clanka hermes nightshade` does, on the model it has.
-- Any other profile is left alone.
+- Any other profile is left alone. One that is Nightshade, the agent that
+  wrote souls before the `clanka-soul-writer` skill took its interview, is
+  named with how to delete it.
 
 A profile that fails is named, the rest are still done, and the command
 fails.

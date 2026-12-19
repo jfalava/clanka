@@ -306,8 +306,7 @@ enum Command {
     /// with the model.
     #[command(after_long_help = "Example:\n  clanka embedding")]
     Embedding,
-    /// Run companions on Hermes: a profile per companion, and Nightshade, the agent that
-    /// interviews you and makes one.
+    /// Run companions on Hermes, a profile per companion.
     ///
     /// Needs the clanka plugin that hermes/install.sh (hermes\install.ps1 on Windows)
     /// installs under plugins/clanka in Hermes's root (~/.hermes, %LOCALAPPDATA%\hermes on
@@ -317,8 +316,6 @@ enum Command {
     #[command(after_long_help = "Example:\n  \
         clanka hermes profile nova ~/.config/clanka/souls/<id>.md\n  \
         hermes -p nova chat\n  \
-        clanka hermes nightshade --model claude-opus-5-5\n  \
-        hermes -p nightshade chat\n  \
         clanka hermes refresh")]
     Hermes {
         #[command(subcommand)]
@@ -330,8 +327,10 @@ enum Command {
     /// Silicon), checks it against the release's SHA256SUMS and installs nothing that does
     /// not match. Then replaces this binary where it is. If the Hermes plugin is installed
     /// under ~/.hermes/plugins/clanka it is replaced too, as is the soul-writer skill under
-    /// ~/.agents/skills/clanka-soul-writer if it is there, and the new clanka runs `clanka
-    /// hermes refresh`, which restarts the gateway. On a Mac, the clanka app in
+    /// ~/.agents/skills/clanka-soul-writer if it is there; with both, Hermes's skills get a
+    /// link to that skill if they have nothing of that name, since Hermes reads skills only
+    /// from there. Then the new clanka runs `clanka hermes refresh`, which restarts the
+    /// gateway. On a Mac, the clanka app in
     /// ~/Applications (or $CLANKA_APP_DIR) is replaced too, if it is there; a running app
     /// keeps the old version until it is reopened. The clanka inside the app (which the
     /// app's update banner runs) replaces its whole app, and the clanka in ~/.local/bin (or
@@ -588,7 +587,6 @@ impl Command {
             Self::Rpc => "rpc",
             Self::Hermes { command } => match command {
                 HermesCommand::Profile { .. } => "hermes profile",
-                HermesCommand::Nightshade { .. } => "hermes nightshade",
                 HermesCommand::Refresh { .. } => "hermes refresh",
                 HermesCommand::Restart => "hermes restart",
             },
@@ -660,26 +658,6 @@ enum HermesCommand {
         #[arg(long, value_enum)]
         effort: Option<clanka::setup::Effort>,
     },
-    /// Make the Nightshade profile: an agent that interviews you about the companion you
-    /// want, writes its soul.md, lints it and wires it in with `clanka hermes profile`.
-    ///
-    /// It is the soul-writer skill as a person to talk to. The terminal and file tools are
-    /// all it has, and hermes/nightshade/SOUL.md is the whole of what it knows, with the
-    /// path of this binary filled in. The root's own `providers:`, model aliases and their
-    /// keys are shared with it, so `/model <alias>` works in its chat. Without --model it
-    /// runs on the Hermes default; a stronger model interviews better and the session is
-    /// short.
-    #[command(after_long_help = "Example:\n  \
-        clanka hermes nightshade --model claude-opus-5-5\n  \
-        hermes -p nightshade chat")]
-    Nightshade {
-        /// The Hermes profile to make or refresh.
-        #[arg(long, default_value = "nightshade")]
-        profile: String,
-        /// The model it runs on, as Hermes names it; the Hermes default when unset.
-        #[arg(long)]
-        model: Option<String>,
-    },
     /// Bring every profile clanka made up to the installed plugin, then restart the
     /// gateway.
     ///
@@ -687,11 +665,10 @@ enum HermesCommand {
     /// plugin under plugins/clanka in Hermes's root and run this, because each profile runs a copy of its own and a running gateway keeps the build
     /// it loaded. A profile with a soul in its clanka settings gets what `clanka hermes
     /// profile` does with that soul, on the model and the effort it has, and its memory
-    /// task takes the replies' effort when it has none of its own; one whose SOUL.md
-    /// is Nightshade's gets what `clanka hermes nightshade` does, on the model it has; any
-    /// other profile is left alone. A
-    /// profile that fails is named, the rest are still done, and the command fails. The
-    /// restart is `systemctl --user restart` of the running hermes-gateway and hermes-serve
+    /// task takes the replies' effort when it has none of its own; any other profile is
+    /// left alone, and one that is Nightshade, the soul-writing agent clanka no longer
+    /// makes, is named with how to delete it. A profile that fails is named, the rest
+    /// are still done, and the command fails. The restart is `systemctl --user restart` of the running hermes-gateway and hermes-serve
     /// units where systemd runs them, which interrupts live sessions without asking, and
     /// `hermes gateway restart` otherwise, which asks first.
     #[command(after_long_help = "Example:\n  \
@@ -1044,12 +1021,6 @@ fn run(command: Command) -> Result<bool> {
                 effort,
             };
             hermes::profile(&profile, &soul, runs)
-        }
-        Command::Hermes {
-            command: HermesCommand::Nightshade { profile, model },
-        } => {
-            status::phase(&format!("Setting up the {profile} profile"));
-            hermes::nightshade(&profile, model.as_deref())
         }
         Command::Hermes {
             command: HermesCommand::Refresh { no_restart },
@@ -1522,12 +1493,7 @@ mod tests {
 
     /// The commands a later release brings to the app, with that release.
     /// Each leaves this list for `IN_THE_APP` with its rpc method.
-    const LATER: &[(&str, u8)] = &[
-        ("upgrade", 4),
-        ("hermes profile", 5),
-        ("hermes nightshade", 5),
-        ("hermes refresh", 5),
-    ];
+    const LATER: &[(&str, u8)] = &[("upgrade", 4), ("hermes profile", 5), ("hermes refresh", 5)];
 
     /// Every command that runs something, as `parent child`.
     fn leaves(command: &clap::Command, prefix: &str, into: &mut Vec<String>) {

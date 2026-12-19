@@ -133,13 +133,17 @@ pub fn create(paths: &Paths, id: uuid::Uuid, text: &str) -> Result<PathBuf> {
     Ok(soul)
 }
 
-/// The soul-writing guide: the `clanka-soul-writer` skill without its frontmatter.
+/// The soul-writing guide: the `clanka-soul-writer` skill without its
+/// frontmatter and without its last section, the interview an agent holds with
+/// a person, which a writer given a brief cannot hold.
 pub fn guide() -> &'static str {
     const SKILL: &str = include_str!("../../../skills/clanka-soul-writer/SKILL.md");
-    SKILL
+    let body = SKILL
         .strip_prefix("---\n")
         .and_then(|rest| rest.split_once("\n---\n"))
-        .map_or(SKILL, |(_, body)| body)
+        .map_or(SKILL, |(_, body)| body);
+    body.split_once("\n## Making a companion with a person\n")
+        .map_or(body, |(guide, _)| guide)
         .trim()
 }
 
@@ -783,11 +787,13 @@ mod tests {
     }
 
     #[test]
-    fn the_guide_is_the_skill_without_its_frontmatter() {
+    fn the_guide_is_the_skill_without_its_frontmatter_or_the_interview() {
         let guide = super::guide();
         assert!(guide.starts_with("# Writing a clanka soul"), "{guide:.40}");
         assert!(!guide.contains("\nname: clanka-soul-writer"));
         assert!(guide.contains("clanka soul lint"));
+        assert!(guide.ends_with("```"), "{guide}");
+        assert!(!guide.contains("What you are looking for"));
     }
 
     #[test]
