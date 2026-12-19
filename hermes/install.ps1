@@ -2,7 +2,9 @@
 # $env:CLANKA_BIN_DIR (default %LOCALAPPDATA%\clanka\bin), the Hermes plugin
 # into $env:HERMES_HOME\plugins\clanka (default %LOCALAPPDATA%\hermes), and the
 # soul-writer skill into ~\.agents\skills so any agent on this machine can
-# write a soul the same way `clanka soul guide` describes. The release archive
+# interview you and write a soul, with a junction to it in
+# $env:HERMES_HOME\skills, the only place Hermes looks unless its config names
+# others. The release archive
 # is checked against the release's SHA256SUMS before anything is installed.
 # Releases are for Windows 10 2004 or later on x64, and need the Visual C++
 # runtime. The binary's directory is added to the user's PATH unless
@@ -171,7 +173,7 @@
                 Copy-Item -LiteralPath (Join-Path $release 'clanka.exe') -Destination $files
                 Copy-Item -LiteralPath (Join-Path $release '_clanka.dll') -Destination (Join-Path $files 'hermes\clanka\_clanka.pyd')
                 Copy-Item -LiteralPath (Join-Path $root 'hermes\clanka\plugin.yaml'), (Join-Path $root 'hermes\clanka\__init__.py') -Destination (Join-Path $files 'hermes\clanka')
-                Copy-Item -LiteralPath (Join-Path $root 'skills\soul-writer\SKILL.md') -Destination (Join-Path $files 'skills\soul-writer')
+                Copy-Item -LiteralPath (Join-Path $root 'skills\clanka-soul-writer\SKILL.md') -Destination (Join-Path $files 'skills\soul-writer')
             } else {
                 $url = $From
                 if (-not $url) { $url = 'https://github.com/jfalava/clanka/releases/latest/download' }
@@ -207,12 +209,28 @@
             $skills = Join-Path $skillsHome 'clanka-soul-writer'
             New-Item -ItemType Directory -Force -Path $skills | Out-Null
             Copy-Item -LiteralPath (Join-Path $files 'skills\soul-writer\SKILL.md') -Destination (Join-Path $skills 'SKILL.md') -Force
+            # A junction, which needs no admin unlike a symbolic link, so `clanka
+            # upgrade` replacing the one copy updates Hermes's too. A directory of
+            # its own there may be someone's own copy and is left alone. An old
+            # link goes with Delete(), which removes only the link: Remove-Item
+            # on a junction can delete what it points to in Windows PowerShell 5.1.
+            $link = Join-Path $hermes 'skills\clanka-soul-writer'
+            New-Item -ItemType Directory -Force -Path (Join-Path $hermes 'skills') | Out-Null
+            $existing = Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
+            $linked = ''
+            if (-not $existing -or $existing.LinkType) {
+                if ($existing) { $existing.Delete() }
+                New-Item -ItemType Junction -Path $link -Target $skills | Out-Null
+                $linked = " (linked from $link)"
+            } else {
+                Write-Host "$link is a directory, not a link to $skills; left as it is."
+            }
         } finally {
             Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
         }
 
         $version = & $clanka --version
-        Write-Host "Installed $version to $bin, the plugin to $dest, the soul-writer skill to $skills"
+        Write-Host "Installed $version to $bin, the plugin to $dest, the soul-writer skill to $skills$linked"
         if ($env:CLANKA_NO_MODIFY_PATH) {
             Write-Host "CLANKA_NO_MODIFY_PATH is set, so your PATH is unchanged; add $bin to it to run clanka."
         } elseif (Add-ToUserPath $bin 'Environment') {

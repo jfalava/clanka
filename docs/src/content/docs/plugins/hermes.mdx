@@ -1,6 +1,6 @@
 ---
 title: Hermes
-description: Install the clanka plugin for Hermes Agent, run a companion as a profile, and let Nightshade write a soul for you.
+description: Install the clanka plugin for Hermes Agent, run a companion as a profile, and let an agent write a soul for you.
 ---
 
 On Hermes Agent a companion is a profile of its own: its persona is the
@@ -25,7 +25,8 @@ The script:
   another directory),
 - installs the plugin under `~/.hermes/plugins/clanka`,
 - installs the soul-writer skill under `~/.agents/skills/clanka-soul-writer`,
-  so any agent on the machine can write a soul the same way,
+  so any agent on the machine can write a soul the same way, and links it
+  from `~/.hermes/skills`, where Hermes looks for skills,
 - runs [`clanka hermes refresh`](/cli/hermes/#refresh).
 
 ## Make a profile for a companion
@@ -196,18 +197,13 @@ plugins:
         memory_tokens: 40000
 ```
 
-## Let Nightshade write the soul
+## Let an agent write the soul
 
-Nightshade is a Hermes agent that interviews you about the companion you
-want, writes its `soul.md`, lints it and makes the profile.
-
-```sh
-clanka hermes nightshade --model claude-opus-5-5
-hermes -p nightshade chat
-```
-
-Without `--model` it runs on the Hermes default. A stronger model interviews
-better, and the session is short.
+With the `clanka-soul-writer` skill, an agent interviews you about the
+companion you want, writes its `soul.md`, lints it and makes the profile.
+The installer links the skill into `~/.hermes/skills`, so ask `hermes chat`
+to make you a companion. A stronger model interviews better, and the session
+is short.
 
 From a clone, `hermes/install.sh --source` (`hermes\install.ps1 -Source` on
 Windows) builds the checkout and installs that instead, to try a change before

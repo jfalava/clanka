@@ -1,7 +1,6 @@
-//! `clanka hermes`: a companion as a Hermes profile, Nightshade, the agent
-//! that interviews you and makes one, and the refresh that brings both up to a
-//! new build. All drive the `hermes` CLI, so they work the same from a shell
-//! and from an agent's terminal tool.
+//! `clanka hermes`: a companion as a Hermes profile, and the refresh that
+//! brings every one up to a new build. Both drive the `hermes` CLI, so they
+//! work the same from a shell and from an agent's terminal tool.
 
 use anyhow::{Context, Result, bail};
 use clanka::setup::Effort;
@@ -20,7 +19,6 @@ pub const EXTENSION: &str = if cfg!(windows) {
 };
 /// Where a companion's profile keeps the path of its soul.md.
 const SOUL_SETTING: &str = "plugins.entries.clanka.settings.soul";
-const NIGHTSHADE: &str = include_str!("../../../hermes/nightshade/SOUL.md");
 const CLI_HINT: &str = "Plain terminal: markdown does not render, so write plain text.";
 const TELEGRAM_HINT: &str =
     "You are on Telegram: short messages, *bold* and _italic_ render, nothing fancier.";
@@ -641,93 +639,12 @@ fn set_up_companion(
     Ok(())
 }
 
-/// Makes the Nightshade profile: an agent with the terminal and file tools and
-/// nothing else, whose SOUL.md is hermes/nightshade/SOUL.md with the path of
-/// this binary filled in, so it can run `clanka` to write, lint and wire a
-/// companion. The root's own providers, model aliases and their keys are shared
-/// with it. Safe to run again. Without `model` the Hermes default stays.
-pub fn nightshade(profile: &str, model: Option<&str>) -> Result<()> {
-    let clanka = std::env::current_exe().context("finding this binary's path")?;
-    let clanka = clanka
-        .to_str()
-        .context("this binary's path is not valid UTF-8")?;
-    let home = home()?;
-    let (dir, created) = create_profile(&home, profile)?;
-    or_undo(
-        &home,
-        profile,
-        created,
-        set_up_nightshade(&home, profile, &dir, model, clanka),
-    )?;
-    clanka::ui::success(&format!(
-        "Profile {profile} is Nightshade: hermes -p {profile} chat"
-    ));
-    status::summary(&format!("Profile {profile} is Nightshade"));
-    Ok(())
-}
-
-/// Everything `nightshade` does to the profile once it exists.
-fn set_up_nightshade(
-    home: &Path,
-    profile: &str,
-    dir: &Path,
-    model: Option<&str>,
-    clanka: &str,
-) -> Result<()> {
-    share_providers(home, profile, dir)?;
-    let h = |args: &[&str]| hermes(home, Some(profile), args);
-    if let Some(model) = model {
-        h(&["config", "set", "model.default", model])?;
-    }
-    for platform in ["cli", "telegram", "discord", "slack", "whatsapp", "signal"] {
-        h(&[
-            "config",
-            "set",
-            &format!("platform_toolsets.{platform}"),
-            "[terminal, file]",
-        ])?;
-    }
-    for (key, value) in [
-        ("tools.tool_search.enabled", "off"),
-        ("memory.memory_enabled", "false"),
-        ("memory.user_profile_enabled", "false"),
-        ("agent.coding_context", "off"),
-        ("agent.task_completion_guidance", "false"),
-        ("agent.parallel_tool_call_guidance", "false"),
-        ("platform_hints.cli.replace", CLI_HINT),
-        ("platform_hints.telegram.replace", TELEGRAM_HINT),
-    ] {
-        h(&["config", "set", key, value])?;
-    }
-    std::fs::write(
-        dir.join("SOUL.md"),
-        NIGHTSHADE.replace("@CLANKA@", &shell_word(clanka)),
-    )?;
-    Ok(())
-}
-
-/// This binary's path as the agent types it in its terminal, a POSIX shell
-/// everywhere (Git's bash on Windows): forward slashes, quoted as Python's
-/// `shlex.quote` does, which Hermes uses for paths.
-fn shell_word(path: &str) -> String {
-    let path = if cfg!(windows) {
-        path.replace('\\', "/")
-    } else {
-        path.to_owned()
-    };
-    let safe = |c: char| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c);
-    if !path.is_empty() && path.chars().all(safe) {
-        path
-    } else {
-        format!("'{}'", path.replace('\'', r#"'"'"'"#))
-    }
-}
-
 /// Brings every profile clanka set up to the plugin in the root's
 /// `plugins/clanka`, the only copy `hermes/install.sh` replaces: a profile
 /// runs its own. A profile with a soul in its clanka settings is a companion's
-/// and gets what `profile` does, on the model it has; one whose SOUL.md opens as Nightshade's does
-/// gets what `nightshade` does, on the model it has. Any other is left alone.
+/// and gets what `profile` does, on the model it has. Any other is left
+/// alone; one whose SOUL.md opens as Nightshade's did, the soul-writing agent
+/// clanka no longer makes, is named with how to delete it.
 /// A profile that fails is named and the rest are still done. With `restart`,
 /// whatever has the plugin loaded is then restarted, since it runs the build
 /// it loaded until it is.
@@ -750,7 +667,12 @@ pub fn refresh(restart: bool) -> Result<()> {
             match soul.as_ref().and_then(|soul| soul.as_str()) {
                 Some(soul) => profile(name, Path::new(soul), Runs::default()).map(|()| true),
                 None if is_nightshade(&profiles.join(name)) => {
-                    nightshade(name, None).map(|()| true)
+                    clanka::ui::warning(&format!(
+                        "profile {name} is Nightshade, which clanka no longer updates: the \
+                         clanka-soul-writer skill holds its interview now. \
+                         `hermes profile delete {name}` deletes it."
+                    ));
+                    Ok(false)
                 }
                 None => Ok(false),
             }
@@ -790,11 +712,11 @@ pub fn refresh(restart: bool) -> Result<()> {
     Ok(())
 }
 
-/// Whether the profile's SOUL.md opens with the line Nightshade's does. A
+/// Whether the profile's SOUL.md opens with the line Nightshade's did. A
 /// companion of that name has a soul in its settings and is found by that.
 fn is_nightshade(dir: &Path) -> bool {
     std::fs::read_to_string(dir.join("SOUL.md"))
-        .is_ok_and(|soul| soul.lines().next() == NIGHTSHADE.lines().next())
+        .is_ok_and(|soul| soul.lines().next() == Some("# Nightshade"))
 }
 
 /// Whether the clanka plugin is installed for Hermes on this machine: the
@@ -929,7 +851,7 @@ mod tests {
     #[test]
     fn a_profile_directory_resolves_to_the_root_above_it() {
         assert_eq!(
-            root(PathBuf::from("/h/.hermes/profiles/nightshade")),
+            root(PathBuf::from("/h/.hermes/profiles/nova")),
             PathBuf::from("/h/.hermes")
         );
         assert_eq!(
@@ -1015,37 +937,6 @@ mod tests {
         assert!(
             manifest.lines().any(|line| line == version),
             "hermes/clanka/plugin.yaml should say {version}, as Cargo.toml does"
-        );
-    }
-
-    #[test]
-    fn nightshade_soul_has_only_the_clanka_placeholder() {
-        assert!(NIGHTSHADE.contains("@CLANKA@"));
-        assert!(!NIGHTSHADE.contains("@ROOT@"));
-    }
-
-    #[test]
-    fn the_agent_gets_a_path_its_shell_runs_whole() {
-        assert_eq!(
-            shell_word("/home/a_b/.local/bin/clanka-1.0+x@y=z,w%"),
-            "/home/a_b/.local/bin/clanka-1.0+x@y=z,w%"
-        );
-        assert_eq!(shell_word("/Users/a b/clanka"), "'/Users/a b/clanka'");
-        assert_eq!(shell_word("/Users/a(b)/clanka"), "'/Users/a(b)/clanka'");
-        assert_eq!(shell_word("/Users/$b/clanka"), "'/Users/$b/clanka'");
-        assert_eq!(
-            shell_word("/Users/o'neil/clanka"),
-            r#"'/Users/o'"'"'neil/clanka'"#
-        );
-        #[cfg(windows)]
-        assert_eq!(
-            shell_word(r"C:\Program Files\clanka\clanka.exe"),
-            "'C:/Program Files/clanka/clanka.exe'"
-        );
-        #[cfg(windows)]
-        assert_eq!(
-            shell_word(r"C:\Users\ab\clanka.exe"),
-            "C:/Users/ab/clanka.exe"
         );
     }
 }

@@ -157,7 +157,7 @@ fn hermes_refresh_updates_the_profiles_clanka_made_and_restarts_what_runs_them()
         profile
     };
     // A companion on the build before this one, someone's own profile, and
-    // Nightshade under another name with the last build's SOUL.md.
+    // Nightshade, which clanka no longer makes, under another name.
     let nova = profile("nova");
     let extension = nova.join("plugins").join("clanka").join(EXTENSION);
     std::fs::create_dir_all(extension.parent().unwrap()).unwrap();
@@ -175,9 +175,13 @@ fn hermes_refresh_updates_the_profiles_clanka_made_and_restarts_what_runs_them()
     assert!(read(&nova.join("SOUL.md")).starts_with("# Nova"));
     assert_eq!(read(&other.join("SOUL.md")), "mine");
     assert!(!other.join("plugins").exists());
-    let nightshade = read(&scribe.join("SOUL.md"));
-    assert!(nightshade.starts_with("# Nightshade\n"));
-    assert!(nightshade.len() > 1000 && !nightshade.contains("@CLANKA@"));
+    assert_eq!(read(&scribe.join("SOUL.md")), "# Nightshade\nold");
+    let warning = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        warning.contains("hermes profile delete scribe"),
+        "{warning}"
+    );
+    assert!(!warning.contains("profile other"), "{warning}");
     assert!(!calls.exists());
 
     // Without systemd units it is Hermes that restarts the gateway.

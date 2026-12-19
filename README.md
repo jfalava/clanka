@@ -18,8 +18,8 @@ Documentation: <https://clanka.jfa.dev>
 | `crates/protocol`    | The messages `clanka rpc` and the app exchange: JSON-RPC 2.0 over stdio.                                           |
 | `crates/app`         | The macOS app, on [Rune](https://github.com/anomalyco/rune): companions here and on other machines over SSH.       |
 | `crates/py`          | Python bindings (`_clanka`) for host plugins.                                                                      |
-| `hermes/`            | The Hermes Agent plugin, its installer and the Nightshade persona.                                                 |
-| `skills/soul-writer` | An agent skill for writing a soul.md.                                                                              |
+| `hermes/`            | The Hermes Agent plugin and its installer.                                                                         |
+| `skills/clanka-soul-writer` | An agent skill that interviews you and writes a soul.md.                                                                              |
 | `docs/`              | The documentation site (Nimbus, Astro), served at `clanka.jfa.dev`.                                                |
 | `iac/`               | The Alchemy stack that builds and deploys `docs/` to Cloudflare.                                                   |
 
@@ -119,8 +119,8 @@ every change is a commit.
 `hermes/install.sh` installs the plugin from the latest release under
 `~/.hermes/plugins/clanka` (`hermes/install.sh --source` builds the checkout
 instead; on Windows, `hermes\install.ps1` and `-Source`). Then `clanka hermes profile <profile> <soul.md>`
-makes a Hermes profile that is that companion, and `clanka hermes nightshade`
-makes an agent that interviews you and writes a soul.
+makes a Hermes profile that is that companion. The `clanka-soul-writer` skill
+in `skills/` has an agent interview you and write a soul.
 
 To update, run `clanka upgrade`. It ends with `clanka hermes refresh`, which
 gives every profile clanka made the new plugin and restarts the gateway;
