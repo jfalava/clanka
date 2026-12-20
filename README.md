@@ -2,10 +2,7 @@
 
 Long-term memory for chat companions.
 
-A companion is a `soul.md` (its persona and traits) plus an encrypted database
-of what it remembers. After each exchange the companion's own model decides, in
-character, what to keep; when the conversation ends it sleeps on it and writes
-the night down. Later conversations recall those memories.
+[![skills.sh](https://skills.sh/b/jfalava/clanka)](https://skills.sh/jfalava/clanka)
 
 Documentation: <https://clanka.jfa.dev>
 
