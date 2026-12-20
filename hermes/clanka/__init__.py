@@ -117,8 +117,11 @@ GO_TO_SLEEP = "Call go_to_sleep first, then write that last reply."
 TRIAGE_TIMEOUT = 5
 
 # Longest /ooc waits for the reflection on the last exchange, in seconds, so
-# the model out of character can see what it wrote. One still running after
-# that is cut off by the freeze and made up for after the stretch.
+# the model out of character can see what it wrote. On claude-haiku-5-5 one
+# took 3 to 7s in one model call (12 timed, 2026-12-20); it may make up to
+# four. The same lock covers sleep, which takes longer. Work still running
+# after this is cut off by the freeze, without counting against its tries,
+# and runs again after the stretch.
 OOC_WAIT = 20
 
 # The tools that work out of character: clanka's evidence. Everything else,
@@ -876,8 +879,8 @@ class _Plugin:
                 self._work_lock.release()
         if entering and not waited:
             text += (
-                "\n\nThe reflection on the last exchange was still running: the freeze cut it "
-                "off, and it is made up for after you leave."
+                "\n\nMemory was still working on the last exchange or night: the freeze cut it "
+                "off, and it runs again after you leave."
             )
         if here and c.ooc_chat() is None and self._live_chat == session_id:
             # Left: this chat never goes back to the roleplay, so ending it
