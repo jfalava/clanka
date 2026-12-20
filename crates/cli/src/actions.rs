@@ -223,7 +223,7 @@ pub fn reinterpret(c: &mut Companion, ids: &[i64]) -> Result<Reread> {
 /// `clanka soul lint`: the soul's report, with the lore grants that name no
 /// entry here as warnings, since the entry may be on another machine.
 pub fn soul_lint(paths: &Paths, soul: &Soul) -> Lint {
-    let mut report = crate::soul::lint(soul);
+    let mut report = clanka::lint::lint(soul);
     if let Ok(ids) = Config::load(paths).and_then(|c| Ok(c.lore(paths).ids()?)) {
         report
             .warnings

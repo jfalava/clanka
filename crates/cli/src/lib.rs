@@ -4,6 +4,7 @@
 
 pub mod chat;
 pub mod diagnostics;
+pub mod lint;
 pub mod llm;
 pub mod mcp;
 pub mod setup;
