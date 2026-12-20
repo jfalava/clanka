@@ -4,7 +4,7 @@ use clanka_core::deps::{LlmRequest, LlmResponse, ToolCall};
 use clanka_core::lore::{Kind, Line, Lore, Provenance};
 use clanka_core::model::{Actor, Level, MemoryType, Speaker};
 use clanka_core::{Companion, MemoryDraft};
-use common::{Fixture, fixture, open_with_llm, soul_text};
+use common::{Fixture, fixture, open_with_llm, raw, soul_text};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
@@ -434,6 +434,24 @@ fn grants_directories_and_what_an_entry_opens() {
     assert_eq!(c.lore_context(s, "And?", false).unwrap(), None);
     assert!(c.read_lore("Night City").is_err());
     assert!(c.read_lore("rot").unwrap().contains("thought incurable"));
+
+    // Out of character, reading an entry opens nothing in the roleplay.
+    c.record_turn(s, Speaker::User, "hello").unwrap();
+    let opened = || -> i64 {
+        raw(&f.dir.path().join(format!("{}.db", f.id)), "k")
+            .query_row(
+                "SELECT count(*) FROM lore_open WHERE entry = 'ashford/mill'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    c.enter_ooc("chat").unwrap();
+    assert!(c.read_lore("The mill").unwrap().contains("It grinds."));
+    assert_eq!(opened(), 0);
+    c.leave_ooc(clanka_core::ooc::Leaving::Resume).unwrap();
+    c.read_lore("The mill").unwrap();
+    assert_eq!(opened(), 1);
 }
 
 #[test]

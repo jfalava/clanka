@@ -118,12 +118,17 @@ pub fn converse(
             break;
         }
 
-        let mut open = match turn::open(&mut chat, message, true)? {
+        let mut open = match turn::open(&mut chat, message, true, None)? {
             Opened::Doctor => {
                 notes.say("Memory frozen for the doctor. Nothing was recorded.");
                 break;
             }
             Opened::Frozen => bail!("memory is frozen by the doctor; unfreeze it before chatting"),
+            // A chat in the terminal is never out of character itself.
+            Opened::Ooc { .. } | Opened::OocElsewhere | Opened::Spent => bail!(
+                "memory is frozen while a Hermes chat is out of character; `/ooc resume` there, \
+                 or `clanka doctor unfreeze`"
+            ),
             Opened::Open(open) => *open,
         };
         status.phase(&format!("{name} is replying"));

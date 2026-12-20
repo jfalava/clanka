@@ -16,6 +16,7 @@ mod error;
 pub mod lore;
 pub mod memory;
 pub mod model;
+pub mod ooc;
 pub mod recall;
 pub mod sleep;
 pub mod snapshot;

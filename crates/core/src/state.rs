@@ -2,7 +2,7 @@
 //! between turns, and the editable soul sections. Every change is a new row, so
 //! history is kept and the doctor can roll back.
 
-use crate::companion::{ensure_writable, log};
+use crate::companion::{ensure_writable, ensure_writable_by, log};
 use crate::model::{Actor, Section};
 use crate::{Companion, Error, Result};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -152,7 +152,7 @@ impl Companion {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        ensure_writable(&tx, &self.soul.hash)?;
+        ensure_writable_by(&tx, &self.soul.hash, actor)?;
         tx.execute(
             "INSERT INTO soul_section_versions (name, content, persona_hash, created_at)
              VALUES (?1, ?2, ?3, ?4)",
@@ -244,7 +244,7 @@ impl Companion {
         let count: i64 = self.conn.query_row(
             // Dream turns aren't counted: nothing pushes back in a dream.
             "SELECT count(*) FROM pushbacks WHERE core_value = 0 AND turn_id >=
-               (SELECT coalesce(min(id), 0) FROM (SELECT t.id FROM turns t
+               (SELECT coalesce(min(id), 0) FROM (SELECT t.id FROM kept_turns t
                   JOIN sessions s ON s.id = t.session_id WHERE s.dream = 0
                   ORDER BY t.id DESC LIMIT ?1))",
             [traits.pushback_window],

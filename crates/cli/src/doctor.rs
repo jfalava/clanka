@@ -239,10 +239,18 @@ pub fn run(paths: &Paths, command: DoctorCommand) -> Result<()> {
             ));
         }
         DoctorCommand::Unfreeze { soul } => {
-            actions::freeze(&mut open(&soul)?, false)?;
+            let mut companion = open(&soul)?;
+            let ooc = companion.out_of_character()?.is_some();
+            actions::freeze(&mut companion, false)?;
             clanka::ui::success(&format!(
-                "Unfrozen {}. Writes go through again.",
-                soul.display()
+                "Unfrozen {}. Writes go through again.{}",
+                soul.display(),
+                if ooc {
+                    " That ended the stretch out of character: its Hermes chat never goes back \
+                     to the roleplay."
+                } else {
+                    ""
+                }
             ));
         }
         DoctorCommand::EndSession { soul } => {

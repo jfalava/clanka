@@ -59,6 +59,14 @@ pub enum Begin {
     Doctor,
     /// Memory is frozen by the doctor: nothing is recorded or recalled.
     Frozen,
+    /// This chat is out of character ([`clanka_core::ooc`]): nothing is
+    /// recorded, and `context` tells the model it answers as itself.
+    Ooc { context: String },
+    /// Another chat is out of character: memory is frozen meanwhile.
+    OocElsewhere,
+    /// This chat was out of character, and that ended: it never goes back
+    /// to roleplay, since its history holds the model talking as itself.
+    Spent,
     /// The turn is recorded; `context` is the memory to give the model, empty
     /// when nothing is new since the last turn.
     Open { context: String, pending: Pending },
@@ -196,6 +204,15 @@ pub enum Opened {
     Doctor,
     /// See [`Begin::Frozen`].
     Frozen,
+    /// See [`Begin::Ooc`]; `first` is the stretch's first message, which
+    /// gets the whole framing.
+    Ooc {
+        first: bool,
+    },
+    /// See [`Begin::OocElsewhere`].
+    OocElsewhere,
+    /// See [`Begin::Spent`].
+    Spent,
     Open(Box<Open>),
 }
 
@@ -214,6 +231,10 @@ pub struct Open {
     pub woken: bool,
     /// The message before this one in the session got no reply.
     pub unanswered: bool,
+    /// The conversation was resumed from out of character into a new host
+    /// chat, and this is its first message: the host's history has none of
+    /// the conversation, so [`begin`] gives the model its turns.
+    pub resumed: bool,
     pub pending: Pending,
 }
 
@@ -304,13 +325,15 @@ pub fn go_to_sleep(c: &Companion, pending: Option<&Pending>) {
 /// Checks for the doctor token, assembles the turn's memory and records the
 /// user's message. `first` is true on the host conversation's first turn, when
 /// the model has seen nothing yet and gets the whole context; a clanka session
-/// outlives host conversations, so the host must say.
+/// outlives host conversations, so the host must say. `chat` is the host's
+/// name for the chat the message came from, for a host that can be out of
+/// character in one (Hermes); `None` for a front end with one chat.
 ///
 /// A dream another handle left open (its front end exited or died) is lost
 /// and dropped first. A dream this handle started goes on.
-pub fn open(c: &mut Companion, message: &str, first: bool) -> Result<Opened> {
+pub fn open(c: &mut Companion, message: &str, first: bool, chat: Option<&str>) -> Result<Opened> {
     let started = Instant::now();
-    let opened = open_turn(c, message, first);
+    let opened = open_turn(c, message, first, chat);
     let open = match &opened {
         Ok(Opened::Open(open)) => Some(open),
         _ => None,
@@ -322,6 +345,9 @@ pub fn open(c: &mut Companion, message: &str, first: bool) -> Result<Opened> {
         outcome: match &opened {
             Ok(Opened::Doctor) => "doctor",
             Ok(Opened::Frozen) => "frozen",
+            Ok(Opened::Ooc { .. }) => "ooc",
+            Ok(Opened::OocElsewhere) => "ooc_elsewhere",
+            Ok(Opened::Spent) => "spent",
             Ok(Opened::Open(_)) => "open",
             Err(_) => "error",
         },
@@ -353,14 +379,27 @@ pub fn open(c: &mut Companion, message: &str, first: bool) -> Result<Opened> {
     opened
 }
 
-fn open_turn(c: &mut Companion, message: &str, first: bool) -> Result<Opened> {
+fn open_turn(c: &mut Companion, message: &str, first: bool, chat: Option<&str>) -> Result<Opened> {
     c.refresh()?;
     if c.soul().is_doctor_token(message) {
         c.set_frozen(true)?;
         return Ok(Opened::Doctor);
     }
+    if let Some(ooc) = c.out_of_character()? {
+        if chat != Some(ooc.chat.as_str()) {
+            return Ok(Opened::OocElsewhere);
+        }
+        return Ok(Opened::Ooc {
+            first: c.ooc_turn()?,
+        });
+    }
     if c.is_frozen()? {
         return Ok(Opened::Frozen);
+    }
+    if let Some(chat) = chat
+        && c.ooc_spent(chat)?
+    {
+        return Ok(Opened::Spent);
     }
     c.drop_lost_dream()?;
     let (goodnight, message) = goodnight_marker(message);
@@ -401,6 +440,7 @@ fn open_turn(c: &mut Companion, message: &str, first: bool) -> Result<Opened> {
     // directory leaves it out of this turn instead of failing it.
     context.lore = c.lore_context(session, message, first).unwrap_or(None);
     let unanswered = c.unanswered(session)?;
+    let resumed = first && c.resumed_conversation()?;
     let user_turn = if echo {
         c.record_echo(session, message)?
     } else {
@@ -422,6 +462,7 @@ fn open_turn(c: &mut Companion, message: &str, first: bool) -> Result<Opened> {
         unheard,
         woken: goodnight && dream.is_some(),
         unanswered,
+        resumed,
         pending: Pending {
             session,
             user_turn,
@@ -436,15 +477,35 @@ fn open_turn(c: &mut Companion, message: &str, first: bool) -> Result<Opened> {
 
 /// [`open`] for a host that keeps the persona and the history itself: the
 /// turn's memory comes back as one text to put in front of the model.
-pub fn begin(c: &mut Companion, message: &str, first: bool) -> Result<Begin> {
-    let open = match open(c, message, first)? {
+pub fn begin(c: &mut Companion, message: &str, first: bool, chat: Option<&str>) -> Result<Begin> {
+    let open = match open(c, message, first, chat)? {
         Opened::Doctor => return Ok(Begin::Doctor),
         Opened::Frozen => return Ok(Begin::Frozen),
+        Opened::Ooc { first } => {
+            let name = &c.soul().traits.name;
+            return Ok(Begin::Ooc {
+                context: if first {
+                    clanka_core::ooc::framing(name)
+                } else {
+                    clanka_core::ooc::reminder(name)
+                },
+            });
+        }
+        Opened::OocElsewhere => return Ok(Begin::OocElsewhere),
+        Opened::Spent => return Ok(Begin::Spent),
         Opened::Open(open) => *open,
     };
     // Added after the context, so even a turn with nothing new carries them.
     let hints = open.hints();
+    let earlier = open.resumed.then(|| so_far(&open.context.turns));
     let mut context = render(open.context);
+    if let Some(earlier) = earlier.filter(|e| !e.is_empty()) {
+        context = [context, earlier]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+    }
     for hint in hints {
         if !context.is_empty() {
             context.push_str("\n\n");
@@ -542,6 +603,26 @@ pub fn lore_command(c: &mut Companion, args: &str) -> Result<String> {
         ["strike", ..] => Ok("Usage: /lore strike <id> <line>".into()),
         _ => c.read_lore(args.trim()),
     }
+}
+
+/// The conversation's turns before this message, for a host chat that has
+/// none of them: one resumed from out of character.
+fn so_far(turns: &[clanka_core::Turn]) -> String {
+    if turns.is_empty() {
+        return String::new();
+    }
+    let lines: Vec<String> = turns
+        .iter()
+        .map(|t| match t.speaker {
+            Speaker::User => format!("(them) {}", t.content),
+            Speaker::Companion => format!("(you) {}", t.content),
+        })
+        .collect();
+    format!(
+        "The conversation so far, before this message (it went on in another chat, which \
+         you can't see):\n{}",
+        lines.join("\n")
+    )
 }
 
 /// The turn's context without the persona (the host holds it) or the session's

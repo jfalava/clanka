@@ -671,11 +671,19 @@ fn notices(s: &App, open: &Open, k: &Kit) -> Vec<El> {
             notice(
                 k,
                 Tone::Warning,
-                if s.doctor_on() {
-                    "Frozen by the doctor: nothing writes to this memory until you unfreeze."
-                } else {
-                    "Frozen by the doctor: nothing writes to this memory until `clanka doctor \
-                     unfreeze`."
+                match (o.ooc, s.doctor_on()) {
+                    (true, _) => {
+                        "Out of character in a Hermes chat (/ooc): nothing writes to this memory \
+                         but what you apply there, until `/ooc resume`, `sleep` or `discard`. \
+                         Unfreezing ends it too."
+                    }
+                    (false, true) => {
+                        "Frozen by the doctor: nothing writes to this memory until you unfreeze."
+                    }
+                    (false, false) => {
+                        "Frozen by the doctor: nothing writes to this memory until `clanka doctor \
+                         unfreeze`."
+                    }
                 },
             )
             .grow(1.0)

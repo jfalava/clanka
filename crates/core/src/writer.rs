@@ -250,9 +250,9 @@ impl Companion {
         let turns: Vec<(i64, String)> = self
             .conn
             .prepare(
-                "SELECT u.id, u.content FROM turns u JOIN turns c ON c.id = ?1
+                "SELECT u.id, u.content FROM kept_turns u JOIN turns c ON c.id = ?1
                  WHERE u.session_id = c.session_id AND u.role = 'user' AND u.id < c.id
-                   AND u.id > coalesce((SELECT max(p.id) FROM turns p
+                   AND u.id > coalesce((SELECT max(p.id) FROM kept_turns p
                                         WHERE p.session_id = c.session_id AND p.id < c.id
                                           AND p.role = 'companion'), 0)
                  ORDER BY u.id",
@@ -295,10 +295,10 @@ impl Companion {
             .conn
             .prepare(
                 "SELECT said, replied FROM (
-                   SELECT u.id AS said, c.id AS replied FROM turns c
-                   JOIN turns u ON u.id = (SELECT max(p.id) FROM turns p
-                                           WHERE p.session_id = c.session_id AND p.id < c.id
-                                             AND p.role = 'user')
+                   SELECT u.id AS said, c.id AS replied FROM kept_turns c
+                   JOIN kept_turns u ON u.id = (SELECT max(p.id) FROM kept_turns p
+                                                WHERE p.session_id = c.session_id AND p.id < c.id
+                                                  AND p.role = 'user')
                    WHERE c.role = 'companion' AND c.id < ?1
                      AND c.session_id = (SELECT session_id FROM turns WHERE id = ?1)
                      AND NOT EXISTS (SELECT 1 FROM reflections r
@@ -306,7 +306,8 @@ impl Companion {
                    UNION ALL
                    SELECT r.user_turn_id, r.companion_turn_id FROM reflections r
                    WHERE r.state != 'done' AND r.companion_turn_id < ?1 AND r.attempts < ?2
-                     AND (r.state = 'failed' OR r.updated_at < ?3))
+                     AND (r.state = 'failed' OR r.updated_at < ?3)
+                     AND r.companion_turn_id NOT IN (SELECT turn_id FROM hidden_turns))
                  ORDER BY replied LIMIT ?4",
             )?
             .query_map(
@@ -759,8 +760,8 @@ impl Companion {
         let last: Option<(i64, i64)> = self
             .conn
             .query_row(
-                "SELECT (SELECT max(id) FROM turns WHERE session_id = ?1 AND role = 'user'),
-                        (SELECT max(id) FROM turns WHERE session_id = ?1 AND role = 'companion')",
+                "SELECT (SELECT max(id) FROM kept_turns WHERE session_id = ?1 AND role = 'user'),
+                        (SELECT max(id) FROM kept_turns WHERE session_id = ?1 AND role = 'companion')",
                 [session],
                 |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?)),
             )

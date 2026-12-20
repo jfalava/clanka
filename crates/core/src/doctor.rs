@@ -148,6 +148,16 @@ impl Companion {
     /// Puts the companion's memory back as it was at `to`. The transcript and the write
     /// log are never touched, and seared memories are left as they are.
     pub fn rollback_to(&mut self, to: i64) -> Result<Rollback> {
+        self.rollback_and(to, &|_, _| Ok(()))
+    }
+
+    /// [`Companion::rollback_to`], with `also` run in the same transaction
+    /// before it commits, with the time: a rewind hides its turns there.
+    pub(crate) fn rollback_and(
+        &mut self,
+        to: i64,
+        also: &dyn Fn(&rusqlite::Transaction, i64) -> Result<()>,
+    ) -> Result<Rollback> {
         ensure_doctor(&self.conn)?;
         let undo = undo(&self.conn, to)?;
         let mut report = undo.report();
@@ -214,6 +224,7 @@ impl Companion {
             "reopened": report.reopened.len(), "kept_seared": report.kept_seared,
         });
         log(&tx, "doctor", "rollback", "companion", None, &summary, now)?;
+        also(&tx, now)?;
         tx.commit()?;
         Ok(report)
     }
@@ -380,7 +391,9 @@ impl Companion {
         progress: &mut dyn FnMut(usize, usize),
     ) -> Result<Vec<Reflection>> {
         let was_frozen = self.is_frozen()?;
-        self.set_frozen(true)?;
+        if !was_frozen {
+            self.set_frozen(true)?;
+        }
         self.continue_with_persona()?;
         let ids: Vec<i64> = self
             .conn

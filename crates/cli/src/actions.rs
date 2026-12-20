@@ -96,6 +96,7 @@ pub fn overview(c: &Companion, model: Option<String>) -> Result<Overview> {
         name: traits.name.clone(),
         soul: c.soul_path().display().to_string(),
         frozen: c.is_frozen()?,
+        ooc: c.out_of_character()?.is_some(),
         archived: c.is_archived()?,
         persona_changed: matches!(c.persona_status(), PersonaStatus::Changed { .. }),
         session,

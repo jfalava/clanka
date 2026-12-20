@@ -71,6 +71,10 @@ whole message in a chat does the same, from inside the conversation.
 The token itself is never recorded, and the exchange before it was frozen
 before it was written to memory.
 
+On Hermes, [`/ooc`](/plugins/hermes/#out-of-character) freezes memory too,
+and lets you ask the model why it wrote what it did and apply its fixes from
+the chat. What you apply there shows in the log as `ooc`.
+
 ## Roll back
 
 `rollback` puts the memory back as it was at a point in time. It refuses to
