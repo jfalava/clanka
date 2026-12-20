@@ -626,15 +626,16 @@ class _Plugin:
         # `clanka doctor end-session` ends it. A process that never had a turn
         # has no chat here, so a bare quit never opens the companion.
         deliberate = reason in DELIBERATE_ENDS or (reason == "shutdown" and platform == "cli")
+        # A scripted run (hermes/bench.sh) talks through one one-shot per
+        # message, so leaving must not end its conversation, nor its stretch
+        # out of character; /new still does.
+        if self._ctx.get_config("sleep_on_leave", True) in (False, "false") and reason != "new_session":
+            deliberate = False
         # Leaving the chat out of character counts as `/ooc resume`. One
         # Hermes keeps resumable stays out of character.
         if deliberate and session_id is not None and session_id == self._ooc_chat():
             self._off_thread(self._resume, session_id, f"finalize: {reason}", name="clanka-ooc")
             return
-        # A scripted run (hermes/bench.sh) talks through one one-shot per
-        # message, so leaving must not end its conversation; /new still does.
-        if self._ctx.get_config("sleep_on_leave", True) in (False, "false") and reason != "new_session":
-            deliberate = False
         if session_id is None or session_id != self._live_chat or not deliberate:
             logger.info(
                 "clanka: chat %s ended (%s, %s): not the conversation's end; awake",

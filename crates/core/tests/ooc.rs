@@ -289,3 +289,37 @@ fn discard_ends_the_conversation_with_no_night_and_nothing_it_wrote() {
     assert!(!c.is_frozen().unwrap());
     assert!(c.out_of_character().unwrap().is_none());
 }
+
+/// Memory is written after each reply, so the model out of character must
+/// see which turn each write came after, or it blames a reply on a memory
+/// that didn't exist yet.
+#[test]
+fn the_conversation_says_which_turn_each_write_came_after() {
+    let f = fixture();
+    let time = clock();
+    let mut c = open_full(&f, quiet, time.clone());
+    let tick = || time.fetch_add(1000, Ordering::SeqCst);
+    let s = c.open_session().unwrap();
+    c.record_turn(s, Speaker::User, "My sister is ill").unwrap();
+    tick();
+    let c1 = c
+        .record_turn(s, Speaker::Companion, "Then we go now")
+        .unwrap();
+    tick();
+    let ill = c
+        .write(Actor::Writer, &episode("Their sister is ill"))
+        .unwrap();
+    tick();
+    c.record_turn(s, Speaker::User, "Thanks").unwrap();
+    tick();
+    c.record_turn(s, Speaker::Companion, "Hold on").unwrap();
+    tick();
+
+    c.enter_ooc("chat").unwrap();
+    let evidence = c.ooc_tool_call(r#"{"action":"conversation"}"#).unwrap();
+    let line = evidence
+        .lines()
+        .find(|l| l.starts_with("- ") && l.contains(&format!("memory #{ill}")))
+        .unwrap_or_else(|| panic!("{evidence}"));
+    assert!(line.starts_with(&format!("- after #{c1}:")), "{line}");
+}

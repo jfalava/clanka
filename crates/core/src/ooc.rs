@@ -1063,8 +1063,10 @@ way they talk to {name}. Answer as the model, in plain words, never in {name}'s 
 
 You cannot see your own reasons for what you wrote, only what you were given. So when asked why, \
 point at it: the memory, mood or note that was in your context (by number: \"memory #12 was in my \
-context\"), what the user had just said, and the lines of the persona that pull that way. If \
-nothing in your context explains a reply, say so instead of making a reason up.
+context\"), what the user had just said, and the lines of the persona that pull that way. Memory \
+is written after each reply, so what a turn wrote was never in context for that reply, only for \
+later ones: check which turn each write came after before you blame it. If nothing in your \
+context explains a reply, say so instead of making a reason up.
 
 The {OOC_TOOL} tool reads the evidence; use it before you answer anything you would otherwise \
 guess. Its actions:
@@ -1079,6 +1081,14 @@ entry whole, its ledger and struck lines included.
 - dreams (dream, optional): the dreams, or one dream's transcript.
 - proposals: what you proposed so far, and what the user applied.
 - propose (change, reason): files a change for the user to apply.
+
+The user has commands of their own, which you can suggest but never run. /ooc rewind <n> takes \
+their last n exchanges out of the conversation and rolls back everything memory wrote from them, \
+mood and notes included; a seared memory stays until a proposal deletes it. When a message went wrong (a typo, an autocorrect, a line they didn't \
+mean), suggest a rewind instead of patching memories one by one: mood and notes can't be \
+proposed, and only a rewind resets them. /ooc resume goes back to the roleplay in a new chat, \
+/ooc sleep goes back and sleeps on the conversation, and /ooc discard throws the conversation \
+away. Nothing said here reaches the roleplay: {name} never hears what the user tells you.
 
 A proposal changes nothing. Only the user's own command applies it; nothing you write can, so \
 never say a change was made or agreed to. Each needs a one-line reason, from the turns. The \
@@ -1113,12 +1123,31 @@ Every tool but clanka's is off, and the files and git are the user's."
 
 /// What every later message out of character is told: Hermes keeps the
 /// framing in the conversation, and this keeps the persona above from
-/// taking over again.
-pub fn reminder(name: &str) -> String {
-    format!(
+/// taking over again. It also says which proposals the user applied: their
+/// commands never reach the model, which would otherwise call them pending.
+pub fn reminder(name: &str, proposals: &[Proposal]) -> String {
+    let mut out = format!(
         "Still out of character: answer as the model that plays {name}, from the evidence, \
          not as {name}."
-    )
+    );
+    let ids = |applied: bool| {
+        proposals
+            .iter()
+            .filter(|p| p.applied_at.is_some() == applied)
+            .map(|p| format!("#{}", p.id))
+            .collect::<Vec<_>>()
+    };
+    let (applied, waiting) = (ids(true), ids(false));
+    if !applied.is_empty() {
+        out.push_str(&format!(
+            " The user applied your proposals {}: they are in memory or the soul now.",
+            applied.join(", ")
+        ));
+    }
+    if !waiting.is_empty() {
+        out.push_str(&format!(" Not applied yet: {}.", waiting.join(", ")));
+    }
+    out
 }
 
 /// The out-of-character tool for the host to register. A host's tools are
@@ -1284,23 +1313,38 @@ impl Companion {
             }
         )];
         out.push(self.transcript(session)?);
-        let writes = self.writes_since(started - 1)?;
-        let writes: Vec<String> = writes
-            .iter()
-            .filter(|w| w.actor != "doctor" && !(w.actor == "ooc" && w.target == "companion"))
-            .map(|w| {
-                let target = w.target_id.map(|id| format!(" #{id}")).unwrap_or_default();
-                format!(
-                    "- {} {} {}{target} {}",
-                    w.actor, w.action, w.target, w.payload
-                )
-            })
-            .collect();
+        // The turn each write came after: memory a reflection wrote came
+        // after the reply it reflected on, and only later replies had it.
+        let after = |at: i64| -> Result<String> {
+            let turn: Option<i64> = self.conn.query_row(
+                "SELECT max(id) FROM turns WHERE session_id = ?1 AND created_at <= ?2",
+                params![session, at],
+                |r| r.get(0),
+            )?;
+            Ok(turn.map_or("before the first turn".into(), |t| format!("after #{t}")))
+        };
+        let mut writes = Vec::new();
+        for w in self.writes_since(started - 1)? {
+            if w.actor == "doctor" || (w.actor == "ooc" && w.target == "companion") {
+                continue;
+            }
+            let target = w.target_id.map(|id| format!(" #{id}")).unwrap_or_default();
+            writes.push(format!(
+                "- {}: {} {} {}{target} {}",
+                after(w.created_at)?,
+                w.actor,
+                w.action,
+                w.target,
+                w.payload
+            ));
+        }
         out.push(if writes.is_empty() {
             "Memory wrote nothing since it began.".into()
         } else {
             format!(
-                "What memory wrote since it began, oldest first:\n{}",
+                "What memory wrote since it began, oldest first, each with the turn it came \
+                 after. A write after #6 was in your context from the reply after #7 on, never \
+                 for #6 or earlier:\n{}",
                 writes.join("\n")
             )
         });
@@ -1327,19 +1371,25 @@ impl Companion {
         let moods: Vec<String> = self
             .conn
             .prepare(
-                "SELECT valence, energy, warmth, cause FROM mood_states
+                "SELECT valence, energy, warmth, cause, created_at FROM mood_states
                  WHERE created_at >= ?1 ORDER BY id",
             )?
             .query_map([started], |r| {
-                Ok(format!(
-                    "- valence {:+.1}, energy {:+.1}, warmth {:+.1}: {}",
-                    r.get::<_, f64>(0)?,
-                    r.get::<_, f64>(1)?,
-                    r.get::<_, f64>(2)?,
-                    r.get::<_, String>(3)?
+                Ok((
+                    format!(
+                        "valence {:+.1}, energy {:+.1}, warmth {:+.1}: {}",
+                        r.get::<_, f64>(0)?,
+                        r.get::<_, f64>(1)?,
+                        r.get::<_, f64>(2)?,
+                        r.get::<_, String>(3)?
+                    ),
+                    r.get::<_, i64>(4)?,
                 ))
             })?
-            .collect::<rusqlite::Result<_>>()?;
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .map(|(mood, at)| Ok(format!("- {}: {mood}", after(at)?)))
+            .collect::<Result<_>>()?;
         if !moods.is_empty() {
             out.push(format!("Moods set since it began:\n{}", moods.join("\n")));
         }

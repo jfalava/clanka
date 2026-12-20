@@ -487,7 +487,7 @@ pub fn begin(c: &mut Companion, message: &str, first: bool, chat: Option<&str>) 
                 context: if first {
                     clanka_core::ooc::framing(name)
                 } else {
-                    clanka_core::ooc::reminder(name)
+                    clanka_core::ooc::reminder(name, &c.proposals()?)
                 },
             });
         }

@@ -1,6 +1,7 @@
 mod common;
 
 use clanka::ooc::{Then, run};
+use clanka::turn::{self, Begin};
 use clanka_core::model::{Actor, Level, MemoryType};
 use clanka_core::ooc::Change;
 use clanka_core::{MemoryDraft, PersonaStatus};
@@ -183,4 +184,26 @@ fn deleting_a_memory_shows_what_it_takes_and_waits_for_confirm() {
 
     run(&mut c, "a", &format!("apply {id} confirm")).unwrap();
     assert!(c.memory(memory).is_err());
+
+    // The model never sees the command, so its next turn is told.
+    let context = |c: &mut clanka_core::Companion| match turn::begin(
+        c,
+        "and now?",
+        false,
+        Some("a"),
+    )
+    .unwrap()
+    {
+        Begin::Ooc { context } => context,
+        other => panic!("not out of character: {other:?}"),
+    };
+    assert!(
+        context(&mut c).contains("OUT OF CHARACTER"),
+        "the first gets the framing"
+    );
+    let later = context(&mut c);
+    assert!(
+        later.contains(&format!("applied your proposals #{id}")),
+        "{later}"
+    );
 }

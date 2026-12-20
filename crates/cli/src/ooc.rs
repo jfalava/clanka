@@ -253,8 +253,10 @@ fn plan_text(plan: &Rewind) -> String {
     if !r.kept_seared.is_empty() {
         let seared: Vec<String> = r.kept_seared.iter().map(|id| format!("#{id}")).collect();
         out.push_str(&format!(
-            " Seared memories never change, so {} stay; a proposal can delete them.",
-            seared.join(" ")
+            " Seared memories never change, so {} {}; the model can propose deleting {}.",
+            seared.join(" "),
+            if seared.len() == 1 { "stays" } else { "stay" },
+            if seared.len() == 1 { "it" } else { "them" },
         ));
     }
     out

@@ -193,7 +193,8 @@ the Hermes log instead. On Hermes the companion falls asleep:
   `--resume` after one starts a new conversation. A script that sends each
   message as a one-shot, like `hermes/bench.sh`, sets
   `plugins.entries.clanka.settings.sleep_on_leave` to `false`; leaving then
-  keeps the companion awake, and a goodnight or `/new` ends the conversation.
+  keeps the companion awake, and out of character if it was, and a goodnight
+  or `/new` ends the conversation.
 - When you archive or delete the chat it is talking in. This is how the iOS
   and Desktop apps end a conversation, since their `/new` reaches clanka only
   as a reset with no reason. Archiving is like `/sleep`: in a dream, it wakes
