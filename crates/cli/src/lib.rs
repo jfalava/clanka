@@ -4,8 +4,10 @@
 
 pub mod chat;
 pub mod diagnostics;
+pub mod lint;
 pub mod llm;
 pub mod mcp;
+pub mod ooc;
 pub mod setup;
 /// Program status over OSC 7501, from jfalava-ui-clap.
 pub use jfalava_ui_clap::status;

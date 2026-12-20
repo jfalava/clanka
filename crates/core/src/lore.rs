@@ -1306,7 +1306,11 @@ impl Companion {
                 entry.id
             ))
         })?;
-        if let Some(session) = self.open_conversation()? {
+        // Out of character, reading an entry is looking, not the companion
+        // learning it: the roleplay stays as it was.
+        if self.out_of_character()?.is_none()
+            && let Some(session) = self.open_conversation()?
+        {
             self.open_entry(session, &entry, self.deps.clock.now_ms())?;
             self.conn.execute(
                 "UPDATE lore_open SET shown = ?3 WHERE session_id = ?1 AND entry = ?2",

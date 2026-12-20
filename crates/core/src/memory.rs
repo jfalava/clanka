@@ -5,7 +5,7 @@
 //! very next write. Embeddings are computed before the transaction opens, so
 //! other processes never wait on the model.
 
-use crate::companion::{ensure_embedder, ensure_writable, log};
+use crate::companion::{ensure_embedder, ensure_writable, ensure_writable_by, log};
 use crate::model::{Actor, Level, MemoryType, SessionEnd, Speaker, Status, Urgency};
 use crate::{Companion, Error, Result};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -107,6 +107,9 @@ pub struct SourceTurn {
     /// A dream message shown as an echo of the past.
     pub echo: bool,
     pub created_at: i64,
+    /// Taken out of the conversation by a rewind out of character: the
+    /// transcript keeps it, and only a memory applied then cites it.
+    pub hidden: bool,
 }
 
 /// What a hard delete removed besides the memory itself.
@@ -186,7 +189,7 @@ impl Companion {
             .conn
             .query_row(
                 "SELECT s.id FROM sessions s WHERE s.ended_at IS NULL
-                 AND EXISTS (SELECT 1 FROM turns WHERE session_id = s.id)
+                 AND EXISTS (SELECT 1 FROM kept_turns WHERE session_id = s.id)
                  ORDER BY s.id DESC LIMIT 1",
                 [],
                 |r| r.get(0),
@@ -198,7 +201,7 @@ impl Companion {
     /// the Unix epoch; `None` when nothing was.
     pub fn last_turn_at(&self, session: i64) -> Result<Option<i64>> {
         Ok(self.conn.query_row(
-            "SELECT max(created_at) FROM turns WHERE session_id = ?1",
+            "SELECT max(created_at) FROM kept_turns WHERE session_id = ?1",
             [session],
             |r| r.get(0),
         )?)
@@ -284,7 +287,7 @@ impl Companion {
         let last: Option<Speaker> = self
             .conn
             .query_row(
-                "SELECT role FROM turns WHERE session_id = ?1 ORDER BY id DESC LIMIT 1",
+                "SELECT role FROM kept_turns WHERE session_id = ?1 ORDER BY id DESC LIMIT 1",
                 [session],
                 |r| r.get(0),
             )
@@ -328,7 +331,7 @@ impl Companion {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        ensure_writable(&tx, &self.soul.hash)?;
+        ensure_writable_by(&tx, &self.soul.hash, actor)?;
         ensure_embedder(&tx, self.deps.embedder.model_id())?;
         let id = insert(
             &tx,
@@ -354,7 +357,7 @@ impl Companion {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        ensure_writable(&tx, &self.soul.hash)?;
+        ensure_writable_by(&tx, &self.soul.hash, actor)?;
         ensure_embedder(&tx, self.deps.embedder.model_id())?;
         let (kind, status): (MemoryType, Status) = tx
             .query_row(
@@ -410,7 +413,7 @@ impl Companion {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        ensure_writable(&tx, &self.soul.hash)?;
+        ensure_writable_by(&tx, &self.soul.hash, actor)?;
         let (current, interpretation): (Level, String) = tx
             .query_row(
                 "SELECT level, interpretation FROM memories WHERE id = ?1",
@@ -425,7 +428,7 @@ impl Companion {
         if level == current {
             return Ok(());
         }
-        if actor != Actor::Cli && level < current {
+        if !matches!(actor, Actor::Cli | Actor::Ooc) && level < current {
             return Err(Error::LevelDown {
                 current,
                 requested: level,
@@ -438,6 +441,7 @@ impl Companion {
         let reason = match actor {
             Actor::Writer | Actor::Sleep => "escalated",
             Actor::Cli => "cli",
+            Actor::Ooc => "ooc",
         };
         tx.execute(
             "INSERT INTO memory_versions (memory_id, interpretation, level, persona_hash, reason, created_at)
@@ -464,7 +468,7 @@ impl Companion {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        ensure_writable(&tx, &self.soul.hash)?;
+        ensure_writable_by(&tx, &self.soul.hash, actor)?;
         let (kind, status, resolved): (MemoryType, Status, Option<i64>) = tx
             .query_row(
                 "SELECT type, status, resolved_at FROM memories WHERE id = ?1",
@@ -569,10 +573,19 @@ impl Companion {
     /// memories and while the doctor's freeze is on: deleting is yours alone.
     /// If the memory had replaced another, that one is current again.
     pub fn delete_memory(&mut self, id: i64) -> Result<Deleted> {
+        self.delete_memory_by(Actor::Cli, id)
+    }
+
+    /// [`Companion::delete_memory`], logged as `actor`'s: the user's from the
+    /// CLI, or applied out of character, which deletes only then.
+    pub(crate) fn delete_memory_by(&mut self, actor: Actor, id: i64) -> Result<Deleted> {
         let now = self.deps.clock.now_ms();
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if actor == Actor::Ooc {
+            crate::ooc::ensure_ooc(&tx, &self.soul.hash)?;
+        }
         let found = tx
             .query_row("SELECT 1 FROM memories WHERE id = ?1", [id], |_| Ok(()))
             .optional()?;
@@ -587,7 +600,7 @@ impl Companion {
         let report = json!({ "turns_deleted": own_turns.len(), "restored": restored });
         log(
             &tx,
-            Actor::Cli.as_str(),
+            actor.as_str(),
             "delete",
             "memory",
             Some(id),
@@ -763,7 +776,8 @@ impl Companion {
     /// in them: what was said out of the companion's earshot too.
     pub fn source_turns(&self, id: i64) -> Result<Vec<SourceTurn>> {
         let mut stmt = self.conn.prepare(
-            "SELECT t.id, t.session_id, t.role, t.content, t.echo, t.created_at
+            "SELECT t.id, t.session_id, t.role, t.content, t.echo, t.created_at,
+                    t.id IN (SELECT turn_id FROM hidden_turns)
              FROM memory_sources s JOIN turns t ON t.id = s.turn_id
              WHERE s.memory_id = ?1 ORDER BY t.id",
         )?;
@@ -775,6 +789,7 @@ impl Companion {
                 content: r.get(3)?,
                 echo: r.get(4)?,
                 created_at: r.get(5)?,
+                hidden: r.get(6)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -929,7 +944,7 @@ pub(crate) fn rewrite_interpretation(
     Ok(())
 }
 
-fn validate(draft: &MemoryDraft) -> Result<()> {
+pub(crate) fn validate(draft: &MemoryDraft) -> Result<()> {
     let invalid = |msg: &str| Err(Error::Invalid(msg.to_owned()));
     if draft.interpretation.trim().is_empty() {
         return invalid("interpretation is empty");
@@ -1020,6 +1035,15 @@ pub(crate) fn mark_consolidated(conn: &Connection, session: i64, now: i64) -> Re
     Ok(())
 }
 
+/// The memory_versions reason of a memory's first version: what the user
+/// applied out of character says so, as every change made then does.
+fn written(actor: Actor) -> &'static str {
+    match actor {
+        Actor::Ooc => "ooc",
+        Actor::Writer | Actor::Sleep | Actor::Cli => "written",
+    }
+}
+
 /// `replaces` is left out of the duplicate check: a supersede is meant to be similar.
 #[allow(clippy::too_many_arguments)]
 fn insert(
@@ -1102,8 +1126,8 @@ fn insert(
     }
     tx.execute(
         "INSERT INTO memory_versions (memory_id, interpretation, level, persona_hash, reason, created_at)
-         VALUES (?1, ?2, ?3, ?4, 'written', ?5)",
-        params![id, draft.interpretation, draft.level, persona_hash, now],
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![id, draft.interpretation, draft.level, persona_hash, written(actor), now],
     )?;
     tx.execute(
         "INSERT INTO memory_vectors (memory_id, embedding) VALUES (?1, ?2)",

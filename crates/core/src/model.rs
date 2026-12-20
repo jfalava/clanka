@@ -101,8 +101,10 @@ text_enum! {
 
 text_enum! {
     /// Who made a write. The companion (through the writer or in its sleep)
-    /// can only raise levels; the CLI can set any level except on a seared memory.
-    Actor { Writer = "writer", Sleep = "sleep", Cli = "cli" }
+    /// can only raise levels; the CLI can set any level except on a seared
+    /// memory, and so can the user applying a proposal out of character
+    /// ([`crate::ooc`]), which writes only then.
+    Actor { Writer = "writer", Sleep = "sleep", Cli = "cli", Ooc = "ooc" }
 }
 
 text_enum! {

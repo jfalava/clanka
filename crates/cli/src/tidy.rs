@@ -302,7 +302,7 @@ fn companion(
         name: name.clone(),
         soul: path.display().to_string(),
     });
-    for warning in crate::soul::lint(&soul).warnings {
+    for warning in clanka::lint::lint(&soul).warnings {
         found.add(Chore::SoulLint { warning });
     }
     for grant in crate::lore::unmatched_grants(&soul, ids) {

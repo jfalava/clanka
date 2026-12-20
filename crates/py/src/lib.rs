@@ -82,6 +82,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// One companion, opened from its soul.md, with its key from the Secret
 /// Service and the embedding model `clanka init` downloaded.
+/// What `/ooc` answers: the text, what to do next, and the old and new
+/// persona when soul.md's changed.
+type OocReply = (String, &'static str, Option<(String, String)>);
+
 #[pyclass(frozen, name = "Companion", module = "_clanka")]
 struct PyCompanion {
     chat: Arc<Mutex<Companion>>,
@@ -146,22 +150,32 @@ impl PyCompanion {
     /// ends the conversation and starts the dream. On the host conversation's first turn
     /// (`first`) that is everything; later it is only what the model hasn't
     /// seen, and empty when nothing is new.
-    #[pyo3(signature = (message, first = true))]
+    ///
+    /// `chat` is the host's name for the chat the message came from. In the
+    /// chat that is out of character (`/ooc`) it returns `("ooc", context)`:
+    /// nothing is recorded, and the context tells the model it answers as
+    /// itself. `("ooc_elsewhere", "")` while another chat is, and
+    /// `("spent", "")` in a chat that was: block those turns.
+    #[pyo3(signature = (message, first = true, chat = None))]
     fn begin_turn(
         &self,
         py: Python<'_>,
         message: &str,
         first: bool,
+        chat: Option<&str>,
     ) -> PyResult<(&'static str, String)> {
         py.detach(|| {
             // A turn that never ended (the model failed, /stop) can't be ended
             // now: Hermes calls end_turn for a blocked turn too, and would save
             // its notice as the answer to it.
             *lock(&self.pending) = None;
-            let begun = turn::begin(&mut lock(&self.chat), message, first).map_err(err)?;
+            let begun = turn::begin(&mut lock(&self.chat), message, first, chat).map_err(err)?;
             Ok(match begun {
                 Begin::Doctor => ("doctor", String::new()),
                 Begin::Frozen => ("frozen", String::new()),
+                Begin::Ooc { context } => ("ooc", context),
+                Begin::OocElsewhere => ("ooc_elsewhere", String::new()),
+                Begin::Spent => ("spent", String::new()),
                 Begin::Open { context, pending } => {
                     let kind = if pending.sleep {
                         "goodnight"
@@ -363,6 +377,63 @@ impl PyCompanion {
     fn is_frozen(&self, py: Python<'_>) -> PyResult<bool> {
         py.detach(|| lock(&self.chat).is_frozen().map_err(err))
     }
+
+    /// The host chat that is out of character, if one is: read from the
+    /// database, since another process may have started it.
+    fn ooc_chat(&self, py: Python<'_>) -> PyResult<Option<String>> {
+        py.detach(|| {
+            Ok(lock(&self.chat)
+                .out_of_character()
+                .map_err(err)?
+                .map(|o| o.chat))
+        })
+    }
+
+    /// `/ooc` with what followed it, in host chat `chat` (see
+    /// `clanka::ooc::run`). Returns the answer to show; what to do next:
+    /// `""`, `"sleep"` (end the night and consolidate, as after a
+    /// goodnight) or `"update"` (call `update_persona`, off the hot path);
+    /// and, when soul.md's persona changed, the old and the new persona, for
+    /// the host's own copy of it. Never a turn.
+    fn ooc(&self, py: Python<'_>, chat: &str, args: &str) -> PyResult<OocReply> {
+        py.detach(|| {
+            let reply = clanka::ooc::run(&mut lock(&self.chat), chat, args).map_err(err)?;
+            let then = match reply.then {
+                clanka::ooc::Then::Nothing => "",
+                clanka::ooc::Then::Sleep => "sleep",
+                clanka::ooc::Then::Update => "update",
+            };
+            Ok((reply.text, then, reply.persona))
+        })
+    }
+
+    /// Whether the conversation was resumed from out of character and nothing
+    /// was said since: it goes on in a new chat, so ending the old one, or a
+    /// `/new` on the way, must not end it.
+    fn resumed(&self, py: Python<'_>) -> PyResult<bool> {
+        py.detach(|| lock(&self.chat).resumed_conversation().map_err(err))
+    }
+
+    /// What the `clanka_ooc` tool returns for the model's call, as JSON
+    /// arguments. Refused outside `/ooc`.
+    fn ooc_tool_call(&self, py: Python<'_>, arguments: &str) -> PyResult<String> {
+        py.detach(|| lock(&self.chat).ooc_tool_call(arguments).map_err(err))
+    }
+
+    /// Has the companion re-read every memory under the persona `/ooc apply
+    /// <n> soul confirm update` put in. Slow: off the hot path. Returns how
+    /// many re-reads were refused.
+    fn update_persona(&self, py: Python<'_>) -> PyResult<usize> {
+        py.detach(|| {
+            let mut writer = lock(&self.writer);
+            writer.refresh().map_err(err)?;
+            let reflections = writer.update_persona(&mut |_, _| {}).map_err(err)?;
+            Ok(reflections
+                .iter()
+                .map(|r| r.calls.iter().filter(|o| !o.ok).count())
+                .sum())
+        })
+    }
 }
 
 /// The `wake_up` tool for the host to register: its description and its
@@ -371,6 +442,13 @@ impl PyCompanion {
 fn wake_up_tool() -> (String, String) {
     let spec = clanka_core::dream::wake_up_tool();
     (spec.description, spec.parameters)
+}
+
+/// The `clanka_ooc` tool for the host to register, like [`wake_up_tool`].
+#[pyfunction]
+fn ooc_tool() -> (String, String, String) {
+    let spec = clanka_core::ooc::ooc_tool();
+    (spec.name, spec.description, spec.parameters)
 }
 
 /// The `read_lore` tool for the host to register, like [`wake_up_tool`].
@@ -445,5 +523,6 @@ fn _clanka(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(check_config, m)?)?;
     m.add_function(wrap_pyfunction!(without_dashes, m)?)?;
     m.add_function(wrap_pyfunction!(read_lore_tool, m)?)?;
+    m.add_function(wrap_pyfunction!(ooc_tool, m)?)?;
     m.add_function(wrap_pyfunction!(wake_up_tool, m)?)
 }

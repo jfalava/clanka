@@ -241,7 +241,7 @@ impl Companion {
         }
         let told: Vec<String> = self
             .conn
-            .prepare("SELECT content FROM turns WHERE session_id = ?1 AND role = 'user'")?
+            .prepare("SELECT content FROM kept_turns WHERE session_id = ?1 AND role = 'user'")?
             .query_map([dream], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         Ok(if told.iter().any(|t| said_verbatim(t, quote)) {
@@ -264,7 +264,7 @@ impl Companion {
         ensure_writable(&tx, &self.soul.hash)?;
         let open: Option<(i64, bool, bool)> = tx
             .query_row(
-                "SELECT s.id, s.dream, EXISTS (SELECT 1 FROM turns WHERE session_id = s.id)
+                "SELECT s.id, s.dream, EXISTS (SELECT 1 FROM kept_turns WHERE session_id = s.id)
                  FROM sessions s WHERE s.ended_at IS NULL ORDER BY s.id DESC LIMIT 1",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
@@ -436,7 +436,7 @@ impl Companion {
         let said: Vec<String> = self
             .conn
             .prepare(
-                "SELECT content FROM turns WHERE session_id = ?1 AND role = 'user' ORDER BY id",
+                "SELECT content FROM kept_turns WHERE session_id = ?1 AND role = 'user' ORDER BY id",
             )?
             .query_map([session], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
@@ -446,7 +446,9 @@ impl Companion {
     fn wake_prompt(&self, session: i64, offered: &BTreeMap<i64, (u64, f64)>) -> Result<String> {
         let turns: Vec<String> = self
             .conn
-            .prepare("SELECT role, echo, content FROM turns WHERE session_id = ?1 ORDER BY id")?
+            .prepare(
+                "SELECT role, echo, content FROM kept_turns WHERE session_id = ?1 ORDER BY id",
+            )?
             .query_map([session], |r| {
                 let who = match (r.get::<_, Speaker>(0)?, r.get::<_, bool>(1)?) {
                     (Speaker::Companion, _) => "you",
@@ -626,14 +628,14 @@ impl Companion {
         let echoes: Vec<String> = self
             .conn
             .prepare(
-                "SELECT content FROM turns WHERE session_id = ?1 AND role = 'user' AND echo = 1",
+                "SELECT content FROM kept_turns WHERE session_id = ?1 AND role = 'user' AND echo = 1",
             )?
             .query_map([session], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         let awake: Vec<(i64, String)> = self
             .conn
             .prepare(
-                "SELECT t.id, t.content FROM turns t JOIN sessions s ON s.id = t.session_id
+                "SELECT t.id, t.content FROM kept_turns t JOIN sessions s ON s.id = t.session_id
                  WHERE t.role = 'user' AND s.dream = 0 AND s.id < ?1 ORDER BY t.id DESC",
             )?
             .query_map([session], |r| Ok((r.get(0)?, r.get(1)?)))?

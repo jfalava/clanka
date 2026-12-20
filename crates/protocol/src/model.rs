@@ -118,6 +118,9 @@ pub struct Overview {
     pub name: String,
     pub soul: String,
     pub frozen: bool,
+    /// Out of character in a Hermes chat (`/ooc`): memory is frozen until
+    /// the user leaves it there, or the doctor unfreezes it.
+    pub ooc: bool,
     pub archived: bool,
     /// Whether the soul.md no longer holds the persona its memories were written under.
     pub persona_changed: bool,
@@ -184,6 +187,8 @@ pub struct SourceTurn {
     pub content: String,
     pub echo: bool,
     pub created_at: i64,
+    /// Taken out of the conversation by a rewind out of character.
+    pub hidden: bool,
 }
 
 /// One memory's history and the turns it was written from.

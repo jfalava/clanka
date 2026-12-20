@@ -403,7 +403,12 @@ fn said(open: &Open, k: &Kit) -> El {
                 } else {
                     "Companion"
                 };
-                let echo = if t.echo { " · echo" } else { "" };
+                let echo = match (t.echo, t.hidden) {
+                    (true, true) => " · echo · rewound out of character",
+                    (true, false) => " · echo",
+                    (false, true) => " · rewound out of character",
+                    (false, false) => "",
+                };
                 let fill = if t.speaker == Speaker::User {
                     k.c.layer_02
                 } else {

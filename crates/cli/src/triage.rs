@@ -29,7 +29,13 @@ pub fn report(c: &Companion, log: Option<&Path>) -> clanka_core::Result<String> 
         env!("CARGO_PKG_VERSION"),
         c.soul().traits.name
     );
-    let state = if c.is_frozen()? {
+    let state = if let Some(ooc) = c.out_of_character()? {
+        if ooc.doctor_frozen {
+            "out of character (/ooc), and frozen by the doctor"
+        } else {
+            "out of character (/ooc), memory frozen meanwhile"
+        }
+    } else if c.is_frozen()? {
         "frozen by the doctor"
     } else if c.dreaming()?.is_some() {
         "in a dream"

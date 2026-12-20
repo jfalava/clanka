@@ -76,6 +76,7 @@ pub fn overview() -> Overview {
         name: "Kestrel".into(),
         soul: SOUL.into(),
         frozen: false,
+        ooc: false,
         archived: false,
         persona_changed: false,
         session: Session::Conversation,
@@ -293,6 +294,7 @@ pub fn detail() -> Detail {
         content: content.into(),
         echo: false,
         created_at: NOW - 3 * DAY - hours_ago * HOUR,
+        hidden: false,
     };
     Detail {
         versions: vec![
@@ -586,6 +588,21 @@ pub const SCENES: &[Scene] = &[
         let o = open(app);
         o.opened = Some(7);
         o.detail = Data::ready(detail());
+    }),
+    ("ooc", |app| {
+        base(app);
+        app.tab = Tab::Memories;
+        let o = open(app);
+        if let Some(o) = o.overview.value.as_mut() {
+            o.frozen = true;
+            o.ooc = true;
+        }
+        o.opened = Some(7);
+        let mut detail = detail();
+        if let Some(t) = detail.turns.last_mut() {
+            t.hidden = true;
+        }
+        o.detail = Data::ready(detail);
     }),
     ("recall", |app| {
         base(app);

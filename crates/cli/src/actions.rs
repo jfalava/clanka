@@ -96,6 +96,7 @@ pub fn overview(c: &Companion, model: Option<String>) -> Result<Overview> {
         name: traits.name.clone(),
         soul: c.soul_path().display().to_string(),
         frozen: c.is_frozen()?,
+        ooc: c.out_of_character()?.is_some(),
         archived: c.is_archived()?,
         persona_changed: matches!(c.persona_status(), PersonaStatus::Changed { .. }),
         session,
@@ -223,7 +224,7 @@ pub fn reinterpret(c: &mut Companion, ids: &[i64]) -> Result<Reread> {
 /// `clanka soul lint`: the soul's report, with the lore grants that name no
 /// entry here as warnings, since the entry may be on another machine.
 pub fn soul_lint(paths: &Paths, soul: &Soul) -> Lint {
-    let mut report = crate::soul::lint(soul);
+    let mut report = clanka::lint::lint(soul);
     if let Ok(ids) = Config::load(paths).and_then(|c| Ok(c.lore(paths).ids()?)) {
         report
             .warnings

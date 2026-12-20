@@ -43,6 +43,13 @@ A general plugin on Hermes's public plugin API only:
   and ``/lore strike <id> <line>`` hides a companion's line from every
   reader. The ``read_lore`` tool lets the model open an entry itself; one
   the user names opens on its own.
+- ``/ooc`` stops the roleplay in its chat and freezes memory: the model
+  answers as itself, reads the evidence with its ``clanka_ooc`` tool and only
+  files proposals, which the user applies with ``/ooc apply``. Meanwhile
+  ``pre_tool_call`` blocks every tool but clanka's evidence tools, other chats'
+  turns are blocked, and the chat never goes back to the roleplay. Deleting,
+  archiving or leaving it counts as ``/ooc resume``; ``/ooc help`` lists the
+  rest.
 - ``on_session_reset`` (``/new``, ``/reset``, a session-reset policy plugin):
   the companion sleeps on whatever was said since it last slept, so a
   conversation the user walked away from still becomes a memory. Nothing
@@ -108,6 +115,19 @@ GO_TO_SLEEP = "Call go_to_sleep first, then write that last reply."
 # How long /triage waits for memory to open: a command answers at once or not
 # at all, and an open that waits on a keychain prompt can take minutes.
 TRIAGE_TIMEOUT = 5
+
+# Longest /ooc waits for the reflection on the last exchange, in seconds, so
+# the model out of character can see what it wrote. On claude-haiku-5-5 one
+# took 3 to 7s in one model call (12 timed, 2026-12-20); it may make up to
+# four. The same lock covers sleep, which takes longer. Work still running
+# after this is cut off by the freeze, without counting against its tries,
+# and runs again after the stretch.
+OOC_WAIT = 20
+
+# The tools that work out of character: clanka's evidence. Everything else,
+# go_to_sleep and wake_up included, is blocked: the files, the shell and git
+# are the user's, on purpose.
+OOC_TOOLS = frozenset({"clanka_ooc", "recall_memory", "read_lore"})
 
 # Longest a turn waits for memory to open, in seconds. Hermes gives a hook
 # callback 30s, then drops it and lets the model answer with no memory, so the
@@ -277,6 +297,9 @@ class _Plugin:
         self._warning = None
         self._warned = None
         self._explain_warning = False
+        # This turn is out of character: the reply is the model's own, kept
+        # as written.
+        self._ooc_turn = False
 
     # The companion opens on first use, so a slow Secret Service or model load
     # never counts against Hermes's plugin load timeout. It opens on a thread
@@ -394,10 +417,11 @@ class _Plugin:
         # model nothing, though Hermes no longer calls this its first turn.
         notices = _notices(conversation_history)
         first = bool(is_first_turn) or (bool(notices) and all(notices))
+        self._ooc_turn = False
         try:
             companion = self.companion(OPEN_TIMEOUT)
             kind, context = companion.begin_turn(
-                _heard(user_message, conversation_history), first
+                _heard(user_message, conversation_history), first, chat=session_id
             )
         except concurrent.futures.TimeoutError:
             logger.warning("clanka: memory did not open in %ds; the turn is blocked", OPEN_TIMEOUT)
@@ -416,6 +440,20 @@ class _Plugin:
             return _block(
                 "Memory is frozen by the doctor. `clanka doctor unfreeze` lets us talk again."
             )
+        if kind == "ooc_elsewhere":
+            return _block(
+                "Another chat is out of character, and memory is frozen meanwhile. `/ooc resume` "
+                "there brings the companion back."
+            )
+        if kind == "spent":
+            return _block(
+                "This chat was out of character, so the companion never comes back to it. Start "
+                "a new chat to go on."
+            )
+        if kind == "ooc":
+            # Nothing is recorded, and the reply is the model's, as itself.
+            self._ooc_turn = True
+            return {"context": context} if context else None
         self._live_chat = session_id
         self._share_chat(session_id)
         parts = [context] if context else []
@@ -487,12 +525,38 @@ class _Plugin:
             return
         self._end(reason)
 
-    def _end(self, why, drop_dream=True):
+    def _end(self, why, drop_dream=True, chats=None):
         # Off the hook thread: Hermes gives a hook callback 30s, and sleep is
         # a model call plus a pass over memory. The work lock keeps it after
         # the reflection on the last exchange.
         logger.info("clanka: session reset (%s): sleeping", why)
-        self._off_thread(self._reset, drop_dream, name="clanka-sleep")
+        self._off_thread(self._reset, drop_dream, chats, name="clanka-sleep")
+
+    def _ooc_chat(self):
+        """The chat out of character, if memory is open in this process and one
+        is. Never opens memory: a process that never had a turn or a command
+        has no stretch of its own to end."""
+        opening = self._opening
+        if opening is None or not opening.done() or opening.exception() is not None:
+            return None
+        try:
+            return opening.result().ooc_chat()
+        except Exception:
+            logger.exception("clanka: whether a chat is out of character is not readable")
+            return None
+
+    def _resume(self, chat, why):
+        # The chat out of character ended without `/ooc resume`: it counts as
+        # one. The conversation goes on in the next chat.
+        try:
+            self.companion().ooc(chat, "resume")
+        except Exception:
+            logger.exception("clanka: leaving out of character (%s) failed", why)
+            return
+        logger.info("clanka: out of character ended (%s): resumed", why)
+        if self._live_chat == chat:
+            self._live_chat = None
+            self._share_chat(None)
 
     def _chat_file(self):
         from hermes_constants import get_hermes_home
@@ -539,13 +603,18 @@ class _Plugin:
         if reason not in ("archive", "delete"):
             return
         chats = {session_id, *(deleted_ids or ())}
+        # The chat out of character going away counts as `/ooc resume`.
+        ooc = self._ooc_chat()
+        if ooc is not None and ooc in chats:
+            self._off_thread(self._resume, ooc, f"chat {reason}", name="clanka-ooc")
+            return
         live = self._shared_chat()
         if live is None or live not in chats:
             logger.info("clanka: chat %s %s: not the conversation's chat; awake", session_id, reason)
             return
         self._live_chat = None
         self._share_chat(None)
-        self._end(f"chat {reason}", drop_dream=reason == "delete")
+        self._end(f"chat {reason}", drop_dream=reason == "delete", chats=chats)
 
     def on_session_finalize(self, session_id=None, platform="", reason="", **_):
         # The conversation is over without a /new: quitting the CLI, closing
@@ -561,9 +630,15 @@ class _Plugin:
         # has no chat here, so a bare quit never opens the companion.
         deliberate = reason in DELIBERATE_ENDS or (reason == "shutdown" and platform == "cli")
         # A scripted run (hermes/bench.sh) talks through one one-shot per
-        # message, so leaving must not end its conversation; /new still does.
+        # message, so leaving must not end its conversation, nor its stretch
+        # out of character; /new still does.
         if self._ctx.get_config("sleep_on_leave", True) in (False, "false") and reason != "new_session":
             deliberate = False
+        # Leaving the chat out of character counts as `/ooc resume`. One
+        # Hermes keeps resumable stays out of character.
+        if deliberate and session_id is not None and session_id == self._ooc_chat():
+            self._off_thread(self._resume, session_id, f"finalize: {reason}", name="clanka-ooc")
+            return
         if session_id is None or session_id != self._live_chat or not deliberate:
             logger.info(
                 "clanka: chat %s ended (%s, %s): not the conversation's end; awake",
@@ -573,13 +648,27 @@ class _Plugin:
         self._live_chat = None
         self._end(f"finalize: {reason}")
 
-    def _reset(self, drop_dream=True):
+    def _reset(self, drop_dream=True, chats=None):
         # A dream the conversation ended before the companion woke from is
         # dropped: nothing of it is kept, unless the end asks it to wake. A
         # night with nothing said since the companion last slept is no night;
         # the host's boundary costs nothing.
         try:
             c = self.companion()
+            # Out of character nothing ends but the stretch, when its own chat
+            # is the one that went (a /new reaches here with no chat). A
+            # conversation resumed from it goes on in the next chat, so the
+            # /new on the way there leaves it open.
+            ooc = c.ooc_chat()
+            if ooc is not None:
+                if chats and ooc in chats:
+                    self._resume(ooc, "its chat ended")
+                else:
+                    logger.info("clanka: a chat is out of character; nothing ends")
+                return
+            if c.resumed():
+                logger.info("clanka: the conversation was resumed from out of character; awake")
+                return
             if drop_dream and c.drop_dream():
                 logger.info("clanka: the conversation ended mid-dream: the dream is dropped")
                 return
@@ -658,7 +747,9 @@ class _Plugin:
         from . import _clanka
 
         text = response_text or ""
-        reply = _clanka.without_dashes(text)
+        # Dashes are a companion's tic to unlearn; out of character the model
+        # writes as itself.
+        reply = text if self._ooc_turn else _clanka.without_dashes(text)
         warning, self._warning = self._warning, None
         if warning:
             self._warned = "\n\n" + NOTICE + warning
@@ -731,6 +822,11 @@ class _Plugin:
         # A slash command never reaches the model, so the goodnight goes in as
         # the user's next message, marked: the turn then runs like a typed `zz`.
         # Without a key Hermes picks the session whose command this is.
+        if self._ooc_chat() is not None:
+            return (
+                NOTICE + "out of character, nobody is there to say goodnight to. `/ooc sleep` "
+                "goes back and the companion sleeps on the conversation."
+            )
         message = f"zz {raw_args.strip()}".strip()
         if self._ctx.inject_message(message, session_key=session_key or None):
             return None
@@ -739,6 +835,105 @@ class _Plugin:
             "Couldn't say goodnight for you here. Send zz, with your goodnight after it if "
             "you like, and the companion falls asleep after its reply."
         )
+
+    def pre_tool_call(self, tool_name="", **_):
+        # Out of character the model only reads clanka's evidence and files
+        # proposals; only the user changes anything, with their own commands.
+        # The roleplay's own tools do nothing then either. Blocked for every
+        # chat: the others' turns are blocked anyway.
+        if tool_name in OOC_TOOLS or self._ooc_chat() is None:
+            return None
+        return {
+            "action": "block",
+            "message": f"Out of character only {', '.join(sorted(OOC_TOOLS))} work. Files, the "
+            "shell and git are the user's: ask them.",
+        }
+
+    def ooc_command(self, raw_args="", session_id=None, **_):
+        # Like /triage, never a turn: the user reads the answer, the model
+        # doesn't. Everything that changes memory or the soul is here, typed
+        # by the user; the model only proposes.
+        args = (raw_args or "").strip()
+        if not session_id:
+            return NOTICE + "Hermes didn't say which chat this is, so /ooc can't work here."
+        try:
+            c = self.companion(TRIAGE_TIMEOUT)
+            here = c.ooc_chat() == session_id
+        except concurrent.futures.TimeoutError:
+            return NOTICE + "memory has not opened yet; try again in a moment."
+        except Exception as e:
+            logger.exception("clanka: memory did not open for /ooc")
+            return NOTICE + _no_triage(e)
+        # Stopping waits for the reflection on the last exchange, so the
+        # model out of character sees what it wrote. The lock is held while
+        # memory freezes, so none starts in between.
+        entering = not args and not here
+        waited = self._work_lock.acquire(timeout=OOC_WAIT) if entering else False
+        try:
+            text, then, persona = c.ooc(session_id, args)
+        except Exception as e:
+            logger.warning("clanka: /ooc %s: %s", args, e)
+            return NOTICE + f"ooc: {e}"
+        finally:
+            if waited:
+                self._work_lock.release()
+        if entering and not waited:
+            text += (
+                "\n\nMemory was still working on the last exchange or night: the freeze cut it "
+                "off, and it runs again after you leave."
+            )
+        if here and c.ooc_chat() is None and self._live_chat == session_id:
+            # Left: this chat never goes back to the roleplay, so ending it
+            # ends nothing.
+            self._live_chat = None
+            self._share_chat(None)
+        if persona is not None:
+            text += self._refresh_soul_md(*persona)
+        if then == "sleep":
+            self._end("ooc sleep", drop_dream=False)
+        elif then == "update":
+            self._off_thread(self._update_persona, name="clanka-update")
+        return text
+
+    def _refresh_soul_md(self, old, new):
+        """Puts the new persona in the profile's SOUL.md, which Hermes reads at
+        the start of each chat, while that file still holds the old one: one
+        edited by hand is left alone."""
+        try:
+            from hermes_constants import get_hermes_home
+
+            path = get_hermes_home() / "SOUL.md"
+            if path.read_text().strip() != old.strip():
+                return (
+                    "\nHermes's SOUL.md holds something else than the old persona, so it is left "
+                    "as it is; `clanka hermes profile` refreshes it."
+                )
+            tmp = path.with_suffix(f".{os.getpid()}.tmp")
+            tmp.write_text(new.strip() + "\n")
+            os.replace(tmp, path)
+            return "\nHermes's SOUL.md has the new persona, from the next chat on."
+        except Exception:
+            logger.exception("clanka: SOUL.md was not refreshed")
+            return "\nHermes's SOUL.md was not refreshed; `clanka hermes profile` does it."
+
+    def _update_persona(self):
+        # After the reflection that may be running, like sleep.
+        with self._work_lock:
+            try:
+                refused = self.companion().update_persona()
+            except Exception:
+                logger.exception("clanka: re-reading memory under the new persona failed")
+                self._post("Re-reading memory under the new persona failed; Hermes's log has why.")
+                return
+            logger.info("clanka: memory re-read under the new persona, %d re-reads refused", refused)
+            self._post("Memory re-read under the new persona.")
+
+    def clanka_ooc(self, args, **_):
+        try:
+            result = self.companion().ooc_tool_call(json.dumps(args or {}))
+            return json.dumps({"ok": True, "result": result})
+        except Exception as e:
+            return json.dumps({"ok": False, "note": str(e)})
 
     def go_to_sleep(self, args, **_):
         self._sleep_requested = True
@@ -773,6 +968,7 @@ def register(ctx):
     ctx.register_hook("on_session_reset", plugin.on_session_reset)
     ctx.register_hook("on_session_finalize", plugin.on_session_finalize)
     ctx.register_hook("on_session_delete", plugin.on_session_delete)
+    ctx.register_hook("pre_tool_call", plugin.pre_tool_call)
     ctx.register_tool(
         name="recall_memory",
         toolset="clanka",
@@ -817,6 +1013,22 @@ def register(ctx):
         plugin.lore_command,
         description="The world's lore: list entries, read one, or strike a companion's line",
         args_hint="[<id> | strike <id> <line>]",
+    )
+    ctx.register_command(
+        "ooc",
+        plugin.ooc_command,
+        description="Out of character: stop the roleplay and talk with the model about it; "
+        "/ooc help lists the rest",
+        args_hint="[help | proposals | apply <n> | rewind [<n>] | resume | sleep | discard]",
+    )
+    # Registered always, since a chat's tools are fixed when it starts; it
+    # refuses outside /ooc.
+    name, description, parameters = _clanka.ooc_tool()
+    ctx.register_tool(
+        name=name,
+        toolset="clanka",
+        schema={"name": name, "description": description, "parameters": json.loads(parameters)},
+        handler=plugin.clanka_ooc,
     )
     description, parameters = _clanka.read_lore_tool()
     ctx.register_tool(

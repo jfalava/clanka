@@ -155,7 +155,7 @@ impl Companion {
             let turns: Vec<String> = self
                 .conn
                 .prepare(
-                    "SELECT content FROM turns WHERE role = 'user' AND instr(lower(content), lower(?1)) > 0",
+                    "SELECT content FROM kept_turns WHERE role = 'user' AND instr(lower(content), lower(?1)) > 0",
                 )?
                 .query_map([name], |r| r.get(0))?
                 .collect::<rusqlite::Result<_>>()?;
@@ -289,7 +289,7 @@ impl Companion {
         let user = self.user_name()?.unwrap_or_else(|| "user".into());
         let turns: Vec<String> = self
             .conn
-            .prepare("SELECT role, content FROM turns WHERE session_id = ?1 ORDER BY id")?
+            .prepare("SELECT role, content FROM kept_turns WHERE session_id = ?1 ORDER BY id")?
             .query_map([session], |r| {
                 let who = match r.get::<_, Speaker>(0)? {
                     Speaker::User => user.as_str(),
@@ -397,7 +397,7 @@ impl Companion {
                 // The evening happened when it was talked through, not when it
                 // was slept on: a sleep retried a day later still dates it right.
                 draft.occurred_at = self.conn.query_row(
-                    "SELECT max(created_at) FROM turns WHERE session_id = ?1",
+                    "SELECT max(created_at) FROM kept_turns WHERE session_id = ?1",
                     [session],
                     |r| r.get(0),
                 )?;
@@ -446,7 +446,7 @@ impl Companion {
         let said: Vec<(i64, String)> = self
             .conn
             .prepare(
-                "SELECT id, content FROM turns WHERE session_id = ?1 AND role = 'user' ORDER BY id",
+                "SELECT id, content FROM kept_turns WHERE session_id = ?1 AND role = 'user' ORDER BY id",
             )?
             .query_map([session], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;

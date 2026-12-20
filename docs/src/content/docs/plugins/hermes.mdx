@@ -110,6 +110,67 @@ When the lore the companion reads has an error
 `clanka:` notice. Fix the lore and send the message again; Hermes needs no
 restart.
 
+## Out of character
+
+`/ooc` is a safe word: it stops the roleplay where it is, freezes memory and
+lets you talk with the model that plays the companion, as itself. Use it when
+a reply went wrong and you want to know why, when a mistyped word or an
+autocorrect sent the conversation somewhere you didn't mean, or to work out
+what to change in the soul or in how you talk to it.
+
+Out of character the model answers from evidence, not from the persona. Its
+`clanka_ooc` tool reads the conversation with every turn numbered, each
+memory with its history and the turns it was written from, the persona as
+written with its notes, what each trait does (never their values), every lore
+entry, the companion may read it or not, and the dreams. Asked why it said
+something, it points at what was in its context. It names lore entries that
+contradict each other and leaves them to you, since that may be on purpose.
+
+The model can't change anything. It files proposals, each with a reason, and
+only you apply them:
+
+```text
+/ooc proposals                list what the model proposed
+/ooc apply <n>                apply proposal n
+/ooc rewind [<n> [confirm]]   take the last n exchanges out of the conversation
+/ooc resume                   back to the companion, in a new chat
+/ooc sleep                    back to the companion, which sleeps on the conversation
+/ooc discard [confirm]        throw the conversation away, with no night
+/ooc help                     the commands
+```
+
+A proposal adds, rewrites or deletes a memory, resolves or reopens a thread,
+rewrites the about-you or relationship section, rewrites the persona, or
+raises or lowers a trait. Everything it writes is logged as `ooc`, with the
+model's reason, so [`clanka doctor log`](/cli/doctor/) and Clanka Desktop
+tell it apart from what the companion wrote. Deleting a memory shows what
+goes with it first and needs `/ooc apply <n> confirm`.
+
+A soul change never goes into `soul.md` by itself. `/ooc apply <n>` writes
+`<soul>.proposed.md` next to it for you to read and merge. To put it in
+directly, `/ooc apply <n> soul` shows the change and what
+[`clanka soul lint`](/cli/soul/#lint) says about it, and
+`/ooc apply <n> soul confirm` writes it, refusing a new persona that lint
+warns about. For a trait, you pick the value: `/ooc apply <n> soul 0.7 confirm`.
+The old `soul.md` stays next to it as `<soul>.<time>.md`. A new persona keeps
+every memory as it was felt; `confirm update` has the companion re-read them
+under it instead. Hermes's SOUL.md gets the new persona too, unless you
+edited it by hand. clanka never runs git: commit the change yourself.
+
+`/ooc rewind <n>` shows which exchanges would go and what memory would lose
+with them; with `confirm` the conversation goes on as if they were never
+said. The transcript keeps them, hidden, for the model out of character to
+read.
+
+While out of character, only clanka's tools work: files, the shell and git
+are blocked, `zz` and `~~` mean nothing, and replies keep their dashes. Every
+other chat is refused until you leave. The chat never goes back to the
+roleplay: after `/ooc resume`, start a new chat, and its first message brings
+the conversation with it. Deleting, archiving or leaving the chat counts as
+`/ooc resume`, and so does `clanka doctor unfreeze`. Time out of character
+doesn't count as time away. `/triage` shows when a companion is out of
+character.
+
 ## When a conversation ends
 
 The companion has one conversation at a time, and a goodnight ends it: the
@@ -132,7 +193,8 @@ the Hermes log instead. On Hermes the companion falls asleep:
   `--resume` after one starts a new conversation. A script that sends each
   message as a one-shot, like `hermes/bench.sh`, sets
   `plugins.entries.clanka.settings.sleep_on_leave` to `false`; leaving then
-  keeps the companion awake, and a goodnight or `/new` ends the conversation.
+  keeps the companion awake, and out of character if it was, and a goodnight
+  or `/new` ends the conversation.
 - When you archive or delete the chat it is talking in. This is how the iOS
   and Desktop apps end a conversation, since their `/new` reaches clanka only
   as a reset with no reason. Archiving is like `/sleep`: in a dream, it wakes

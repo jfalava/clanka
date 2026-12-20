@@ -114,7 +114,7 @@ impl Server {
             // as this turn's reply would be saved as the answer to it.
             *lock(&pending) = None;
             let begun =
-                turn::begin(&mut lock(&chat), &message, first).map_err(|e| e.to_string())?;
+                turn::begin(&mut lock(&chat), &message, first, None).map_err(|e| e.to_string())?;
             Ok(match begun {
                 Begin::Doctor => "Doctor mode: memory is now frozen and this message was not \
                      recorded. Reply only: \"Memory frozen.\" Do not call end_turn."
@@ -122,6 +122,12 @@ impl Server {
                 Begin::Frozen => "Memory is frozen by the doctor, so nothing is recorded. Reply \
                      without memories and do not call end_turn."
                     .into(),
+                // This server is never out of character itself.
+                Begin::Ooc { .. } | Begin::OocElsewhere | Begin::Spent => {
+                    "Memory is frozen while a Hermes chat is out of character, so nothing is \
+                     recorded. Reply without memories and do not call end_turn."
+                        .into()
+                }
                 Begin::Open {
                     context,
                     pending: p,

@@ -413,6 +413,28 @@ impl Companion {
         &self.persona
     }
 
+    /// Takes up soul.md as it is on disk now, after this process wrote it:
+    /// settings at once, and a new persona as a change still to settle
+    /// ([`Companion::continue_with_persona`] or an update).
+    pub fn reload_soul(&mut self) -> Result<()> {
+        let soul = Soul::load(&self.soul_path)?;
+        if soul.traits.id != self.id() {
+            return Err(Error::CompanionMismatch {
+                stored: self.id(),
+                soul: soul.traits.id,
+            });
+        }
+        let accepted = meta(&self.conn, "persona_hash")?;
+        self.persona = match accepted {
+            Some(hash) if hash != soul.hash => PersonaStatus::Changed {
+                accepted_hash: hash,
+            },
+            _ => PersonaStatus::Unchanged,
+        };
+        self.soul = soul;
+        Ok(())
+    }
+
     /// "Continue" after a persona change: keep old memories as they were felt
     /// and write new ones under the new persona.
     pub fn continue_with_persona(&mut self) -> Result<()> {
@@ -484,9 +506,12 @@ impl Companion {
         meta(&self.conn, "embedder_model")
     }
 
+    /// The doctor's freeze. Freezing while out of character ([`crate::ooc`])
+    /// keeps memory frozen when that ends; unfreezing ends it.
     pub fn set_frozen(&self, frozen: bool) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         set_meta(&tx, "frozen", if frozen { "1" } else { "0" })?;
+        crate::ooc::doctor_froze(&tx, frozen, self.deps.clock.now_ms())?;
         let action = if frozen { "freeze" } else { "unfreeze" };
         log(
             &tx,
@@ -729,6 +754,19 @@ pub(crate) fn ensure_writable(conn: &Connection, soul_hash: &str) -> Result<()> 
         return Err(Error::PersonaUnresolved);
     }
     Ok(())
+}
+
+/// [`ensure_writable`] for a write by `actor`, except that what the user
+/// applies out of character writes only then, while everything else is frozen.
+pub(crate) fn ensure_writable_by(
+    conn: &Connection,
+    soul_hash: &str,
+    actor: crate::model::Actor,
+) -> Result<()> {
+    match actor {
+        crate::model::Actor::Ooc => crate::ooc::ensure_ooc(conn, soul_hash),
+        _ => ensure_writable(conn, soul_hash),
+    }
 }
 
 /// The copy a restore puts in place, made ready beside the database: opened

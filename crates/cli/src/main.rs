@@ -1332,6 +1332,12 @@ fn memories(paths: &Paths, soul: &Path) -> Result<()> {
     use clanka_protocol::model::Status;
     let companion = setup::open(paths, soul, SharedEmbedder::load(paths)?, None)?;
     let overview = actions::overview(&companion, None)?;
+    if overview.ooc {
+        clanka::ui::print(
+            "Out of character in a Hermes chat (/ooc): memory is frozen until `/ooc resume`, \
+             `sleep` or `discard` there.",
+        );
+    }
     match &overview.mood {
         Some(m) => clanka::ui::print(&format!(
             "Mood: valence {:+.1}, energy {:+.1}, warmth {:+.1}. Why: {}",

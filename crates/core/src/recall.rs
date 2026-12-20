@@ -280,7 +280,7 @@ impl Companion {
     fn recall_query(&self, message: &str) -> Result<String> {
         let previous = i64::from(self.soul.traits.recall_window) - 1;
         let mut stmt = self.conn.prepare(
-            "SELECT content FROM turns
+            "SELECT content FROM kept_turns
              WHERE role = 'user'
                AND session_id = (SELECT id FROM sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1)
              ORDER BY id DESC LIMIT ?1",

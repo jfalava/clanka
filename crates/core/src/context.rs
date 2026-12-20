@@ -342,7 +342,7 @@ impl Companion {
         let last: Option<(i64, i64)> = self
             .conn
             .query_row(
-                "SELECT session_id, max(created_at) FROM turns WHERE role = 'user'
+                "SELECT session_id, max(created_at) FROM kept_turns WHERE role = 'user'
                  AND session_id = (SELECT id FROM sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1)",
                 [],
                 |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?)),
@@ -368,9 +368,10 @@ impl Companion {
         )?;
         let Some(ended) = ended else { return Ok(None) };
         let now = self.deps.clock.now_ms();
-        let hours = (now - ended) as f64 / 3_600_000.0;
+        // Time out of character was spent together, not apart.
+        let hours = (now - ended - self.ooc_time_since(ended, now)?) as f64 / 3_600_000.0;
         let said: i64 = self.conn.query_row(
-            "SELECT count(*) FROM turns WHERE role = 'user' AND session_id =
+            "SELECT count(*) FROM kept_turns WHERE role = 'user' AND session_id =
                (SELECT id FROM sessions WHERE ended_at IS NULL AND dream = 0 AND started_at > ?1
                 ORDER BY id DESC LIMIT 1)",
             [ended],
@@ -454,7 +455,7 @@ impl Companion {
 
     fn session_turns(&self) -> Result<Vec<Turn>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, role, content FROM turns
+            "SELECT id, role, content FROM kept_turns
              WHERE session_id = (SELECT id FROM sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1)
              ORDER BY id",
         )?;

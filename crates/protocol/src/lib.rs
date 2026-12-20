@@ -26,7 +26,7 @@ use model::{
 
 /// The version of these messages. Both ends must speak the same one: any
 /// change to a method, its parameters or its answer raises it.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 
 /// A request's ID, as JSON-RPC allows: a number or a string. The app uses numbers.
 pub type Id = Value;
