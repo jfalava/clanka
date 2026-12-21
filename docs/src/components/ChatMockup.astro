@@ -29,8 +29,7 @@ const parse = (text: string): Part[] =>
   }));
 
 const rendered = (from: Message["from"], kind: Part["kind"]) =>
-  look !== "terminal" &&
-  (from === "them" || (kind === "code" && look === "telegram"));
+  look !== "terminal" && (from === "them" || (kind === "code" && look === "telegram"));
 ---
 
 <figure class={`chat-mockup chat-${look}`}>

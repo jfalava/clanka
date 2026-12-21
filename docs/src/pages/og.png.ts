@@ -1,4 +1,5 @@
 import { config } from "virtual:nimbus/config";
+
 import { drawCard } from "./og/_card";
 
 export const prerender = true;

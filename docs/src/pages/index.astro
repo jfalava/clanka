@@ -1,10 +1,11 @@
 ---
-import DocsLayout from "../layouts/DocsLayout.astro";
 import Icon from "@cloudflare/nimbus-docs/components/Icon.astro";
 import { Code } from "@jfalava/ui-astro/ui/code";
 import { LinkButton } from "@jfalava/ui-astro/ui/link-button";
 import { Tabs, TabItem } from "@jfalava/ui-astro/ui/tabs";
 import { config } from "virtual:nimbus/config";
+
+import DocsLayout from "../layouts/DocsLayout.astro";
 import { withBase } from "../lib/urls";
 
 const terminalCommand = `clanka init Nova
@@ -99,24 +100,16 @@ const references = [
   collection="docs"
 >
   <div data-pagefind-body>
-    <section class="border-b border-border">
-      <div class="mx-auto max-w-5xl px-6 pb-16 pt-16 sm:pt-24">
-        <h1 class="hero-title max-w-3xl text-balance text-foreground">
-          Companions that remember.
-        </h1>
-        <p class="mt-6 max-w-2xl text-pretty text-lg leading-relaxed text-muted-foreground">
-          Clanka is long-term memory for chat companions. After each exchange
-          the companion's own model decides, in character, what to keep. When
-          the conversation ends it sleeps on it, and the next one recalls what
-          it wrote down.
+    <section class="border-border border-b">
+      <div class="mx-auto max-w-5xl px-6 pt-16 pb-16 sm:pt-24">
+        <h1 class="hero-title text-foreground max-w-3xl text-balance">Companions that remember.</h1>
+        <p class="text-muted-foreground mt-6 max-w-2xl text-lg leading-relaxed text-pretty">
+          Clanka is long-term memory for chat companions. After each exchange the companion's own
+          model decides, in character, what to keep. When the conversation ends it sleeps on it, and
+          the next one recalls what it wrote down.
         </p>
         <div class="mt-8 flex flex-wrap gap-3">
-          <LinkButton
-            href={withBase("/getting-started/")}
-            variant="primary"
-            size="lg"
-            icon
-          >
+          <LinkButton href={withBase("/getting-started/")} variant="primary" size="lg" icon>
             Get started
           </LinkButton>
           <LinkButton href={withBase("/cli/")} variant="secondary" size="lg">
@@ -126,7 +119,7 @@ const references = [
       </div>
     </section>
 
-    <section aria-labelledby="install-title" class="border-b border-border">
+    <section aria-labelledby="install-title" class="border-border border-b">
       <div class="mx-auto max-w-5xl px-6 py-16">
         <h2 id="install-title" class="section-title text-foreground">
           Install
@@ -134,11 +127,10 @@ const references = [
         <div class="mt-6 max-w-2xl">
           <Code code={installCommand} lang="sh" />
         </div>
-        <p class="mt-4 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-          Linux on x86_64 and arm64, and macOS on Apple Silicon. The script
-          checks the release against its checksums before it installs the{" "}
-          <code>clanka</code> CLI and the Hermes plugin. Later,{" "}
-          <code>clanka upgrade</code> installs the next release. Anywhere else,{" "}
+        <p class="text-muted-foreground mt-4 max-w-2xl text-sm leading-relaxed">
+          Linux on x86_64 and arm64, and macOS on Apple Silicon. The script checks the release
+          against its checksums before it installs the <code>clanka</code> CLI and the Hermes
+          plugin. Later, <code>clanka upgrade</code> installs the next release. Anywhere else,{" "}
           <a
             href={withBase("/getting-started/#build")}
             class="text-primary underline underline-offset-2 hover:decoration-2"
@@ -150,34 +142,30 @@ const references = [
       </div>
     </section>
 
-    <section aria-labelledby="companion-title" class="border-b border-border">
+    <section aria-labelledby="companion-title" class="border-border border-b">
       <div class="mx-auto grid max-w-5xl gap-10 px-6 py-16 lg:grid-cols-2">
         <div>
           <h2 id="companion-title" class="section-title text-foreground">
             A soul and a memory
           </h2>
-          <p class="mt-4 text-pretty leading-relaxed text-muted-foreground">
-            A companion is a <code>soul.md</code> plus an encrypted database of
-            what it remembers. The soul says who the companion is, how it talks,
-            what it cares about and which values it does not give up. The same
-            text decides what it keeps from a conversation.
+          <p class="text-muted-foreground mt-4 leading-relaxed text-pretty">
+            A companion is a <code>soul.md</code> plus an encrypted database of what it remembers.
+            The soul says who the companion is, how it talks, what it cares about and which values
+            it does not give up. The same text decides what it keeps from a conversation.
           </p>
-          <p class="mt-4 text-pretty leading-relaxed text-muted-foreground">
-            Everything stays on your machine. Only the conversation goes to the
-            model you choose.
+          <p class="text-muted-foreground mt-4 leading-relaxed text-pretty">
+            Everything stays on your machine. Only the conversation goes to the model you choose.
           </p>
         </div>
         <div>
           <h2 class="section-title text-foreground">What it is made of</h2>
           <ul class="mt-4 grid list-none gap-4 p-0">
             {parts.map((part) => (
-              <li class="m-0 rounded-lg bg-card p-4 shadow-sm ring ring-border">
-                <h3 class="m-0 text-base font-semibold leading-snug text-foreground">
+              <li class="bg-card ring-border m-0 rounded-lg p-4 shadow-sm ring">
+                <h3 class="text-foreground m-0 text-base leading-snug font-semibold">
                   {part.name}
                 </h3>
-                <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
-                  {part.body}
-                </p>
+                <p class="text-muted-foreground mt-1 text-sm leading-relaxed">{part.body}</p>
               </li>
             ))}
           </ul>
@@ -187,14 +175,13 @@ const references = [
 
     <section class="mx-auto max-w-5xl px-6 py-16">
       <h2 class="section-title text-foreground">Try it</h2>
-      <p class="mt-4 max-w-2xl text-pretty leading-relaxed text-muted-foreground">
-        Create a companion, write its persona, and talk to it where you already
-        talk.
+      <p class="text-muted-foreground mt-4 max-w-2xl leading-relaxed text-pretty">
+        Create a companion, write its persona, and talk to it where you already talk.
       </p>
       <Tabs syncKey="host" class="host-tabs mt-6 max-w-2xl">
         <TabItem label="Terminal">
           <Code code={terminalCommand} lang="sh" />
-          <p class="mt-4 text-sm leading-relaxed text-muted-foreground">
+          <p class="text-muted-foreground mt-4 text-sm leading-relaxed">
             <code>clanka chat</code> needs a{" "}
             <a
               href={withBase("/configuration/#model")}
@@ -202,13 +189,12 @@ const references = [
             >
               <code>[model]</code> in config.toml
             </a>
-            . Send <code>/sleep</code> to end the conversation and turn it into
-            memories.
+            . Send <code>/sleep</code> to end the conversation and turn it into memories.
           </p>
         </TabItem>
         <TabItem label="Hermes" hidden>
           <Code code={hermesCommand} lang="sh" />
-          <p class="mt-4 text-sm leading-relaxed text-muted-foreground">
+          <p class="text-muted-foreground mt-4 text-sm leading-relaxed">
             The profile is that companion and nothing else. See the{" "}
             <a
               href={withBase("/plugins/hermes/")}
@@ -221,7 +207,7 @@ const references = [
         </TabItem>
         <TabItem label="MCP" hidden>
           <Code code={mcpCommand} lang="sh" />
-          <p class="mt-4 text-sm leading-relaxed text-muted-foreground">
+          <p class="text-muted-foreground mt-4 text-sm leading-relaxed">
             Register it as a stdio server in any MCP host. See the{" "}
             <a
               href={withBase("/plugins/mcp/")}
@@ -239,17 +225,12 @@ const references = [
       <h2 class="section-title text-foreground">What it does</h2>
       <div class="mt-6 grid gap-4 sm:grid-cols-2">
         {features.map((feature) => (
-          <article class="rounded-lg bg-card p-5 shadow-sm ring ring-border">
-            <Icon
-              name={feature.icon}
-              class="mb-2.5 block h-6 w-6 text-primary"
-            />
-            <h3 class="m-0 text-base font-semibold leading-snug text-foreground">
+          <article class="bg-card ring-border rounded-lg p-5 shadow-sm ring">
+            <Icon name={feature.icon} class="text-primary mb-2.5 block h-6 w-6" />
+            <h3 class="text-foreground m-0 text-base leading-snug font-semibold">
               {feature.title}
             </h3>
-            <p class="mt-1.5 text-sm leading-relaxed text-muted-foreground">
-              {feature.body}
-            </p>
+            <p class="text-muted-foreground mt-1.5 text-sm leading-relaxed">{feature.body}</p>
           </article>
         ))}
       </div>
@@ -259,16 +240,14 @@ const references = [
       <h2 class="section-title text-foreground">Explore the docs</h2>
       <ul class="mt-6 grid list-none gap-x-8 gap-y-4 p-0 sm:grid-cols-2">
         {references.map((reference) => (
-          <li class="m-0 border-t border-border pt-3">
+          <li class="border-border m-0 border-t pt-3">
             <a
               href={withBase(reference.href)}
-              class="font-semibold text-foreground no-underline hover:text-primary"
+              class="text-foreground hover:text-primary font-semibold no-underline"
             >
               {reference.title}
             </a>
-            <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
-              {reference.body}
-            </p>
+            <p class="text-muted-foreground mt-1 text-sm leading-relaxed">{reference.body}</p>
           </li>
         ))}
       </ul>

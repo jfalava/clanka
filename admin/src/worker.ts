@@ -30,7 +30,6 @@ const ServerError = Schema.TaggedStruct("ServerError", { error: Schema.String })
 
 /** A read that fails says the database is out of reach; what went wrong goes to the logs. */
 const read = <A>(query: (db: D1Database) => Effect.Effect<A, Telemetry.StoreError>) =>
-  // oxlint-disable-next-line react-hooks/rules-of-hooks -- Bindings.use is an Effect service accessor, not a React hook.
   Bindings.use((env) => query(env.DB)).pipe(
     Effect.tapError((error) => Effect.logError("Telemetry read failed", error.cause)),
     Effect.mapError(() =>
