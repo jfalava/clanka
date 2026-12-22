@@ -78,6 +78,7 @@
         "@alchemy.run/frontend-frameworks": "catalog:iac",
         "@effect/platform-bun": "catalog:effect",
         "@effect/platform-node": "catalog:effect",
+        "@jfalava/router": "catalog:backend",
         "alchemy": "catalog:iac",
         "effect": "catalog:effect",
       },
@@ -104,23 +105,10 @@
         "vitest": "catalog:build",
       },
     },
-    "router": {
-      "name": "@clanka/router",
-      "dependencies": {
-        "hono": "catalog:backend",
-      },
-      "devDependencies": {
-        "@cloudflare/workers-types": "catalog:types",
-        "oxfmt": "catalog:build",
-        "oxlint": "catalog:build",
-        "tsrs": "catalog:build",
-        "vitest": "catalog:build",
-      },
-    },
   },
   "catalogs": {
     "backend": {
-      "hono": "4.13.23",
+      "@jfalava/router": "0.1.0",
     },
     "build": {
       "@cloudflare/oxlint-config": "0.3.0",
@@ -275,8 +263,6 @@
     "@clanka/iac": ["@clanka/iac@workspace:iac"],
 
     "@clanka/ingest": ["@clanka/ingest@workspace:ingest"],
-
-    "@clanka/router": ["@clanka/router@workspace:router"],
 
     "@cloudflare/nimbus-docs": ["@cloudflare/nimbus-docs@0.20.2", "", { "dependencies": { "@astrojs/markdown-satteri": "^0.4.7", "@astrojs/mdx": "~8.1.3", "@astrojs/sitemap": "3.7.4", "@clack/prompts": "^1.9.0", "@fontsource/stix-two-math": "^5.3.0", "@iconify/tools": "^5.0.14", "@iconify/types": "^2.0.0", "@iconify/utils": "^3.1.7", "@scalar/json-magic": "0.18.0", "@shikijs/transformers": "^4.6.0", "@shikijs/types": "^4.6.0", "@vercel/detect-agent": "1.2.7", "clsx": "^2.1.1", "cross-spawn": "7.0.6", "giget": "^3.3.1", "github-slugger": "^2.0.0", "hast-util-from-html": "^2.1.0", "hast-util-sanitize": "^5.0.2", "hast-util-to-html": "^9.0.6", "jsonc-parser": "^3.3.1", "mdast-util-from-markdown": "^2.0.3", "mdast-util-gfm": "^3.1.0", "mdast-util-math": "^3.0.0", "mdast-util-mdx": "^3.0.0", "mdast-util-to-markdown": "^2.2.3", "micromark-extension-gfm-autolink-literal": "^2.1.0", "micromark-extension-gfm-table": "^2.1.2", "mri": "^1.2.0", "picomatch": "^4.0.7", "satteri": "^0.11.7", "semver": "^7.8.6", "shiki": "^4.6.0", "tailwind-merge": "^3.7.0", "temml": "^0.14.0", "typescript": "^5.9.3", "vite": "^8.0.13", "yaml": "^2.9.1" }, "peerDependencies": { "@modelcontextprotocol/server": ">=2.3.0 <3.0.0", "@resvg/resvg-js": ">=2.6.2 <3.0.0", "@scalar/openapi-parser": ">=0.10.0 <1.0.0", "astro": ">=7.2.10 <8.0.0", "openapi-sampler": ">=1.5.0", "react": ">=19.0.0", "react-dom": ">=19.0.0", "satori": "^0.26.0 || ^0.63.2" }, "optionalPeers": ["@modelcontextprotocol/server", "@resvg/resvg-js", "@scalar/openapi-parser", "openapi-sampler", "react", "react-dom", "satori"], "bin": { "nimbus-docs": "dist/cli/index.js" } }, "sha512-e7SQzEddvB8OPgaow4B0vjQF/chGTVuC5ZzCz0X34DBuvgEpBWettC5aWCncyc4M45ZJjMm6Q3bDWgA2xF2Zmw=="],
 
@@ -475,6 +461,8 @@
     "@img/sharp-win32-ia32": ["@img/sharp-win32-ia32@0.35.6", "", { "os": "win32", "cpu": "ia32" }, "sha512-c/6yly6sQDY0C4f95WJ798K6pkzVETMrxCoWeaZAS7G/GKdQAgJXZZ410KhTle0xsmVYn1APJgiuSERRIgX4FQ=="],
 
     "@img/sharp-win32-x64": ["@img/sharp-win32-x64@0.35.6", "", { "os": "win32", "cpu": "x64" }, "sha512-EUgDbmorr4LYwGXHxhioVad3HkCu3kFVuuDzIQqEKrk6XwOCxXEIgqQchMdZpzfb1rnWLa/jDlC2ZLU5hz6zNQ=="],
+
+    "@jfalava/router": ["@jfalava/router@0.1.0", "", { "dependencies": { "valibot": "1.6.0" } }, "sha512-0iFumSDFbNFuVtdv5ocizVS66p7tRstEb6agRiVbGq4J2vh9HcCmKUeU0roRS4UIUxi5A8d+ItLeZXtFQTZgIw=="],
 
     "@jfalava/ts-standard": ["@jfalava/ts-standard@0.7.0", "", { "peerDependencies": { "@oxlint/plugins": "^1.95.0" }, "bin": { "ts-standard": "src/cli.ts" } }, "sha512-la4HJducEiD/lMWMkwVejWyrfct/mSuIetwsr0C0H0XHIfy2iEO6KaQ4J03HNZWqO9n6Pq1UygwN+0VUV7icnQ=="],
 
@@ -974,8 +962,6 @@
 
     "hex-rgb": ["hex-rgb@4.3.0", "", {}, "sha512-Ox1pJVrDCyGHMG9CFg1tmrRUMRPRsAWYc/PinY0XzJU4K7y7vjNoLKIQ7BR5UJMCxNN8EM1MNDmHWA/B3aZUuw=="],
 
-    "hono": ["hono@4.13.23", "", {}, "sha512-OS90dj7dcsftEEWCOef8jRbnHE5lbrOq0hNRqjSyPsOnaGZvvfof1KS05hQNb4kUOCfDq1mG3PmHoX37DMnHQg=="],
-
     "html-escaper": ["html-escaper@3.0.3", "", {}, "sha512-RuMffC89BOWQoY0WKGpIhn5gX3iI54O6nRA0yC124NYVtzjmFWBIiFd8M0x+ZdX0P9R4lADg1mgP8C7PxGOWuQ=="],
 
     "html-void-elements": ["html-void-elements@3.0.0", "", {}, "sha512-bEqo66MRXsUGxWHV5IP0PUiAWwoEjba4VCzg0LjFJBpchPaTfyfCKTG6bc5F8ucKec3q5y6qOdGyYTSBEvhCrg=="],
@@ -1327,6 +1313,8 @@
     "unist-util-visit-parents": ["unist-util-visit-parents@6.1.0", "", { "dependencies": { "@types/unist": "^3.0.0", "unist-util-is": "^6.0.0" } }, "sha512-vKXxz6O38sKDj1mtx/k2cWvkkFBuYGx6uGrlzBkVeWCRF/F8sdI0j3Wbkz/5rVNRRuVc8UrgRdbCxNhmYXgP3w=="],
 
     "unstorage": ["unstorage@1.17.6", "", { "dependencies": { "anymatch": "^3.1.3", "chokidar": "^5.0.0", "destr": "^2.0.5", "h3": "^1.15.11", "lru-cache": "^11.5.3", "node-fetch-native": "^1.6.7", "ofetch": "^1.5.1", "ufo": "^1.6.4" }, "peerDependencies": { "@azure/app-configuration": "^1.8.0", "@azure/cosmos": "^4.2.0", "@azure/data-tables": "^13.3.0", "@azure/identity": "^4.6.0", "@azure/keyvault-secrets": "^4.9.0", "@azure/storage-blob": "^12.26.0", "@capacitor/preferences": "^6 || ^7 || ^8", "@deno/kv": ">=0.9.0", "@netlify/blobs": "^6.5.0 || ^7.0.0 || ^8.1.0 || ^9.0.0 || ^10.0.0 || ^11.0.0", "@planetscale/database": "^1.19.0", "@upstash/redis": "^1.34.3", "@vercel/blob": ">=0.27.1", "@vercel/functions": "^2.2.12 || ^3.0.0", "@vercel/kv": "^1 || ^2 || ^3", "aws4fetch": "^1.0.20", "db0": ">=0.2.1", "idb-keyval": "^6.2.1", "ioredis": "^5.4.2", "uploadthing": "^7.4.4" }, "optionalPeers": ["@azure/app-configuration", "@azure/cosmos", "@azure/data-tables", "@azure/identity", "@azure/keyvault-secrets", "@azure/storage-blob", "@capacitor/preferences", "@deno/kv", "@netlify/blobs", "@planetscale/database", "@upstash/redis", "@vercel/blob", "@vercel/functions", "@vercel/kv", "aws4fetch", "db0", "idb-keyval", "ioredis", "uploadthing"] }, "sha512-gjKtcmn/KwZuJZO9o2sc0esAQnhmTw0LviDHwevTXbJMYs0dRTp8ZEEWXHU0vTpzbN3cA0yxlTeyXssMp3zDqw=="],
+
+    "valibot": ["valibot@1.6.0", "", { "peerDependencies": { "typescript": ">=5" }, "optionalPeers": ["typescript"] }, "sha512-r8Cpu38zehdfONp8KbtWDDAFR3S3sklmSm0hAn61yC5WUKJvMr4LTds+c3kQqkjw4bKliHlo29doqZk0mbiTXQ=="],
 
     "verkit": ["verkit@0.5.0", "", {}, "sha512-u4J1hr6Y+C/hit34GwL3eIcUf3wngT8TlYUjK7tk0jxydKLAq3sYvifjdTDA6U3KCKRcQCQDGf/srjxfZF3l7g=="],
 

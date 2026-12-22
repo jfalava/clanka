@@ -7,8 +7,7 @@
       "admin",
       "docs",
       "iac",
-      "ingest",
-      "router"
+      "ingest"
     ],
     "catalogs": {
       "effect": {
@@ -39,7 +38,7 @@
         "vitest": "5.1.2"
       },
       "backend": {
-        "hono": "4.13.23"
+        "@jfalava/router": "0.1.0"
       },
       "ui": {
         "@foldkit/ui": "0.171.1",

@@ -1,4 +1,4 @@
-// clanka-admin: the telemetry console at clanka.jfa.dev/admin. The router (router/) sends it
+// clanka-admin: the telemetry console at clanka.jfa.dev/admin. The router (iac/src/routes.ts) sends it
 // every /admin request over a service binding, which skips the platform's asset routing, so this
 // Worker serves the page's files from ASSETS itself and answers /admin/api with the reads in
 // src/api.ts, after checking the request came through Cloudflare Access.

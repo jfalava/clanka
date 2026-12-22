@@ -361,6 +361,13 @@ export const packages = [
     "excerpt": ""
   },
   {
+    "name": "@jfalava/router",
+    "version": "0.1.0",
+    "license": "MIT",
+    "licenseUrl": "https://github.com/jfalava/router/blob/main/LICENSE",
+    "excerpt": "MIT License\nCopyright (c) 2026 jfalava\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
+  },
+  {
     "name": "@jfalava/ts-standard",
     "version": "0.7.0",
     "license": "MIT",
@@ -450,13 +457,6 @@ export const packages = [
     "license": "MIT",
     "licenseUrl": "https://github.com/foldkit/foldkit/blob/main/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2025 Devin Jameson\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
-  },
-  {
-    "name": "hono",
-    "version": "4.13.23",
-    "license": "MIT",
-    "licenseUrl": "https://github.com/honojs/hono/blob/main/LICENSE",
-    "excerpt": "MIT License\nCopyright (c) 2021 - present, Yusuke Wada and Hono contributors\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
   },
   {
     "name": "lucide",
