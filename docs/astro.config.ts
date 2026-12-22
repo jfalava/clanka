@@ -93,6 +93,7 @@ const nimbusConfig = defineNimbusConfig({
       "licenses",
     ],
   },
+  socialImage: "/og.jpg",
   socialImageAlt: "Clanka documentation preview",
 });
 
