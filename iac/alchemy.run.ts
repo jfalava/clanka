@@ -38,12 +38,13 @@ const ClankaDocs = Cloudflare.Website.StaticSite("ClankaDocs", {
 });
 
 // Where the diagnostics events of installs that opted in are kept (`clanka
-// diagnostics send`): numbers and fixed words, never anything said.
+// diagnostics send`): numbers and fixed words, never anything said. Kept when
+// the stack is destroyed.
 export const Diagnostics = Cloudflare.D1.Database("Diagnostics", {
   name: `${config.name}-diagnostics`,
   primaryLocationHint: "weur",
   migrations: "../ingest/migrations",
-});
+}).pipe(retain());
 
 // The endpoint those installs post to (ingest/). It takes a token per sender,
 // let in by a row with its hash (see ingest/migrations/0001_events.sql), and
