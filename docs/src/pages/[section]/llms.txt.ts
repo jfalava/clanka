@@ -19,6 +19,7 @@
 import { getIndexedTopLevel } from "@cloudflare/nimbus-docs";
 import type { IndexedEntry } from "@cloudflare/nimbus-docs";
 import { config } from "virtual:nimbus/config";
+
 import { withBase } from "../../lib/urls";
 
 export const prerender = true;

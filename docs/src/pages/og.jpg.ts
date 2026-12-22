@@ -1,4 +1,5 @@
 import { config } from "virtual:nimbus/config";
+
 import { drawCard } from "./og/_card";
 
 export const prerender = true;
@@ -11,6 +12,6 @@ export async function GET() {
       title: config.title,
       description: config.description,
     }),
-    { headers: { "Content-Type": "image/png" } },
+    { headers: { "Content-Type": "image/jpeg" } },
   );
 }

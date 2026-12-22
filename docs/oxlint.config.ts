@@ -2,7 +2,8 @@ import { defineConfig } from "oxlint";
 
 import { agentIgnores, base } from "../oxlint.config.ts";
 
-// oxlint cannot parse .astro, .md or .mdx files; ESLint and nimbus-docs lint them.
+// oxlint lints .astro frontmatter and scripts; it cannot parse .md or .mdx files, which
+// nimbus-docs lints.
 export default defineConfig({
   ...base,
   ignorePatterns: [
@@ -12,10 +13,11 @@ export default defineConfig({
     "dist/**",
     ".astro/**",
     ".nimbus/**",
-    "**/*.astro",
     "**/*.mdx",
     "**/*.md",
   ],
+  // .astro frontmatter runs on the server and its scripts in the browser.
+  env: { ...base.env, browser: true },
   globals: {
     Astro: "readonly",
     Fragment: "readonly",

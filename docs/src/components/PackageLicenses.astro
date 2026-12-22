@@ -7,6 +7,7 @@
 import Icon from "@cloudflare/nimbus-docs/components/Icon.astro";
 import { Badge } from "@jfalava/ui-astro/ui/badge";
 import { LinkButton } from "@jfalava/ui-astro/ui/link-button";
+
 import { crates, packages } from "@/lib/licenses";
 
 interface Props {
@@ -17,21 +18,13 @@ interface Props {
 const { list } = Astro.props;
 const items = list === "crates" ? crates : packages;
 const label =
-  list === "crates"
-    ? "Rust crates and their licenses"
-    : "JavaScript packages and their licenses";
+  list === "crates" ? "Rust crates and their licenses" : "JavaScript packages and their licenses";
 ---
 
-<section
-  class="my-6 rounded-lg bg-card px-6 py-2 shadow-sm ring ring-border"
-  aria-label={label}
->
+<section class="bg-card ring-border my-6 rounded-lg px-6 py-2 shadow-sm ring" aria-label={label}>
   {items.map((pkg) => (
-    <details
-      name={`licenses-${list}`}
-      class="group border-b border-border last:border-b-0"
-    >
-      <summary class="flex cursor-pointer list-none items-center justify-between gap-3 py-4 hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+    <details name={`licenses-${list}`} class="group border-border border-b last:border-b-0">
+      <summary class="hover:text-primary focus-visible:outline-ring flex cursor-pointer list-none items-center justify-between gap-3 py-4 focus-visible:outline-2 focus-visible:outline-offset-3 [&::-webkit-details-marker]:hidden">
         <span class="flex min-w-0 flex-wrap items-center gap-2">
           <span class="font-medium [overflow-wrap:anywhere]">{pkg.name}</span>
           <Badge text={pkg.license} />
@@ -43,7 +36,7 @@ const label =
         />
       </summary>
       <div class="flex flex-col items-start gap-4 pb-6">
-        <p class="m-0 text-sm leading-normal whitespace-pre-wrap text-muted-foreground italic [overflow-wrap:anywhere]">
+        <p class="text-muted-foreground m-0 text-sm leading-normal [overflow-wrap:anywhere] whitespace-pre-wrap italic">
           {pkg.excerpt || "See the full license for this project's terms."}
         </p>
         <LinkButton

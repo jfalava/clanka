@@ -25,8 +25,7 @@ hermes/clanka     the Hermes Agent plugin
 
 The Bun workspace is the root `package.json`. One Alchemy stack deploys all of it:
 
-- `iac`: `iac/alchemy.run.ts` is the stack; `iac/src/deploy-config.ts` reads the deploy config that decides a deployment's hostname, its Access application and whether it has the docs and the console.
-- `router`: `router/src/index.ts`, the only Worker with a hostname. It sends `/ingest` to `ingest`, `/admin` to `admin` and everything else to the docs, over service bindings.
+- `iac`: `iac/alchemy.run.ts` is the stack; `iac/src/deploy-config.ts` reads the deploy config that decides a deployment's hostname, its Access application and whether it has the docs and the console. The stack also deploys the router, the only Worker with a hostname: the npm package `@jfalava/router`, with the route table in `iac/src/routes.ts`. It sends `/ingest` to `ingest`, `/admin` to `admin` and everything else to the docs, over service bindings.
 - `ingest`: `ingest/src/index.ts`, the diagnostics endpoint. It checks the sender's token and keeps events in D1 (schema in `ingest/migrations/`).
 - `admin`: the telemetry console. `admin/src/worker.ts` serves the page (`admin/src/main.ts`) and its read API (`admin/src/api.ts`) after the Access check in `admin/src/server/access.ts`.
 - `docs`: the Nimbus (Astro) site. The CLI pages in `docs/src/content/docs/cli/` mirror `clanka help`, `docs/src/content/docs/cli/rpc.mdx` documents the protocol, and `docs/src/pages/install.sh.ts` and `install.ps1.ts` serve `hermes/install.sh` and `hermes/install.ps1`.
@@ -50,6 +49,7 @@ The Bun workspace is the root `package.json`. One Alchemy stack deploys all of i
 - config.toml and the embedding model files: read by `crates/cli/src/setup.rs`; `clanka init` and `clanka embedding` download the model.
 - The diagnostics log, diagnostics.jsonl in the data directory: the core emits events, `crates/cli/src/diagnostics.rs` appends them and, only when config.toml has `[diagnostics.upload]`, sends them to `ingest`.
 - The `clanka-diagnostics` D1 database: `ingest` writes it, `admin` only reads it.
+- The `clanka-router-blocklist` KV namespace: the countries and crawlers the router turns away. The owner edits it in the Cloudflare dashboard; the router only reads it, and no deploy writes to it.
 
 ## Entry points
 
@@ -68,5 +68,5 @@ The Bun workspace is the root `package.json`. One Alchemy stack deploys all of i
 - clanka writes a soul.md only when the user types `/ooc apply <n> soul … confirm`, keeping the old file beside it, and never runs git. It never writes the Markdown of a lore entry.
 - A diagnostics event holds no text that was said, remembered or written by a model: `Event` has only numbers, yes/no and fixed words. Nothing leaves the machine without `[diagnostics.upload]`.
 - The app opens no database and no keychain; it only talks to `clanka rpc`, which listens on no port.
-- `admin` never writes to D1, and only `router` has a hostname.
+- `admin` never writes to D1, and only the router has a hostname.
 - The Rust build reads nothing from the Bun workspace.

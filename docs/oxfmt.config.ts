@@ -4,13 +4,12 @@ import { fmtBase, skippedDocs } from "../oxfmt.config.ts";
 
 export default defineConfig({
   ...fmtBase,
-  // Prettier formats src/ (see the format script). .nimbus/ is written by the Nimbus build,
-  // which would undo any formatting.
+  // `.astro` files format through the optional @astrojs/compiler-rs peer.
+  astro: true,
+  // `licenses:check` compares src/lib/licenses.ts byte for byte with what `licenses` writes.
+  // .nimbus/ is written by the Nimbus build, which would undo any formatting.
   ignorePatterns: [
-    "src/**",
-    "*.astro",
-    "**/*.astro",
-    "*.mdx",
+    "src/lib/licenses.ts",
     "*.md",
     ".nimbus/**",
     "dist/**",

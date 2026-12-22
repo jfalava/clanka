@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/@effect/tsgo/schema.json",
-  // Shared by every TypeScript workspace except docs, which extends Astro's base as well
-  // and is typechecked by `astro check`.
+  // Shared by every TypeScript workspace. docs extends Astro's base as well, and its typecheck
+  // reads .astro files through docs/tsconfig.astro.json.
   "compilerOptions": {
     "target": "ES2023",
     "lib": ["ES2023"],

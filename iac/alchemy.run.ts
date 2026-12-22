@@ -1,8 +1,12 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { defineRouter } from "@jfalava/router";
 import * as Alchemy from "alchemy";
+import { adopt } from "alchemy/AdoptPolicy";
+import { retain } from "alchemy/RemovalPolicy";
 import * as Effect from "effect/Effect";
 
 import { loadDeployConfig } from "./src/deploy-config";
+import { routerTable } from "./src/routes";
 
 // Which hostname, and whether the docs and the console are part of it: see
 // src/deploy-config.ts and README.md. Without a deploy config, the stack is the
@@ -82,11 +86,26 @@ const ClankaAdmin = (access: NonNullable<typeof config.access>) =>
     },
   });
 
-// The deployment's hostname (router/): /ingest is the endpoint, /admin the
-// console, the rest is the docs; a part left out answers 404.
+// The countries and crawlers the router turns away, edited in the Cloudflare
+// dashboard; a deploy never writes to it. Kept with its lists when the stack is
+// destroyed, and taken up again by the next deploy under the same name.
+const RouterBlocklist = Cloudflare.KV.Namespace("RouterBlocklist", {
+  title: `${config.name}-router-blocklist`,
+}).pipe(adopt(true), retain());
+
+const services = {
+  INGEST: Ingest,
+  // oxlint-disable-next-line quality/no-conditional-empty-object-spread -- the deployed bindings; a rewrite cannot be checked without a plan against Cloudflare.
+  ...(config.access ? { ADMIN: ClankaAdmin(config.access) } : {}),
+  // oxlint-disable-next-line quality/no-conditional-empty-object-spread -- the deployed bindings; a rewrite cannot be checked without a plan against Cloudflare.
+  ...(config.docs ? { DOCS: ClankaDocs } : {}),
+};
+
+// The deployment's hostname: the npm package @jfalava/router, with the routes in
+// src/routes.ts. A part left out answers 404.
 export const Router = Cloudflare.Worker("Router", {
   name: `${config.name}-router`,
-  main: "../router/src/index.ts",
+  main: import.meta.resolve("@jfalava/router/worker"),
   // `null` with no domain, so none stays attached (see ClankaDocs).
   domain: config.domain ?? null,
   workersDev: config.domain === undefined,
@@ -95,11 +114,9 @@ export const Router = Cloudflare.Worker("Router", {
     date: "2026-11-10",
   },
   env: {
-    INGEST: Ingest,
-    // oxlint-disable-next-line quality/no-conditional-empty-object-spread -- the deployed bindings; a rewrite cannot be checked without a plan against Cloudflare.
-    ...(config.access ? { ADMIN: ClankaAdmin(config.access) } : {}),
-    // oxlint-disable-next-line quality/no-conditional-empty-object-spread -- the deployed bindings; a rewrite cannot be checked without a plan against Cloudflare.
-    ...(config.docs ? { DOCS: ClankaDocs } : {}),
+    ...services,
+    ROUTER: defineRouter(services, routerTable),
+    ROUTER_BLOCKLIST: RouterBlocklist,
   },
 });
 

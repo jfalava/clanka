@@ -138,9 +138,9 @@ A profile that fails is named, the rest are still done, and the command
 fails.
 
 <Aside type="caution">
-  Where systemd runs the `hermes-gateway` and `hermes-serve` units, the restart
-  is `systemctl --user restart`, which interrupts live sessions without asking.
-  Otherwise it is `hermes gateway restart`, which asks first.
+  Where systemd runs the `hermes-gateway` and `hermes-serve` units, the restart is `systemctl --user
+  restart`, which interrupts live sessions without asking. Otherwise it is `hermes gateway restart`,
+  which asks first.
 </Aside>
 
 ### `--no-restart`
@@ -165,8 +165,8 @@ disk. Run it after [`clanka doctor restore`](/cli/doctor/#restore), or a
 until then a gateway that had the companion open answers nothing from it.
 
 <Aside type="caution">
-  It restarts every companion's conversations on this machine, and cuts any that
-  are live without asking.
+  It restarts every companion's conversations on this machine, and cuts any that are live without
+  asking.
 </Aside>
 
 Where systemd runs them, it is `systemctl --user restart` of the running

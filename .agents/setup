@@ -80,7 +80,7 @@ if ! grep -Fqx "$marker" "$HOME/.bash_profile" 2>/dev/null; then
     } >> "$HOME/.bash_profile"
 fi
 
-# The TypeScript workspaces (admin, docs, iac, ingest, router, web). Bun's
+# The TypeScript workspaces (admin, docs, iac, ingest, web). Bun's
 # version is the one in package.json's packageManager. `bun install` runs the
 # root `prepare`, which patches tsrs and oxlint with the Effect builds.
 bun_version=$(python3 -c 'import json; print(json.load(open("package.json"))["packageManager"].removeprefix("bun@"))')

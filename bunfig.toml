@@ -5,6 +5,8 @@ minimumReleaseAge = 86400
 minimumReleaseAgeExcludes = [
   # ts-standard; a release would otherwise wait a day before it installs.
   "@jfalava/ts-standard",
+  # The router Worker, from jfalava/router.
+  "@jfalava/router",
   "@jfalava/ui-astro",
   "@jfalava/ui-brand",
   "@jfalava/ui-og",
