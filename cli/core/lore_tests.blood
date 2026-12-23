@@ -153,10 +153,10 @@ test "everything one companion added since a time is struck, what a digest folde
             put(l, "mill.md", MOONROT.replace("rot", "mill"))?
             l.append("moonrot", [said(1, .Note, "w", "before"), said(2, .Deed, "w", "folded"), said(3, .Note, "n", "another's"), said(4, .Digest, "w", "all of it"), said(5, .Note, "w", "after")], .None)?
             l.append("mill", [said(6, .Note, "w", "elsewhere")], .None)?
-            assert l.strike_by("w", 2)? == 4
+            assert l.strike_by("w", 2, true)? == 4 && l.strike_by("w", 2, false)? == 4
             assert l.entry("moonrot")? is .Some(e) && [s.text.clone() for s in e.view().lines] == ["another's", "before"] && e.view().digest is .None
             assert l.entry("mill")? is .Some(m) && m.view().lines.is_empty()
-            assert l.strike_by("w", 2)? == 0
+            assert l.strike_by("w", 2, false)? == 0
         }?
     }
 }

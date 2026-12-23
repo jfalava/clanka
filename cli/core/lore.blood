@@ -293,9 +293,12 @@ pub fn Lore.start(l: Lore, id: str, title: Option<str>) -> bool needs { std.sys.
     let named = title ?? if stub is .Some(e) { e.title.clone() } else { id[directory(id).len()..].clone().replace("-", " ") }
     try { std.sys.Fs.make_dir_all(l.dir)? } catch { e => fail clanka.core.Error.Io { path: l.dir.clone(), why: e.kind.message() } }
     let kept = l.is_repository() || l.git([], ["init", "-q"])
-    l.write(id, "+++\ntitle = ${toml.format_toml_string(named)}\naliases = []\n+++\n\n")?
+    l.write(id, blank(named))?
     kept
 }
+
+/// The file of an entry nobody has written yet: its frontmatter, to fill in.
+pub fn blank(title: str) -> str { "+++\ntitle = ${toml.format_toml_string(title)}\naliases = []\n+++\n\n" }
 
 /// An entry with its ledger, or none when there is neither file.
 pub fn Lore.entry(l: Lore, id: str) -> Option<Entry> needs { std.sys.Fs } fails { clanka.core.Error } {
@@ -403,8 +406,8 @@ pub fn Lore.strike(l: Lore, id: str, reference: str) -> Line needs { clanka.core
 
 /// Strikes everything the companion `by` added at `since` or later, in every
 /// entry, and says how many lines that was. A line a digest folded goes too:
-/// it would be back once the digest is struck.
-pub fn Lore.strike_by(l: Lore, by: str, since: i64) -> u64 needs { clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process } fails { clanka.core.Error } {
+/// it would be back once the digest is struck. A dry one only counts them.
+pub fn Lore.strike_by(l: Lore, by: str, since: i64, dry: bool) -> u64 needs { clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process } fails { clanka.core.Error } {
     let all: Vec<(str, Vec<Line>)> = []
     // Every entry is read before anything is struck.
     for id in l.ids()? {
@@ -415,7 +418,7 @@ pub fn Lore.strike_by(l: Lore, by: str, since: i64) -> u64 needs { clanka.core.N
     }
     let done: u64 = 0
     for (id, strikes) in all {
-        l.append(id, strikes, .None)?
+        if !dry { l.append(id, strikes, .None)? }
         done += strikes.len()
     }
     done

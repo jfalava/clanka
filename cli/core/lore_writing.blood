@@ -233,15 +233,16 @@ pub struct LoreNote {
     pub provenance: clanka.core.lore.Provenance
     /// The ledger line that shares it; none for one it keeps to itself.
     pub released: Option<str>
+    pub created_at: i64
 }
 
 /// The companion's notes, newest first, on one entry or on all of them.
 pub fn Companion.lore_notes(c: Companion, entry: Option<str>) -> Vec<LoreNote> needs { std.sys.Fs } fails { Error } {
     let out: Vec<LoreNote> = []
-    for r in rows(c.db, "SELECT id, entry, text, provenance, released_line FROM lore_notes ORDER BY id DESC", [])? {
+    for r in rows(c.db, "SELECT id, entry, text, provenance, released_line, created_at FROM lore_notes ORDER BY id DESC", [])? {
         let about = text(r, 1)?
         if entry is .Some(id) { if about != id { continue } }
-        out.push(LoreNote { id: int(r, 0)?, entry: about, text: text(r, 2)?, provenance: clanka.core.lore.provenance(text(r, 3)?) ?? .WorkedOut, released: opt_text(r, 4)? })
+        out.push(LoreNote { id: int(r, 0)?, entry: about, text: text(r, 2)?, provenance: clanka.core.lore.provenance(text(r, 3)?) ?? .WorkedOut, released: opt_text(r, 4)?, created_at: int(r, 5)? })
     }
     out
 }

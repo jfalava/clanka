@@ -171,6 +171,107 @@ pub struct Lint {
     pub notes: Vec<str>
 }
 
+/// A file to edit, and the hash a save sends back to say what it started from.
+@derive(std.Json)
+pub struct FileText { pub path: str, pub text: str, pub hash: str }
+
+@derive(std.Json)
+pub struct SoulEdit { pub companion: str, pub text: str, pub base: str }
+@derive(std.Json)
+pub struct SoulWritten { pub hash: str, pub lint: Lint }
+
+@derive(std.Json)
+pub struct Settled { pub changed: bool }
+@derive(std.Json)
+pub struct Forked { pub archived: str, pub id: str }
+
+@derive(std.Json)
+pub struct OfEntry { pub entry: str }
+@derive(std.Json)
+pub struct NewEntry { pub entry: str, pub title: Option<str> = .None }
+@derive(std.Json)
+pub struct EntryEdit { pub entry: str, pub text: str, pub base: Option<str> = .None }
+@derive(std.Json)
+pub struct OfLine { pub entry: str, pub line: str }
+@derive(std.Json)
+pub struct StrikeBy { pub companion: str, pub since: i64, pub dry_run: bool = false }
+@derive(std.Json)
+pub struct OfNotes { pub companion: str, pub entry: Option<str> = .None }
+@derive(std.Json)
+pub struct OfNote { pub companion: str, pub note: i64 }
+
+@derive(std.Json)
+pub struct LoreListed {
+    pub id: str
+    pub title: Option<str> = .None
+    pub standing: u64 = 0
+    pub stub: bool = false
+    pub sealed: bool = false
+    pub error: Option<str> = .None
+}
+@derive(std.Json)
+pub struct LoreIndex { pub dir: str, pub entries: Vec<LoreListed>, pub unread: Vec<str> }
+
+@derive(std.Json)
+pub struct LoreLine {
+    pub id: str
+    pub short: str
+    pub kind: str
+    pub by: str
+    pub name: str
+    pub provenance: Option<str>
+    pub at: i64
+    pub text: str
+}
+
+pub fn lore_line(l: clanka.core.lore.Line) -> LoreLine {
+    LoreLine { id: l.id.clone(), short: l.short(), kind: l.kind.text(), by: l.by.clone(), name: l.name.clone(), provenance: if l.provenance is .Some(p) { .Some(p.text()) } else { .None }, at: l.at, text: l.text.clone() }
+}
+
+@derive(std.Json)
+pub struct Anchored { pub line: LoreLine, pub quote: str }
+
+@derive(std.Json)
+pub struct LoreEntry {
+    pub id: str
+    pub title: str
+    pub text: str
+    pub stub: bool
+    pub sealed: bool
+    pub digest: Option<LoreLine>
+    pub anchored: Vec<Anchored>
+    pub lines: Vec<LoreLine>
+    pub struck: u64
+    pub unreadable: u64
+    pub file: FileText
+}
+
+@derive(std.Json)
+pub struct LoreCreated { pub path: str, pub git: bool }
+@derive(std.Json)
+pub struct LoreWritten { pub hash: str }
+/// An error keeps companions from reading the lore.
+@derive(std.Json)
+pub struct LoreLint { pub errors: Vec<str>, pub warnings: Vec<str>, pub entries: u64 }
+@derive(std.Json)
+pub struct Struck { pub line: LoreLine }
+@derive(std.Json)
+pub struct StruckBy { pub struck: u64 }
+
+@derive(std.Json)
+pub struct LoreNote {
+    pub id: i64
+    pub entry: str
+    pub text: str
+    pub provenance: str
+    pub released: Option<str>
+    pub created_at: i64
+}
+
+pub fn lore_note(n: clanka.core.LoreNote) -> LoreNote {
+    LoreNote { id: n.id, entry: n.entry.clone(), text: n.text.clone(), provenance: n.provenance.text(), released: n.released.clone(), created_at: n.created_at }
+}
+
 @derive(std.Json)
 pub struct TidyHead { pub kind: str, pub name: str = "", pub soul: str = "", pub dir: str = "" }
 

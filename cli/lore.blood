@@ -88,12 +88,11 @@ pub fn show(mut t: clanka.term.Term, id: str) needs { clanka.term.Machine } fail
     if struck > 0 || e.bad_lines > 0 { t.print("\n$struck struck, ${e.bad_lines} unreadable ledger lines.") }
 }
 
-/// False when it found an error.
-pub fn lint(mut t: clanka.term.Term) -> bool needs { clanka.term.Machine } fails { clanka.engine.Failed } {
-    let lore = here()?
-    let errors = [p.text.clone() for p in clanka.done(try lore.problems())?]
+/// Every problem in the lore, and in what the souls here grant of it.
+pub fn checked(lore: clanka.core.lore.Lore) -> clanka.wire.LoreLint needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { clanka.core.Error, clanka.engine.Failed } {
+    let errors = [p.text.clone() for p in lore.problems()?]
     let warnings: Vec<str> = []
-    let ids = clanka.done(try lore.ids())?
+    let ids = lore.ids()?
     for id in ids {
         // One that can't be read is an error above.
         let read = try lore.entry(id)
@@ -111,10 +110,19 @@ pub fn lint(mut t: clanka.term.Term) -> bool needs { clanka.term.Machine } fails
     } else if !lore.has_git() {
         warnings.push("${lore.dir} is not a git repository, or git is not installed: changes to the lore are not kept on record")
     }
-    for e in errors { t.print("error: $e") }
-    for w in warnings { t.print("warning: $w") }
-    if errors.is_empty() && warnings.is_empty() { t.print("${ids.len()} entries, all well.") }
-    errors.is_empty()
+    clanka.wire.LoreLint { errors, warnings, entries: ids.len() }
+}
+
+/// False when it found an error.
+pub fn lint(mut t: clanka.term.Term) -> bool needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+    let found = try { checked(here()?)? } catch {
+        clanka.engine.Failed { message, .. } => fail clanka.engine.failed(message)
+        e => fail clanka.engine.failed(e.message())
+    }
+    for e in found.errors { t.print("error: $e") }
+    for w in found.warnings { t.print("warning: $w") }
+    if found.errors.is_empty() && found.warnings.is_empty() { t.print("${found.entries} entries, all well.") }
+    found.errors.is_empty()
 }
 
 /// A released note's line as `clanka lore strike` takes it.
@@ -150,7 +158,7 @@ pub fn strike(mut t: clanka.term.Term, id: str, line: str) needs { clanka.term.M
 pub fn strike_by(mut t: clanka.term.Term, soul: str, since: str) needs { clanka.term.Machine, clanka.core.Now, clanka.core.Seeds } fails { clanka.engine.Failed } {
     let from = clanka.since(since)?
     let traits = clanka.done(try clanka.core.soul.load(soul))?.traits
-    let struck = clanka.done(try here()?.strike_by(traits.id, from))?
+    let struck = clanka.done(try here()?.strike_by(traits.id, from, false))?
     t.print("Struck $struck lines ${traits.name} added.")
 }
 

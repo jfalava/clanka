@@ -25,6 +25,8 @@ const CANCELLED: i64 = -32800
 const NOT_FOUND: i64 = -32001
 /// Not as things stand: not frozen, seared, archived.
 const REFUSED: i64 = -32002
+/// The file an edit started from has changed: read it again, then save.
+const STALE: i64 = -32003
 /// The vectors are another embedding model's: `doctor.reembed` rebuilds them.
 const REEMBED: i64 = -32004
 
@@ -139,7 +141,7 @@ priv fn on<T: std.Clone>(r: Asked, companion: str, work: |mut clanka.core.Compan
 }
 
 /// What answering takes.
-pub bundle Desk = { App, clanka.Memory, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process }
+pub bundle Desk = { App, clanka.Memory, clanka.core.Seeds, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process }
 
 /// The answer to one request, as JSON.
 pub fn answer(r: Asked) -> str needs { Desk } fails { Refusal, clanka.core.Error } {
@@ -219,7 +221,153 @@ pub fn answer(r: Asked) -> str needs { Desk } fails { Refusal, clanka.core.Error
         }
         "doctor.restore" => std.json.encode(restore(r, r.of<clanka.wire.OfSnapshot>()?)?)
         "doctor.reembed" => std.json.encode(reembed(r, r.of<clanka.wire.Of>()?.companion)?)
+        "soul.lint" => {
+            let (_, soul) = soul_of(r.of<clanka.wire.Of>()?.companion)?
+            std.json.encode(clanka.lint.on_this_machine(soul))
+        }
+        "soul.read" => {
+            let (path, _) = soul_of(r.of<clanka.wire.Of>()?.companion)?
+            std.json.encode(file(path, contents(path)?))
+        }
+        "soul.write" => std.json.encode(soul_write(r, r.of<clanka.wire.SoulEdit>()?)?)
+        "soul.persona" => {
+            let (_, soul) = soul_of(r.of<clanka.wire.Of>()?.companion)?
+            std.json.encode(soul.persona())
+        }
+        "soul.guide" => std.json.encode(clanka.core.text.trim(clanka.guide.TEXT))
+        "soul.continue" => std.json.encode(on(r, r.of<clanka.wire.Of>()?.companion, { mut c =>
+            unarchived(c)?
+            let changed = c.persona is .Changed { .. }
+            if changed { c.continue_with_persona()? }
+            clanka.wire.Settled { changed }
+        })?)
+        "soul.fork" => {
+            let of = r.of<clanka.wire.Of>()?
+            let (path, _) = soul_of(of.companion)?
+            let text = contents(path)?
+            std.json.encode(on(r, of.companion, { mut c => clanka.soul.forked(c, path, text)? })?)
+        }
+        "lore.list" => std.json.encode(lore_index(lore()?)?)
+        "lore.show" => std.json.encode(lore_entry(lore()?, r.of<clanka.wire.OfEntry>()?.entry)?)
+        "lore.new" => {
+            let of = r.of<clanka.wire.NewEntry>()?
+            let all = lore()?
+            r.check()?
+            let git = all.start(of.entry, of.title)?
+            std.json.encode(clanka.wire.LoreCreated { path: all.entry_path(of.entry), git })
+        }
+        "lore.set" => {
+            let of = r.of<clanka.wire.EntryEdit>()?
+            let all = lore()?
+            // One that is not there yet reads as empty.
+            if of.base is .Some(base) { unchanged("the entry", all.file(of.entry)? ?? "", base)? }
+            r.check()?
+            all.write(of.entry, of.text)?
+            std.json.encode(clanka.wire.LoreWritten { hash: clanka.core.soul.sha256(of.text) })
+        }
+        "lore.lint" => std.json.encode(try { clanka.lore.checked(lore()?)? } catch {
+            clanka.engine.Failed { message, .. } => fail internal(message)
+            e => fail e
+        })
+        "lore.strike" => {
+            let of = r.of<clanka.wire.OfLine>()?
+            r.check()?
+            std.json.encode(clanka.wire.Struck { line: clanka.wire.lore_line(lore()?.strike(of.entry, of.line)?) })
+        }
+        "lore.strike_by" => {
+            let of = r.of<clanka.wire.StrikeBy>()?
+            let (_, soul) = soul_of(of.companion)?
+            r.check()?
+            std.json.encode(clanka.wire.StruckBy { struck: lore()?.strike_by(soul.traits.id, of.since, of.dry_run)? })
+        }
+        "lore.notes" => {
+            let of = r.of<clanka.wire.OfNotes>()?
+            std.json.encode(on(r, of.companion, { mut c => [clanka.wire.lore_note(n) for n in c.lore_notes(of.entry)?] })?)
+        }
+        "lore.forget" => {
+            let of = r.of<clanka.wire.OfNote>()?
+            std.json.encode(on(r, of.companion, { mut c => forget(c, of.note)? })?)
+        }
         _ => relayed(r)?
+    }
+}
+
+priv fn contents(path: str) -> str needs { std.sys.Fs } fails { Refusal } {
+    try { clanka.read_file(path)? } catch { e => fail internal(e.message) }
+}
+
+priv fn file(path: str, text: str) -> clanka.wire.FileText { clanka.wire.FileText { path: path.clone(), text: text.clone(), hash: clanka.core.soul.sha256(text) } }
+
+/// Refuses an edit of what is no longer the text it started from.
+priv fn unchanged(what: str, now: str, base: str) fails { Refusal } {
+    if clanka.core.soul.sha256(now) != base {
+        fail Refusal { code: STALE, message: "$what changed since this edit started; your edit is kept, but read the file again before saving it" }
+    }
+}
+
+/// Saves an edit of a companion's soul.md, unless it would break the file, make
+/// it another companion's or undo an edit made elsewhere.
+priv fn soul_write(r: Asked, of: clanka.wire.SoulEdit) -> clanka.wire.SoulWritten needs { Desk } fails { Refusal, clanka.core.Error } {
+    let (path, soul) = soul_of(of.companion)?
+    let edited = try { clanka.core.soul.parse(of.text)? } catch {
+        clanka.core.Error.Soul(why) => fail refused("not a valid soul.md: $why")
+        e => fail e
+    }
+    if edited.traits.id != soul.traits.id { fail refused("the edit's id is ${edited.traits.id}, not this companion's ${soul.traits.id}; fork it to start another") }
+    unchanged("the soul.md", contents(path)?, of.base)?
+    r.check()?
+    clanka.core.file.replace(path, of.text)?
+    clanka.wire.SoulWritten { hash: clanka.core.soul.sha256(of.text), lint: clanka.lint.on_this_machine(edited) }
+}
+
+/// A choice about its persona is no use to an archived companion.
+priv fn unarchived(c: clanka.core.Companion) needs { std.sys.Fs } fails { Refusal, clanka.core.Error } {
+    if c.is_archived()? { fail refused("${c.soul_path ?? ""} points at an archived companion; fork it again to finish forking it") }
+}
+
+priv fn forget(c: clanka.core.Companion, note: i64) -> clanka.wire.LoreNote needs { clanka.core.Now, std.sys.Fs } fails { Refusal, clanka.core.Error } {
+    if !c.lore_notes(.None)?.any({ n => n.id == note }) { fail Refusal { code: NOT_FOUND, message: "${c.soul.traits.name} has no note $note" } }
+    clanka.wire.lore_note(c.forget_lore_note(note)?)
+}
+
+/// The world's lore, as config.toml places it now.
+priv fn lore() -> clanka.core.lore.Lore needs { std.sys.Env, std.sys.Fs } fails { Refusal } {
+    (try { clanka.config.load()? } catch { e => fail internal(e.message) }).lore()
+}
+
+/// Every entry, or why it can't be read.
+priv fn lore_index(all: clanka.core.lore.Lore) -> clanka.wire.LoreIndex needs { std.sys.Fs } fails { clanka.core.Error } {
+    let entries: Vec<clanka.wire.LoreListed> = []
+    for id in all.ids()? {
+        let read = try all.entry(id)
+        match read {
+            .Err(e) => entries.push(clanka.wire.LoreListed { id: id.clone(), error: .Some(e.message()) })
+            .Ok(.None) => {}
+            .Ok(.Some(e)) => entries.push(clanka.wire.LoreListed { id: id.clone(), title: .Some(e.title.clone()), standing: e.view().lines.len(), stub: e.stub, sealed: e.sealed })
+        }
+    }
+    clanka.wire.LoreIndex { dir: all.dir.clone(), entries, unread: all.unread()? }
+}
+
+priv fn lore_entry(all: clanka.core.lore.Lore, id: str) -> clanka.wire.LoreEntry needs { std.sys.Fs } fails { Refusal, clanka.core.Error } {
+    let e = all.entry(id)? ?? fail Refusal { code: NOT_FOUND, message: "there is no entry ${clanka.quoted(id)} in ${all.dir}" }
+    let view = e.view()
+    // A stub has no file: what starting one would write, over nothing, so a
+    // save after someone else started it is refused.
+    let path = all.entry_path(id)
+    let source = if e.stub { clanka.wire.FileText { path, text: clanka.core.lore.blank(e.title), hash: clanka.core.soul.sha256("") } } else { file(path, all.file(id)? ?? "") }
+    clanka.wire.LoreEntry {
+        id: e.id.clone()
+        title: e.title.clone()
+        text: e.text.clone()
+        stub: e.stub
+        sealed: e.sealed
+        digest: if view.digest is .Some(d) { .Some(clanka.wire.lore_line(d)) } else { .None }
+        anchored: [clanka.wire.Anchored { line: clanka.wire.lore_line(deed), quote: quote.clone() } for (deed, quote) in view.anchored]
+        lines: [clanka.wire.lore_line(l) for l in view.lines]
+        struck: e.lines.filter({ l => l.kind == .Strike }).len()
+        unreadable: e.bad_lines
+        file: source
     }
 }
 
@@ -342,7 +490,7 @@ priv fn hear(mut child: std.sys.IoChild, r: Asked) -> str needs { App } fails { 
 }
 
 /// Answers requests until there are no more.
-priv fn work(asked: std.sync.Channel<Asked>, env: std.sys.EnvMap) needs { App, clanka.core.Models, clanka.core.Now, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+priv fn work(asked: std.sync.Channel<Asked>, env: std.sys.EnvMap) needs { App, clanka.core.Models, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Clock, std.sys.Process } {
     provide { std.sys.Env.Fixed(env.clone()) } {
         loop {
             let r = try { asked.recv()? } catch { std.sync.ChannelClosed {} => return }
@@ -397,7 +545,7 @@ priv fn hear_line(line: [u8], asked: std.sync.Channel<Asked>) needs { App } {
 
 /// Reads requests until stdin ends. Those already sent are still answered, so a
 /// repair the app asked for before it closed is not half done.
-pub fn serve() needs { App, clanka.core.Models, clanka.core.Now, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+pub fn serve() needs { App, clanka.core.Models, clanka.core.Now, clanka.core.Seeds, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
     let env = std.sys.Env.snapshot()
     let asked = std.sync.Channel.unbounded<Asked>()
     defer std.sync.Channel.release(move asked)
@@ -418,4 +566,4 @@ pub fn serve() needs { App, clanka.core.Models, clanka.core.Now, std.sys.Env, st
 }
 
 /// `clanka rpc`.
-pub fn run() needs { clanka.core.Models, clanka.core.Now, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } { provide { App.Stdout } { serve() } }
+pub fn run() needs { clanka.core.Models, clanka.core.Now, clanka.core.Seeds, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } { provide { App.Stdout } { serve() } }

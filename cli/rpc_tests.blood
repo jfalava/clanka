@@ -7,7 +7,7 @@ layer Models.Lengths: clanka.core.Models {
     fn embed(choice: clanka.core.embed.Choice, text: str) -> Vec<f32> { [if i == text.len() % choice.dimensions() { 1.0 } else { 0.0 } for i in 0..choice.dimensions()] }
 }
 
-priv bundle Machine = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture, std.tasks.PoolTasks, Models.Lengths, clanka.core.Now.Ticks, App.Stdout }
+priv bundle Machine = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture, std.tasks.PoolTasks, Models.Lengths, clanka.core.Now.Ticks, std.sys.Random.Live, clanka.core.Seeds.Live, App.Stdout }
 
 /// The variables of a machine whose clanka is all in `dir`.
 priv fn home(dir: str) -> std.sys.EnvMap { std.sys.EnvMap.from([("CLANKA_HOME", dir.clone()), ("HOME", dir.clone())]) ?? std.sys.EnvMap.empty() }
@@ -28,7 +28,7 @@ priv fn remember(c: clanka.core.Companion, words: str, turns: Vec<i64>) -> i64 n
 }
 
 /// What the server answers when `lines` is all it is sent, a message a line.
-priv fn served(dir: str, lines: str) -> Vec<str> needs { App, clanka.core.Models, clanka.core.Now, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks } fails { std.Malformed } {
+priv fn served(dir: str, lines: str) -> Vec<str> needs { App, clanka.core.Models, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks } fails { std.Malformed } {
     std.sys.Stdio.Capture.clear_stdout()
     std.sys.Stdio.Capture.feed_text(lines)
     provide { std.sys.Env.Fixed(home(dir)) } { serve() }
@@ -36,7 +36,7 @@ priv fn served(dir: str, lines: str) -> Vec<str> needs { App, clanka.core.Models
 }
 
 /// The answer to one request about Nova; `more` is the rest of its parameters.
-priv fn ask(dir: str, method: str, more: str) -> str needs { App, clanka.core.Models, clanka.core.Now, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks } fails { std.Malformed } {
+priv fn ask(dir: str, method: str, more: str) -> str needs { App, clanka.core.Models, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks } fails { std.Malformed } {
     let said = served(dir, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$method\",\"params\":{\"companion\":\"$NOVA\"$more}}\n")?
     let last = said[said.len() - 1].clone()
     let result = last.strip_prefix("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":") ?? return last
@@ -119,6 +119,91 @@ test "a companion shows as it is on disk now, and an old embedding model asks fo
     }
 }
 
+/// A text as it goes in a request.
+priv fn sent(text: str) -> str { std.json.encode(text) }
+
+test "an edit is saved only over the file it started from, and never breaks it" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            settle_in(dir, "Honest.")?
+            let path = "$dir/config/souls/nova.md"
+            let was = std.sys.Fs.read_text(path)?
+            let base = clanka.core.soul.sha256(was)
+            assert ask(dir, "soul.read", "")? == "{\"path\":${sent(path)},\"text\":${sent(was)},\"hash\":\"$base\"}"
+            let edit = was.replace("Honest.", "Kind. TODO")
+            assert ask(dir, "soul.write", ",\"text\":\"nope\",\"base\":\"$base\"")?.contains("\"code\":-32002,\"message\":\"not a valid soul.md: ")
+            assert ask(dir, "soul.write", ",\"text\":${sent(edit.replace("8623\"", "8699\""))},\"base\":\"$base\"")?.contains("\"code\":-32002,\"message\":\"the edit's id is ")
+            assert ask(dir, "soul.write", ",\"text\":${sent(edit)},\"base\":\"${"0".repeat(64)}\"")?.contains("\"code\":-32003")
+            assert std.sys.Fs.read_text(path)? == was
+            let saved = ask(dir, "soul.write", ",\"text\":${sent(edit)},\"base\":\"$base\"")?
+            assert saved.starts_with("{\"hash\":\"${clanka.core.soul.sha256(edit)}\",\"lint\":{\"valid\":true,") && saved.contains("still to fill in")
+            assert std.sys.Fs.read_text(path)? == edit
+
+            let made = ask(dir, "lore.new", ",\"entry\":\"city/mill\"")?
+            let mill = "$dir/config/lore/city/mill.md"
+            assert made.starts_with("{\"path\":${sent(mill)},\"git\":")
+            let start = clanka.core.soul.sha256(std.sys.Fs.read_text(mill)?)
+            let entry = "+++\ntitle = \"The Mill\"\n+++\nIt burned.\n"
+            assert ask(dir, "lore.set", ",\"entry\":\"city/mill\",\"text\":${sent(entry)},\"base\":\"$base\"")?.contains("\"code\":-32003")
+            assert ask(dir, "lore.set", ",\"entry\":\"city/mill\",\"text\":${sent(entry)},\"base\":\"$start\"")? == "{\"hash\":\"${clanka.core.soul.sha256(entry)}\"}"
+            assert ask(dir, "lore.set", ",\"entry\":\"city/mill\",\"text\":\"nope\"")?.contains("\"code\":-32002") && std.sys.Fs.read_text(mill)? == entry
+        }?
+    }
+}
+
+test "lore is listed, shown and struck, and a dry strike changes nothing" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            settle_in(dir, "Honest.")?
+            let all = clanka.core.lore.Lore { dir: "$dir/config/lore", tokens: 900 }
+            all.write("rot", "+++\ntitle = \"The Rot\"\n+++\nIt is thought incurable.\n")?
+            let deed = clanka.core.lore.Line { provenance: .Some(.WorkedOut), text: "Silver cured it.", ..clanka.core.lore.line(.Deed, NOVA, "Nova")? }
+            all.append("rot", [deed.clone()], .None)?
+            all.append("mill", [clanka.core.lore.Line { text: "The Mill", ..clanka.core.lore.line(.Stub, NOVA, "Nova")? }], .None)?
+            std.sys.Fs.write("$dir/config/lore/bad.md", std.bytes.of_str("nope"))?
+            let listed = ask(dir, "lore.list", "")?
+            assert listed.contains("{\"id\":\"rot\",\"title\":\"The Rot\",\"standing\":1,\"stub\":false,\"sealed\":false,\"error\":null}")
+            assert listed.contains("{\"id\":\"mill\",\"title\":\"The Mill\",\"standing\":0,\"stub\":true,") && listed.contains("{\"id\":\"bad\",\"title\":null,")
+            let shown = ask(dir, "lore.show", ",\"entry\":\"rot\"")?
+            assert shown.contains("\"lines\":[{\"id\":\"${deed.id}\",\"short\":\"${deed.short()}\",\"kind\":\"deed\",\"by\":\"$NOVA\",\"name\":\"Nova\",\"provenance\":\"worked_out\",")
+            // A stub's file is what starting it would write, over nothing.
+            assert ask(dir, "lore.show", ",\"entry\":\"mill\"")?.contains("\"text\":${sent(clanka.core.lore.blank("The Mill"))},\"hash\":\"${clanka.core.soul.sha256("")}\"")
+            assert ask(dir, "lore.show", ",\"entry\":\"nowhere\"")?.contains("\"code\":-32001")
+            assert ask(dir, "lore.lint", "")?.contains("\"entries\":3}")
+            // Refused whole while an entry can't be read.
+            assert ask(dir, "lore.strike_by", ",\"since\":0")?.contains("\"code\":-32002") && ask(dir, "lore.show", ",\"entry\":\"rot\"")? == shown
+            std.sys.Fs.remove("$dir/config/lore/bad.md")?
+            assert ask(dir, "lore.strike_by", ",\"since\":0,\"dry_run\":true")? == "{\"struck\":1}"
+            assert ask(dir, "lore.show", ",\"entry\":\"rot\"")? == shown
+            assert ask(dir, "lore.strike", ",\"entry\":\"rot\",\"line\":\"${deed.short()}\"")?.starts_with("{\"line\":{\"id\":\"${deed.id}\"")
+            assert ask(dir, "lore.show", ",\"entry\":\"rot\"")?.contains("\"lines\":[],\"struck\":1,")
+        }?
+    }
+}
+
+test "a persona is kept or forked, and a note forgotten" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            settle_in(dir, "Honest.")?
+            let c = begun(dir)?
+            defer clanka.core.Companion.close(move c)
+            assert ask(dir, "soul.continue", "")? == "{\"changed\":false}"
+            settle_in(dir, "Kind.")?
+            assert ask(dir, "soul.continue", "")? == "{\"changed\":true}" && ask(dir, "overview", "")?.contains("\"persona_changed\":false")
+            let _ = clanka.core.run(c.db, "INSERT INTO lore_notes (entry, text, provenance, created_at) VALUES ('rot', 'It smells.', 'told', 5)", [])?
+            let note = "{\"id\":1,\"entry\":\"rot\",\"text\":\"It smells.\",\"provenance\":\"told\",\"released\":null,\"created_at\":5}"
+            assert ask(dir, "lore.notes", "")? == "[$note]" && ask(dir, "lore.notes", ",\"entry\":\"mill\"")? == "[]"
+            assert ask(dir, "lore.forget", ",\"note\":2")?.contains("\"code\":-32001")
+            assert ask(dir, "lore.forget", ",\"note\":1")? == note && ask(dir, "lore.notes", "")? == "[]"
+            assert ask(dir, "soul.fork", "")?.starts_with("{\"archived\":\"$NOVA\",\"id\":\"")
+            assert c.is_archived()? && !std.sys.Fs.read_text("$dir/config/souls/nova.md")?.contains(NOVA)
+            // The file is there again, as when a fork stopped halfway.
+            settle_in(dir, "Kind.")?
+            assert ask(dir, "soul.continue", "")?.contains("fork it again to finish forking it")
+        }?
+    }
+}
+
 /// An app that cancels whatever it hears progress of.
 layer App.Hasty: App {
     let heard: std.sync.Atomic<bool> = std.sync.Atomic.new<bool>(false)
@@ -129,7 +214,7 @@ layer App.Hasty: App {
     fn cancelled(id: str) -> bool { heard.load(.SeqCst) }
 }
 
-priv fn code_of(dir: str, method: str) -> i64 needs { App, clanka.core.Models, clanka.core.Now, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+priv fn code_of(dir: str, method: str) -> i64 needs { App, clanka.core.Models, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Clock, std.sys.Process } {
     provide { std.sys.Env.Fixed(home(dir)) } {
         provide { clanka.core.Embedder.Local(clanka.config.embedding()) } {
             try {

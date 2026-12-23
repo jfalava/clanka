@@ -75,19 +75,24 @@ pub fn update(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine, c
     if clanka.done(try c.is_frozen())? { t.print("It is still frozen, as it was before; run `clanka doctor unfreeze $soul` when ready.") }
 }
 
-/// Archives the companion and gives its soul.md a new ID. The file goes last,
-/// so stopping anywhere leaves the old companion, or an archived one that
-/// another fork finishes.
+/// Archives the companion and gives its soul.md, which reads `text`, a new ID.
+/// The file goes last, so stopping anywhere leaves the old companion, or an
+/// archived one that another fork finishes.
+pub fn forked(c: clanka.core.Companion, soul: str, text: str) -> clanka.wire.Forked needs { clanka.core.Now, clanka.core.Seeds, std.sys.Fs } fails { clanka.core.Error } {
+    let old = clanka.core.soul.parse(text)?.traits.id
+    let new = new_id()?
+    let changed = with_id(text, old, new)?
+    c.archive()?
+    clanka.core.file.replace(soul, changed)?
+    clanka.wire.Forked { archived: old, id: new }
+}
+
 pub fn fork(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds } fails { clanka.engine.Failed } {
     let text = clanka.read_file(soul)?
-    let old = clanka.done(try clanka.core.soul.parse(text))?.traits.id
     let c = clanka.opened(soul)?
     defer clanka.core.Companion.close(move c)
-    let new = clanka.done(try new_id())?
-    let forked = clanka.done(try with_id(text, old, new))?
-    clanka.done(try c.archive())?
-    clanka.done(try clanka.core.file.replace(soul, forked))?
-    t.success("Forked $soul: $old is archived and read-only, and the soul.md now starts $new with no memories. Restart anything that has it open.")
+    let done = clanka.done(try forked(c, soul, text))?
+    t.success("Forked $soul: ${done.archived} is archived and read-only, and the soul.md now starts ${done.id} with no memories. Restart anything that has it open.")
 }
 
 /// Makes sure of the embedding model, which a new companion can't do without.
