@@ -1,9 +1,313 @@
 namespace clanka.core
 
-// What the companion knows of the user going into a turn, and when.
+// One turn's context, in a fixed order: the persona with its core values
+// (never cut), the soul's sections, what the user told about themselves, the
+// mood, the last turn's note, hot threads, recalled memories.
+//
+// All of it shares the memory budget. Each part is there only if it fits in
+// what the earlier ones left, but recalled memories take theirs before the hot
+// threads: those are the same on every turn, and would crowd out what this
+// message brings up. A list stops at its first item that doesn't fit.
+//
+// The session's turns are measured against the conversation's own allowance,
+// newest first, so a companion with more memories doesn't tire sooner.
+//
+// Lore is the front end's to set: it isn't in Blood yet.
 
 /// Most of what the user told about themselves shown on a turn.
 const TOLD_LIMIT: i64 = 12
+
+const TIRED_HINT: str = "You're getting tired. Your replies get shorter."
+const SLEEPY_HINT: str = "You're very tired. Ask to sleep soon, but don't force it."
+const LET_GO_HINT: str = "You've pushed back on the user a lot lately. Let the next disagreement go, unless it touches a core value."
+
+/// Most that time away shifts warmth, reached after AWAY_FULL_HOURS.
+const AWAY_MAX: f64 = 0.3
+const AWAY_FULL_HOURS: f64 = 72.0
+/// It never pushes warmth below this: cooler, never hostile.
+const AWAY_FLOOR: f64 = -0.3
+/// The user's messages in the new session over which it fades out.
+const AWAY_FADE_TURNS: f64 = 4.0
+
+/// How long the user was gone and what that did to this turn's warmth.
+pub struct TimeAway { pub hours: f64, pub warmth_shift: f64 }
+
+pub struct Turn { pub id: i64, pub speaker: clanka.core.words.Speaker, pub content: str }
+
+/// How much of its allowance the conversation fills; the soul's `tired_at` and
+/// `sleep_at` set the steps.
+@derive(Copy, Eq)
+pub enum Fatigue {
+    Rested
+    /// From 0, just past `tired_at`, to 1 at `sleep_at`.
+    Tired(f64)
+    /// The companion asks to sleep, but never forces it.
+    Sleepy
+}
+
+pub fn Fatigue.word(f: Fatigue) -> str { match f { .Rested => "rested", .Tired(_) => "tired", .Sleepy => "sleepy" } }
+
+pub struct Context {
+    pub persona: str
+    pub dreaming: bool
+    /// In a dream, what the model is told after the persona. Left out on the
+    /// later turns of a host that replays it.
+    pub dream: Option<str>
+    pub lore: Option<str> = Option.None
+    pub sections: Vec<(clanka.core.words.Section, str)>
+    /// With any shift from time away already in it.
+    pub mood: Option<Mood>
+    pub time_away: Option<TimeAway>
+    /// Now, for a soul with a sense of time.
+    pub today: Option<i64>
+    pub turn_note: Option<str>
+    pub told: Vec<Memory>
+    pub hot_threads: Vec<Memory>
+    pub memories: Vec<Recalled>
+    /// The session's turns that fit, oldest first, and how many didn't.
+    pub turns: Vec<Turn>
+    pub omitted_turns: u64
+    pub fatigue: Fatigue
+    /// As it was at the previous exchange.
+    pub fatigue_before: Fatigue
+    /// The session fills its whole allowance: a dream ends with this reply.
+    pub spent: bool
+    /// The whole conversation, what was left out included.
+    pub conversation_tokens: u64
+    pub allowance: u64
+    /// At the pushback limit: the next clash of opinions is let go.
+    pub let_go: bool
+    /// What the memory budget holds.
+    pub tokens: u64
+}
+
+/// A token estimate that runs high, one for every 3 characters, so what fits
+/// a budget by it fits the model.
+pub fn tokens(text: str) -> u64 {
+    let chars: u64 = 0
+    for _ in text.chars() { chars += 1 }
+    (chars + 2) / 3
+}
+
+priv struct Budget { total: u64, used: u64 }
+
+/// Spends the text's tokens if they fit.
+priv fn Budget.take(mut b: Budget, text: str) -> bool {
+    let cost = tokens(text)
+    if b.used + cost > b.total { return false }
+    b.used += cost
+    true
+}
+
+/// What the model of a host that replays its history has seen: the open
+/// session, and when the user last spoke in it.
+@derive(Copy)
+priv struct Seen { session: i64, since: i64 }
+
+/// None before the user's first message in the session.
+priv fn Companion.seen(c: Companion) -> Option<Seen> needs { clanka.db.Native } fails { Error } {
+    let .Some(r) = row(c.db, "SELECT session_id, max(created_at) FROM kept_turns WHERE role = 'user' AND session_id = (SELECT id FROM sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1)", [])? else { return .None }
+    if opt_int(r, 0)? is .Some(session) { if opt_int(r, 1)? is .Some(since) { return .Some(Seen { session, since }) } }
+    .None
+}
+
+/// Whether the newest time `sql` finds is one the model hasn't seen.
+priv fn Companion.news(c: Companion, seen: Option<Seen>, sql: str, args: Vec<clanka.db.Value>) -> bool needs { clanka.db.Native } fails { Error } {
+    let .Some(s) = seen else { return true }
+    let .Some(r) = row(c.db, sql, args)? else { return false }
+    if opt_int(r, 0)? is .Some(newest) { newest >= s.since } else { false }
+}
+
+priv fn unseen(seen: Option<Seen>, m: Memory) -> bool { if seen is .Some(s) { m.last_recalled_session != .Some(s.session) } else { true } }
+
+/// The context for answering `message`, which isn't recorded yet, with memory
+/// within `budget` estimated tokens.
+pub fn Companion.assemble(c: Companion, message: str, budget: u64, ranking: Ranking) -> Context needs { Embedder, Now, clanka.db.Native } fails { Error } { built(c, message, budget, ranking, .None)? }
+
+/// `assemble` for a host that replays every message, and so pays for what one
+/// turn puts in on every later one: what the model saw earlier in the open
+/// session is left out before it takes any budget. Threads and memories count
+/// as seen once `mark_recalled` has them.
+pub fn Companion.assemble_new(c: Companion, message: str, budget: u64, ranking: Ranking) -> Context needs { Embedder, Now, clanka.db.Native } fails { Error } { built(c, message, budget, ranking, c.seen()?)? }
+
+priv fn built(c: Companion, message: str, budget: u64, ranking: Ranking, seen: Option<Seen>) -> Context needs { Embedder, Now, clanka.db.Native } fails { Error } {
+    if (meta(c.db, "persona_hash")? ?? "") != c.soul.hash { fail Error.PersonaUnresolved }
+    let persona = c.soul.persona()
+    let dreaming = c.dreaming()? is .Some(_)
+    // Like the persona, never left out: it is what makes this a dream.
+    let dream: Option<str> = if dreaming && seen is .None { .Some(clanka.core.dream.hint(c.soul)) } else { .None }
+    let left = Budget { total: budget, used: tokens(persona) + tokens(message) + tokens(dream.clone() ?? "") }
+
+    let sections: Vec<(clanka.core.words.Section, str)> = []
+    for section in [clanka.core.words.Section.AboutUser, clanka.core.words.Section.Relationship] {
+        let content = c.section(section)? ?? ""
+        if clanka.core.text.is_blank(content) { continue }
+        if !c.news(seen, "SELECT max(created_at) FROM soul_section_versions WHERE name = ?", [clanka.db.text(section.text())])? { continue }
+        if !left.take(shown_section(section, content)) { break }
+        sections.push((section, content))
+    }
+
+    // A dream has no time in it: no time away, no ages.
+    let today: Option<i64> = if dreaming { .None } else { c.today() }
+    let mood = c.mood()?
+    let time_away: Option<TimeAway> = .None
+    if !dreaming { if mood is .Some(m) { if c.missed(m)? is .Some((shifted, away)) {
+        mood = .Some(shifted)
+        time_away = .Some(away)
+    } } }
+
+    let all_told = c.told()?
+    let told: Vec<Memory> = []
+    for m in all_told {
+        if !unseen(seen, m) { continue }
+        if !left.take(shown(m, today)) { break }
+        told.push(m.clone())
+    }
+
+    // A shift from time away is this turn's own; otherwise the mood is as last shown.
+    let mood_new = time_away is .Some(_) || c.news(seen, "SELECT max(created_at) FROM mood_states", [])?
+    if mood is .Some(m) { if !mood_new || !left.take(shown_mood(m)) { mood = .None } }
+
+    // The note is the writer's, for the next waking reply.
+    let turn_note: Option<str> = .None
+    if !dreaming && c.news(seen, "SELECT max(created_at) FROM turn_notes", [])? {
+        if c.last_turn_note()? is .Some((_, note)) { if left.take(shown_note(note)) { turn_note = .Some(note) } }
+    }
+
+    // A hot thread is shown as one and a told fact as told, never as recalled,
+    // even when there was no room for them. A recalled memory the model has
+    // seen still takes its place: what ranks below it isn't brought up instead.
+    let hot = c.all_of("SELECT id FROM memories WHERE type = 'open_thread' AND urgency = 'hot' AND status = 'active' AND resolved_at IS NULL ORDER BY id", [])?
+    let skip = [m.id for m in all_told]
+    for m in hot { skip.push(m.id) }
+    let memories: Vec<Recalled> = []
+    for r in c.recall_without(message, ranking, skip)? {
+        if !unseen(seen, r.memory) { continue }
+        if !left.take(shown(r.memory, today)) { break }
+        memories.push(r.clone())
+    }
+    let hot_threads: Vec<Memory> = []
+    for m in hot {
+        if !unseen(seen, m) { continue }
+        if !left.take(shown(m, today)) { break }
+        hot_threads.push(m.clone())
+    }
+
+    let session: Vec<Turn> = []
+    for r in rows(c.db, "SELECT id, role, content FROM kept_turns WHERE session_id = (SELECT id FROM sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1) ORDER BY id", [])? {
+        session.push(Turn { id: int(r, 0)?, speaker: if text(r, 1)? == "user" { .User } else { .Companion }, content: text(r, 2)? })
+    }
+    let said: u64 = 0
+    // The previous exchange saw the session up to the user's last message.
+    let before: u64 = 0
+    for t in session {
+        if t.speaker == .User { before = said }
+        said += tokens(t.content)
+    }
+    let room = Budget { total: c.session_tokens, used: 0 }
+    let from = session.len()
+    while from > 0 && room.take(session[from - 1].content) { from -= 1 }
+
+    let tired = fatigue(c.soul.traits, said, c.session_tokens)
+    let tired_before = fatigue(c.soul.traits, before, c.session_tokens)
+    // A step of tiredness is said once; a host that replays keeps saying it.
+    if seen is .Some(_) && tired.word() == tired_before.word() { tired = .Rested }
+    let (pushbacks, limit) = c.pushback_pressure()?
+    Context {
+        persona
+        dreaming
+        dream
+        sections
+        mood
+        time_away
+        today
+        turn_note
+        told
+        hot_threads
+        memories
+        turns: [session[i].clone() for i in from..session.len()]
+        omitted_turns: from
+        fatigue: tired
+        fatigue_before: tired_before
+        spent: said >= c.session_tokens
+        conversation_tokens: said
+        allowance: c.session_tokens
+        // Nothing is kept of a dream as it happens, pushbacks included.
+        let_go: !dreaming && pushbacks >= limit
+        tokens: left.used
+    }
+}
+
+pub fn fatigue(traits: clanka.core.soul.Traits, said: u64, allowance: u64) -> Fatigue {
+    let fill = said.to_f64() / std.num.max(allowance, 1).to_f64()
+    if fill >= traits.sleep_at { .Sleepy } else if fill >= traits.tired_at { .Tired((fill - traits.tired_at) / (traits.sleep_at - traits.tired_at)) } else { .Rested }
+}
+
+/// The mood after time away: warmer if the last session ended on good terms,
+/// cooler if not, fading over the user's first messages back. How it ended is
+/// the last mood from before this conversation: sleep, and a reflection still
+/// running at goodnight, write theirs after the session has ended.
+priv fn Companion.missed(c: Companion, m: Mood) -> Option<(Mood, TimeAway)> needs { Now, clanka.db.Native } fails { Error } {
+    if !c.soul.traits.time_sense { return .None }
+    // Dreams aren't time together.
+    let .Some(r) = row(c.db, "SELECT max(ended_at) FROM sessions WHERE ended_at IS NOT NULL AND dream = 0", [])? else { return .None }
+    let .Some(ended) = opt_int(r, 0)? else { return .None }
+    let now = Now.ms()
+    // Time out of character was spent together.
+    let together = if row(c.db, "SELECT coalesce(sum(max(0, coalesce(ended_at, ?2) - max(started_at, ?1))), 0) FROM ooc_sessions WHERE coalesce(ended_at, ?2) > ?1", [.Int(ended), .Int(now)])? is .Some(o) { int(o, 0)? } else { 0 }
+    let hours = (now - ended - together).to_f64() / 3_600_000.0
+    let said = if row(c.db, "SELECT count(*) FROM kept_turns WHERE role = 'user' AND session_id = (SELECT id FROM sessions WHERE ended_at IS NULL AND dream = 0 AND started_at > ? ORDER BY id DESC LIMIT 1)", [.Int(ended)])? is .Some(s) { int(s, 0)? } else { 0 }
+    let fade = 1.0 - said.to_f64() / AWAY_FADE_TURNS
+    let .Some(p) = row(c.db, "SELECT valence FROM mood_states WHERE created_at <= coalesce((SELECT min(started_at) FROM sessions WHERE dream = 0 AND started_at > ?1), ?2) ORDER BY id DESC LIMIT 1", [.Int(ended), .Int(now)])? else { return .None }
+    let parted = real(p, 0)?
+    if hours < 1.0 || fade <= 0.0 { return .None }
+    let strength = AWAY_MAX * std.num.min(hours / AWAY_FULL_HOURS, 1.0) * fade
+    let warmth = if parted >= 0.0 { std.num.min(m.warmth + strength, 1.0) } else { std.num.max(m.warmth - strength, std.num.min(m.warmth, AWAY_FLOOR)) }
+    let cause = "${m.cause} It's been about ${std.text.fmt_f64_fixed_ties_even(hours, 0)} hours since you last talked."
+    .Some((Mood { valence: m.valence, energy: m.energy, warmth, cause }, TimeAway { hours, warmth_shift: warmth - m.warmth }))
+}
+
+/// All but the turns, for the system prompt.
+pub fn Context.render(x: Context) -> str {
+    let out: Vec<str> = [x.persona.clone()]
+    if x.dream is .Some(d) { out.push(d.clone()) }
+    if x.lore is .Some(l) { out.push(l.clone()) }
+    for (section, content) in x.sections { out.push(shown_section(section, content)) }
+    if !x.told.is_empty() { out.push("What the person you're talking to has told you about themselves:\n${std.text.join([shown(m, x.today) for m in x.told], "\n")}") }
+    if x.mood is .Some(m) { out.push(shown_mood(m)) }
+    if x.turn_note is .Some(n) { out.push(shown_note(n)) }
+    if !x.hot_threads.is_empty() { out.push("Unresolved, and it matters to you; one comes up when it fits, as a remark:\n${std.text.join([shown(m, x.today) for m in x.hot_threads], "\n")}") }
+    if !x.memories.is_empty() { out.push("What you remember:\n${std.text.join([shown(r.memory, x.today) for r in x.memories], "\n")}") }
+    // A dream doesn't tire the companion; it fades, then ends.
+    if x.dreaming {
+        if x.spent { out.push(clanka.core.dream.WAKING_HINT.clone()) } else if x.fatigue is .Sleepy { out.push(clanka.core.dream.FADING_HINT.clone()) }
+    } else {
+        match x.fatigue { .Rested => {}, .Tired(_) => out.push(TIRED_HINT.clone()), .Sleepy => out.push(SLEEPY_HINT.clone()) }
+    }
+    if x.let_go { out.push(LET_GO_HINT.clone()) }
+    std.text.join(out, "\n\n")
+}
+
+priv fn shown_section(section: clanka.core.words.Section, content: str) -> str {
+    "## ${match section { .AboutUser => "About the user", .Relationship => "Your relationship" }}\n${clanka.core.text.trim(content)}"
+}
+
+priv fn shown_mood(m: Mood) -> str { "Your mood: valence ${signed(m.valence)}, energy ${signed(m.energy)}, warmth toward the user ${signed(m.warmth)}. Why: ${m.cause}" }
+
+priv fn shown_note(note: str) -> str { "Your note from last turn: $note" }
+
+priv fn shown(m: Memory, today: Option<i64>) -> str {
+    let ago = ""
+    // What a dream left has no date.
+    if !m.dreamt { if today is .Some(now) { if age(now, m.occurred_at ?? m.created_at) is .Some(a) { ago = "($a) " } } }
+    let burned = if m.level != .Seared { "" } else if m.dreamt { " (you learned this in a dream, and it is burned into you)" } else { " (this one is burned into you)" }
+    let facts = ""
+    if m.facts != "{}" {
+        let object = std.json.Value.parse(m.facts) ?? std.json.Value.Null
+        facts = " [${std.text.join(["$key: ${value.as_str() ?? clanka.core.json.encode(value)}" for (key, value) in clanka.core.json.fields(object)], ", ")}]"
+    }
+    "- $ago${m.interpretation}$burned$facts"
+}
 
 /// Now, for a soul with a sense of time: it also knows how long ago it kept
 /// something.

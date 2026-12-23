@@ -1,0 +1,244 @@
+namespace clanka.core
+
+const ASKED: str = "What about Laura?"
+
+/// The time of day a test sets, for what depends on how long ago it was.
+service Hands {
+    fn now() -> i64
+    fn pass(ms: i64)
+}
+layer Hands.Turned: Hands {
+    let at: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(1_700_000_000_000)
+    fn now() -> i64 { at.load(.SeqCst).to_i64() }
+    fn pass(ms: i64) { let _ = at.fetch_add(ms.to_u64(), .SeqCst) }
+}
+layer Now.Turned: Now needs { Hands } { fn ms() -> i64 { Hands.now() } }
+
+const HOUR: i64 = 3_600_000
+const DAY: i64 = 86_400_000
+
+/// Every part of the context filled in. The hot thread's ID.
+priv fn furnish(c: Companion) -> i64 needs { Embedder, Now, clanka.db.Native } fails { Error } {
+    c.write_section(.Writer, .AboutUser, "Has a sister Sam adores")?
+    c.write_section(.Writer, .Relationship, "Close, a little guarded")?
+    c.set_mood(.Writer, Mood { valence: 0.3, energy: 0.1, warmth: 0.6, cause: "Sam came back early" })?
+    let hot = c.write(.Writer, Draft { urgency: .Some(.Hot), ..draft(.OpenThread, "Sam never said why Laura left") })?
+    let _ = c.write(.Writer, Draft { urgency: .Some(.Simmering), ..draft(.OpenThread, "Who took the concert tickets?") })?
+    let _ = c.write(.Writer, draft(.UserFact, "Laura is Sam's older sister"))?
+    let _ = c.write(.Writer, draft(.Episode, "Laura and dad fought"))?
+    let _ = c.write(.Writer, draft(.Preference, "Laura sends Sam songs"))?
+    // 6 to 26 tokens each, by the estimate.
+    let last: i64 = 0
+    for i in 0u64..6 {
+        let words = ""
+        for _ in 0u64..5 + i * 3 { words.push("words ") }
+        last = c.record_turn(c.open_session()?, if i % 2 == 0 { .User } else { .Companion }, "turn $i: $words")?
+    }
+    c.write_turn_note(.Writer, last, "Ask about Laura gently")?
+    hot
+}
+
+priv fn asked(c: Companion, budget: u64) -> Context needs { Embedder, Now, clanka.db.Native } fails { Error } { c.assemble(ASKED, budget, Ranking {})? }
+
+priv fn starts(part: Vec<i64>, whole: Vec<i64>) -> bool { part.len() <= whole.len() && part == [whole[i] for i in 0..part.len()] }
+
+test "the parts come in their order, each memory once" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let hot = furnish(c)?
+            let x = asked(c, 100_000)?
+            let text = x.render()
+            let from: u64 = 0
+            for part in ["Honest.", "Has a sister Sam adores", "Close, a little guarded", "Laura is Sam's older sister", "Laura sends Sam songs", "Sam came back early", "Ask about Laura gently", "Sam never said why Laura left", "Laura and dad fought"] {
+                from = std.text.find_sub_in(text, from, text.len(), part) ?? text.len()
+                // Told or a thread, it isn't recalled as well.
+                assert from < text.len() && std.text.find_sub_in(text, from + 1, text.len(), part) is .None
+            }
+            assert !text.contains("concert tickets") && [m.id for m in x.hot_threads] == [hot]
+            assert x.turns.len() == 6 && x.turns[0].content.starts_with("turn 0") && x.omitted_turns == 0 && x.fatigue is .Rested
+        }?
+    }
+}
+
+test "a smaller budget drops what matters least, never the persona or the conversation" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let _ = furnish(c)?
+            let full = asked(c, 100_000)?
+            let recalled = [r.memory.id for r in full.memories]
+            let floor = tokens(full.persona) + tokens(ASKED)
+            for budget in 0..full.tokens + 1 {
+                let x = asked(c, budget)?
+                assert x.persona == full.persona && x.turns.len() == 6 && starts([r.memory.id for r in x.memories], recalled)
+                assert x.tokens <= std.num.max(budget, floor)
+            }
+            assert asked(c, full.tokens)?.tokens == full.tokens && asked(c, full.tokens - 1)?.hot_threads.is_empty()
+            // A smaller allowance drops the oldest turns, and no memory.
+            c.session_tokens = full.conversation_tokens - 1
+            let x = asked(c, full.tokens)?
+            assert x.omitted_turns == 1 && x.turns[0].id == full.turns[1].id && x.memories.len() == recalled.len()
+        }?
+    }
+}
+
+test "the conversation tires it, however much memory takes" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let _ = furnish(c)?
+            let said = asked(c, 0)?.conversation_tokens.to_f64()
+            for budget in [200u64, 100_000] {
+                for (fill, word) in [(0.6f64, "rested"), (0.8, "tired"), (0.95, "sleepy")] {
+                    c.session_tokens = std.f64.round(said / fill).to_u64()
+                    assert asked(c, budget)?.fatigue.word() == word
+                }
+            }
+            assert asked(c, 100_000)?.render().contains("Ask to sleep soon")
+            // A dream doesn't tire it: it fades, and ends once it is full.
+            c.end_session(c.open_session()?, "sleep")?
+            let _ = run(c.db, "INSERT INTO sessions (started_at, dream) VALUES (0, 1)", [])?
+            let _ = c.record_turn(c.open_session()?, .User, "The river runs up the stairs")?
+            for (allowance, end) in [(11u64, clanka.core.dream.FADING_HINT), (10, clanka.core.dream.WAKING_HINT)] {
+                c.session_tokens = allowance
+                assert asked(c, 100_000)?.render().ends_with(end)
+            }
+            assert asked(c, 100_000)?.render().contains("You are somewhere you know, and it is strange") && asked(c, 100_000)?.turn_note is .None
+        }?
+    }
+}
+
+test "a host that replays hears each thing once" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            c.write_section(.Writer, .AboutUser, "Has a sister")?
+            c.set_mood(.Writer, Mood { valence: 0.3, energy: 0.1, warmth: 0.6, cause: "Sam came back" })?
+            for words in ["Laura moved away", "Laura went to the concert", "Laura, dad and the concert ticket"] { let _ = c.write(.Writer, draft(.Episode, words))? }
+            let two = Ranking { limit: 2 }
+            // Before the user's first message it has seen nothing.
+            let first = c.assemble_new(ASKED, 100_000, two)?
+            assert first.sections.len() == 1 && first.mood is .Some(_) && first.memories.len() == 2
+            let _ = exchange(c, ASKED, "She's gone quiet.")?
+            c.mark_recalled(c.open_session()?, [r.memory.id for r in first.memories])?
+            // The same two come up, and nothing below them in their stead.
+            let again = c.assemble_new(ASKED, 100_000, two)?
+            assert again.sections.is_empty() && again.mood is .None && again.memories.is_empty()
+            assert c.assemble(ASKED, 100_000, two)?.memories.len() == 2
+            // What changed since is said again.
+            c.write_section(.Writer, .Relationship, "Close")?
+            let later = c.assemble_new("And dad's concert?", 100_000, two)?
+            assert later.sections.len() == 1 && later.sections[0].1 == "Close"
+
+            // Each step of tiredness, too. The conversation was 12 tokens at the
+            // last exchange, and is 32 now.
+            let _ = exchange(c, "ok, and then what did she say?", "Nothing. That was the point.")?
+            for (allowance, whole, kept) in [(40u64, "tired", "tired"), (16, "sleepy", "sleepy"), (12, "sleepy", "rested")] {
+                c.session_tokens = allowance
+                assert c.assemble(ASKED, 0, two)?.fatigue.word() == whole && c.assemble_new(ASKED, 0, two)?.fatigue.word() == kept
+            }
+        }?
+    }
+}
+
+test "hot threads never crowd out what the message brings up" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            // Without vectors, so none is another's duplicate.
+            let _ = run(c.db, "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 30) INSERT INTO memories (type, level, urgency, interpretation, persona_hash, created_at, updated_at) SELECT 'open_thread', 'normal', 'hot', 'Sam still owes the miller an answer about the east field, number ' || i, 'h', 0, 0 FROM n", [])?
+            let fixed = c.assemble(ASKED, 1_000_000, Ranking {})?
+            assert fixed.hot_threads.len() == 30 && fixed.memories.is_empty()
+            for words in ["Laura moved away", "Laura and dad made up"] { let _ = c.write(.Writer, draft(.Episode, words))? }
+            let x = c.assemble(ASKED, fixed.tokens, Ranking {})?
+            assert x.memories.len() == 2 && !x.hot_threads.is_empty() && x.hot_threads.len() < 30 && x.tokens <= fixed.tokens
+        }?
+    }
+}
+
+test "a changed persona blocks assembly" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            Companion.close(begun(dir)?)
+            let c = open(dir, nova("Kind.")?, "k")?
+            defer Companion.close(move c)
+            assert (try { let _ = asked(c, 10_000)?; "" } catch { e => e.message() }).starts_with("the persona changed")
+        }?
+    }
+}
+
+test "it lets go at its pushback limit, core values aside" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            // Contrariness 0.6 over 20 turns: 3.
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let turns: Vec<i64> = []
+            for _ in 0u64..6 { turns.push(c.record_turn(c.open_session()?, .Companion, "No.")?) }
+            for t in turns { c.record_pushback(.Writer, t, true, "honesty")? }
+            for i in 0u64..2 { c.record_pushback(.Writer, turns[i], false, "Sam's job")? }
+            assert !asked(c, 10_000)?.let_go
+            c.record_pushback(.Writer, turns[2], false, "Sam's diet")?
+            assert asked(c, 10_000)?.let_go && asked(c, 10_000)?.render().contains("Let the next disagreement go")
+            // Twenty turns on, the first has left the window.
+            for _ in 0u64..15 { let _ = c.record_turn(c.open_session()?, .User, "ok")? }
+            assert !asked(c, 10_000)?.let_go
+        }?
+    }
+}
+
+test "a memory says how long ago, unless the soul has no sense of time or it is a dream's" {
+    provide { std.sys.Host, clanka.db.Native, Embedder.Keywords, Hands.Turned, Now.Turned } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let said = c.record_turn(c.open_session()?, .User, "Laura plays cello")?
+            Hands.pass(5 * DAY)
+            // Written late, it dates from when it was said.
+            let _ = c.write(.Writer, Draft { level: .Seared, ..fact("{\"plays\":\"cello\"}", "Laura is a musician", [said]) })?
+            let _ = c.write(.Writer, Draft { level: .Seared, dreamt: true, ..draft(.Episode, "Laura drowned the concert") })?
+            Hands.pass(16 * DAY)
+            let text = asked(c, 4000)?.render()
+            assert text.contains("- (3 weeks ago) Laura is a musician (this one is burned into you) [plays: cello]")
+            assert text.contains("- Laura drowned the concert (you learned this in a dream, and it is burned into you)")
+            c.soul.traits.time_sense = false
+            assert asked(c, 4000)?.render().contains("- Laura is a musician")
+        }?
+    }
+    for (days, says) in [(1i64, "yesterday"), (13, "13 days ago"), (14, "2 weeks ago"), (60, "8 weeks ago"), (61, "2 months ago"), (365, "12 months ago"), (800, "2 years ago")] { assert age(days * DAY, 0) == .Some(says.clone()) }
+    assert age(DAY - 1, 0) is .None
+}
+
+test "time away warms or cools it by how they parted, and fades" {
+    provide { std.sys.Host, clanka.db.Native, Embedder.Keywords, Hands.Turned, Now.Turned } {
+        for (parted, warmth) in [(0.4f64, 0.3f64), (-0.4, 0.1)] {
+            std.test.with_temp_dir("clanka") { dir =>
+                let c = begun(dir)?
+                defer Companion.close(move c)
+                c.set_mood(.Writer, Mood { valence: parted, energy: 0.0, warmth: 0.2, cause: "Goodnight." })?
+                let _ = exchange(c, "night", "Night.")?
+                c.end_session(c.open_session()?, "sleep")?
+                Hands.pass(HOUR - 1)
+                assert asked(c, 4000)?.time_away is .None
+                // 36 hours apart, 12 of them out of character: a third of the most.
+                let gone = Hands.now()
+                Hands.pass(35 * HOUR + 1)
+                let _ = run(c.db, "INSERT INTO ooc_sessions (chat, started_at, ended_at, ended_by) VALUES ('x', ?, ?, 'resume')", [.Int(gone + HOUR), .Int(gone + 13 * HOUR)])?
+                let x = asked(c, 4000)?
+                assert x.time_away is .Some(away) && away.hours == 24.0
+                assert x.mood is .Some(m) && std.f64.abs(m.warmth - warmth) < 0.0001 && m.cause == "Goodnight. It's been about 24 hours since you last talked."
+                for i in 0u64..4 {
+                    assert asked(c, 4000)?.time_away is .Some(_)
+                    let _ = exchange(c, "hi $i", "Hi.")?
+                }
+                assert asked(c, 4000)?.time_away is .None
+            }?
+        }
+    }
+}

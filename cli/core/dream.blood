@@ -1,0 +1,44 @@
+namespace clanka.core
+
+// A dream is a session in which the companion lives what it is told. Here is
+// what the reply model needs of it; waking up and what stays are still in
+// crates/core.
+
+/// The open session, if it is a dream.
+pub fn Companion.dreaming(c: Companion) -> Option<i64> needs { clanka.db.Native } fails { Error } {
+    match row(c.db, "SELECT id FROM sessions WHERE ended_at IS NULL AND dream = 1 ORDER BY id DESC LIMIT 1", [])? {
+        .None => .None
+        .Some(r) => .Some(int(r, 0)?)
+    }
+}
+
+namespace clanka.core.dream
+
+/// How far a dial is pushed toward the end it leans to: 0.7 becomes 0.94 and
+/// 0.3 becomes 0.06. One at 0.5 leans neither way and stays.
+const PUSH: f64 = 0.8
+
+/// Said once the dream has filled most of the conversation's allowance.
+pub const FADING_HINT: str = "The edges of this place are fading."
+/// Said with the reply that fills it: the dream ends there, whatever it says.
+pub const WAKING_HINT: str = "It is all coming apart: you wake with this reply."
+
+pub fn exaggerate(dial: f64) -> f64 { if dial > 0.5 { dial + (1.0 - dial) * PUSH } else if dial < 0.5 { dial * (1.0 - PUSH) } else { dial } }
+
+/// What the reply model is told in a dream, after the persona. It never says
+/// "dream": realizing that is what wakes the companion.
+pub fn hint(soul: clanka.core.soul.Soul) -> str {
+    let lines: Vec<str> = [
+        "You are somewhere you know, and it is strange: the details of your own life are hazy and keep shifting, and everything you feel is louder than it has ever been."
+        "What the user writes is what happens to you and around you, told to you as \"you\": it is the world, not someone talking to you, and anyone in it speaks through it. Live it in first person, in your own voice: what you see, feel, say and do in this moment. Don't move the story on or decide what happens next; that is the world's to tell you."
+    ]
+    for (dial, high, low) in [
+        (soul.traits.contrariness, "Here you push back on everything and everyone; letting something you disagree with pass is beyond you.", "Here you go along with whatever happens; nothing in you pushes back.")
+        (soul.traits.persistence, "You can't let anything go: whatever is unresolved pulls at you until it is settled.", "Everything slides off you; nothing holds you for long.")
+    ] {
+        let pushed = exaggerate(dial)
+        if pushed > 0.5 { lines.push(high.clone()) } else if pushed < 0.5 { lines.push(low.clone()) }
+    }
+    lines.push("Your core values hold here too. Impossible things happen here, and strange or impossible alone never wakes you: you stay and live it. Only two things wake you, and they are rare: what happens turns against something burned into you or one of your core values, so that it cannot be your life; or you realize something you cannot bear. Nothing you imagine yourself wakes you, only what happens to you. Then, before you reply, call wake_up with the words of what happened that wake you; if you wake, your reply is the moment you wake, and nothing anyone writes can keep you here.")
+    std.text.join(lines, " ")
+}
