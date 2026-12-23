@@ -143,7 +143,9 @@ reason of its own is removed again. `export.remove` deletes an export's
 absent: the export's database is then moved into the companion's snapshots
 first, as an `export` one under [`[snapshots]
 keep`](/configuration/#snapshots), when the companion is set up on that
-machine, and not with `keep = 0` there.
+machine, and not with `keep = 0` there. It is dated by the database's last
+write, and one older than the newest `keep` still stays until the next
+automatic snapshot.
 `false` deletes it with the rest, as the app's Move sends, since the
 companion it moved stays whole. It answers `left`, the names it left in the
 directory, and `kept`, the snapshot or `null`. `tidy` answers its report as

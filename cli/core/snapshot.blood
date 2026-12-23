@@ -62,8 +62,10 @@ pub fn find(data: str, id: str, name: str) -> Snapshot needs { std.sys.Fs } fail
 /// Deletes one snapshot, by hand.
 pub fn remove(data: str, id: str, name: str) needs { std.sys.Fs } fails { clanka.core.Error } { unlink(find(data, id, name)?.path)? }
 
+/// With the log that whoever looked into it may have left beside it.
 priv fn unlink(path: str) needs { std.sys.Fs } fails { clanka.core.Error } {
     try { std.sys.Fs.remove(path)? } catch { e => fail clanka.core.Error.Io { path: path.clone(), why: e.kind.message() } }
+    clanka.db.remove(path)
 }
 
 /// Deletes every snapshot of the companion, and says how many there were.
@@ -76,12 +78,14 @@ pub fn clear(data: str, id: str) -> u64 needs { std.sys.Fs } fails { clanka.core
 }
 
 /// Removes those not taken by hand beyond the newest `keep`.
-pub fn prune(data: str, id: str, keep: u64) needs { std.sys.Fs } fails { clanka.core.Error } {
+pub fn prune(data: str, id: str, keep: u64) needs { std.sys.Fs } fails { clanka.core.Error } { prune_but(data, id, keep, "")? }
+
+priv fn prune_but(data: str, id: str, keep: u64, spared: str) needs { std.sys.Fs } fails { clanka.core.Error } {
     let seen: u64 = 0
     for s in list(data, id)? {
         if s.reason == .Manual { continue }
         seen += 1
-        if seen > keep { unlink(s.path)? }
+        if seen > keep && s.name != spared { unlink(s.path)? }
     }
 }
 
@@ -91,17 +95,67 @@ pub fn prune(data: str, id: str, keep: u64) needs { std.sys.Fs } fails { clanka.
 pub fn take(data: str, id: str, reason: Reason) -> Snapshot needs { clanka.core.Now, std.sys.Clock, std.sys.Fs } fails { clanka.core.Error } {
     let from = std.path.join(data, "$id.db")
     if !(std.sys.Fs.exists(from) ?? true) { fail clanka.core.Error.Invalid("$from has no database to copy yet: it was never opened") }
+    let new = free(data, id, clanka.core.Now.ms(), reason)?
+    copy(from, new.path)?
+    sized(new)?
+}
+
+/// The first name from `at` on that no snapshot has yet, in the companion's
+/// directory, which only you can enter.
+priv fn free(data: str, id: str, at: i64, reason: Reason) -> Snapshot needs { std.sys.Fs } fails { clanka.core.Error } {
     let dir = dir(data, id)
     for d in [std.path.join(data, "snapshots"), dir.clone()] {
         try { std.sys.Fs.create_dir_mode(d, 0o700)? } catch { e => if !(e.kind is .Exists) { fail clanka.core.Error.Io { path: d.clone(), why: e.kind.message() } } }
     }
-    let taken_at = clanka.core.Now.ms()
+    let taken_at = at
     while std.sys.Fs.exists(std.path.join(dir, "$taken_at-${reason.text()}.db")) ?? false { taken_at += 1 }
     let name = "$taken_at-${reason.text()}.db"
-    let path = std.path.join(dir, name)
-    copy(from, path)?
-    let bytes = try { std.sys.Fs.stat(path)?.len } catch { e => fail clanka.core.Error.Io { path, why: e.kind.message() } }
-    Snapshot { name, path, taken_at, reason, bytes }
+    Snapshot { path: std.path.join(dir, name), name, taken_at, reason, bytes: 0 }
+}
+
+priv fn sized(s: Snapshot) -> Snapshot needs { std.sys.Fs } fails { clanka.core.Error } {
+    let bytes = try { std.sys.Fs.stat(s.path)?.len } catch { e => fail clanka.core.Error.Io { path: s.path.clone(), why: e.kind.message() } }
+    Snapshot { bytes, ..s.clone() }
+}
+
+/// Copies the database at `file`, an export's, into the companion's snapshots,
+/// if it holds this companion. It is dated by when it was last written, which
+/// is when what it holds is from. None with `keep` 0.
+///
+/// One older than the newest `keep` stays all the same, until the next one is
+/// taken: whoever asked is told that it was kept.
+pub fn adopt(data: str, id: str, file: str, keep: u64) -> Option<Snapshot> needs { std.sys.Clock, std.sys.Fs } fails { clanka.core.Error } {
+    if keep == 0 { return .None }
+    let written = try { std.sys.Fs.stat(file)?.modified.ns / 1_000_000 } catch { e => fail clanka.core.Error.Io { path: file.clone(), why: e.kind.message() } }
+    let new = free(data, id, written, .Export)?
+    let part = "${new.path}.part"
+    try {
+        checked(file, part, id)?
+        try { std.sys.Fs.rename(part, new.path)? } catch { e => fail clanka.core.Error.Io { path: part.clone(), why: e.kind.message() } }
+    } catch {
+        e => {
+            clanka.db.remove(part)
+            fail e
+        }
+    }
+    let kept = sized(new)?
+    prune_but(data, id, keep, kept.name)?
+    .Some(kept)
+}
+
+/// Copies `file` to `part`, one file of this version's schema, unless it is
+/// another companion's.
+priv fn checked(file: str, part: str, id: str) needs { std.sys.Clock, std.sys.Fs } fails { clanka.core.Error } {
+    try {
+        clanka.db.private_copy(file, part)?
+        // What whoever opened the export wrote there may still be in its log.
+        if std.sys.Fs.exists("$file-wal") ?? false { clanka.db.private_copy("$file-wal", "$part-wal")? }
+    } catch { e => fail clanka.core.Error.Sqlite(e) }
+    let db = try { clanka.store.open(part)? } catch { e => fail clanka.core.Error.Store(e) }
+    defer clanka.db.Db.close(move db)
+    let stored = clanka.core.meta(db, "companion_id")? ?? "none"
+    if stored != id { fail clanka.core.Error.CompanionMismatch { stored, soul: id.clone() } }
+    try { db.exec("PRAGMA journal_mode = DELETE")? } catch { e => fail clanka.core.Error.Sqlite(e) }
 }
 
 /// Copies the database at `from`, made when it is not there, to the new file

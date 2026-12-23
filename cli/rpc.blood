@@ -144,7 +144,7 @@ priv fn on<T: std.Clone>(r: Asked, companion: str, work: |mut clanka.core.Compan
 }
 
 /// What answering takes.
-pub bundle Desk = { App, clanka.Memory, clanka.core.Seeds, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, clanka.llm.Online }
+pub bundle Desk = { App, clanka.Memory, clanka.core.Seeds, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, clanka.llm.Online, std.os.Libc }
 
 /// The answer to one request, as JSON.
 pub fn answer(r: Asked) -> str needs { Desk } fails { Refusal, clanka.core.Error } {
@@ -304,8 +304,67 @@ pub fn answer(r: Asked) -> str needs { Desk } fails { Refusal, clanka.core.Error
             let of = r.of<clanka.wire.OfDigest>()?
             std.json.encode(redigested(r, of, model(of.companion)?)?)
         }
+        "init" => {
+            let of = r.of<clanka.wire.NewCompanion>()?
+            // Refused before anything is downloaded for it.
+            let new = made(of.name, of.body ?? clanka.soul.template(of.name))?
+            embedder(r)?
+            r.check()?
+            std.json.encode(clanka.wire.Created { soul: clanka.soul.create(new)?, id: new.id.clone() })
+        }
+        "export" => {
+            let of = r.of<clanka.wire.ExportTo>()?
+            // One never opened exports too, with an empty memory.
+            let (path, soul) = soul_of(of.companion)?
+            let to = directory(of.dir)?
+            r.check()?
+            r.progress("Exporting ${soul.traits.name}", 0, 0)
+            std.json.encode(did(try clanka.moving.exported(path, to))?)
+        }
+        "import" => {
+            let from = directory(r.of<clanka.wire.Directory>()?.dir)?
+            r.check()?
+            std.json.encode(did(try clanka.moving.brought(from, { phase => r.progress(phase, 0, 0) }))?)
+        }
+        "export.remove" => {
+            let of = r.of<clanka.wire.RemoveExport>()?
+            let dir = directory(of.dir)?
+            r.check()?
+            std.json.encode(did(try clanka.moving.removed(dir, of.keep))?)
+        }
+        "tics" => std.json.encode([clanka.wire.ReplyTics { tics: [clanka.wire.Tic { kind: t.kind.word(), quote: t.quote.clone() } for t in clanka.core.tics.in_prose(reply)] } for reply in r.of<clanka.wire.Replies>()?.replies])
+        "eval" => {
+            let of = r.of<clanka.wire.EvalOrder>()?
+            // Refused before anything opens.
+            let cases = try { clanka.eval.cases(of.cases)? } catch { e => fail refused(e.message) }
+            std.json.encode(on(r, of.companion, { mut c => evaluated(r, c, cases)? })?)
+        }
         _ => relayed(r)?
     }
+}
+
+/// A command's outcome as an answer's.
+priv fn did<T: std.Clone>(got: Result<T, clanka.engine.Failed>) -> T fails { Refusal } {
+    match got { .Ok(v) => v.clone(), .Err(e) => fail if e.refused { refused(e.message) } else { internal(e.message) } }
+}
+
+/// A directory the app names, whole. Where this server was started means
+/// nothing to the app.
+priv fn directory(dir: str) -> str needs { std.sys.Env } fails { Refusal } {
+    if dir.starts_with("/") { return dir.clone() }
+    let under = dir.strip_prefix("~/") ?? fail refused("${clanka.quoted(dir)} is not a directory here: give an absolute path, or one under ~/")
+    let .Some(home) = std.sys.Env.var("HOME") else { fail internal("no home directory to find $dir in") }
+    std.path.join(home, under)
+}
+
+priv fn evaluated(r: Asked, c: clanka.core.Companion, cases: Vec<clanka.eval.Case>) -> clanka.wire.EvalReport needs { App, clanka.Memory, std.sys.Fs } fails { Refusal, clanka.core.Error } {
+    let done: Vec<clanka.wire.EvalCase> = []
+    for case in cases {
+        r.check()?
+        r.progress("Case ${done.len() + 1} of ${cases.len()}", done.len(), cases.len())
+        done.push(clanka.eval.scored(case, [f.memory.clone() for f in c.search(case.query, c.ranking)?]))
+    }
+    clanka.eval.report(done)
 }
 
 /// A word to the app about each wait for a model that is busy.
@@ -376,8 +435,15 @@ priv fn draft(r: Asked, of: clanka.wire.DraftOrder) -> clanka.wire.Drafted needs
     embedder(r)?
     let (body, rounds) = written_by(client, r, of)?
     r.check()?
-    let new = clanka.soul.made(of.name, body)?
+    let new = made(of.name, body)?
     clanka.wire.Drafted { soul: clanka.soul.create(new)?, id: new.id.clone(), rounds, lint: clanka.draft.lint(of.name, body) }
+}
+
+priv fn made(name: str, body: str) -> clanka.soul.Made needs { clanka.core.Now, clanka.core.Seeds } fails { Refusal, clanka.core.Error } {
+    try { clanka.soul.made(name, body)? } catch {
+        clanka.core.Error.Soul(why) => fail refused("invalid soul: $why")
+        e => fail e
+    }
 }
 
 /// The body, and how many rounds it took.
@@ -396,6 +462,8 @@ priv fn written_by(client: clanka.llm.Client, r: Asked, of: clanka.wire.DraftOrd
 
 /// Makes sure of the embedding model, which a new companion can't do without.
 priv fn embedder(r: Asked) needs { App, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refusal } {
+    // Unread, it could name another model than the one that is looked for.
+    try { let _ = clanka.config.load()? } catch { e => fail internal(e.message) }
     if clanka.config.embedded(clanka.config.embedding()) { return }
     let _ = relayed(Asked { id: r.id.clone(), method: "embedding.download", params: "{}" })?
 }
@@ -598,7 +666,7 @@ priv fn hear(mut child: std.sys.IoChild, r: Asked) -> str needs { App } fails { 
 }
 
 /// Answers requests until there are no more.
-priv fn work(asked: std.sync.Channel<Asked>, env: std.sys.EnvMap) needs { App, clanka.core.Models, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Clock, std.sys.Process, clanka.llm.Online } {
+priv fn work(asked: std.sync.Channel<Asked>, env: std.sys.EnvMap) needs { App, clanka.core.Models, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Clock, std.sys.Process, clanka.llm.Online, std.os.Libc } {
     provide { std.sys.Env.Fixed(env.clone()) } {
         loop {
             let r = try { asked.recv()? } catch { std.sync.ChannelClosed {} => return }
@@ -653,7 +721,7 @@ priv fn hear_line(line: [u8], asked: std.sync.Channel<Asked>) needs { App } {
 
 /// Reads requests until stdin ends. Those already sent are still answered, so a
 /// repair the app asked for before it closed is not half done.
-pub fn serve() needs { App, clanka.core.Models, clanka.core.Now, clanka.core.Seeds, clanka.llm.Online, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+pub fn serve() needs { App, clanka.core.Models, clanka.core.Now, clanka.core.Seeds, clanka.llm.Online, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
     let env = std.sys.Env.snapshot()
     let asked = std.sync.Channel.unbounded<Asked>()
     defer std.sync.Channel.release(move asked)
@@ -674,4 +742,4 @@ pub fn serve() needs { App, clanka.core.Models, clanka.core.Now, clanka.core.See
 }
 
 /// `clanka rpc`.
-pub fn run() needs { clanka.core.Models, clanka.core.Now, clanka.core.Seeds, clanka.llm.Online, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } { provide { App.Stdout } { serve() } }
+pub fn run() needs { clanka.core.Models, clanka.core.Now, clanka.core.Seeds, clanka.llm.Online, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } { provide { App.Stdout } { serve() } }

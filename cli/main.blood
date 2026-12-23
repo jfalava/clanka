@@ -200,7 +200,7 @@ priv fn help_text(words: Vec<str>) -> Option<str> {
 
 /// Runs a command. False is one that worked and found something wrong: its
 /// report is printed and the exit status says the rest.
-priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Models, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
+priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Models, clanka.core.Seeds, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.engine.Failed } {
     match command {
         .Init { name, from } => clanka.soul.init(mut t, name, from)?
         .Chat { soul, budget, session_tokens } => return clanka.chat.run(mut t, soul, budget, session_tokens)?
@@ -292,7 +292,7 @@ const USAGE: u8 = 2
 /// 128 and SIGINT, what a shell reports for a command Ctrl-C ended.
 const INTERRUPTED: u8 = 130
 
-pub fn main() -> u8 needs { clanka.term.Machine, clanka.chat.Online } {
+pub fn main() -> u8 needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc } {
     let args = std.os.args()
     let t = clanka.term.Term.open("auto")
     let asked = help_asked(args)

@@ -140,7 +140,8 @@ priv fn log_start(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { Err
     head
 }
 
-priv fn private_copy(from: str, to: str) needs { std.sys.Fs } fails { Error } {
+/// Copies a file into one only its owner can read.
+fn private_copy(from: str, to: str) needs { std.sys.Fs } fails { Error } {
     try {
         let _ = std.sys.Fs.copy_file_with(from, to, std.sys.CopyOptions {})?
         let file = std.sys.Fs.open(to, .ReadWrite)?

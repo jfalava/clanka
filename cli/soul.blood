@@ -97,6 +97,8 @@ pub fn fork(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine, cla
 
 /// Makes sure of the embedding model, which a new companion can't do without.
 priv fn embedder(mut t: clanka.term.Term) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+    // Unread, it could name another model than the one that is looked for.
+    try { let _ = clanka.config.load()? } catch { e => fail clanka.engine.failed(e.message) }
     if !clanka.config.embedded(clanka.config.embedding()) { let _ = clanka.moving.fetched(mut t)? }
 }
 

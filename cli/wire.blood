@@ -202,6 +202,71 @@ pub struct OfDigest { pub companion: str, pub entry: str }
 pub struct Redigested { pub digest: bool }
 
 @derive(std.Json)
+pub struct NewCompanion { pub name: str, pub body: Option<str> = .None }
+@derive(std.Json)
+pub struct Created { pub soul: str, pub id: str }
+
+@derive(std.Json)
+pub struct ExportTo { pub companion: str, pub dir: str }
+/// `lore` is what its soul.md grants, which is not in the export: it is in
+/// `lore_dir` on this machine.
+@derive(std.Json)
+pub struct Exported { pub dir: str, pub name: str, pub id: str, pub lore: Vec<str>, pub lore_dir: str }
+
+@derive(std.Json)
+pub struct Directory { pub dir: str }
+/// Whether an imported companion was opened to check it.
+@derive(std.Json)
+@std.Json(tag: "state", rename_all: "snake_case")
+pub enum Check {
+    Opened
+    /// Not for a reason of its own, such as an embedding model that isn't here.
+    Unchecked { why: str }
+    /// Its vectors come from another embedding model: they are rebuilt first.
+    Reembed { stored: str }
+}
+@derive(std.Json)
+pub struct Imported {
+    pub soul: str
+    pub name: str
+    pub id: str
+    pub check: Check
+    /// Its lore grants that name no entry here, as sentences.
+    pub missing_lore: Vec<str>
+    pub lore_dir: str
+}
+
+/// `keep` has the database kept as a snapshot of a companion that is here.
+@derive(std.Json)
+pub struct RemoveExport {
+    pub dir: str
+    pub keep: bool = true
+}
+/// `left` is what else was in the directory, which then stays.
+@derive(std.Json)
+pub struct ExportRemoved { pub left: Vec<str>, pub kept: Option<Snapshot> }
+
+@derive(std.Json)
+pub struct Replies { pub replies: Vec<str> }
+@derive(std.Json)
+pub struct Tic { pub kind: str, pub quote: str }
+@derive(std.Json)
+pub struct ReplyTics { pub tics: Vec<Tic> }
+
+/// `cases` is a cases file's text.
+@derive(std.Json)
+pub struct EvalOrder { pub companion: str, pub cases: str }
+/// `rank` counts from 1, best first; none is a miss.
+@derive(std.Json)
+pub struct EvalText { pub text: str, pub rank: Option<u64> }
+@derive(std.Json)
+pub struct EvalCase { pub query: str, pub recalled: u64, pub expected: Vec<EvalText>, pub unwanted: Vec<EvalText> }
+/// `mean_rank` is the mean of 1/rank over every expected text, a miss
+/// counting 0.
+@derive(std.Json)
+pub struct EvalReport { pub cases: Vec<EvalCase>, pub found: u64, pub expected: u64, pub mean_rank: f64, pub unwanted: u64 }
+
+@derive(std.Json)
 pub struct OfEntry { pub entry: str }
 @derive(std.Json)
 pub struct NewEntry { pub entry: str, pub title: Option<str> = .None }

@@ -4,9 +4,15 @@ namespace clanka.engine
 // well. A command starts one, asks it a few things and lets it go.
 
 /// Why a command failed, as a person reads it.
-pub struct Failed { pub message: str, pub interrupted: bool = false }
+pub struct Failed {
+    pub message: str
+    pub interrupted: bool = false
+    /// Nothing went wrong: it isn't done as things are, and nothing changed.
+    pub refused: bool = false
+}
 
 pub fn failed(message: str) -> Failed { Failed { message: message.clone() } }
+pub fn refused(message: str) -> Failed { Failed { message: message.clone(), refused: true } }
 
 /// `clanka-engine`, beside the running clanka.
 pub fn path() -> str needs { std.sys.Fs, std.sys.Process } fails { Failed } {

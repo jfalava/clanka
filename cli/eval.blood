@@ -49,56 +49,53 @@ priv fn texts(part: clanka.config.Part, key: str) -> Vec<str> fails { clanka.con
     out
 }
 
-/// How recall did over the cases so far.
-pub struct Score {
-    pub found: u64 = 0
-    pub expected: u64 = 0
-    /// The sum of 1/rank over the texts found.
-    pub reciprocal: f64 = 0.0
-    pub unwanted: u64 = 0
-}
-
 /// What marks a text that came up, one that didn't and one that shouldn't have.
 pub const PLAIN: (str, str, str) = ("ok   ", "MISS ", "NOISE")
 
-/// Scores a case over what its query recalled, best first, and says so.
-pub fn Score.add(mut s: Score, case: Case, recalled: Vec<clanka.core.Memory>, marks: (str, str, str)) -> Vec<str> {
+/// A case over what its query recalled, best first.
+pub fn scored(case: Case, recalled: Vec<clanka.core.Memory>) -> clanka.wire.EvalCase {
     // A fact's value only: as JSON, a brace or its name would match too.
     let texts = [lower("${m.interpretation}\n${std.text.join([value.clone() for (_, value) in m.known()], "\n")}") for m in recalled]
-    let lines: Vec<str> = ["${clanka.quoted(case.query)}: ${recalled.len()} recalled"]
-    for text in case.expect {
-        s.expected += 1
-        let at = rank(texts, text)
-        if at == 0 {
-            lines.push("  ${marks.1} ${clanka.quoted(text)}")
-            continue
-        }
-        s.found += 1
-        s.reciprocal += 1.0 / at.to_f64()
-        lines.push("  ${marks.0} ${clanka.quoted(text)} at $at")
-    }
-    for text in case.reject {
-        let at = rank(texts, text)
-        if at == 0 { continue }
-        s.unwanted += 1
-        lines.push("  ${marks.2} ${clanka.quoted(text)} at $at")
-    }
-    lines
+    clanka.wire.EvalCase { query: case.query.clone(), recalled: recalled.len(), expected: ranked(case.expect, texts), unwanted: ranked(case.reject, texts).filter({ t => t.rank is .Some(_) }) }
+}
+
+priv fn ranked(all: Vec<str>, texts: Vec<str>) -> Vec<clanka.wire.EvalText> { [clanka.wire.EvalText { text: text.clone(), rank: rank(texts, text) } for text in all] }
+
+pub fn lines(of: clanka.wire.EvalCase, marks: (str, str, str)) -> Vec<str> {
+    let out: Vec<str> = ["${clanka.quoted(of.query)}: ${of.recalled} recalled"]
+    for t in of.expected { out.push(if t.rank is .Some(at) { "  ${marks.0} ${clanka.quoted(t.text)} at $at" } else { "  ${marks.1} ${clanka.quoted(t.text)}" }) }
+    for t in of.unwanted { out.push("  ${marks.2} ${clanka.quoted(t.text)} at ${t.rank ?? 0}") }
+    out
 }
 
 /// İ is the one letter that is two in lower case, which `std.text` makes one.
 priv fn lower(s: str) -> str { std.text.lower(s.replace("\u{130}", "i\u{307}")) }
 
-/// Where `text` first is in `texts`, from 1; 0 when it is nowhere.
-priv fn rank(texts: Vec<str>, text: str) -> u64 {
+/// Where `text` first is in `texts`, from 1.
+priv fn rank(texts: Vec<str>, text: str) -> Option<u64> {
     let lower = lower(text)
-    for i in 0..texts.len() { if texts[i].contains(lower) { return i + 1 } }
-    0
+    for i in 0..texts.len() { if texts[i].contains(lower) { return .Some(i + 1) } }
+    .None
 }
 
-pub fn Score.summary(s: Score) -> str {
-    let mean = if s.expected == 0 { 0.0 } else { s.reciprocal / s.expected.to_f64() }
-    "\n${s.found} of ${s.expected} expected memories came up (mean reciprocal rank ${clanka.fixed(mean, 2)}); ${s.unwanted} unwanted."
+pub fn report(cases: Vec<clanka.wire.EvalCase>) -> clanka.wire.EvalReport {
+    let out = clanka.wire.EvalReport { cases: cases.clone(), found: 0, expected: 0, mean_rank: 0.0, unwanted: 0 }
+    let reciprocal = 0.0
+    for case in cases {
+        out.expected += case.expected.len()
+        out.unwanted += case.unwanted.len()
+        for t in case.expected {
+            let .Some(at) = t.rank else { continue }
+            out.found += 1
+            reciprocal += 1.0 / at.to_f64()
+        }
+    }
+    if out.expected > 0 { out.mean_rank = reciprocal / out.expected.to_f64() }
+    out
+}
+
+pub fn summary(r: clanka.wire.EvalReport) -> str {
+    "\n${r.found} of ${r.expected} expected memories came up (mean reciprocal rank ${clanka.fixed(r.mean_rank, 2)}); ${r.unwanted} unwanted."
 }
 
 /// False on a miss or on noise, which the exit status passes on.
@@ -114,11 +111,13 @@ pub fn run(mut t: clanka.term.Term, soul: str, file: str) -> bool needs { clanka
     }
     let c = clanka.opened(soul)?
     defer clanka.core.Companion.close(move c)
-    let score = Score {}
+    let done: Vec<clanka.wire.EvalCase> = []
     for case in cases {
-        let found = clanka.done(try c.search(case.query, c.ranking))?
-        for line in score.add(case, [r.memory.clone() for r in found], marks) { t.print(line) }
+        let one = scored(case, [r.memory.clone() for r in clanka.done(try c.search(case.query, c.ranking))?])
+        for line in lines(one, marks) { t.print(line) }
+        done.push(one)
     }
-    t.print(score.summary())
-    score.found == score.expected && score.unwanted == 0
+    let report = report(done)
+    t.print(summary(report))
+    report.found == report.expected && report.unwanted == 0
 }

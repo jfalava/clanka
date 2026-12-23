@@ -16,13 +16,11 @@ test "a cases file that would pass whatever recall does is refused" {
 }
 
 test "a case is matched in any letter case, over what a memory says and its facts' values" {
-    let score = Score {}
     let found: Vec<clanka.core.Memory> = [memory("Work was long", "{}"), memory("A night out", "{\"dad\":\"Émile\",\"year\":1999}")]
-    let lines = score.add(Case { query: "the concert", expect: ["ÉMILE", "1999", "dad"], reject: ["work", "rain"] }, found, PLAIN)
+    let concert = scored(Case { query: "the concert", expect: ["ÉMILE", "1999", "dad"], reject: ["work", "rain"] }, found)
     // `dad` is only a fact's name.
-    assert lines == ["\"the concert\": 2 recalled", "  ok    \"ÉMILE\" at 2", "  ok    \"1999\" at 2", "  MISS  \"dad\"", "  NOISE \"work\" at 1"]
-    let _ = score.add(Case { query: "x", expect: ["long"], reject: [] }, found, PLAIN)
-    assert score.summary() == "\n3 of 4 expected memories came up (mean reciprocal rank 0.50); 1 unwanted."
-    let turkish = Score {}
-    assert turkish.add(Case { query: "x", expect: ["i\u{307}stanbul"], reject: [] }, [memory("\u{130}stanbul", "{}")], PLAIN)[1].starts_with("  ok")
+    assert lines(concert, PLAIN) == ["\"the concert\": 2 recalled", "  ok    \"ÉMILE\" at 2", "  ok    \"1999\" at 2", "  MISS  \"dad\"", "  NOISE \"work\" at 1"]
+    assert summary(report([concert, scored(Case { query: "x", expect: ["long"], reject: [] }, found)])) == "\n3 of 4 expected memories came up (mean reciprocal rank 0.50); 1 unwanted."
+    assert summary(report([])).contains("rank 0.00")
+    assert scored(Case { query: "x", expect: ["i\u{307}stanbul"], reject: [] }, [memory("\u{130}stanbul", "{}")]).expected[0].rank == .Some(1)
 }
