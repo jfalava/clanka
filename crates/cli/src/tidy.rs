@@ -6,7 +6,7 @@
 //! The report is data ([`TidyReport`]): the file has it as [`text`],
 //! and `clanka rpc` sends it to the app, which words each chore itself.
 
-use crate::doctor::now;
+use crate::when::now;
 use anyhow::{Context, Result};
 use clanka::diagnostics::{Log, error_code};
 use clanka::setup::{self, Config, Paths, SharedEmbedder};
@@ -208,7 +208,7 @@ pub fn run(paths: &Paths, soul: Option<PathBuf>) -> Result<bool> {
         &file,
         format!(
             "clanka tidy --unattended, {} UTC\n{}{}\n",
-            crate::doctor::date_time(now()),
+            crate::when::date_time(now()),
             text(&found),
             summary(&found)
         ),

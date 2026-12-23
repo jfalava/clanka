@@ -186,6 +186,49 @@ pub fn Companion.delete_memories(c: Companion, ids: Vec<i64>) -> Deletion needs 
     out
 }
 
+/// What a companion had.
+pub struct Emptied { pub memories: i64, pub turns: i64, pub sessions: i64, pub snapshots: u64 }
+
+/// Every table of what a companion lived and learned, each before those it
+/// refers to. What is not here stays: `meta`, the write log and, since a chat
+/// that went out of character never goes back to the roleplay, `ooc_sessions`.
+const LIVED: [str; 18] = [
+    "memory_vectors", "memory_versions", "memory_sources", "drift_events", "memories"
+    "ooc_proposals", "hidden_turns", "reflections", "pushbacks", "turn_notes", "turns"
+    "mood_states", "soul_section_versions", "lore_notes", "lore_open", "lore_reads", "lore_earned"
+    "sessions"
+]
+
+/// Deletes everything the companion lived and learned, seared memories too,
+/// and then its snapshots, which hold it as well: all of it, or nothing when
+/// something is in the way. Lines it wrote for the lore that are not in the
+/// lore's files yet still go there, since they are the world's.
+pub fn Companion.delete_all(c: Companion) -> Emptied needs { Now, std.sys.Fs } fails { Error } {
+    let now = Now.ms()
+    let had = Emptied { memories: 0, turns: 0, sessions: 0, snapshots: 0 }
+    {
+        begin(c.db)?
+        defer c.db.settle()
+        ensure_doctor(c.db)?
+        let _ = run(c.db, "DELETE FROM lore_outbox WHERE flushed_at IS NOT NULL", [])?
+        let _ = run(c.db, "UPDATE lore_outbox SET session_id = NULL", [])?
+        for table in LIVED {
+            let gone = run(c.db, "DELETE FROM $table", [])?
+            match table { "memories" => had.memories = gone, "turns" => had.turns = gone, "sessions" => had.sessions = gone, _ => {} }
+        }
+        // The search index keeps the words of what was deleted from it, so it
+        // is made again.
+        if row(c.db, "SELECT sql FROM sqlite_schema WHERE name = 'memories_fts'", [])? is .Some(r) {
+            let _ = run(c.db, "DROP TABLE memories_fts", [])?
+            let _ = run(c.db, text(r, 0)?, [])?
+        }
+        log(c.db, "doctor", "delete_all", "companion", .None, "{\"memories\":${had.memories},\"sessions\":${had.sessions},\"turns\":${had.turns}}", now)?
+        commit(c.db)?
+    }
+    had.snapshots = clanka.core.snapshot.clear(std.path.parent(c.path) ?? ".", c.soul.traits.id)?
+    had
+}
+
 /// Most memories one request asks the companion to re-read.
 const REREAD_AT_ONCE: u64 = 20
 

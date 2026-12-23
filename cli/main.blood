@@ -94,6 +94,7 @@ pub enum Doctor {
         @cli.Command(positional: true) id: i64
         @cli.Command(positional: true, value_name: "ID") more: Vec<i64>
     }
+    DeleteAll { @cli.Command(positional: true) soul: str }
     Reembed { @cli.Command(positional: true) soul: str }
     Snapshot { @cli.Command(positional: true) soul: str }
     Snapshots { @cli.Command(positional: true) soul: str }
@@ -150,7 +151,6 @@ pub fn engine_runs(words: Vec<str>) -> bool {
     let second = if words.len() > 1 { words[1].clone() } else { "" }
     match words[0] {
         "mcp" | "rpc" | "upgrade" | "diagnostics" | "debug" => true
-        "doctor" => second == "delete-all"
         "hermes" => second == "profile" || second == "refresh"
         "soul" => second == "draft" && has(words, "--writer")
         // With an option it can't go with, it is ours to refuse.
@@ -251,6 +251,7 @@ priv fn run_doctor(mut t: clanka.term.Term, command: Doctor) needs { clanka.term
         .CheckFacts(soul) => clanka.doctor.check_facts(mut t, soul)?
         .Reinterpret { soul, id, more } => clanka.doctor.reinterpret(mut t, soul, all(id, more))?
         .Delete { soul, id, more } => clanka.doctor.delete(mut t, soul, all(id, more))?
+        .DeleteAll(soul) => clanka.doctor.delete_all(mut t, soul)?
         .Reembed(soul) => clanka.doctor.reembed(mut t, soul)?
         .Snapshot(soul) => clanka.doctor.snapshot(mut t, soul)?
         .Snapshots(soul) => clanka.doctor.snapshots(mut t, soul)?

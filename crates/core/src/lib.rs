@@ -30,7 +30,7 @@ pub use companion::{
 };
 pub use context::{Context, Fatigue, TimeAway, Turn};
 pub use deps::Deps;
-pub use doctor::{DeleteAll, Rollback};
+pub use doctor::Rollback;
 pub use dream::WakeReport;
 pub use error::{Error, Result};
 pub use lore::Lore;

@@ -113,6 +113,17 @@ pub fn delete(mut t: clanka.term.Term, soul: str, ids: Vec<i64>) needs { clanka.
     if !gone.snapshots.is_empty() { t.warning(still_held(gone.snapshots)) }
 }
 
+pub fn delete_all(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.engine.Failed } {
+    let c = clanka.opened(soul)?
+    defer clanka.core.Companion.close(move c)
+    let had = clanka.done(try c.delete_all())?
+    t.success("Deleted ${had.memories} memories, ${had.turns} turns, ${had.sessions} sessions and ${had.snapshots} snapshots of $soul. It stays frozen.")
+    // Gone for clanka, but still there to read in the file until it is rewritten.
+    if (try c.db.compact()) is .Err(e) {
+        t.warning("What was deleted can still be read in ${c.path} by whoever opens that file with another program: rewriting it failed (${e.message}). Stop what has the companion open, such as the Hermes gateway, and run this again.")
+    }
+}
+
 pub fn reembed(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.engine.Failed } {
     let place = clanka.placed(soul)?
     let label = "Embedding the memories of ${place.name}"

@@ -26,6 +26,7 @@ pub fn of(command: str) -> Option<str> {
         "doctor check-facts" => .Some(DOCTOR_CHECK_FACTS)
         "doctor reinterpret" => .Some(DOCTOR_REINTERPRET)
         "doctor delete" => .Some(DOCTOR_DELETE)
+        "doctor delete-all" => .Some(DOCTOR_DELETE_ALL)
         "doctor reembed" => .Some(DOCTOR_REEMBED)
         "doctor snapshot" => .Some(DOCTOR_SNAPSHOT)
         "doctor snapshots" => .Some(DOCTOR_SNAPSHOTS)
@@ -514,6 +515,20 @@ Options:
 
 Example:
   clanka doctor delete ~/.config/clanka/souls/<id>.md 12"##
+
+const DOCTOR_DELETE_ALL: str = r##"Delete everything a companion remembers, seared memories included. Refuses unless frozen.
+
+Irreversible. Deletes every memory, the whole transcript, the mood, the soul sections and private lore notes the companion wrote and every session, so the companion starts blank, and then its snapshots, which hold all of it. The soul.md, the lore itself and the write log, which records only that deletes happened, are kept. It all goes or, when something is in the way, none of it does. The database's file is rewritten afterwards, so nothing deleted can be read in it any more; when another process keeps it from that, it says so. The companion stays frozen.
+
+Usage: clanka doctor delete-all <SOUL>
+
+Arguments:
+  <SOUL>
+          The companion's soul.md, as printed by `clanka init`
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')"##
 
 const DOCTOR_REEMBED: str = r##"Rebuild every memory's vector with the embedding model in config.toml.
 

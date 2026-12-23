@@ -9,7 +9,7 @@ test "help is asked before, after and with --help" {
 }
 
 test "the engine runs what serves or replaces files" {
-    assert engine_runs(["mcp", "a.md"]) && !engine_runs(["chat", "a.md"]) && engine_runs(["doctor", "delete-all", "a.md"]) && engine_runs(["tidy", "--unattended"]) && !engine_runs(["tidy", "--unattended", "--apply"])
+    assert engine_runs(["mcp", "a.md"]) && !engine_runs(["chat", "a.md"]) && engine_runs(["tidy", "--unattended"]) && !engine_runs(["tidy", "--unattended", "--apply"])
     assert engine_runs(["soul", "draft", "Mara", "--writer=cat"]) && !engine_runs(["soul", "draft", "Mara"])
     assert !engine_runs(["doctor", "delete", "a.md", "3"]) && !engine_runs(["tidy"]) && !engine_runs([])
 }

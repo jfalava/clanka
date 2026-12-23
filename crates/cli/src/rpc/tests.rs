@@ -1787,11 +1787,13 @@ fn tidy_compacts_through_the_handle_it_keeps() {
     let mut c = common::open(dir.path());
     let session = c.open_session().unwrap();
     let long = "the tide came in ".repeat(64 * 1024);
+    let mut tide = MemoryDraft::new(MemoryType::Episode, Level::Normal, "The tide came in");
     for _ in 0..3 {
-        c.record_turn(session, Speaker::User, &long).unwrap();
+        let said = c.record_turn(session, Speaker::User, &long).unwrap();
+        tide.source_turns.push(said);
     }
-    c.set_frozen(true).unwrap();
-    c.delete_all_memory().unwrap();
+    let tide = c.write(Actor::Writer, &tide).unwrap();
+    c.delete_memory(tide).unwrap();
     let companion = json!({ "companion": c.id() });
     drop(c);
     let (m, _) = on_setting(dir.path(), || {});

@@ -296,3 +296,70 @@ test "many memories are re-read 20 at a time, each request about its own" {
         }?
     }
 }
+
+test "delete-all leaves nothing of what was lived, in the tables or in the file" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let s = c.open_session()?
+            let said = c.record_turn(s, .User, "Zanzibar with Laura")?
+            let replied = c.record_turn(s, .Companion, "Tell me.")?
+            let old = c.write(.Writer, fact("{}", "Laura saw Zanzibar", [said]))?
+            let new = c.supersede(.Writer, old, fact("{}", "Laura left Zanzibar", [said]))?
+            let born = c.write(.Writer, Draft { level: .Seared, ..draft(.Relationship, "Zanzibar, forever") })?
+            c.drift_memory(s, "Laura misses Zanzibar", Offer { id: new, seed: 7, magnitude: 0.5 })?
+            c.mark_recalled(s, [new, born])?
+            c.set_mood(.Writer, mooded("Zanzibar"))?
+            c.write_section(.Writer, .AboutUser, "Has seen Zanzibar")?
+            c.record_pushback(.Writer, replied, false, "Zanzibar")?
+            c.write_turn_note(.Writer, replied, "Zanzibar?")?
+            for sql in [
+                "INSERT INTO lore_notes (entry, text, provenance, session_id, created_at) VALUES ('isle', 'Zanzibar is mine', 'told', $s, 1)"
+                "INSERT INTO lore_open (session_id, entry, read_at) VALUES ($s, 'isle', 1)"
+                "INSERT INTO lore_reads (entry, text_hash, read_at) VALUES ('isle', 'h', 1)"
+                "INSERT INTO lore_earned (entry, via, earned_at) VALUES ('isle', 'sea', 1)"
+                "INSERT INTO lore_outbox (entry, kind, line, session_id, created_at, flushed_at) VALUES ('isle', 'deed', '{\"text\":\"Zanzibar\"}', $s, 1, 2)"
+                "INSERT INTO lore_outbox (entry, kind, line, session_id, created_at) VALUES ('isle', 'deed', '{\"text\":\"not in the file yet\"}', $s, 1)"
+                "INSERT INTO reflections (companion_turn_id, user_turn_id, state, attempts, updated_at) VALUES ($replied, $said, 'done', 1, 1)"
+                "INSERT INTO ooc_sessions (id, chat, started_at, ended_at, ended_by) VALUES (1, 'spent', 1, 2, 'resume')"
+                "INSERT INTO ooc_proposals (ooc_id, kind, payload, reason, created_at) VALUES (1, 'delete_memory', '{\"text\":\"Zanzibar\"}', 'r', 1)"
+                "INSERT INTO hidden_turns (turn_id, ooc_id, created_at) VALUES ($said, 1, 1)"
+            ] { let _ = run(c.db, sql, [])? }
+            let _ = clanka.core.snapshot.take(dir, NOVA, .Manual)?
+            let _ = clanka.core.snapshot.take(dir, NOVA, .Tidy)?
+
+            let unfrozen = try c.delete_all()
+            assert unfrozen is .Err(.NotFrozen) && c.memories()?.len() == 3
+            c.set_frozen(true)?
+            let _ = run(c.db, "CREATE TRIGGER stuck BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'stuck'); END", [])?
+            // All of it or nothing.
+            let stuck = try c.delete_all()
+            assert stuck is .Err(_) && c.memories()?.len() == 3 && names(dir)?.len() == 2 && tally(c, "turns")? == 2
+            let _ = run(c.db, "DROP TRIGGER stuck", [])?
+
+            let had = c.delete_all()?
+            assert had.memories == 3 && had.turns == 2 && had.sessions == 1 && had.snapshots == 2 && names(dir)?.is_empty()
+            // Every table there is: one a migration adds has to be thought of here.
+            let left: Vec<str> = []
+            for r in rows(c.db, "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'memories_fts%' ORDER BY name", [])? {
+                let table = text(r, 0)?
+                if tally(c, table)? > 0 { left.push(table) }
+            }
+            assert left == ["lore_outbox", "meta", "ooc_sessions", "write_log"]
+            assert tally(c, "lore_outbox WHERE flushed_at IS NULL AND session_id IS NULL")? == 1
+            assert tally(c, "memories_fts WHERE memories_fts MATCH 'zanzibar'")? == 0 && ids(c, "Laura")?.is_empty()
+            assert c.is_frozen()? && c.writes(0)?.any({ e => e.action == "delete_all" && e.payload == "{\"memories\":3,\"sessions\":1,\"turns\":2}" })
+
+            assert holds(c.path, "Zanzibar")? || holds("${c.path}-wal", "Zanzibar")?
+            try { c.db.compact()? } catch { e => fail Error.Sqlite(e) }
+            // Its search index has the words in lower case.
+            for word in ["Zanzibar", "zanzibar"] { assert !holds(c.path, word)? && !holds("${c.path}-wal", word)? }
+
+            // It lives on, from its first conversation.
+            c.set_frozen(false)?
+            let _ = c.write(.Writer, fact("{}", "Laura again", [c.record_turn(c.open_session()?, .User, "Laura again")?]))?
+            assert ids(c, "Laura")?.len() == 1
+        }?
+    }
+}

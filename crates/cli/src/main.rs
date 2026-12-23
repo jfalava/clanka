@@ -15,15 +15,14 @@ use std::process::ExitCode;
 
 mod actions;
 mod debug;
-mod doctor;
 mod hermes;
 mod lore;
 mod rpc;
 mod soul;
 mod tidy;
 mod upgrade;
+mod when;
 
-use doctor::DoctorCommand;
 use soul::draft;
 
 /// Help in the colors the rest of clanka's output uses. clap leaves them out
@@ -71,11 +70,6 @@ enum Command {
     Soul {
         #[command(subcommand)]
         command: SoulCommand,
-    },
-    /// Delete a whole memory. The doctor's other tools are the Blood `clanka`'s.
-    Doctor {
-        #[command(subcommand)]
-        command: DoctorCommand,
     },
     /// Serve a companion to an MCP host over stdio, for trying it out.
     ///
@@ -316,7 +310,6 @@ impl Command {
             Self::Soul { command } => match command {
                 SoulCommand::Draft { .. } => "soul draft",
             },
-            Self::Doctor { command } => command.name(),
             Self::Mcp { .. } => "mcp",
             Self::Rpc { .. } => "rpc",
             Self::Hermes { command } => match command {
@@ -553,7 +546,6 @@ fn run(command: Command) -> Result<bool> {
                     writer,
                 },
         } => draft(&paths, &name, &brief, rounds, writer.as_deref()),
-        Command::Doctor { command } => doctor::run(&paths, command),
         Command::Tidy { soul, .. } => {
             return tidy::run(&paths, soul);
         }
@@ -686,7 +678,7 @@ fn report(paths: &Paths, since: Option<&str>, json: bool) -> Result<()> {
         None => None,
     };
     let since = since
-        .map(|since| doctor::when(since, doctor::now()))
+        .map(|since| when::when(since, when::now()))
         .transpose()?;
     let report =
         Report::read(&file, since).with_context(|| format!("reading {}", file.display()))?;
@@ -846,14 +838,7 @@ mod tests {
     const IN_THE_APP: &[(&str, &str)] = &[("soul draft", "soul.draft"), ("tidy", "tidy")];
 
     /// The commands that stay in the terminal, with everything under them.
-    const CLI_ONLY: &[&str] = &[
-        "mcp",
-        "debug",
-        "diagnostics",
-        "rpc",
-        // Too easy to do by accident from a window.
-        "doctor delete-all",
-    ];
+    const CLI_ONLY: &[&str] = &["mcp", "debug", "diagnostics", "rpc"];
 
     /// The commands a later release brings to the app, with that release.
     /// Each leaves this list for `IN_THE_APP` with its rpc method.
@@ -917,7 +902,6 @@ mod tests {
         };
         for line in [
             "clanka mcp help",
-            "clanka doctor delete-all help",
             "clanka rpc help",
             "clanka upgrade help",
             "clanka diagnostics help",

@@ -56,7 +56,10 @@ says "Restored" doctor restore "$nova" "$snapshot"
 fails 1 "no companion model configured" doctor reinterpret "$nova" 1
 says "2 snapshots of" doctor snapshots "$nova"
 says "Deleted snapshot" doctor delete-snapshot "$nova" "$snapshot"
+says "Deleted 0 memories, 0 turns" doctor delete-all "$nova"
+says "0 snapshots of" doctor snapshots "$nova"
 says "Unfrozen" doctor unfreeze "$nova"
+fails 1 "freeze first" doctor delete-all "$nova"
 says "Exported Nova" export "$nova" "$CLANKA_HOME/out"
 fails 1 "already exists" export "$nova" "$CLANKA_HOME/out"
 fails 1 "is already here" import "$CLANKA_HOME/out"
@@ -69,7 +72,6 @@ fails 2 "unrecognized subcommand" nope
 fails 1 "invalid soul" chat "$CLANKA_HOME/config/souls/bad.md"
 fails 2 "--budget" chat --budget lots "$CLANKA_HOME/config/souls/bad.md"
 says "Talk with a companion in the terminal" help chat
-# One the engine runs in clanka's place, and what the runs above left in the log.
-says "delete-all" help doctor delete-all
+# What the runs above left in the log.
 says "lore new 2" diagnostics
 echo "clanka and its engine work together"

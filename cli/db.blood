@@ -159,6 +159,13 @@ priv fn fold(path: str) needs { std.sys.Fs } fails { Error } {
     db.exec("PRAGMA journal_mode = DELETE")?
 }
 
+/// Rewrites the file and empties the log, so nothing deleted can be read in
+/// either any more. Fails as busy while another handle reads or writes.
+pub fn Db.compact(db: Db) needs { std.sys.Fs } fails { Error } {
+    db.exec("VACUUM MAIN")?
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)")?
+}
+
 /// Removes a database's file and what may be beside it.
 pub fn remove(path: str) needs { std.sys.Fs } {
     for name in [path.clone(), "$path-wal", "$path-shm"] { let _ = try std.sys.Fs.remove(name) }

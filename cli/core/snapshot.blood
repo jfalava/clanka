@@ -66,6 +66,15 @@ priv fn unlink(path: str) needs { std.sys.Fs } fails { clanka.core.Error } {
     try { std.sys.Fs.remove(path)? } catch { e => fail clanka.core.Error.Io { path: path.clone(), why: e.kind.message() } }
 }
 
+/// Deletes every snapshot of the companion, and says how many there were.
+pub fn clear(data: str, id: str) -> u64 needs { std.sys.Fs } fails { clanka.core.Error } {
+    let all = list(data, id)?.len()
+    let dir = dir(data, id)
+    // The whole directory, for a copy that was cut short as well.
+    try { std.sys.Fs.remove_tree(dir)? } catch { e => if !(e.kind is .NotFound) { fail clanka.core.Error.Io { path: dir, why: e.kind.message() } } }
+    all
+}
+
 /// Removes those not taken by hand beyond the newest `keep`.
 pub fn prune(data: str, id: str, keep: u64) needs { std.sys.Fs } fails { clanka.core.Error } {
     let seen: u64 = 0
