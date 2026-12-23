@@ -45,7 +45,7 @@ pub fn Error.message(e: Error) -> str {
         .PersonaUnresolved => "the persona changed; resolve it with `clanka soul continue`, `update` or `fork`, then reopen the companion"
         .SessionClosed(id) => "session $id has ended"
         .NotFound(id) => "memory $id not found"
-        .Duplicate { existing, similarity } => "near-duplicate of memory $existing (similarity ${std.text.fmt_f64_fixed(similarity, 2)}); supersede it instead"
+        .Duplicate { existing, similarity } => "near-duplicate of memory $existing (similarity ${std.text.fmt_f64_fixed(similarity, 2)}); supersede it instead, or leave it if it is seared"
         .LevelDown { current, requested } => "the companion can only raise a level, not lower it from ${current.text()} to ${requested.text()}"
         .Seared(id) => "memory $id is seared and never changes"
         .Invalid(why) => "invalid write: $why"

@@ -169,6 +169,7 @@ test "there is no way around the guardrails" {
                     ("remember", r#"{"type":"user_fact","level":"loud","interpretation":"bad level"}"#),
                     ("close_thread", "{\"memory_id\":$normal}"),
                     ("remember", r#"{"type":"episode","level":"normal","interpretation":"The evening twice"}"#),
+                    ("supersede", "{\"memory_id\":$seared,\"level\":\"faint\",\"interpretation\":\"It was nothing\"}"),
                     ("leave_note", "{not json"),
                 ]),
             ])
@@ -181,6 +182,7 @@ test "there is no way around the guardrails" {
                 "error: invalid write: unknown level \"loud\"",
                 "error: invalid write: memory $normal is a episode, not an open thread",
                 "error: invalid write: the evening becomes an episode when you sleep; keep this moment as another type",
+                "error: memory $seared is seared and never changes",
                 "error: invalid write: arguments for leave_note: not JSON",
             ], "\n")
             assert c.memory(normal)?.level == .Normal && c.memory(seared)?.interpretation == "The night with Sam's dad" && c.memories()?.len() == 2

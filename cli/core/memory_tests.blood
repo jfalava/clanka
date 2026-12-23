@@ -161,6 +161,11 @@ test "only the user lowers a level, and nobody touches a seared memory" {
             for actor in [clanka.core.words.Actor.Writer, clanka.core.words.Actor.Cli] {
                 assert (try { c.set_level(actor, id, .Vivid)?; "" } catch { e => e.message() }) == "memory $id is seared and never changes"
             }
+            // Nor is it replaced, awake or asleep, whatever the new level.
+            for (actor, level) in [(clanka.core.words.Actor.Writer, clanka.core.words.Level.Faint), (clanka.core.words.Actor.Sleep, clanka.core.words.Level.Seared)] {
+                assert (try { let _ = c.supersede(actor, id, Draft { level, ..draft(.Episode, "It was nothing") })?; "" } catch { e => e.message() }) == "memory $id is seared and never changes"
+            }
+            assert c.memory(id)?.superseded_by is .None && c.memories()?.len() == 1
         }?
     }
 }
@@ -173,7 +178,7 @@ test "a near copy is refused however many old versions sit as near" {
             let first = c.write(.Writer, draft(.UserFact, "Sam misses Laura"))?
             let other = c.write(.Writer, draft(.Preference, "Laura likes fado"))?
             for i in 0..40 { other = c.supersede(.Writer, other, draft(.Preference, "Laura likes fado, take $i"))? }
-            assert refused(c, draft(.UserFact, "Laura is always on Sam's mind")) == "near-duplicate of memory $first (similarity 1.00); supersede it instead"
+            assert refused(c, draft(.UserFact, "Laura is always on Sam's mind")) == "near-duplicate of memory $first (similarity 1.00); supersede it instead, or leave it if it is seared"
             // Under another type, or only related, it is no copy.
             assert refused(c, draft(.Episode, "Sam misses Laura")) == ""
             assert refused(c, draft(.UserFact, "Laura took Sam to a concert")) == ""

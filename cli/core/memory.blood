@@ -145,8 +145,9 @@ pub fn Companion.write(c: Companion, actor: clanka.core.words.Actor, d: Draft) -
 }
 
 /// Replaces an active memory with a new one of its type. The old one keeps
-/// its text and becomes the past. The only way facts change; it works on a
-/// seared memory too, since nothing in it is edited.
+/// its text and becomes the past. The only way facts change. A seared
+/// memory is never replaced: the model is who calls this, and what replaced it
+/// would be recalled in its place.
 pub fn Companion.supersede(c: Companion, actor: clanka.core.words.Actor, old: i64, d: Draft) -> i64 needs { Embedder, Now, clanka.db.Native } fails { Error } {
     validate(d)?
     let embedding = vector(c.db, d.interpretation)?
@@ -155,8 +156,9 @@ pub fn Companion.supersede(c: Companion, actor: clanka.core.words.Actor, old: i6
     defer c.db.settle()
     ensure_writable(c.db, c.soul.hash, actor)?
     ensure_embedder(c.db)?
-    let .Some(was) = row(c.db, "SELECT type, status FROM memories WHERE id = ?", [.Int(old)])? else { fail Error.NotFound(old) }
+    let .Some(was) = row(c.db, "SELECT type, status, level FROM memories WHERE id = ?", [.Int(old)])? else { fail Error.NotFound(old) }
     if text(was, 1)? == "superseded" { fail invalid("memory $old is already superseded") }
+    if text(was, 2)? == "seared" { fail Error.Seared(old) }
     let kind = text(was, 0)?
     if kind != d.kind.text() { fail invalid("memory $old is a $kind, not a ${d.kind.text()}") }
     let new = add(c, actor, d, embedding, now, .Some(old))?
