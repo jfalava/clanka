@@ -412,7 +412,7 @@ priv fn triage(c: clanka.core.Companion) -> str needs { std.sys.Fs } fails { cla
 }
 
 /// What a chat needs of the machine beyond what every command does.
-pub bundle Online = { std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.ProcSys }
+pub bundle Online = { clanka.llm.Online, std.sys.ProcSys }
 
 /// The companion's model, ready to be asked. Refused as well while there is no
 /// embedding model: what the companion then writes couldn't be kept.

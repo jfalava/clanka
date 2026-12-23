@@ -17,6 +17,9 @@ const MAX_BODY: u64 = 16 * 1024 * 1024
 /// none, that it is on its way.
 pub shareable service Retries { fn waiting(why: Option<str>) }
 
+/// What reaching it takes of the machine.
+pub bundle Online = { std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots }
+
 pub struct Client {
     pub model: clanka.config.Model
     pub key: str

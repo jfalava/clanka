@@ -30,6 +30,9 @@ const STALE: i64 = -32003
 /// The vectors are another embedding model's: `doctor.reembed` rebuilds them.
 const REEMBED: i64 = -32004
 
+/// Memories one `doctor.reinterpret` has re-read, so its answer comes in time.
+const REREAD_AT_MOST: u64 = 20
+
 /// Why a request has no answer.
 pub struct Refusal { pub code: i64, pub message: str }
 
@@ -141,7 +144,7 @@ priv fn on<T: std.Clone>(r: Asked, companion: str, work: |mut clanka.core.Compan
 }
 
 /// What answering takes.
-pub bundle Desk = { App, clanka.Memory, clanka.core.Seeds, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process }
+pub bundle Desk = { App, clanka.Memory, clanka.core.Seeds, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, clanka.llm.Online }
 
 /// The answer to one request, as JSON.
 pub fn answer(r: Asked) -> str needs { Desk } fails { Refusal, clanka.core.Error } {
@@ -200,6 +203,10 @@ pub fn answer(r: Asked) -> str needs { Desk } fails { Refusal, clanka.core.Error
             let of = r.of<clanka.wire.RollbackOrder>()?
             std.json.encode(on(r, of.companion, { mut c => c.rollback(of.to, .Some(of.seen))? })?)
         }
+        "doctor.reinterpret" => {
+            let of = r.of<clanka.wire.OfMemories>()?
+            std.json.encode(reread(r, of, model(of.companion)?)?)
+        }
         "doctor.snapshot" => std.json.encode(snapshot(r, r.of<clanka.wire.Of>()?.companion)?)
         "doctor.snapshots" => {
             let (_, soul) = soul_of(r.of<clanka.wire.Of>()?.companion)?
@@ -241,6 +248,11 @@ pub fn answer(r: Asked) -> str needs { Desk } fails { Refusal, clanka.core.Error
             if changed { c.continue_with_persona()? }
             clanka.wire.Settled { changed }
         })?)
+        "soul.update" => {
+            let of = r.of<clanka.wire.Of>()?
+            std.json.encode(updated(r, of, model(of.companion)?)?)
+        }
+        "soul.draft" => std.json.encode(draft(r, r.of<clanka.wire.DraftOrder>()?)?)
         "soul.fork" => {
             let of = r.of<clanka.wire.Of>()?
             let (path, _) = soul_of(of.companion)?
@@ -288,8 +300,104 @@ pub fn answer(r: Asked) -> str needs { Desk } fails { Refusal, clanka.core.Error
             let of = r.of<clanka.wire.OfNote>()?
             std.json.encode(on(r, of.companion, { mut c => forget(c, of.note)? })?)
         }
+        "lore.redigest" => {
+            let of = r.of<clanka.wire.OfDigest>()?
+            std.json.encode(redigested(r, of, model(of.companion)?)?)
+        }
         _ => relayed(r)?
     }
+}
+
+/// A word to the app about each wait for a model that is busy.
+layer Retries.Shown(r: Asked): clanka.llm.Retries needs { App } {
+    fn waiting(why: Option<str>) { r.progress(why ?? "Asking again", 0, 0) }
+}
+
+/// The model, until the request it is asked for is cancelled.
+layer Llm.Until(r: Asked): clanka.core.Llm needs { App, clanka.core.Llm } {
+    fn tool_calls() -> bool { clanka.core.Llm.tool_calls() }
+    fn complete(request: clanka.core.Request) -> clanka.core.Response fails { clanka.core.Error } {
+        if App.cancelled(r.id) { fail clanka.core.Error.Cancelled }
+        clanka.core.Llm.complete(request)?
+    }
+}
+
+/// A companion's model, ready to be asked.
+priv fn model(companion: str) -> clanka.llm.Client needs { std.sys.Env, std.sys.Fs } fails { Refusal } {
+    let (_, soul) = soul_of(companion)?
+    let config = try { clanka.config.load()? } catch { e => fail internal(e.message) }
+    try { clanka.chat.model_of(config, soul)? } catch { e => fail refused(e.message) }
+}
+
+/// The memories a re-reading wrote anew.
+priv fn rewritten(read: clanka.core.Reflection) -> u64 { read.calls.filter({ o => o.ok && o.name == "reinterpret" }).len() }
+
+priv fn reread(r: Asked, of: clanka.wire.OfMemories, client: clanka.llm.Client) -> clanka.wire.Reread needs { Desk } fails { Refusal, clanka.core.Error } {
+    let ids: Vec<i64> = []
+    for id in of.ids { if !ids.contains(id) { ids.push(id) } }
+    if ids.is_empty() || ids.len() > REREAD_AT_MOST { fail refused("between 1 and $REREAD_AT_MOST memories are re-read at a time") }
+    provide { Retries.Shown(r), clanka.core.Llm.Endpoint(client) } {
+        on(r, of.companion, { mut c =>
+            r.progress("Asking ${client.model.model} to re-read ${ids.len()} memories", 0, 0)
+            let read = c.reinterpret(ids, { _, _ => })?
+            clanka.wire.Reread { rewritten: rewritten(read), model_calls: read.rounds, refused: ["${o.name}: ${o.result}" for o in read.calls if !o.ok] }
+        })?
+    }
+}
+
+priv fn redigested(r: Asked, of: clanka.wire.OfDigest, client: clanka.llm.Client) -> clanka.wire.Redigested needs { Desk } fails { Refusal, clanka.core.Error } {
+    provide { Retries.Shown(r), clanka.core.Llm.Endpoint(client) } {
+        on(r, of.companion, { mut c =>
+            r.progress("Asking ${client.model.model} to digest ${of.entry}", 0, 0)
+            clanka.wire.Redigested { digest: c.redigest(of.entry)? is .None }
+        })?
+    }
+}
+
+priv fn updated(r: Asked, of: clanka.wire.Of, client: clanka.llm.Client) -> clanka.wire.Updated needs { Desk } fails { Refusal, clanka.core.Error } {
+    provide { Retries.Shown(r), clanka.core.Llm.Endpoint(client) } { on(r, of.companion, { mut c => update(r, client.model.model, mut c)? })? }
+}
+
+/// Not stopped by a cancel once it began: the persona is accepted by then.
+priv fn update(r: Asked, model: str, mut c: clanka.core.Companion) -> clanka.wire.Updated needs { App, clanka.core.Llm, clanka.Memory, std.sys.Fs } fails { Refusal, clanka.core.Error } {
+    unarchived(c)?
+    // One that failed left the persona accepted and writes frozen: the one way
+    // to need another with the persona unchanged.
+    if !(c.persona is .Changed { .. }) && !c.is_frozen()? { return clanka.wire.Updated { changed: false, rewritten: 0, model_calls: 0, frozen: false } }
+    let read = c.update_persona({ at, total => r.progress("$model re-read $at of $total memories", at, total) })?
+    clanka.wire.Updated { changed: true, rewritten: rewritten(read), model_calls: read.rounds, frozen: c.is_frozen()? }
+}
+
+/// Makes nothing until the last round is in, so a cancel leaves nothing.
+priv fn draft(r: Asked, of: clanka.wire.DraftOrder) -> clanka.wire.Drafted needs { Desk } fails { Refusal, clanka.core.Error } {
+    let config = try { clanka.config.load()? } catch { e => fail internal(e.message) }
+    let by = config.model_for("") ?? fail refused("no model configured to write the soul; add a [model] section to ${clanka.config.file()}, or write the body with any model from `clanka soul guide` and make the companion from it")
+    let client = clanka.llm.client(by)?
+    embedder(r)?
+    let (body, rounds) = written_by(client, r, of)?
+    r.check()?
+    let new = clanka.soul.made(of.name, body)?
+    clanka.wire.Drafted { soul: clanka.soul.create(new)?, id: new.id.clone(), rounds, lint: clanka.draft.lint(of.name, body) }
+}
+
+/// The body, and how many rounds it took.
+priv fn written_by(client: clanka.llm.Client, r: Asked, of: clanka.wire.DraftOrder) -> (str, u64) needs { Desk } fails { clanka.core.Error } {
+    let rounds: u64 = 0
+    provide { Retries.Shown(r), clanka.core.Llm.Endpoint(client) } {
+        provide { Llm.Until(r) } {
+            let body = clanka.draft.write(of.name, of.brief, of.rounds, { round =>
+                if round is .Writing { .. } { rounds += 1 }
+                r.progress(round.said(of.name), 0, 0)
+            })?
+            (body, rounds)
+        }
+    }
+}
+
+/// Makes sure of the embedding model, which a new companion can't do without.
+priv fn embedder(r: Asked) needs { App, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refusal } {
+    if clanka.config.embedded(clanka.config.embedding()) { return }
+    let _ = relayed(Asked { id: r.id.clone(), method: "embedding.download", params: "{}" })?
 }
 
 priv fn contents(path: str) -> str needs { std.sys.Fs } fails { Refusal } {
@@ -490,7 +598,7 @@ priv fn hear(mut child: std.sys.IoChild, r: Asked) -> str needs { App } fails { 
 }
 
 /// Answers requests until there are no more.
-priv fn work(asked: std.sync.Channel<Asked>, env: std.sys.EnvMap) needs { App, clanka.core.Models, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+priv fn work(asked: std.sync.Channel<Asked>, env: std.sys.EnvMap) needs { App, clanka.core.Models, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Clock, std.sys.Process, clanka.llm.Online } {
     provide { std.sys.Env.Fixed(env.clone()) } {
         loop {
             let r = try { asked.recv()? } catch { std.sync.ChannelClosed {} => return }
@@ -545,7 +653,7 @@ priv fn hear_line(line: [u8], asked: std.sync.Channel<Asked>) needs { App } {
 
 /// Reads requests until stdin ends. Those already sent are still answered, so a
 /// repair the app asked for before it closed is not half done.
-pub fn serve() needs { App, clanka.core.Models, clanka.core.Now, clanka.core.Seeds, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+pub fn serve() needs { App, clanka.core.Models, clanka.core.Now, clanka.core.Seeds, clanka.llm.Online, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
     let env = std.sys.Env.snapshot()
     let asked = std.sync.Channel.unbounded<Asked>()
     defer std.sync.Channel.release(move asked)
@@ -566,4 +674,4 @@ pub fn serve() needs { App, clanka.core.Models, clanka.core.Now, clanka.core.See
 }
 
 /// `clanka rpc`.
-pub fn run() needs { clanka.core.Models, clanka.core.Now, clanka.core.Seeds, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } { provide { App.Stdout } { serve() } }
+pub fn run() needs { clanka.core.Models, clanka.core.Now, clanka.core.Seeds, clanka.llm.Online, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } { provide { App.Stdout } { serve() } }

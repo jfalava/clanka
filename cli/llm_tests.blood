@@ -17,7 +17,7 @@ priv bundle Wire = { std.sys.Host, std.tasks.PoolTasks, http.LiteralLookup, http
 /// A provider on this machine that answers a connection with each of `replies`
 /// in turn, a piece at a time, and gives back what it was asked. A connection
 /// that asks nothing says that the client is done.
-priv fn serve(listener: std.os.Fd, replies: Vec<Vec<str>>) -> Vec<str> needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+fn serve(listener: std.os.Fd, replies: Vec<Vec<str>>) -> Vec<str> needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
     let asked: Vec<str> = []
     for pieces in replies {
         let peer = std.sys.Net.accept(listener)?
@@ -43,7 +43,7 @@ priv fn whole(request: str) -> bool {
     true
 }
 
-priv fn reply(status: str, more: str, body: str) -> str { "HTTP/1.1 $status\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n$more\r\n$body" }
+fn reply(status: str, more: str, body: str) -> str { "HTTP/1.1 $status\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n$more\r\n$body" }
 
 priv fn hello() -> clanka.core.Request {
     clanka.core.Request { system: "sys", messages: [clanka.core.Message { role: .User, content: "hi" }], tools: [], temperature: 0.2 }

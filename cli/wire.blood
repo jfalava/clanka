@@ -185,6 +185,22 @@ pub struct Settled { pub changed: bool }
 @derive(std.Json)
 pub struct Forked { pub archived: str, pub id: str }
 
+/// `soul.update`; `changed` is false when there was nothing to update.
+@derive(std.Json)
+pub struct Updated { pub changed: bool, pub rewritten: u64, pub model_calls: u64, pub frozen: bool }
+@derive(std.Json)
+pub struct Reread { pub rewritten: u64, pub model_calls: u64, pub refused: Vec<str> }
+
+@derive(std.Json)
+pub struct DraftOrder { pub name: str, pub brief: str, pub rounds: u64 }
+@derive(std.Json)
+pub struct Drafted { pub soul: str, pub id: str, pub rounds: u64, pub lint: Lint }
+
+@derive(std.Json)
+pub struct OfDigest { pub companion: str, pub entry: str }
+@derive(std.Json)
+pub struct Redigested { pub digest: bool }
+
 @derive(std.Json)
 pub struct OfEntry { pub entry: str }
 @derive(std.Json)
