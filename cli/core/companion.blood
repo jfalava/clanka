@@ -72,9 +72,9 @@ pub const DUPLICATE_SIMILARITY: f64 = 0.92
 pub const SESSION_TOKENS: u64 = 64_000
 pub const MEMORY_TOKENS: u64 = 16_000
 
-pub fn open(data: str, soul: clanka.core.soul.Soul, key: str) -> Companion needs { Embedder, Now, clanka.db.Native, std.sys.Clock } fails { Error } {
+pub fn open(data: str, soul: clanka.core.soul.Soul) -> Companion needs { Embedder, Now, std.sys.Fs, std.sys.Clock } fails { Error } {
     let path = std.path.join(data, "${soul.traits.id}.db")
-    let db = try { clanka.store.open(path, key)? } catch { e => fail Error.Store(e) }
+    let db = try { clanka.store.open(path)? } catch { e => fail Error.Store(e) }
     let persona = try { settle(db, soul)? } catch {
         e => {
             clanka.db.Db.close(move db)
@@ -85,8 +85,8 @@ pub fn open(data: str, soul: clanka.core.soul.Soul, key: str) -> Companion needs
 }
 
 /// The companion of the soul.md at `soul_path`, for a handle that stays open.
-pub fn open_file(data: str, soul_path: str, key: str) -> Companion needs { Embedder, Now, clanka.db.Native, std.sys.Clock, std.sys.Fs } fails { Error } {
-    let c = open(data, clanka.core.soul.load(soul_path)?, key)?
+pub fn open_file(data: str, soul_path: str) -> Companion needs { Embedder, Now, std.sys.Fs, std.sys.Clock } fails { Error } {
+    let c = open(data, clanka.core.soul.load(soul_path)?)?
     c.soul_path = .Some(soul_path.clone())
     c.file = file_at(c.path)
     c
@@ -103,7 +103,7 @@ priv fn file_at(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
 /// takes up the soul.md on disk once the database has accepted its persona, as
 /// `clanka soul continue` from another process does. Any other edit is left for
 /// the persona check to refuse.
-pub fn Companion.refresh(mut c: Companion) needs { clanka.db.Native, std.sys.Fs } fails { Error } {
+pub fn Companion.refresh(mut c: Companion) needs { std.sys.Fs } fails { Error } {
     let .Some(path) = c.soul_path.clone() else { return }
     if file_at(c.path) != c.file { fail Error.DatabaseGone(c.path.clone()) }
     let accepted = meta(c.db, "persona_hash")? ?? ""
@@ -120,19 +120,20 @@ pub fn Companion.refresh(mut c: Companion) needs { clanka.db.Native, std.sys.Fs 
     if read is .Err(e) { if !same { fail e } }
 }
 
-pub fn Companion.close(move c: Companion) needs { clanka.db.Native } {
+pub fn Companion.close(move c: Companion) needs { std.sys.Fs } {
     let Companion { db, .. } = move c
     clanka.db.Db.close(move db)
 }
 
 /// Checks whose database it is and which model its vectors came from, and
 /// takes up the persona if it is the first.
-priv fn settle(db: clanka.db.Db, soul: clanka.core.soul.Soul) -> Persona needs { Embedder, Now, clanka.db.Native } fails { Error } {
+priv fn settle(db: clanka.db.Db, soul: clanka.core.soul.Soul) -> Persona needs { Embedder, Now, std.sys.Fs } fails { Error } {
     match meta(db, "companion_id")? {
         .None => set_meta(db, "companion_id", soul.traits.id)?
         .Some(stored) => if stored != soul.traits.id { fail Error.CompanionMismatch { stored, soul: soul.traits.id.clone() } }
     }
-    ensure_vectors(db)?
+    ensure_embedder(db)?
+    if meta(db, "embedder_model")? is .None { set_meta(db, "embedder_model", Embedder.model())? }
     // One transaction: an accepted hash is never stored without its log line.
     begin(db)?
     defer db.settle()
@@ -157,14 +158,14 @@ priv fn settle(db: clanka.db.Db, soul: clanka.core.soul.Soul) -> Persona needs {
     persona
 }
 
-priv fn accept(db: clanka.db.Db, hash: str, action: str) needs { Now, clanka.db.Native } fails { Error } {
+priv fn accept(db: clanka.db.Db, hash: str, action: str) needs { Now, std.sys.Fs } fails { Error } {
     set_meta(db, "persona_hash", hash)?
     log(db, "cli", action, "persona", .None, "{\"hash\":${std.json.encode(hash)}}", Now.ms())?
 }
 
 /// "Continue" after a persona change: old memories stay as they were felt and
 /// new ones are written under the new persona.
-pub fn Companion.continue_with_persona(mut c: Companion) needs { Now, clanka.db.Native } fails { Error } {
+pub fn Companion.continue_with_persona(mut c: Companion) needs { Now, std.sys.Fs } fails { Error } {
     begin(c.db)?
     defer c.db.settle()
     accept(c.db, c.soul.hash, "persona_continued")?
@@ -172,11 +173,11 @@ pub fn Companion.continue_with_persona(mut c: Companion) needs { Now, clanka.db.
     c.persona = Persona.Unchanged
 }
 
-pub fn Companion.is_frozen(c: Companion) -> bool needs { clanka.db.Native } fails { Error } { flag(c.db, "frozen")? }
+pub fn Companion.is_frozen(c: Companion) -> bool needs { std.sys.Fs } fails { Error } { flag(c.db, "frozen")? }
 
 /// The doctor's freeze. Freezing while out of character keeps memory frozen
 /// when that ends; unfreezing ends it.
-pub fn Companion.set_frozen(c: Companion, frozen: bool) needs { Now, clanka.db.Native } fails { Error } {
+pub fn Companion.set_frozen(c: Companion, frozen: bool) needs { Now, std.sys.Fs } fails { Error } {
     let now = Now.ms()
     begin(c.db)?
     defer c.db.settle()
@@ -192,18 +193,18 @@ pub fn Companion.set_frozen(c: Companion, frozen: bool) needs { Now, clanka.db.N
 
 // What every module of the engine asks of the database.
 
-pub fn begin(db: clanka.db.Db) needs { clanka.db.Native } fails { Error } { try { db.begin()? } catch { e => fail Error.Sqlite(e) } }
-pub fn commit(db: clanka.db.Db) needs { clanka.db.Native } fails { Error } { try { db.commit()? } catch { e => fail Error.Sqlite(e) } }
-pub fn run(db: clanka.db.Db, sql: str, args: Vec<clanka.db.Value>) -> i64 needs { clanka.db.Native } fails { Error } {
+pub fn begin(db: clanka.db.Db) needs { std.sys.Fs } fails { Error } { try { db.begin()? } catch { e => fail Error.Sqlite(e) } }
+pub fn commit(db: clanka.db.Db) needs { std.sys.Fs } fails { Error } { try { db.commit()? } catch { e => fail Error.Sqlite(e) } }
+pub fn run(db: clanka.db.Db, sql: str, args: Vec<clanka.db.Value>) -> i64 needs { std.sys.Fs } fails { Error } {
     try { db.run(sql, args)? } catch { e => fail Error.Sqlite(e) }
 }
-pub fn insert(db: clanka.db.Db, sql: str, args: Vec<clanka.db.Value>) -> i64 needs { clanka.db.Native } fails { Error } {
+pub fn insert(db: clanka.db.Db, sql: str, args: Vec<clanka.db.Value>) -> i64 needs { std.sys.Fs } fails { Error } {
     try { db.insert(sql, args)? } catch { e => fail Error.Sqlite(e) }
 }
-pub fn rows(db: clanka.db.Db, sql: str, args: Vec<clanka.db.Value>) -> Vec<clanka.db.Row> needs { clanka.db.Native } fails { Error } {
+pub fn rows(db: clanka.db.Db, sql: str, args: Vec<clanka.db.Value>) -> Vec<clanka.db.Row> needs { std.sys.Fs } fails { Error } {
     try { db.rows(sql, args)? } catch { e => fail Error.Sqlite(e) }
 }
-pub fn row(db: clanka.db.Db, sql: str, args: Vec<clanka.db.Value>) -> Option<clanka.db.Row> needs { clanka.db.Native } fails { Error } {
+pub fn row(db: clanka.db.Db, sql: str, args: Vec<clanka.db.Value>) -> Option<clanka.db.Row> needs { std.sys.Fs } fails { Error } {
     try { db.row(sql, args)? } catch { e => fail Error.Sqlite(e) }
 }
 
@@ -216,26 +217,26 @@ pub fn opt_int(r: clanka.db.Row, i: u64) -> Option<i64> fails { Error } { try { 
 pub fn opt_real(r: clanka.db.Row, i: u64) -> Option<f64> fails { Error } { try { r.opt_real(i)? } catch { e => fail Error.Sqlite(e) } }
 pub fn opt_text(r: clanka.db.Row, i: u64) -> Option<str> fails { Error } { try { r.opt_text(i)? } catch { e => fail Error.Sqlite(e) } }
 
-pub fn meta(db: clanka.db.Db, key: str) -> Option<str> needs { clanka.db.Native } fails { Error } {
+pub fn meta(db: clanka.db.Db, key: str) -> Option<str> needs { std.sys.Fs } fails { Error } {
     let found = row(db, "SELECT value FROM meta WHERE key = ?", [clanka.db.text(key)])?
     if found is .Some(r) { .Some(text(r, 0)?) } else { .None }
 }
 
-pub fn set_meta(db: clanka.db.Db, key: str, value: str) needs { clanka.db.Native } fails { Error } {
+pub fn set_meta(db: clanka.db.Db, key: str, value: str) needs { std.sys.Fs } fails { Error } {
     let _ = run(db, "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", [clanka.db.text(key), clanka.db.text(value)])?
 }
 
-priv fn flag(db: clanka.db.Db, key: str) -> bool needs { clanka.db.Native } fails { Error } { meta(db, key)? is .Some(v) && v == "1" }
+priv fn flag(db: clanka.db.Db, key: str) -> bool needs { std.sys.Fs } fails { Error } { meta(db, key)? is .Some(v) && v == "1" }
 
 /// One line of the write log. `payload` is JSON, and never holds what was
 /// written, only how much and where.
-pub fn log(db: clanka.db.Db, actor: str, action: str, target: str, id: Option<i64>, payload: str, now: i64) needs { clanka.db.Native } fails { Error } {
+pub fn log(db: clanka.db.Db, actor: str, action: str, target: str, id: Option<i64>, payload: str, now: i64) needs { std.sys.Fs } fails { Error } {
     let _ = run(db, "INSERT INTO write_log (actor, action, target, target_id, payload, created_at) VALUES (?, ?, ?, ?, ?, ?)", [clanka.db.text(actor), clanka.db.text(action), clanka.db.text(target), clanka.db.int_or_null(id), clanka.db.text(payload), .Int(now)])?
 }
 
 /// Every write checks this inside its own transaction: the freeze and the
 /// persona choice may come from another process at any moment.
-pub fn ensure_writable(db: clanka.db.Db, hash: str, actor: clanka.core.words.Actor) needs { clanka.db.Native } fails { Error } {
+pub fn ensure_writable(db: clanka.db.Db, hash: str, actor: clanka.core.words.Actor) needs { std.sys.Fs } fails { Error } {
     if flag(db, "archived")? { fail Error.Archived }
     let frozen = flag(db, "frozen")?
     if actor == .Ooc {
@@ -251,30 +252,23 @@ pub fn ensure_writable(db: clanka.db.Db, hash: str, actor: clanka.core.words.Act
 }
 
 /// The doctor writes only while everything else is frozen.
-pub fn ensure_doctor(db: clanka.db.Db) needs { clanka.db.Native } fails { Error } {
+pub fn ensure_doctor(db: clanka.db.Db) needs { std.sys.Fs } fails { Error } {
     if flag(db, "archived")? { fail Error.Archived }
     if !flag(db, "frozen")? { fail Error.NotFrozen }
 }
 
 /// Checked in every transaction that writes a vector as well: the doctor may
 /// have re-embedded from another process since this text was embedded.
-pub fn ensure_embedder(db: clanka.db.Db) needs { Embedder, clanka.db.Native } fails { Error } {
+pub fn ensure_embedder(db: clanka.db.Db) needs { Embedder, std.sys.Fs } fails { Error } {
     if meta(db, "embedder_model")? is .Some(stored) {
         if stored != Embedder.model() { fail Error.EmbedderChanged { stored, current: Embedder.model() } }
     }
 }
 
-priv fn ensure_vectors(db: clanka.db.Db) needs { Embedder, clanka.db.Native } fails { Error } {
-    ensure_embedder(db)?
-    if meta(db, "embedder_model")? is .Some(_) { return }
-    let _ = run(db, "CREATE VIRTUAL TABLE IF NOT EXISTS memory_vectors USING vec0(memory_id INTEGER PRIMARY KEY, embedding float[${Embedder.dimensions()}] distance_metric=cosine)", [])?
-    set_meta(db, "embedder_model", Embedder.model())?
-}
-
-/// A text's vector as sqlite-vec keeps it, little-endian f32s. One of the
+/// A text's vector as memory_vectors keeps it, little-endian f32s. One of the
 /// wrong size is refused, and one that is all zeros or no number: its cosine
 /// similarity is undefined, and one such row makes every recall fail.
-pub fn vector(db: clanka.db.Db, text: str) -> clanka.db.Value needs { Embedder, clanka.db.Native } fails { Error } {
+pub fn vector(db: clanka.db.Db, text: str) -> clanka.db.Value needs { Embedder, std.sys.Fs } fails { Error } {
     ensure_embedder(db)?
     let values = Embedder.embed(text)?
     if values.len() != Embedder.dimensions() {
@@ -288,4 +282,23 @@ pub fn vector(db: clanka.db.Db, text: str) -> clanka.db.Value needs { Embedder, 
     }
     if !norm.is_finite() || norm == 0.0 { fail Error.Embedder("the model returned a vector that is all zeros or not a number") }
     .Blob(raw)
+}
+
+/// The cosine similarity of two vectors `vector` made.
+pub fn similarity(a: clanka.db.Value, b: clanka.db.Value) -> f64 {
+    let .Blob(x) = a else { return 0.0 }
+    let .Blob(y) = b else { return 0.0 }
+    if x.len() != y.len() { return 0.0 }
+    let (left, right) = (x.view_of(), y.view_of())
+    let dot: f32 = 0.0
+    let xx: f32 = 0.0
+    let yy: f32 = 0.0
+    for i in 0..left.len / 4 {
+        let p = std.f32.from_bits(std.bytes.load_u32_le(left, i * 4))
+        let q = std.f32.from_bits(std.bytes.load_u32_le(right, i * 4))
+        dot += p * q
+        xx += p * p
+        yy += q * q
+    }
+    dot.to_f64() / (std.f64.sqrt(xx.to_f64()) * std.f64.sqrt(yy.to_f64()))
 }

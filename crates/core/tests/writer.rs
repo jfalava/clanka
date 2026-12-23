@@ -131,7 +131,7 @@ fn one_reflection_reaches_every_kind_of_state() {
     assert_eq!(ctx.hot_threads.len(), 1);
     assert_eq!(
         count(
-            &raw(c.db_path(), "k"),
+            &raw(c.db_path()),
             "SELECT count(*) FROM write_log WHERE actor = 'writer' AND action = 'write'"
         ),
         3
@@ -141,7 +141,7 @@ fn one_reflection_reaches_every_kind_of_state() {
 #[test]
 fn a_failed_call_goes_back_so_the_model_can_correct_it() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let existing = c
         .write(
             Actor::Writer,
@@ -193,7 +193,7 @@ fn a_failed_call_goes_back_so_the_model_can_correct_it() {
 #[test]
 fn there_is_no_way_around_the_guardrails() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let normal = c
         .write(
             Actor::Writer,
@@ -253,10 +253,7 @@ fn there_is_no_way_around_the_guardrails() {
         c.memory(seared).unwrap().interpretation,
         "The night with Sam's dad"
     );
-    assert_eq!(
-        count(&raw(c.db_path(), "k"), "SELECT count(*) FROM memories"),
-        2
-    );
+    assert_eq!(count(&raw(c.db_path()), "SELECT count(*) FROM memories"), 2);
     assert!(
         matches!(c.reflect(replied, said), Err(Error::Invalid(_))),
         "turns in the wrong roles"
@@ -314,7 +311,7 @@ fn a_model_that_never_stops_failing_is_cut_off() {
 #[test]
 fn a_freeze_stops_the_writer_before_and_during_reflection() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap(); // its model panics if called
+    let mut c = open(&f).unwrap(); // its model panics if called
     let (said, replied) = exchange(&mut c, "Hi", "Hey");
     c.set_frozen(true).unwrap();
     assert!(matches!(c.reflect(said, replied), Err(Error::Frozen)));
@@ -325,7 +322,7 @@ fn a_freeze_stops_the_writer_before_and_during_reflection() {
     // The doctor freezes from another process while the model is thinking.
     let mut c = open_with_llm(&f, move |r: &LlmRequest| {
         if r.messages.len() > 1 {
-            raw(&path, "k")
+            raw(&path)
                 .execute("UPDATE meta SET value = '1' WHERE key = 'frozen'", [])
                 .unwrap();
         }
@@ -351,7 +348,7 @@ fn a_freeze_stops_the_writer_before_and_during_reflection() {
         }
     });
     assert!(matches!(c.reflect(said, replied), Err(Error::Frozen)));
-    let db = raw(c.db_path(), "k");
+    let db = raw(c.db_path());
     assert_eq!(
         count(
             &db,
@@ -460,7 +457,7 @@ fn a_text_only_model_writes_through_the_same_guards_as_tool_calls() {
     );
 
     // Exactly one memory came of it, and the seared one is untouched.
-    let db = raw(c.db_path(), "k");
+    let db = raw(c.db_path());
     assert_eq!(
         count(
             &db,
@@ -567,7 +564,7 @@ fn a_fact_that_was_not_said_is_left_out_and_a_requoted_one_is_kept() {
         reflection.calls[0].result
     );
     assert!(!reflection.calls[1].result.contains("left out"));
-    let db = raw(c.db_path(), "k");
+    let db = raw(c.db_path());
     let facts: Vec<String> = db
         .prepare("SELECT facts FROM memories ORDER BY id")
         .unwrap()
@@ -700,7 +697,7 @@ fn the_prompt_lists_every_hot_thread_and_the_newest_simmering_ones() {
     let mut c = open_with_llm(&f, model);
     // Two old hot threads, then eleven newer simmering ones: without vectors,
     // so no duplicate check among them.
-    let db = raw(c.db_path(), "k");
+    let db = raw(c.db_path());
     for (urgency, n) in [("hot", 2), ("simmering", 11)] {
         db.execute(
             "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?2)
@@ -790,7 +787,7 @@ fn a_reflection_that_failed_or_never_ran_is_caught_up_on_with_the_next() {
     let four = exchange(&mut c, "exchange four", "Sure");
     assert_eq!(c.reflect(four.0, four.1).unwrap().caught_up, 0);
     assert_eq!(asked.lock().unwrap().len(), 5);
-    let db = raw(c.db_path(), "k");
+    let db = raw(c.db_path());
     assert_eq!(
         count(&db, "SELECT count(*) FROM reflections WHERE state = 'done'"),
         4
@@ -808,7 +805,7 @@ fn an_exchange_that_keeps_failing_is_given_up_on_and_the_rest_wait_for_a_later_s
     }
     let tries = |said: &str| asked.lock().unwrap().iter().filter(|a| *a == said).count();
     assert_eq!(tries("one") as i64, REFLECTION_ATTEMPTS);
-    let db = raw(c.db_path(), "k");
+    let db = raw(c.db_path());
     assert_eq!(
         count(&db, "SELECT max(attempts) FROM reflections"),
         REFLECTION_ATTEMPTS
@@ -844,7 +841,7 @@ fn an_outage_does_not_use_up_an_exchanges_tries() {
     }
     let tries = |said: &str| asked.lock().unwrap().iter().filter(|a| *a == said).count();
     assert!(tries("one") as i64 > REFLECTION_ATTEMPTS);
-    let db = raw(c.db_path(), "k");
+    let db = raw(c.db_path());
     assert_eq!(count(&db, "SELECT max(attempts) FROM reflections"), 0);
 
     down.store(false, Ordering::SeqCst);

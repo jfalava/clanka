@@ -4,9 +4,9 @@ priv fn sear(facts: str, words: str) -> (str, str) { ("sear", "{\"type\":\"user_
 priv fn fragment(words: str) -> (str, str) { ("keep_fragment", "{\"interpretation\":${std.json.encode(words)}}") }
 
 test "an echo sears only what was written awake, and the rest of a dream fades" {
-    provide { std.sys.Host, clanka.db.Native, Embedder.Keywords, Bed, Llm.Read(true) } {
+    provide { std.sys.Host, Embedder.Keywords, Bed, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>
-            let c = open(dir, nova("You grew up with your aunt Greta.")?, "k")?
+            let c = open(dir, nova("You grew up with your aunt Greta.")?)?
             defer Companion.close(move c)
             let (whisper, _) = exchange(c, "Sam leans in: ||the judge sentenced Laura to hang at Dawnfort, Greta knew|| and Nova is busy.", "Mm.")?
             c.end_session(c.open_session()?, "doctor")?
@@ -64,7 +64,7 @@ test "an echo sears only what was written awake, and the rest of a dream fades" 
 }
 
 test "waking without a mood isn't waking" {
-    provide { std.sys.Host, clanka.db.Native, Embedder.Keywords, Bed, Llm.Read(true) } {
+    provide { std.sys.Host, Embedder.Keywords, Bed, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)
@@ -81,7 +81,7 @@ test "waking without a mood isn't waking" {
 }
 
 test "a dream ends the conversation, and one nobody is dreaming is dropped" {
-    provide { std.sys.Host, clanka.db.Native, Embedder.Keywords, Bed, Llm.Read(true) } {
+    provide { std.sys.Host, Embedder.Keywords, Bed, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)
@@ -113,7 +113,7 @@ test "a dream ends the conversation, and one nobody is dreaming is dropped" {
 }
 
 test "a dream that ended is not this handle's when its ID comes round again" {
-    provide { std.sys.Host, clanka.db.Native, Embedder.Keywords, Bed } {
+    provide { std.sys.Host, Embedder.Keywords, Bed } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)
@@ -132,7 +132,7 @@ test "a dream that ended is not this handle's when its ID comes round again" {
 }
 
 test "only what the dream told it can wake it" {
-    provide { std.sys.Host, clanka.db.Native, Embedder.Keywords, Bed } {
+    provide { std.sys.Host, Embedder.Keywords, Bed } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)

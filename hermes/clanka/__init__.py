@@ -113,7 +113,7 @@ MEMORY_TIMEOUT = 180
 GO_TO_SLEEP = "Call go_to_sleep first, then write that last reply."
 
 # How long /triage waits for memory to open: a command answers at once or not
-# at all, and an open that waits on a keychain prompt can take minutes.
+# at all, and an open loads the embedding model first.
 TRIAGE_TIMEOUT = 5
 
 # Longest /ooc waits for the reflection on the last exchange, in seconds, so
@@ -301,12 +301,11 @@ class _Plugin:
         # as written.
         self._ooc_turn = False
 
-    # The companion opens on first use, so a slow Secret Service or model load
-    # never counts against Hermes's plugin load timeout. It opens on a thread
-    # of its own: a caller can stop waiting (macOS asks on screen before a new
-    # program may read the key, and nobody may be there) while the open carries
-    # on, and the next caller waits on the same attempt. One that failed is
-    # tried again by the next caller.
+    # The companion opens on first use, so a slow model load never counts
+    # against Hermes's plugin load timeout. It opens on a thread of its own: a
+    # caller can stop waiting while the open carries on, and the next caller
+    # waits on the same attempt. One that failed is tried again by the next
+    # caller.
     def companion(self, timeout=None):
         with self._open_lock:
             opening = self._opening
@@ -427,8 +426,7 @@ class _Plugin:
             logger.warning("clanka: memory did not open in %ds; the turn is blocked", OPEN_TIMEOUT)
             self._note("open_timeout")
             return _block(
-                "Memory has not opened yet, so nothing was sent. On a Mac, choose Always Allow "
-                "on the keychain prompt on its screen, then say that again."
+                "Memory has not opened yet, so nothing was sent. Say that again in a moment."
             )
         except Exception as e:
             logger.exception("clanka: memory cannot take the turn; the turn is blocked")

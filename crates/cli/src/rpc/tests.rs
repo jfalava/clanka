@@ -41,11 +41,11 @@ fn machine(dir: &Path) -> Machine {
     m
 }
 
-/// Snapshots as `serve` takes them, with the tests' key, keeping 3.
+/// Snapshots as `serve` takes them, keeping 3.
 fn snapshots_in(dir: &Path) -> TakeOne {
     let data = dir.to_owned();
     Box::new(move |id, reason| {
-        let taken = clanka_core::snapshot::take(&data, id, "k", reason, super::now(), 3)?;
+        let taken = clanka_core::snapshot::take(&data, id, reason, super::now(), 3)?;
         taken.as_ref().map(crate::actions::wire).transpose()
     })
 }
@@ -873,7 +873,6 @@ fn a_fork_archives_the_companion_and_starts_another() {
     assert!(c.is_archived().unwrap());
     let soul = clanka_core::soul::Soul::load(&dir.path().join("soul.md")).unwrap();
     assert_eq!(soul.traits.id, new);
-    assert!(dir.path().join("keys").join(format!("{new}.key")).exists());
     assert_eq!(
         code(&m, "overview", json!({ "companion": old })).0,
         RpcError::NOT_FOUND,
@@ -1255,8 +1254,7 @@ fn a_new_companion_is_made_only_once_its_model_is_here() {
     let id: uuid::Uuid = serde_json::from_value(created["id"].clone()).unwrap();
     let soul = clanka_core::soul::Soul::load(Path::new(created["soul"].as_str().unwrap())).unwrap();
     assert_eq!((soul.traits.id, soul.traits.name.as_str()), (id, "Nova"));
-    assert!(dir.path().join(format!("keys/{id}.key")).exists());
-    assert_eq!(made(), [format!("{id}.md"), "keys".to_owned()]);
+    assert_eq!(made(), [format!("{id}.md")]);
     assert_eq!(ok(&m, "embedding.state", json!({}))["missing"], json!([]));
 }
 
@@ -1274,8 +1272,7 @@ fn root(model: &'static str) -> (tempfile::TempDir, Machine) {
     (dir, m)
 }
 
-/// Nova in a root of [`root`], with memories, a lore grant and her key in the
-/// file store, as `clanka export` reads it.
+/// Nova in a root of [`root`], with memories and a lore grant.
 fn nova_to_export() -> (tempfile::TempDir, Machine, Value) {
     let (dir, m) = root("dummy");
     let mut c = common::open(dir.path());
@@ -1293,8 +1290,6 @@ fn nova_to_export() -> (tempfile::TempDir, Machine, Value) {
         ),
     )
     .unwrap();
-    let keys = dir.path().join("keys");
-    clanka::setup::write_private(&keys, &keys.join(format!("{id}.key")), "k").unwrap();
     (dir, m, json!(id))
 }
 
@@ -1319,12 +1314,12 @@ fn a_companion_moves_through_an_export() {
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
     files.sort();
-    assert_eq!(files, ["companion.db", "key", "soul.md"]);
+    assert_eq!(files, ["companion.db", "soul.md"]);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
-        assert_eq!((mode(&to), mode(&to.join("key"))), (0o700, 0o600));
+        assert_eq!((mode(&to), mode(&to.join("soul.md"))), (0o700, 0o600));
     }
     let (code_, why) = code(&from, "export", export(&to));
     assert_eq!(code_, RpcError::REFUSED);
@@ -1337,21 +1332,20 @@ fn a_companion_moves_through_an_export() {
         never.path().join("config.toml"),
     )
     .unwrap();
-    let keys = never.path().join("keys");
-    clanka::setup::write_private(
-        &keys,
-        &keys.join(format!("{}.key", id.as_str().unwrap())),
-        "k",
-    )
-    .unwrap();
     let blank = out.path().join("never");
     ok(&fresh, "export", json!({ "companion": id, "dir": blank }));
     let (landing_dir, landing) = root("dummy");
     let imported = ok(&landing, "import", json!({ "dir": blank }));
     assert_eq!(imported["check"], json!({ "state": "opened" }));
-    // Into the root's key files, as its config.toml says, never the OS keyring.
-    let landed = format!("keys/{}.key", id.as_str().unwrap());
-    assert!(landing_dir.path().join(landed).is_file());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let landed = landing_dir
+            .path()
+            .join(format!("{}.db", id.as_str().unwrap()));
+        let mode = std::fs::metadata(landed).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
 
     let (_b, there) = root("dummy");
     let import = json!({ "dir": to });
@@ -1363,14 +1357,7 @@ fn a_companion_moves_through_an_export() {
         json!(["lore grants \"places\", which names no entry here"])
     );
     let phases: Vec<_> = progress.iter().map(|p| p.message.as_str()).collect();
-    assert_eq!(
-        phases,
-        [
-            "Storing the key",
-            "Copying the database",
-            "Opening it to check it"
-        ]
-    );
+    assert_eq!(phases, ["Copying the database", "Opening it to check it"]);
     let companion = json!({ "companion": id });
     assert_eq!(
         ok(&there, "memories", companion.clone())
@@ -1420,18 +1407,17 @@ fn a_companion_moves_through_an_export() {
 
     // A companion that does not open for a reason of its own goes again.
     let (d, _) = root("dummy");
-    let open: Open = Box::new(|_| Err(clanka_core::Error::Key("not this one".into()).into()));
+    let open: Open =
+        Box::new(|_| Err(clanka_core::Error::NotADatabase("not this one".into()).into()));
     let refusing = Machine::new(all_in(d.path()), open, no_model(), plain());
     let (_, why) = code(&refusing, "import", import);
     assert!(why.contains("removed again"), "{why}");
     let left: Vec<_> = std::fs::read_dir(d.path())
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
-        .filter(|name| name != "config.toml" && name != "keys")
+        .filter(|name| name != "config.toml")
         .collect();
     assert!(left.is_empty(), "{left:?}");
-    let keys = d.path().join("keys");
-    assert!(!keys.exists() || std::fs::read_dir(keys).unwrap().count() == 0);
 }
 
 #[test]
@@ -1460,7 +1446,7 @@ fn an_export_is_deleted_only_as_it_was_written() {
         json!({ "dir": dir })
     };
 
-    // Nova is set up here and her key opens it: the database is kept.
+    // Nova is set up here: the database is kept.
     let whole = export("whole");
     let removed = ok(&from, "export.remove", whole);
     assert_eq!(removed["left"], json!([]));
@@ -1502,7 +1488,7 @@ fn an_export_is_deleted_only_as_it_was_written() {
     let broken = export("broken");
     std::fs::write(out.path().join("broken/companion.db"), "not a database").unwrap();
     assert_eq!(code(&from, "export.remove", broken).0, RpcError::REFUSED);
-    for name in ["soul.md", "companion.db", "key"] {
+    for name in ["soul.md", "companion.db"] {
         assert!(
             out.path().join("broken").join(name).exists(),
             "{name} stays"
@@ -1511,7 +1497,7 @@ fn an_export_is_deleted_only_as_it_was_written() {
     let snapshots = ok(&from, "doctor.snapshots", json!({ "companion": id }));
     assert_eq!(snapshots.as_array().unwrap().len(), 2, "still the two");
 
-    // No key here: not an export, so nothing goes.
+    // No database here: not an export, so nothing goes.
     let other = json!({ "dir": out.path().join("kept") });
     assert_eq!(code(&from, "export.remove", other).0, RpcError::REFUSED);
     assert!(out.path().join("kept/notes.txt").exists());

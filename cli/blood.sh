@@ -28,21 +28,6 @@ fetch() {
   fi
 }
 
-# The C that package.blood builds: crate <directory> <directory in it> <name> <version>
-# <sha256>, from crates.io, as Cargo.lock pinned them.
-crate() {
-  [ -d "vendor/$1" ] && return
-  mkdir -p vendor
-  fetch "vendor/$1.crate" "https://static.crates.io/crates/$3/$3-$4.crate" "$5"
-  mkdir "vendor/$1.new"
-  tar -xzf "vendor/$1.crate" -C "vendor/$1.new"
-  mv "vendor/$1.new/$3-$4$2" "vendor/$1"
-  rm -rf "vendor/$1.new" "vendor/$1.crate"
-}
-crate sqlcipher /sqlcipher sqlcipher-src 420.0.0+sqlcipher-4.20.0-sqlite-3.54.1-libtomcrypt-1.18.2 \
-  fd6b5280ed2593d07b2816ec531821c15c306903bcca224716f1fbcc2bbfedfe
-crate sqlite-vec "" sqlite-vec 0.1.9 d0ba424237a9a5db2f6071f193319e2b6a32f7f3961debb2fbbfe67067abce3f
-
 # ONNX Runtime 1.31.0: Microsoft's headers, and the static library that ort, the Rust
 # engine's binding, links too. It comes as a tar in bare LZMA2, which Python reads.
 if [ ! -d vendor/onnxruntime ]; then

@@ -13,7 +13,7 @@ fn write(c: &mut Companion, kind: MemoryType, level: Level, text: &str) -> i64 {
 /// Pushes memories down by volume: rows without vectors, so they are never
 /// recalled themselves and skip the duplicate check.
 fn bury(c: &Companion, n: u32) {
-    raw(c.db_path(), "k")
+    raw(c.db_path())
         .execute(
             "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
              INSERT INTO memories (type, level, interpretation, persona_hash, created_at, updated_at)
@@ -44,7 +44,7 @@ fn set_valence(c: &mut Companion, valence: f64) {
 #[test]
 fn burial_sinks_old_memories_and_recall_lifts_them_back() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let older = write(
         &mut c,
         MemoryType::UserFact,
@@ -75,7 +75,7 @@ fn burial_sinks_old_memories_and_recall_lifts_them_back() {
 #[test]
 fn settings_recall_cannot_work_with_are_refused() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let bad = [
         Ranking {
             faint_half_life: 0.0,
@@ -113,7 +113,7 @@ fn settings_recall_cannot_work_with_are_refused() {
 #[test]
 fn levels_decide_what_survives_burial_and_seared_is_capped() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let kinds = [
         MemoryType::UserFact,
         MemoryType::Episode,
@@ -153,7 +153,7 @@ fn levels_decide_what_survives_burial_and_seared_is_capped() {
 #[test]
 fn names_in_facts_count_and_odd_input_is_safe() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let mut marta = MemoryDraft::new(MemoryType::UserFact, Level::Normal, "Sam's dad is strict");
     let s = c.open_session().unwrap();
     marta.source_turns = vec![c.record_turn(s, Speaker::User, "My friend Marta").unwrap()];
@@ -179,7 +179,7 @@ fn names_in_facts_count_and_odd_input_is_safe() {
 #[test]
 fn mood_pulls_same_feeling_memories_up() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let mut proud = MemoryDraft::new(
         MemoryType::UserFact,
         Level::Normal,
@@ -201,7 +201,7 @@ fn mood_pulls_same_feeling_memories_up() {
 #[test]
 fn the_query_covers_the_recall_window_of_user_messages() {
     let f = fixture(); // recall_window = 2
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let laura = write(
         &mut c,
         MemoryType::UserFact,
@@ -228,7 +228,7 @@ fn the_query_covers_the_recall_window_of_user_messages() {
 #[test]
 fn marking_recalls_respects_the_freeze() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let id = write(
         &mut c,
         MemoryType::UserFact,
@@ -247,7 +247,7 @@ fn marking_recalls_respects_the_freeze() {
 #[test]
 fn an_active_memory_is_recalled_from_behind_hundreds_of_old_versions() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let fact = write(
         &mut c,
         MemoryType::UserFact,

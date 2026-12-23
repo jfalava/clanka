@@ -64,7 +64,7 @@ file stays on this machine, and only you can read it.
 | `chore`       | [`clanka tidy`](/cli/tidy/) ran a chore.              | `reembed`, `sleep`, `flush_lore`, `compact` or `strike_repeats`, how long it took, what it did (`done`: memories, nights, lines, or kilobytes given back), and `unattended`.  |
 
 Every event that can fail has an `error` with the kind of error, such as
-`llm`, `frozen`, `sqlite_busy` or `wrong_key`. A command that fails with
+`llm`, `frozen`, `sqlite_busy` or `not_a_database`. A command that fails with
 something other than a memory error says `other`.
 
 An event about a companion carries its ID even when the companion did not
@@ -231,8 +231,7 @@ clanka diagnostics token [--new | --clear]
 ```
 
 Makes the token an endpoint asks for, or puts away one you were given. The
-token is kept where the companions' database keys are: the system's key
-store (the Secret Service on Linux, the login keychain on macOS, Windows
+token is kept in the system's key store (the Secret Service on Linux, the login keychain on macOS, Windows
 Credential Manager on Windows), or `~/.config/clanka/keys/diagnostics.token`
 with [`[keys] store = "file"`](/configuration/#keys). It is never in
 `config.toml`.

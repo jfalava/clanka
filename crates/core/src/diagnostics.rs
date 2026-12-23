@@ -306,7 +306,7 @@ impl Error {
     pub fn code(&self) -> &'static str {
         use rusqlite::ErrorCode;
         match self {
-            Error::WrongKey(_) => "wrong_key",
+            Error::NotADatabase(_) => "not_a_database",
             Error::Sqlite(e) => match e.sqlite_error_code() {
                 Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => "sqlite_busy",
                 Some(ErrorCode::ConstraintViolation) => "sqlite_constraint",
@@ -340,7 +340,6 @@ impl Error {
             Error::Lore(_) => "lore",
             Error::LoreInvalid(_) => "lore_invalid",
             Error::ConfigInvalid(_) => "config_invalid",
-            Error::Key(_) => "key",
             Error::Embedder(_) => "embedder",
             Error::Llm(_) => "llm",
             Error::Cancelled => "cancelled",

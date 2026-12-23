@@ -799,7 +799,7 @@ impl Companion {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// One vector as sqlite-vec's little-endian f32 blob.
+    /// One vector as memory_vectors keeps it, little-endian f32s.
     ///
     /// Refuses when the stored vectors no longer come from this handle's
     /// model: the doctor re-embedded from another process since it opened, and
@@ -906,8 +906,6 @@ pub(crate) fn remove_memory(tx: &Connection, id: i64, now: i64) -> Result<Option
             params![now, old],
         )?;
     }
-    // vec0 is a virtual table, so it isn't part of the foreign-key cascade.
-    tx.execute("DELETE FROM memory_vectors WHERE memory_id = ?1", [id])?;
     tx.execute("DELETE FROM memories WHERE id = ?1", [id])?;
     Ok(restored)
 }
@@ -939,11 +937,16 @@ pub(crate) fn rewrite_interpretation(
          SELECT id, interpretation, level, ?1, ?2, ?3, ?4 FROM memories WHERE id = ?5",
         params![persona_hash, w.reason, w.drift_event, now, w.id],
     )?;
-    // vec0 rows are replaced, not updated in place.
-    tx.execute("DELETE FROM memory_vectors WHERE memory_id = ?1", [w.id])?;
+    set_vector(tx, w.id, w.embedding)?;
+    Ok(())
+}
+
+/// Stores a memory's vector in place of the one it had.
+pub(crate) fn set_vector(tx: &Connection, id: i64, embedding: &[u8]) -> Result<()> {
     tx.execute(
-        "INSERT INTO memory_vectors (memory_id, embedding) VALUES (?1, ?2)",
-        params![w.id, w.embedding],
+        "INSERT INTO memory_vectors (memory_id, embedding) VALUES (?1, ?2)
+         ON CONFLICT (memory_id) DO UPDATE SET embedding = excluded.embedding",
+        params![id, embedding],
     )?;
     Ok(())
 }
@@ -1133,10 +1136,7 @@ fn insert(
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![id, draft.interpretation, draft.level, persona_hash, written(actor), now],
     )?;
-    tx.execute(
-        "INSERT INTO memory_vectors (memory_id, embedding) VALUES (?1, ?2)",
-        params![id, embedding],
-    )?;
+    set_vector(tx, id, embedding)?;
     let summary = json!({ "type": draft.kind.as_str(), "level": draft.level.as_str() });
     log(
         tx,

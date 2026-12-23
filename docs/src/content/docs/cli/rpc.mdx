@@ -140,12 +140,11 @@ already had open on another model is opened again on its next request.
 `opened`, `unchecked` with why (the model is not here, say), or `reembed`
 with the model the vectors came from; a companion that does not open for a
 reason of its own is removed again. `export.remove` deletes an export's
-`soul.md`, `companion.db` and `key`, then the directory if that left it
-empty, and refuses a directory that is no export. It takes `keep`, true when
+`soul.md` and `companion.db`, then the directory if that left it empty, and refuses a directory that is no export. It takes `keep`, true when
 absent: the export's database is then moved into the companion's snapshots
 first, as an `export` one under [`[snapshots]
 keep`](/configuration/#snapshots), when the companion is set up on that
-machine and its key there opens the database, and not with `keep = 0` there.
+machine, and not with `keep = 0` there.
 `false` deletes it with the rest, as the app's Move sends, since the
 companion it moved stays whole. It answers `left`, the names it left in the
 directory, and `kept`, the snapshot or `null`. `tidy` answers its report as
@@ -179,7 +178,7 @@ stop it: a request that has not changed anything yet answers with error
 `-32800`. A download stops within the file it is fetching, keeping the files
 already whole, and `init` makes nothing until its download is through. A
 rebuild can be stopped until its new vectors are swapped in, and keeps the
-old ones. An import stops only before it stores the key; an export does not
+old ones. An import stops only before it places the companion; an export does not
 stop once started. `tidy` stops between companions and inside a rebuild, and
 answers the report so far with `stopped` once any chore has run. `eval`
 stops between cases. A snapshot, a restore and `hermes.restart` stop only

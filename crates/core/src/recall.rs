@@ -176,9 +176,6 @@ impl Companion {
         // Every active memory is a candidate, each scored against the query:
         // nearest-neighbour search runs before any filter, so superseded
         // memories took its slots and a full-text match outside them was lost.
-        // vec0 has no index, so both read every vector; scoring them all here
-        // is slower (about 26 ms against 3 ms at 3,000 memories) and still
-        // far below what a turn's model call takes.
         let sql = format!(
             "WITH fts AS MATERIALIZED ({fts_cte})
              SELECT m.id, m.type, m.level, m.valence, m.recall_count, m.resolved_at IS NOT NULL,

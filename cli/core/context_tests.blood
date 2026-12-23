@@ -18,7 +18,7 @@ const HOUR: i64 = 3_600_000
 const DAY: i64 = 86_400_000
 
 /// Every part of the context filled in. The hot thread's ID.
-priv fn furnish(c: Companion) -> i64 needs { Embedder, Now, clanka.db.Native } fails { Error } {
+priv fn furnish(c: Companion) -> i64 needs { Embedder, Now, std.sys.Fs } fails { Error } {
     c.write_section(.Writer, .AboutUser, "Has a sister Sam adores")?
     c.write_section(.Writer, .Relationship, "Close, a little guarded")?
     c.set_mood(.Writer, Mood { valence: 0.3, energy: 0.1, warmth: 0.6, cause: "Sam came back early" })?
@@ -38,7 +38,7 @@ priv fn furnish(c: Companion) -> i64 needs { Embedder, Now, clanka.db.Native } f
     hot
 }
 
-priv fn asked(c: Companion, budget: u64) -> Context needs { Embedder, Now, clanka.db.Native } fails { Error } { c.assemble(ASKED, budget, Ranking {})? }
+priv fn asked(c: Companion, budget: u64) -> Context needs { Embedder, Now, std.sys.Fs } fails { Error } { c.assemble(ASKED, budget, Ranking {})? }
 
 priv fn starts(part: Vec<i64>, whole: Vec<i64>) -> bool { part.len() <= whole.len() && part == [whole[i] for i in 0..part.len()] }
 
@@ -152,7 +152,7 @@ test "hot threads never crowd out what the message brings up" {
             let c = begun(dir)?
             defer Companion.close(move c)
             // Without vectors, so none is another's duplicate.
-            let _ = run(c.db, "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 30) INSERT INTO memories (type, level, urgency, interpretation, persona_hash, created_at, updated_at) SELECT 'open_thread', 'normal', 'hot', 'Sam still owes the miller an answer about the east field, number ' || i, 'h', 0, 0 FROM n", [])?
+            for i in 1..31 { let _ = run(c.db, "INSERT INTO memories (type, level, urgency, interpretation, persona_hash, created_at, updated_at) VALUES ('open_thread', 'normal', 'hot', ?, 'h', 0, 0)", [clanka.db.text("Sam still owes the miller an answer about the east field, number $i")])? }
             let fixed = c.assemble(ASKED, 1_000_000, Ranking {})?
             assert fixed.hot_threads.len() == 30 && fixed.memories.is_empty()
             for words in ["Laura moved away", "Laura and dad made up"] { let _ = c.write(.Writer, draft(.Episode, words))? }
@@ -166,7 +166,7 @@ test "a changed persona blocks assembly" {
     provide { Bench } {
         std.test.with_temp_dir("clanka") { dir =>
             Companion.close(begun(dir)?)
-            let c = open(dir, nova("Kind.")?, "k")?
+            let c = open(dir, nova("Kind.")?)?
             defer Companion.close(move c)
             assert (try { let _ = asked(c, 10_000)?; "" } catch { e => e.message() }).starts_with("the persona changed")
         }?
@@ -194,7 +194,7 @@ test "it lets go at its pushback limit, core values aside" {
 }
 
 test "a memory says how long ago, unless the soul has no sense of time or it is a dream's" {
-    provide { std.sys.Host, clanka.db.Native, Embedder.Keywords, Hands.Turned, Now.Turned } {
+    provide { std.sys.Host, Embedder.Keywords, Hands.Turned, Now.Turned } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)
@@ -216,7 +216,7 @@ test "a memory says how long ago, unless the soul has no sense of time or it is 
 }
 
 test "time away warms or cools it by how they parted, and fades" {
-    provide { std.sys.Host, clanka.db.Native, Embedder.Keywords, Hands.Turned, Now.Turned } {
+    provide { std.sys.Host, Embedder.Keywords, Hands.Turned, Now.Turned } {
         for (parted, warmth) in [(0.4f64, 0.3f64), (-0.4, 0.1)] {
             std.test.with_temp_dir("clanka") { dir =>
                 let c = begun(dir)?

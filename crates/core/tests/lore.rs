@@ -438,7 +438,7 @@ fn grants_directories_and_what_an_entry_opens() {
     // Out of character, reading an entry opens nothing in the roleplay.
     c.record_turn(s, Speaker::User, "hello").unwrap();
     let opened = || -> i64 {
-        raw(&f.dir.path().join(format!("{}.db", f.id)), "k")
+        raw(&f.dir.path().join(format!("{}.db", f.id)))
             .query_row(
                 "SELECT count(*) FROM lore_open WHERE entry = 'ashford/mill'",
                 [],

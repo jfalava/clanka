@@ -3,7 +3,7 @@
 use crate::actions::{self, Round};
 use anyhow::{Context, Result, bail};
 use clanka::lint::lint;
-use clanka::setup::{self, Config, Paths};
+use clanka::setup::{self, Paths};
 use clanka::status;
 use clanka::ui;
 use clanka_core::soul::Soul;
@@ -45,13 +45,10 @@ pub fn new_soul(name: &str, body: &str) -> Result<(uuid::Uuid, String)> {
     Ok((id, text))
 }
 
-/// Makes the companion [`new_soul`] wrote: its database key, then its
-/// soul.md. The embedding model is the caller's to make sure of first.
+/// Makes the companion [`new_soul`] wrote. The embedding model is the caller's to make sure of first.
 pub fn create(paths: &Paths, id: uuid::Uuid, text: &str) -> Result<PathBuf> {
     std::fs::create_dir_all(&paths.souls)?;
     let soul = paths.souls.join(format!("{id}.md"));
-    let config = Config::load(paths)?;
-    setup::Keys::new(paths, &config).store(id, &setup::random_hex(32))?;
     std::fs::write(&soul, text).with_context(|| format!("writing {}", soul.display()))?;
     Ok(soul)
 }

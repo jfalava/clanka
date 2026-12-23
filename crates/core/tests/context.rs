@@ -74,7 +74,7 @@ fn assemble(c: &Companion, budget: usize) -> Context {
 #[test]
 fn parts_come_in_the_designed_order() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let (turns, hot) = furnished(&mut c);
     let ctx = assemble(&c, 100_000);
     let text = ctx.render();
@@ -120,7 +120,7 @@ fn parts_come_in_the_designed_order() {
 #[test]
 fn shrinking_the_budget_drops_the_least_important_first() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     furnished(&mut c);
     let full = assemble(&c, 100_000);
     let floor = estimate_tokens(&full.persona) + estimate_tokens(MESSAGE) + hints_reserve();
@@ -174,7 +174,7 @@ fn shrinking_the_budget_drops_the_least_important_first() {
 #[test]
 fn the_companion_tires_as_the_session_fills_its_allowance() {
     let f = fixture(); // tired_at = 0.7, sleep_at = 0.9
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let (turns, _) = furnished(&mut c);
     let session: usize = turns.iter().map(|t| estimate_tokens(t)).sum();
     let mut at = |fill: f64, budget: usize| {
@@ -201,7 +201,7 @@ fn the_companion_tires_as_the_session_fills_its_allowance() {
 #[test]
 fn a_replaying_host_hears_each_step_of_tiredness_once() {
     let f = fixture(); // tired_at = 0.7, sleep_at = 0.9
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let (mut turns, _) = furnished(&mut c);
     // One more short exchange: the session the last reply saw (`before`) is
     // then most of the session but not all, so a budget can sit the two on
@@ -247,7 +247,7 @@ fn a_replaying_host_hears_each_step_of_tiredness_once() {
 #[test]
 fn hot_threads_and_what_was_seen_never_starve_recall() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     c.write_section(
         Actor::Writer,
         Section::AboutUser,
@@ -261,7 +261,7 @@ fn hot_threads_and_what_was_seen_never_starve_recall() {
     )
     .unwrap();
     // Without vectors: never recalled, and no duplicate check among them.
-    let db = raw(c.db_path(), "k");
+    let db = raw(c.db_path());
     for (kind, urgency, text, n) in [
         ("user_fact", None, "Sam keeps a notebook, page ", 12),
         (
@@ -353,9 +353,9 @@ fn hot_threads_and_what_was_seen_never_starve_recall() {
 #[test]
 fn a_changed_persona_blocks_assembly() {
     let f = fixture();
-    open(&f, "k").unwrap();
+    open(&f).unwrap();
     std::fs::write(&f.soul, soul_text(f.id, 0.7, &["Kindness over comfort"])).unwrap();
-    let c = open(&f, "k").unwrap();
+    let c = open(&f).unwrap();
     assert!(matches!(
         c.assemble(MESSAGE, 10_000, &Ranking::default()),
         Err(Error::PersonaUnresolved)
@@ -365,7 +365,7 @@ fn a_changed_persona_blocks_assembly() {
 #[test]
 fn the_companion_lets_go_at_its_pushback_limit_but_never_on_core_values() {
     let f = fixture(); // contrariness 0.6, pushback_window 20: 3 per 20 turns
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let s = c.open_session().unwrap();
     let mut turn = || c.record_turn(s, Speaker::Companion, "No.").unwrap();
     let turns: Vec<i64> = (0..6).map(|_| turn()).collect();

@@ -6,7 +6,7 @@ SECONDS=0
 TIMEFORMAT='Step finished in %3R seconds'
 
 echo 'Checking native build dependencies'
-packages=(build-essential pkg-config perl libssl-dev curl ca-certificates unzip)
+packages=(build-essential pkg-config curl ca-certificates unzip)
 missing=()
 for package in "${packages[@]}"; do
     if [[ $(dpkg-query -W -f='${Status}' "$package" 2>/dev/null || true) != 'install ok installed' ]]; then
@@ -65,17 +65,15 @@ if ! grep -Fqx "$marker" "$HOME/.bash_profile" 2>/dev/null; then
     } >> "$HOME/.bash_profile"
 fi
 
-# Orbs only build and test; releases come from macOS and NixOS. Linking
-# Debian's OpenSSL skips compiling the vendored copy, most of a clean build.
 # A fixed PYO3_PYTHON stops pyo3 rebuilding whenever PATH differs between
-# shells. Later shells need the same settings or Cargo rebuilds.
-export OPENSSL_NO_VENDOR=1 PYO3_PYTHON=/usr/bin/python3
+# shells. Later shells need the same setting or Cargo rebuilds.
+export PYO3_PYTHON=/usr/bin/python3
 marker="# clanka orb build env: $PWD"
 if ! grep -Fqx "$marker" "$HOME/.bash_profile" 2>/dev/null; then
     {
         printf '\n%s\n' "$marker"
         printf 'if [[ "$PWD" == %q || "$PWD" == %q/* ]]; then\n' "$PWD" "$PWD"
-        printf '    export OPENSSL_NO_VENDOR=1 PYO3_PYTHON=%q\n' "$PYO3_PYTHON"
+        printf '    export PYO3_PYTHON=%q\n' "$PYO3_PYTHON"
         printf 'fi\n'
     } >> "$HOME/.bash_profile"
 fi
@@ -101,7 +99,7 @@ time bun install --frozen-lockfile
 
 echo 'Fetching locked Cargo dependencies'
 time cargo fetch --locked
-echo 'Building the workspace (including SQLCipher, ONNX Runtime and Python bindings)'
+echo 'Building the workspace (including ONNX Runtime and Python bindings)'
 time cargo build --workspace --locked
 echo 'Building test binaries'
 time cargo test --workspace --no-run --locked

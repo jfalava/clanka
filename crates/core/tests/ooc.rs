@@ -121,7 +121,7 @@ fn rewind_takes_back_only_what_the_rewound_exchanges_wrote() {
     // Exchange 1's reflection lands after message 2 was said.
     let laura = c.write(Actor::Writer, &episode("Laura came up")).unwrap();
     let reflected = time.fetch_add(1000, Ordering::SeqCst);
-    raw(&f.dir.path().join(format!("{}.db", f.id)), "k")
+    raw(&f.dir.path().join(format!("{}.db", f.id)))
         .execute(
             "INSERT INTO reflections (companion_turn_id, user_turn_id, state, attempts, updated_at)
              VALUES (?1, ?2, 'done', 1, ?3)",

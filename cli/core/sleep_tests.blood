@@ -14,12 +14,12 @@ priv fn at(kind: clanka.core.words.Kind, level: clanka.core.words.Level, words: 
 priv fn thread(urgency: clanka.core.words.Urgency, words: str) -> Draft { Draft { urgency: .Some(urgency), ..at(.OpenThread, .Faint, words) } }
 
 /// Why the night couldn't be slept on, or nothing.
-priv fn sleepless(mut c: Companion, s: i64) -> str needs { Llm, Embedder, Now, Seeds, clanka.db.Native, std.sys.Fs } {
+priv fn sleepless(mut c: Companion, s: i64) -> str needs { Llm, Embedder, Now, Seeds, std.sys.Fs } {
     try { let _ = c.sleep(s)?; "" } catch { e => e.message() }
 }
 
 test "a night keeps one episode, and only what came up in it drifts" {
-    provide { std.sys.Host, clanka.db.Native, Embedder.Keywords, Bed, Llm.Read(true) } {
+    provide { std.sys.Host, Embedder.Keywords, Bed, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)
@@ -82,7 +82,7 @@ test "a night keeps one episode, and only what came up in it drifts" {
 }
 
 test "a night with no episode waits for another pass, and nothing drifts twice in it" {
-    provide { std.sys.Host, clanka.db.Native, Embedder.Keywords, Bed, Llm.Read(true) } {
+    provide { std.sys.Host, Embedder.Keywords, Bed, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)
@@ -111,7 +111,7 @@ test "a night with no episode waits for another pass, and nothing drifts twice i
 }
 
 test "a thread left open matters more, and a hot one nobody returns to cools" {
-    provide { std.sys.Host, clanka.db.Native, Embedder.Keywords, Bed, Llm.Read(true) } {
+    provide { std.sys.Host, Embedder.Keywords, Bed, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>
             // Persistence 0.7 raises a thread every 2 conversations; 0 cools a
             // hot one after 4 and raises it after 5.
@@ -144,9 +144,9 @@ test "a thread left open matters more, and a hot one nobody returns to cools" {
 }
 
 test "what it knows of the user never borrows from its own life" {
-    provide { std.sys.Host, clanka.db.Native, Embedder.Keywords, Bed, Llm.Read(true) } {
+    provide { std.sys.Host, Embedder.Keywords, Bed, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>
-            let c = open(dir, nova("You run a shop with your friend Jonas.")?, "k")?
+            let c = open(dir, nova("You run a shop with your friend Jonas.")?)?
             defer Companion.close(move c)
             let shop = r#"{"section":"about_user","content":"Runs a shop with Jonas"}"#
             let _ = exchange(c, "I run a shop too. ||Jonas is late||", "No way.")?
@@ -164,7 +164,7 @@ test "what it knows of the user never borrows from its own life" {
 }
 
 test "a night too long for the model is told from its latest turns, then from half" {
-    provide { std.sys.Host, clanka.db.Native, Embedder.Keywords, Bed, Llm.Read(true) } {
+    provide { std.sys.Host, Embedder.Keywords, Bed, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)

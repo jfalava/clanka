@@ -1,7 +1,7 @@
 mod common;
 
 use clanka::diagnostics::{Log, Report, error_code};
-use clanka::setup::{self, Config, Keys, Paths};
+use clanka::setup::{self, Paths};
 use clanka::turn::{self, Begin};
 use clanka_core::deps::{LlmResponse, ToolCall};
 use common::{Dummy, Scripted, open, open_noting};
@@ -311,9 +311,6 @@ fn a_failed_open_names_its_companion_and_why() {
     let id = open(dir.path()).id();
     let soul = paths.souls.join(format!("{id}.md"));
     std::fs::rename(dir.path().join("soul.md"), &soul).unwrap();
-    Keys::new(&paths, &Config::load(&paths).unwrap())
-        .store(id, "k")
-        .unwrap();
     let to_talk = || setup::open_to_talk(&paths, &soul, Dummy, Box::new(Dummy));
 
     to_talk().unwrap();
@@ -382,9 +379,6 @@ fn lore_with_an_error_it_reads_refuses_the_companion() {
         text.replacen("doctor_token", "lore = [\"w/\"]\ndoctor_token", 1),
     )
     .unwrap();
-    Keys::new(&paths, &Config::load(&paths).unwrap())
-        .store(id, "k")
-        .unwrap();
     let lore = paths.config.join("lore");
     let entry = |path: &str, title: &str, alias: &str| {
         let file = lore.join(path);

@@ -5,7 +5,7 @@
 use crate::diagnostics::Log;
 use crate::llm::{NoModel, OpenAiModel};
 use anyhow::{Context, Result, bail};
-use clanka_core::deps::{Embedder, EmbeddingModel, FastEmbedder, KeySource, Llm, Rng, SystemClock};
+use clanka_core::deps::{Embedder, EmbeddingModel, FastEmbedder, Llm, Rng, SystemClock};
 use clanka_core::diagnostics::{Event, Recorder, ms_since};
 use clanka_core::soul::Soul;
 use clanka_core::{Companion, Deps, PersonaStatus, Ranking};
@@ -506,7 +506,7 @@ pub struct KeysConfig {
     pub store: KeyStore,
 }
 
-/// Where a new companion's database key is put.
+/// Where the diagnostics upload token is put.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum KeyStore {
@@ -514,10 +514,8 @@ pub enum KeyStore {
     /// Manager on Windows).
     #[default]
     SecretService,
-    /// A file only you can read, `keys/<id>.key` beside config.toml, for a
-    /// machine with no Secret Service. Whoever can read your files can then
-    /// read the database too: the key no longer waits on your login. A key
-    /// file others can read is refused: on Unix one looser than mode 0600, on
+    /// A file only you can read, `keys/diagnostics.token` beside config.toml,
+    /// for a machine with no Secret Service. One others can read is refused: on Unix one looser than mode 0600, on
     /// Windows one that anyone but you, administrators and the system can
     /// read, or that someone else owns.
     File,
@@ -689,10 +687,8 @@ const OS_STORE: &str = if cfg!(windows) {
     "Secret Service"
 };
 
-/// Where database keys are kept: the Secret Service, or a key file when you
-/// chose that in config.toml. A companion's key file wins when it exists,
-/// whatever the setting, so a companion moved here with its key still opens.
-/// The diagnostics upload token is kept the same way.
+/// Where the diagnostics upload token is kept: the Secret Service, or a file
+/// when you chose that in config.toml.
 pub struct Keys {
     dir: PathBuf,
     store: KeyStore,
@@ -704,10 +700,6 @@ impl Keys {
             dir: paths.config.join("keys"),
             store: config.keys.store,
         }
-    }
-
-    fn file(&self, companion: Uuid) -> PathBuf {
-        self.dir.join(format!("{companion}.key"))
     }
 
     fn upload_token_file(&self) -> PathBuf {
@@ -781,42 +773,8 @@ impl Keys {
         Ok(Some(key.trim().to_owned()))
     }
 
-    pub fn store(&self, companion: Uuid, key: &str) -> Result<()> {
-        match self.store {
-            KeyStore::SecretService => Self::entry(&companion.to_string())
-                .and_then(|entry| Ok(entry.set_password(key)?))
-                .with_context(|| {
-                    format!(
-                        "storing the database key in the {OS_STORE}; on a machine without one, \
-                         put `[keys]` and `store = \"file\"` in config.toml"
-                    )
-                }),
-            KeyStore::File => {
-                let path = self.file(companion);
-                write_private(&self.dir, &path, key)
-                    .with_context(|| format!("writing {}", path.display()))
-            }
-        }
-    }
-
-    /// Drops a key `store` put away, for a companion that was never set up
-    /// after all. Best effort: a key left behind opens nothing.
-    pub fn forget(&self, companion: Uuid) {
-        match self.store {
-            KeyStore::SecretService => {
-                if let Ok(entry) = Self::entry(&companion.to_string()) {
-                    let _ = entry.delete_credential();
-                }
-            }
-            KeyStore::File => {
-                let _ = std::fs::remove_file(self.file(companion));
-            }
-        }
-    }
-
     /// The token sent with the diagnostics log, if `clanka diagnostics token`
-    /// put one away. Unlike a database key it is only looked for where the
-    /// setting says: no token moves here with a companion.
+    /// put one away.
     pub fn upload_token(&self) -> Result<Option<String>> {
         match self.store {
             KeyStore::SecretService => Self::entry(UPLOAD_TOKEN_ENTRY)
@@ -1319,25 +1277,6 @@ impl Security {
     }
 }
 
-impl KeySource for Keys {
-    fn key(&self, companion: Uuid) -> clanka_core::Result<String> {
-        let err = |e: String| clanka_core::Error::Key(e);
-        if let Some(key) =
-            Self::read_file(&self.file(companion)).map_err(|e| err(format!("{e:#}")))?
-        {
-            return Ok(key);
-        }
-        Self::entry(&companion.to_string())
-            .and_then(|entry| Ok(entry.get_password()?))
-            .map_err(|e| {
-                err(format!(
-                    "no key for {companion} in the {OS_STORE} ({e:#}) or in {}",
-                    self.file(companion).display()
-                ))
-            })
-    }
-}
-
 pub struct OsRng;
 
 impl Rng for OsRng {
@@ -1560,7 +1499,6 @@ fn deps(
         embedder: Box::new(embedder),
         clock: Box::new(SystemClock),
         rng: Box::new(OsRng),
-        keys: Box::new(Keys::new(paths, config)),
         diagnostics: Box::new(Log::open(paths, config)),
     })
 }
@@ -1746,52 +1684,24 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_key_file_is_written_wins_over_the_setting_and_is_replaced() {
-        let root = tempfile::tempdir().unwrap();
-        let paths = paths(root.path());
-        let config: Config = toml::from_str("[keys]\nstore = \"file\"\n").unwrap();
-        let keys = Keys::new(&paths, &config);
-        let id = Uuid::from_u128(7);
-
-        keys.store(id, "abc123").unwrap();
-        assert!(
-            paths
-                .config
-                .join("keys")
-                .join(format!("{id}.key"))
-                .is_file()
-        );
-        assert_eq!(keys.key(id).unwrap(), "abc123");
-
-        // The file wins whatever config.toml says, so the OS store is never asked.
-        let keyring = Keys::new(&paths, &Config::default());
-        assert_eq!(keyring.key(id).unwrap(), "abc123");
-
-        // Storing again replaces the key.
-        keys.store(id, "def456").unwrap();
-        assert_eq!(keys.key(id).unwrap(), "def456");
-    }
-
     #[cfg(unix)]
     #[test]
-    fn a_key_file_is_private_and_refused_once_others_can_read_it() {
+    fn a_token_file_is_private_and_refused_once_others_can_read_it() {
         use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let paths = paths(root.path());
         let config: Config = toml::from_str("[keys]\nstore = \"file\"\n").unwrap();
         let keys = Keys::new(&paths, &config);
-        let id = Uuid::from_u128(7);
 
-        keys.store(id, "abc123").unwrap();
-        let file = paths.config.join(format!("keys/{id}.key"));
+        keys.store_upload_token("abc123").unwrap();
+        let file = paths.config.join("keys/diagnostics.token");
         assert_eq!(
             std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
             0o600
         );
 
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
-        let err = keys.key(id).unwrap_err().to_string();
+        let err = keys.upload_token().unwrap_err().to_string();
         assert!(err.contains("chmod 600"), "{err}");
     }
 
@@ -1835,7 +1745,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn a_key_file_is_readable_by_its_user_administrators_and_the_system_only() {
+    fn a_token_file_is_readable_by_its_user_administrators_and_the_system_only() {
         let output = std::process::Command::new("whoami")
             .args(["/user", "/fo", "csv", "/nh"])
             .output()
@@ -1861,14 +1771,13 @@ mod tests {
         let paths = paths(root.path());
         let config: Config = toml::from_str("[keys]\nstore = \"file\"\n").unwrap();
         let keys = Keys::new(&paths, &config);
-        let id = Uuid::from_u128(7);
-        let file = paths.config.join("keys").join(format!("{id}.key"));
+        let file = paths.config.join("keys").join("diagnostics.token");
 
         // The control: a file written plainly beside it has an unprotected
         // list, which takes what its folder passes on (here nothing may be
         // passed on, and it gets the process's default list instead).
         let plain = paths.config.join("keys").join("plain.txt");
-        keys.store(id, "abc123").unwrap();
+        keys.store_upload_token("abc123").unwrap();
         std::fs::write(&plain, "x").unwrap();
         let (flags, entries) = access_list(&plain);
         assert!(!flags.contains('P'), "{flags} {entries:?}");
@@ -1881,23 +1790,22 @@ mod tests {
         };
         assert_eq!(protected(&file), own);
         // Replacing it keeps an access list of its own.
-        keys.store(id, "def456").unwrap();
+        keys.store_upload_token("def456").unwrap();
         assert_eq!(protected(&file), own);
-        assert_eq!(keys.key(id).unwrap(), "def456");
+        assert_eq!(keys.upload_token().unwrap().as_deref(), Some("def456"));
     }
 
     #[cfg(windows)]
     #[test]
-    fn a_key_file_others_can_read_is_refused_until_the_printed_commands_run() {
+    fn a_token_file_others_can_read_is_refused_until_the_printed_commands_run() {
         let root = tempfile::tempdir().unwrap();
         let paths = paths(&root.path().join("my companions"));
         let config: Config = toml::from_str("[keys]\nstore = \"file\"\n").unwrap();
         let keys = Keys::new(&paths, &config);
-        let id = Uuid::from_u128(7);
-        keys.store(id, "abc123").unwrap();
-        assert_eq!(keys.key(id).unwrap(), "abc123");
+        keys.store_upload_token("abc123").unwrap();
+        assert_eq!(keys.upload_token().unwrap().as_deref(), Some("abc123"));
 
-        let file = paths.config.join("keys").join(format!("{id}.key"));
+        let file = paths.config.join("keys").join("diagnostics.token");
         let status = std::process::Command::new("icacls")
             .arg(&file)
             .args(["/grant", "*S-1-1-0:R"])
@@ -1905,7 +1813,7 @@ mod tests {
             .status()
             .unwrap();
         assert!(status.success());
-        let err = format!("{:#}", keys.key(id).unwrap_err());
+        let err = format!("{:#}", keys.upload_token().unwrap_err());
         assert!(err.contains("(S-1-1-0)"), "{err}");
         assert!(err.contains("my companions"), "{err}");
 
@@ -1925,12 +1833,12 @@ mod tests {
                 .unwrap();
             assert!(status.success(), "{command}");
         }
-        assert_eq!(keys.key(id).unwrap(), "abc123");
+        assert_eq!(keys.upload_token().unwrap().as_deref(), Some("abc123"));
     }
 
     #[cfg(windows)]
     #[test]
-    fn only_the_user_administrators_and_the_system_may_reach_a_key_file() {
+    fn only_the_user_administrators_and_the_system_may_reach_a_token_file() {
         use AccessEntry::*;
         const USER: &str = "S-1-5-21-1-2-3-1000";
         let allowed = [USER, SYSTEM_SID, ADMINISTRATORS_SID];

@@ -1,47 +1,14 @@
 namespace clanka.db
 
-// SQLite as a companion's database needs it: SQLCipher for the encryption and
-// sqlite-vec for the vectors, both C, behind cli/db.c.
+// SQLite as a companion's database needs it, through Blood's own engine,
+// bsqlite. It lacks some of SQL (its README lists what), and its errors name
+// a kind and nothing more.
 
-pub shareable extern service Native {
-    priv fn open(path: [u8], key: [u8], busy_ms: i32, mut rc: i32) -> Option<std.ffi.MutPtr<u8>> = "clanka_db_open"
-    priv fn close(db: std.ffi.MutPtr<u8>) = "clanka_db_close"
-    priv fn error(db: std.ffi.MutPtr<u8>, mut out: [u8]) -> std.ffi.CSize = "clanka_db_error"
-    priv fn exec(db: std.ffi.MutPtr<u8>, sql: [u8]) -> i32 = "clanka_db_exec"
-    priv fn prepare(db: std.ffi.MutPtr<u8>, sql: [u8], mut rc: i32) -> Option<std.ffi.MutPtr<u8>> = "clanka_db_prepare"
-    priv fn bind_null(s: std.ffi.MutPtr<u8>, at: i32) -> i32 = "clanka_db_bind_null"
-    priv fn bind_int(s: std.ffi.MutPtr<u8>, at: i32, v: i64) -> i32 = "clanka_db_bind_int"
-    priv fn bind_real(s: std.ffi.MutPtr<u8>, at: i32, v: f64) -> i32 = "clanka_db_bind_real"
-    priv fn bind_text(s: std.ffi.MutPtr<u8>, at: i32, v: [u8]) -> i32 = "clanka_db_bind_text"
-    priv fn bind_blob(s: std.ffi.MutPtr<u8>, at: i32, v: [u8]) -> i32 = "clanka_db_bind_blob"
-    priv fn bind_count(s: std.ffi.MutPtr<u8>) -> i32 = "clanka_db_bind_count"
-    priv fn step(s: std.ffi.MutPtr<u8>) -> i32 = "clanka_db_step"
-    priv fn finalize(s: std.ffi.MutPtr<u8>) = "clanka_db_finalize"
-    priv fn columns(s: std.ffi.MutPtr<u8>) -> i32 = "clanka_db_columns"
-    priv fn kind(s: std.ffi.MutPtr<u8>, i: i32) -> i32 = "clanka_db_type"
-    priv fn int(s: std.ffi.MutPtr<u8>, i: i32) -> i64 = "clanka_db_int"
-    priv fn real(s: std.ffi.MutPtr<u8>, i: i32) -> f64 = "clanka_db_real"
-    priv fn bytes(s: std.ffi.MutPtr<u8>, i: i32) -> std.ffi.CSize = "clanka_db_bytes"
-    priv fn copy(s: std.ffi.MutPtr<u8>, i: i32, mut out: [u8]) = "clanka_db_copy"
-    priv fn in_transaction(db: std.ffi.MutPtr<u8>) -> i32 = "clanka_db_in_transaction"
-    priv fn last_id(db: std.ffi.MutPtr<u8>) -> i64 = "clanka_db_last_id"
-    priv fn changes(db: std.ffi.MutPtr<u8>) -> i64 = "clanka_db_changes"
-}
+/// What was refused, and the statement it was refused in.
+pub struct Error { pub kind: Kind, pub message: str }
 
-const OK: i32 = 0
-const ROW: i32 = 100
-const DONE: i32 = 101
-/// SQLITE_BUSY, in the low byte of its extended codes too.
-pub const BUSY: i32 = 5
-/// SQLITE_MISMATCH: a column holds another type than was asked for.
-const MISMATCH: i32 = 20
-/// SQLITE_NOTADB: what a wrong key looks like.
-pub const NOT_A_DATABASE: i32 = 26
-
-/// SQLite refused, in its own words.
-pub struct Error { pub code: i32, pub message: str }
-
-pub fn Error.is(e: Error, code: i32) -> bool { e.code % 256 == code }
+@derive(Copy, Eq)
+pub enum Kind { Busy, NotADatabase, Constraint, Mismatch, Other }
 
 pub enum Value { Null, Int(i64), Real(f64), Text(str), Blob(std.bytes.Bytes) }
 
@@ -54,156 +21,142 @@ pub fn text_or_null(s: Option<str>) -> Value { if s is .Some(v) { .Text(v.clone(
 /// another type than it holds fails.
 pub struct Row { pub values: Vec<Value> }
 
+priv fn mismatch(i: u64, what: str) -> Error { Error { kind: .Mismatch, message: "column $i is no $what" } }
+
 pub fn Row.is_null(r: Row, i: u64) -> bool { r.values[i] is .Null }
 pub fn Row.int(r: Row, i: u64) -> i64 fails { Error } {
-    match r.values[i] { .Int(v) => v, _ => fail Error { code: MISMATCH, message: "column $i is no integer" } }
+    match r.values[i] { .Int(v) => v, _ => fail mismatch(i, "integer") }
 }
 pub fn Row.real(r: Row, i: u64) -> f64 fails { Error } {
-    match r.values[i] { .Real(v) => v, .Int(v) => v.to_f64(), _ => fail Error { code: MISMATCH, message: "column $i is no number" } }
+    match r.values[i] { .Real(v) => v, .Int(v) => v.to_f64(), _ => fail mismatch(i, "number") }
 }
 pub fn Row.text(r: Row, i: u64) -> str fails { Error } {
-    match r.values[i] { .Text(v) => v.clone(), _ => fail Error { code: MISMATCH, message: "column $i is no text" } }
+    match r.values[i] { .Text(v) => v.clone(), _ => fail mismatch(i, "text") }
 }
 pub fn Row.opt_int(r: Row, i: u64) -> Option<i64> fails { Error } { if r.is_null(i) { .None } else { .Some(r.int(i)?) } }
 pub fn Row.opt_real(r: Row, i: u64) -> Option<f64> fails { Error } { if r.is_null(i) { .None } else { .Some(r.real(i)?) } }
 pub fn Row.opt_text(r: Row, i: u64) -> Option<str> fails { Error } { if r.is_null(i) { .None } else { .Some(r.text(i)?) } }
 
-pub linear struct Db { priv raw: std.ffi.MutPtr<u8> }
+/// One connection. bsqlite changes it on every call, a read too, so it sits
+/// behind a lock and whoever holds the connection can use it.
+pub linear struct Db { priv inner: std.sync.Mutex<bsqlite.Database> }
 
-priv fn message(raw: std.ffi.MutPtr<u8>) -> str needs { Native } {
-    let out = std.bytes.Bytes.zeroed(512)
-    let len = std.num.min(Native.error(raw, mut out.slice_mut(0, 512)).to_u64(), 512)
-    out.to_str_range(0, len) ?? "an error SQLite says nothing readable about"
-}
-
-priv fn Db.check(db: Db, rc: i32) needs { Native } fails { Error } {
-    if rc != OK && rc != DONE && rc != ROW { fail Error { code: rc, message: message(db.raw) } }
-}
-
-/// Opens the file at `path`, made when it is not there, with `key`. A wrong
-/// key shows at the first read. A write waits `busy_ms` for another process's.
-pub fn open(path: str, key: str, busy_ms: i32) -> Db needs { Native } fails { Error } {
-    let rc: i32 = 0
-    let file = std.bytes.of_str(path)
-    let secret = std.bytes.of_str(key)
-    let .Some(raw) = Native.open(file.view_of(), secret.view_of(), busy_ms, mut rc) else {
-        fail Error { code: rc, message: "cannot open $path" }
+priv fn refused(e: bsqlite.Error, sql: str) -> Error {
+    let kind = match e {
+        .Busy => Kind.Busy
+        .InvalidHeader | .Truncated => Kind.NotADatabase
+        .Constraint => Kind.Constraint
+        .Mismatch => Kind.Mismatch
+        _ => Kind.Other
     }
-    if rc != OK {
-        let why = message(raw)
-        Native.close(raw)
-        fail Error { code: rc, message: why }
-    }
-    Db { raw }
+    Error { kind, message: if sql.is_empty() { bsqlite.error_text(e) } else { "${bsqlite.error_text(e)}, in: $sql" } }
 }
 
-pub fn Db.close(move db: Db) needs { Native } {
-    let Db { raw } = move db
-    Native.close(raw)
+/// Opens the file at `path`, made when it is not there. A write waits
+/// `busy_ms` for another process's; opening one another process is making
+/// does not wait.
+pub fn open(path: str, busy_ms: u64) -> Db needs { std.sys.Fs } fails { Error } {
+    let db = try { bsqlite.Database.open_rw(path)? } catch { e => fail refused(e, "") }
+    db.set_busy_timeout(std.time.millis(busy_ms.to_i64()))
+    Db { inner: std.sync.Mutex.new(move db) }
+}
+
+pub fn Db.close(move db: Db) needs { std.sys.Fs } {
+    let Db { inner } = move db
+    bsqlite.Database.close(std.sync.Mutex.into_inner(move inner))
 }
 
 /// Every statement in `sql`; what they return is dropped.
-pub fn Db.exec(db: Db, sql: str) needs { Native } fails { Error } {
-    let raw = std.bytes.of_str(sql)
-    db.check(Native.exec(db.raw, raw.view_of()))?
+pub fn Db.exec(db: Db, sql: str) needs { std.sys.Fs } fails { Error } {
+    let ran = db.inner.with({ mut d => ran_all(mut d, sql) })
+    if ran is .Err(e) { fail e }
+}
+
+priv fn ran_all(mut d: bsqlite.Database, sql: str) -> Result<i64, Error> needs { std.sys.Fs } {
+    try { .Ok(d.exec(sql)?.changes) } catch { e => return .Err(refused(e, sql)) }
 }
 
 /// Starts a transaction with the write lock taken, waiting for it like any
 /// write. One that read first would fail its write at once, without waiting,
 /// when another process wrote since. Follow it with `defer db.settle()`.
-pub fn Db.begin(db: Db) needs { Native } fails { Error } { db.exec("BEGIN IMMEDIATE")? }
-pub fn Db.commit(db: Db) needs { Native } fails { Error } { db.exec("COMMIT")? }
+pub fn Db.begin(db: Db) needs { std.sys.Fs } fails { Error } { db.exec("BEGIN IMMEDIATE")? }
+pub fn Db.commit(db: Db) needs { std.sys.Fs } fails { Error } { db.exec("COMMIT")? }
 /// Rolls back a transaction that was not committed.
-pub fn Db.settle(db: Db) needs { Native } {
-    if Native.in_transaction(db.raw) != 0 { let _ = try db.exec("ROLLBACK") }
+pub fn Db.settle(db: Db) needs { std.sys.Fs } {
+    if db.inner.with({ mut d => d.is_in_transaction() }) { let _ = try db.exec("ROLLBACK") }
 }
 
-priv fn Db.prepared(db: Db, sql: str, args: Vec<Value>) -> std.ffi.MutPtr<u8> needs { Native } fails { Error } {
-    let rc: i32 = 0
-    let query = std.bytes.of_str(sql)
-    let .Some(stmt) = Native.prepare(db.raw, query.view_of(), mut rc) else {
-        fail Error { code: rc, message: message(db.raw) }
-    }
-    let at: i32 = 0
+priv fn bound(args: Vec<Value>) -> Vec<bsqlite.OwnedVal> {
+    let out: Vec<bsqlite.OwnedVal> = []
     for arg in args {
-        at += 1
-        rc = match arg {
-            .Null => Native.bind_null(stmt, at)
-            .Int(v) => Native.bind_int(stmt, at, v)
-            .Real(v) => Native.bind_real(stmt, at, v)
-            .Text(v) => {
-                let raw = std.bytes.of_str(v)
-                Native.bind_text(stmt, at, raw.view_of())
-            }
-            .Blob(v) => Native.bind_blob(stmt, at, v.view_of())
-        }
-        if rc != OK { break }
+        out.push(match arg {
+            .Null => .Null
+            .Int(v) => .Int(v)
+            .Real(v) => .Real(v)
+            .Text(v) => bsqlite.OwnedVal.text(v)
+            .Blob(v) => bsqlite.OwnedVal.blob(v.view_of())
+        })
     }
-    if rc == OK && Native.bind_count(stmt) != at { rc = 25 }
-    if rc != OK {
-        let why = message(db.raw)
-        Native.finalize(stmt)
-        fail Error { code: rc, message: "$why, binding $at values to: $sql" }
-    }
-    stmt
+    out
 }
 
 /// Every row `sql` answers with, its `?` bound to `args` in order.
-pub fn Db.rows(db: Db, sql: str, args: Vec<Value>) -> Vec<Row> needs { Native } fails { Error } {
-    let stmt = db.prepared(sql, args)?
-    defer Native.finalize(stmt)
-    let columns = Native.columns(stmt)
+pub fn Db.rows(db: Db, sql: str, args: Vec<Value>) -> Vec<Row> needs { std.sys.Fs } fails { Error } {
+    let values = bound(args)
+    match db.inner.with({ mut d => asked(mut d, sql, values) }) { .Ok(found) => found, .Err(e) => fail e }
+}
+
+priv fn asked(mut d: bsqlite.Database, sql: str, args: Vec<bsqlite.OwnedVal>) -> Result<Vec<Row>, Error> needs { std.sys.Fs } {
+    let found = try { d.returning_params(sql, args.view_of())? } catch { e => return .Err(refused(e, sql)) }
     let rows: Vec<Row> = []
-    loop {
-        let rc = Native.step(stmt)
-        db.check(rc)?
-        if rc != ROW { return rows }
+    for r in found.rows {
         let values: Vec<Value> = []
-        for i in 0..columns {
-            values.push(match Native.kind(stmt, i) {
-                1 => .Int(Native.int(stmt, i))
-                2 => .Real(Native.real(stmt, i))
-                3 => {
-                    let raw = column(stmt, i)
-                    .Text(try { raw.to_str()? } catch {
-                        std.Malformed { .. } => fail Error { code: MISMATCH, message: "column $i holds text that is no UTF-8" }
-                    })
+        for v in r.vals {
+            values.push(match v {
+                .Null => .Null
+                .Int(n) => .Int(n)
+                .Real(n) => .Real(n)
+                .Text(_) => match v.as_str() {
+                    .Some(s) => .Text(s)
+                    .None => return .Err(Error { kind: .Mismatch, message: "text that is no UTF-8, in: $sql" })
                 }
-                4 => .Blob(column(stmt, i))
-                _ => .Null
+                .Blob(b) => {
+                    let raw = std.bytes.Bytes.with_capacity(b.len())
+                    raw.push_bytes(b.view_of())
+                    .Blob(raw)
+                }
             })
         }
         rows.push(Row { values })
     }
-}
-
-priv fn column(stmt: std.ffi.MutPtr<u8>, i: i32) -> std.bytes.Bytes needs { Native } {
-    let len = Native.bytes(stmt, i).to_u64()
-    let raw = std.bytes.Bytes.zeroed(len)
-    Native.copy(stmt, i, mut raw.slice_mut(0, len))
-    raw
+    .Ok(rows)
 }
 
 /// The first row, if there is one.
-pub fn Db.row(db: Db, sql: str, args: Vec<Value>) -> Option<Row> needs { Native } fails { Error } {
+pub fn Db.row(db: Db, sql: str, args: Vec<Value>) -> Option<Row> needs { std.sys.Fs } fails { Error } {
     let rows = db.rows(sql, args)?
     if rows.is_empty() { .None } else { .Some(rows[0].clone()) }
 }
 
 /// The one number `sql` answers with.
-pub fn Db.count(db: Db, sql: str, args: Vec<Value>) -> i64 needs { Native } fails { Error } {
+pub fn Db.count(db: Db, sql: str, args: Vec<Value>) -> i64 needs { std.sys.Fs } fails { Error } {
     let row = db.row(sql, args)?
     if row is .Some(r) { r.int(0)? } else { 0 }
 }
 
 /// Runs a statement that writes, and says how many rows it changed.
-pub fn Db.run(db: Db, sql: str, args: Vec<Value>) -> i64 needs { Native } fails { Error } {
-    let _ = db.rows(sql, args)?
-    Native.changes(db.raw)
+pub fn Db.run(db: Db, sql: str, args: Vec<Value>) -> i64 needs { std.sys.Fs } fails { Error } {
+    let values = bound(args)
+    match db.inner.with({ mut d => wrote(mut d, sql, values) }) { .Ok((changed, _)) => changed, .Err(e) => fail e }
 }
 
 /// Runs an INSERT and says the new row's ID.
-pub fn Db.insert(db: Db, sql: str, args: Vec<Value>) -> i64 needs { Native } fails { Error } {
-    let _ = db.rows(sql, args)?
-    Native.last_id(db.raw)
+pub fn Db.insert(db: Db, sql: str, args: Vec<Value>) -> i64 needs { std.sys.Fs } fails { Error } {
+    let values = bound(args)
+    match db.inner.with({ mut d => wrote(mut d, sql, values) }) { .Ok((_, id)) => id, .Err(e) => fail e }
+}
+
+priv fn wrote(mut d: bsqlite.Database, sql: str, args: Vec<bsqlite.OwnedVal>) -> Result<(i64, i64), Error> needs { std.sys.Fs } {
+    let changed = try { d.exec_params(sql, args.view_of())? } catch { e => return .Err(refused(e, sql)) }
+    .Ok((changed, d.last_insert_rowid()))
 }

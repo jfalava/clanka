@@ -7,7 +7,7 @@
 //! other lacks fails the first test that runs the action.
 
 use anyhow::{Context, Result};
-use clanka::setup::{self, Config, Keys, Paths};
+use clanka::setup::{self, Config, Paths};
 use clanka_core::deps::LlmRequest;
 use clanka_core::lore::{Kind, Line, Note, parse_entry, valid_id};
 use clanka_core::model::{Section, SessionEnd};
@@ -289,17 +289,15 @@ pub fn persona_update(
 }
 
 /// `clanka soul fork`: archives the companion, then moves its soul.md to a new
-/// ID and key. The key is stored first and the file replaced last, so stopping
-/// anywhere leaves either the old companion or an archived one that another
-/// fork finishes.
-pub fn fork(paths: &Paths, c: &mut Companion) -> Result<Forked> {
+/// ID. The file is replaced last, so stopping anywhere leaves either the old
+/// companion or an archived one that another fork finishes.
+pub fn fork(c: &mut Companion) -> Result<Forked> {
     let soul = c.soul_path().to_owned();
     let text =
         std::fs::read_to_string(&soul).with_context(|| format!("reading {}", soul.display()))?;
     let old = Soul::parse(&text)?.traits.id;
     let new = uuid::Uuid::now_v7();
     let forked = crate::soul::with_id(&text, old, new)?;
-    Keys::new(paths, &Config::load(paths)?).store(new, &setup::random_hex(32))?;
     c.archive()?;
     replace(&soul, &forked)?;
     Ok(Forked {
@@ -863,13 +861,11 @@ pub fn take_snapshot(
     id: Uuid,
     reason: clanka_core::snapshot::Reason,
 ) -> Result<Option<Snapshot>> {
-    use clanka_core::deps::{Clock, KeySource, SystemClock};
+    use clanka_core::deps::{Clock, SystemClock};
     let config = Config::load(paths)?;
-    let key = Keys::new(paths, &config).key(id)?;
     let taken = clanka_core::snapshot::take(
         &paths.data,
         id,
-        &key,
         reason,
         SystemClock.now_ms(),
         config.snapshots.keep,
@@ -942,13 +938,10 @@ pub fn init(
 /// The files of an export directory.
 const SOUL_FILE: &str = "soul.md";
 const DB_FILE: &str = "companion.db";
-const KEY_FILE: &str = "key";
 
-/// `clanka export`: writes the companion to a new directory, its soul.md, a
-/// snapshot of its database and the database key. A failed export removes
-/// the directory again.
+/// `clanka export`: writes the companion to a new directory, its soul.md and a
+/// snapshot of its database. A failed export removes the directory again.
 pub fn export(paths: &Paths, soul_path: &Path, dir: &Path) -> Result<Exported> {
-    use clanka_core::deps::KeySource;
     if dir.exists() {
         return Err(refused(format!(
             "{} already exists; export to a new directory",
@@ -958,18 +951,17 @@ pub fn export(paths: &Paths, soul_path: &Path, dir: &Path) -> Result<Exported> {
     let soul = Soul::load(soul_path)?;
     let id = soul.traits.id;
     let config = Config::load(paths)?;
-    let key = Keys::new(paths, &config).key(id)?;
+    let text = std::fs::read_to_string(soul_path)
+        .with_context(|| format!("reading {}", soul_path.display()))?;
 
     let written = (|| -> Result<()> {
-        // The key first: it makes the directory, which only you can enter.
-        setup::write_private(dir, &dir.join(KEY_FILE), &key)
-            .with_context(|| format!("writing {}", dir.join(KEY_FILE).display()))?;
-        Companion::export(&paths.data, &soul, &key, &dir.join(DB_FILE))?;
-        std::fs::copy(soul_path, dir.join(SOUL_FILE))
-            .with_context(|| format!("copying {}", soul_path.display()))?;
+        // The soul first: it makes the directory, which only you can enter.
+        setup::write_private(dir, &dir.join(SOUL_FILE), &text)
+            .with_context(|| format!("writing {}", dir.join(SOUL_FILE).display()))?;
+        Companion::export(&paths.data, &soul, &dir.join(DB_FILE))?;
         Ok(())
     })();
-    // Half an export is no use, and it would leave the key lying in plain text.
+    // Half an export is no use.
     if let Err(e) = written {
         let _ = std::fs::remove_dir_all(dir);
         return Err(e.context(format!(
@@ -987,9 +979,8 @@ pub fn export(paths: &Paths, soul_path: &Path, dir: &Path) -> Result<Exported> {
 }
 
 /// `clanka import`: sets up the companion an export directory holds, its
-/// key, its database and, last, its soul.md, so a failure never leaves a soul
-/// without memory. `open` is the check that the key fits and the copy is
-/// whole: a companion that does not open for a reason of its own is removed
+/// database and, last, its soul.md, so a failure never leaves a soul without
+/// memory. `open` is the check that the copy is whole: a companion that does not open for a reason of its own is removed
 /// again, while one that cannot be opened here (no embedding model, a setting
 /// in config.toml) stays, unchecked. `progress` hears each phase.
 pub fn import(
@@ -1008,7 +999,6 @@ pub fn import(
         })
     };
     let text = read(SOUL_FILE)?;
-    let key = read(KEY_FILE)?;
     let soul = Soul::parse(&text).with_context(|| format!("{}/{SOUL_FILE}", dir.display()))?;
     let id = soul.traits.id;
     let source_db = dir.join(DB_FILE);
@@ -1043,22 +1033,25 @@ pub fn import(
     }
 
     let config = Config::load(paths)?;
-    let keys = Keys::new(paths, &config);
-    progress("Storing the key");
-    keys.store(id, key.trim())?;
     let partial = db.with_extension("db.part");
     // Whatever goes wrong from here, nothing stays behind to block a retry.
     let remove = || {
         for path in files.iter().chain([&partial]) {
             let _ = std::fs::remove_file(path);
         }
-        keys.forget(id);
     };
     progress("Copying the database");
     let placed = (|| -> Result<()> {
         std::fs::create_dir_all(&paths.data)?;
         std::fs::create_dir_all(&paths.souls)?;
         std::fs::copy(&source_db, &partial).with_context(|| format!("copying {DB_FILE}"))?;
+        // The copy keeps the export's mode, which a trip over the network may
+        // have opened up.
+        #[cfg(unix)]
+        std::fs::set_permissions(
+            &partial,
+            std::os::unix::fs::PermissionsExt::from_mode(0o600),
+        )?;
         std::fs::rename(&partial, &db)?;
         std::fs::write(&soul_path, &text)
             .with_context(|| format!("writing {}", soul_path.display()))
@@ -1088,7 +1081,7 @@ pub fn import(
                     why: format!("{e:#}"),
                 }
             }
-            // Wrong key, a broken copy, a database newer than this clanka.
+            // Not a database, a broken copy, a database newer than this clanka.
             Some(_) => {
                 remove();
                 return Err(e.context(format!(
@@ -1112,9 +1105,9 @@ pub fn import(
     })
 }
 
-/// Deletes what an export wrote in `dir`: its soul.md, database and key,
+/// Deletes what an export wrote in `dir`: its soul.md and database,
 /// then the directory if that left it empty. Refuses, touching nothing, a
-/// directory without a key or whose soul.md does not parse. When `keep` asks
+/// directory without a database or whose soul.md does not parse. When `keep` asks
 /// and the companion is set up on this machine, the database is kept as a
 /// snapshot first, under `[snapshots] keep`, and a snapshot that fails
 /// refuses too, touching nothing. Answers the names it left, and the snapshot
@@ -1123,9 +1116,9 @@ pub fn export_remove(paths: &Paths, dir: &Path, keep: bool) -> Result<ExportRemo
     let soul = std::fs::read_to_string(dir.join(SOUL_FILE))
         .ok()
         .and_then(|t| Soul::parse(&t).ok());
-    let Some(soul) = soul.filter(|_| dir.join(KEY_FILE).is_file()) else {
+    let Some(soul) = soul.filter(|_| dir.join(DB_FILE).is_file()) else {
         return Err(refused(format!(
-            "{} is no `clanka export` directory: it needs a {KEY_FILE} and a {SOUL_FILE} \
+            "{} is no `clanka export` directory: it needs a {DB_FILE} and a {SOUL_FILE} \
              that loads; nothing was deleted",
             dir.display()
         )));
@@ -1139,7 +1132,7 @@ pub fn export_remove(paths: &Paths, dir: &Path, keep: bool) -> Result<ExportRemo
         })?,
         false => None,
     };
-    for name in [SOUL_FILE, DB_FILE, KEY_FILE] {
+    for name in [SOUL_FILE, DB_FILE] {
         match std::fs::remove_file(dir.join(name)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                 return Err(anyhow::Error::from(e)
@@ -1159,17 +1152,14 @@ pub fn export_remove(paths: &Paths, dir: &Path, keep: bool) -> Result<ExportRemo
 }
 
 /// An export's database moved into the companion's snapshots. Nothing is
-/// kept, and nothing failed, when the export has no database, the companion is
-/// not set up here or `[snapshots] keep` is 0; any other way it is not kept is
+/// kept, and nothing failed, when the companion is not set up here or `[snapshots] keep` is 0; any other way it is not kept is
 /// an error.
 fn keep_export(paths: &Paths, id: Uuid, db: &Path) -> Result<Option<Snapshot>> {
-    use clanka_core::deps::KeySource;
-    if !db.is_file() || !paths.data.join(format!("{id}.db")).is_file() {
+    if !paths.data.join(format!("{id}.db")).is_file() {
         return Ok(None);
     }
     let config = Config::load(paths)?;
-    let key = Keys::new(paths, &config).key(id)?;
-    let kept = clanka_core::snapshot::adopt(&paths.data, id, &key, db, config.snapshots.keep)?;
+    let kept = clanka_core::snapshot::adopt(&paths.data, id, db, config.snapshots.keep)?;
     kept.as_ref().map(wire).transpose()
 }
 

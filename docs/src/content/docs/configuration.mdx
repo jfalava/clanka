@@ -17,7 +17,6 @@ On Linux:
 | `~/.config/clanka/config.toml`            | The settings on this page.                                                                  |
 | `~/.config/clanka/souls/<id>.md`          | Each companion's `soul.md`.                                                                 |
 | `~/.config/clanka/lore/`                  | The [lore](/lore/reading/), unless `[lore] dir` says otherwise.                             |
-| `~/.config/clanka/keys/<id>.key`          | Database keys, only with `[keys] store = "file"`.                                           |
 | `~/.config/clanka/keys/diagnostics.token` | The [diagnostics upload token](/cli/diagnostics/#token), only with `[keys] store = "file"`. |
 | `~/.local/share/clanka/`                  | The databases, the embedding model and the [diagnostics log](/cli/diagnostics/#the-log).    |
 | `~/.local/share/clanka/snapshots/<id>/`   | Each companion's [snapshots](/cli/doctor/#snapshot).                                        |
@@ -344,8 +343,7 @@ can be undone.
 
 ## `[keys]`
 
-Where a new companion's database key is put, and the
-[diagnostics upload token](/cli/diagnostics/#token).
+Where the [diagnostics upload token](/cli/diagnostics/#token) is put.
 
 ```toml
 [keys]
@@ -354,22 +352,15 @@ store = "file"
 
 ### `store`
 
-`secret-service` puts the key in the system's key store, under the service
-`clanka`: the Secret Service on Linux, the login keychain on macOS, and
-Windows Credential Manager on Windows. `file` puts it in
-`~/.config/clanka/keys/<id>.key`, a file only you can read, for a machine
-with no key store. On Windows only you, administrators and the system can
-read it. clanka refuses a key file others can read; see
-[Windows](/windows/#keys). The upload token
-goes to the same place, as `diagnostics-upload-token` or
-`keys/diagnostics.token`.
+`secret-service` puts the token in the system's key store, under the service
+`clanka` as `diagnostics-upload-token`: the Secret Service on Linux, the login
+keychain on macOS, and Windows Credential Manager on Windows. `file` puts it in
+`~/.config/clanka/keys/diagnostics.token`, a file only you can read, for a
+machine with no key store. On Windows only you, administrators and the system
+can read it. clanka refuses a token file others can read; see
+[Windows](/windows/#the-upload-token).
 
 - Default: `secret-service`
-
-<Aside type="caution">
-  With `file`, whoever can read your files can read the database too: the key no
-  longer waits on your login.
-</Aside>
 
 ## `[ui]`
 
@@ -445,7 +436,7 @@ for you. Required.
 
 The token an endpoint asks for is not in this file.
 [`clanka diagnostics token`](/cli/diagnostics/#token) makes it, or reads one
-you were given, and puts it away with the database keys.
+you were given, and puts it where [`[keys]`](#keys) says.
 
 ## Environment
 

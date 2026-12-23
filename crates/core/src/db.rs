@@ -1,32 +1,24 @@
-//! Opening a companion database: SQLCipher key, WAL for several processes,
-//! sqlite-vec, and schema migrations tracked in `PRAGMA user_version`.
+//! Opening a companion database: WAL for several processes, sqlite-vec's
+//! functions, and schema migrations tracked in `PRAGMA user_version`.
 
 use crate::{Error, Result};
 use rusqlite::{Connection, OpenFlags, TransactionBehavior, ffi};
+use std::io::Read;
 use std::path::Path;
 use std::sync::Once;
 use std::time::Duration;
 
-const MIGRATIONS: &[&str] = &[
-    include_str!("migrations/0001_init.sql"),
-    include_str!("migrations/0002_memory_valence.sql"),
-    include_str!("migrations/0003_pushbacks.sql"),
-    include_str!("migrations/0004_reflections.sql"),
-    include_str!("migrations/0005_reflection_refunds.sql"),
-    include_str!("migrations/0006_dreams.sql"),
-    include_str!("migrations/0007_consolidation.sql"),
-    include_str!("migrations/0008_lore.sql"),
-    include_str!("migrations/0009_ooc.sql"),
-];
+const MIGRATIONS: &[&str] = &[include_str!("migrations/0001_init.sql")];
 
 /// How long a write waits for another process holding the lock.
-/// Page cache per connection, in KiB.
-const CACHE_KIB: i64 = 64 * 1024;
-
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
-pub fn open(path: &Path, key: &str) -> Result<Connection> {
+pub fn open(path: &Path) -> Result<Connection> {
     register_sqlite_vec();
+    make_private(path)?;
+    if !has_sqlite_header(path)? {
+        return Err(Error::NotADatabase(path.to_owned()));
+    }
     let mut conn = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
@@ -35,18 +27,8 @@ pub fn open(path: &Path, key: &str) -> Result<Connection> {
     // write. A DEFERRED one that reads first fails its write with
     // SQLITE_BUSY_SNAPSHOT, without waiting, when another process wrote since.
     conn.set_transaction_behavior(TransactionBehavior::Immediate);
-    conn.pragma_update(None, "key", key)?;
     // Before the first read: other processes may hold the lock already.
     conn.busy_timeout(BUSY_TIMEOUT)?;
-    // The first read is where SQLCipher notices a wrong key.
-    if let Err(e) = conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
-        r.get::<_, i64>(0)
-    }) {
-        return Err(match e.sqlite_error_code() {
-            Some(rusqlite::ErrorCode::NotADatabase) => Error::WrongKey(path.to_owned()),
-            _ => e.into(),
-        });
-    }
     let mode = enable_wal(&conn)?;
     if mode != "wal" {
         return Err(Error::NoWal {
@@ -55,11 +37,38 @@ pub fn open(path: &Path, key: &str) -> Result<Connection> {
         });
     }
     conn.pragma_update(None, "foreign_keys", true)?;
-    // Vectors are read on every recall. SQLCipher decrypts each page it reads,
-    // so they must stay in the page cache: 64 MiB holds ~40k 384-dim vectors.
-    conn.pragma_update(None, "cache_size", -CACHE_KIB)?;
     migrate(&conn, path)?;
     Ok(conn)
+}
+
+/// Makes a new database's file one only its owner can read, since it holds a
+/// transcript in the clear. SQLite gives the `-wal` and `-shm` the same mode.
+fn make_private(path: &Path) -> Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    match options.open(path) {
+        Err(source) if source.kind() != std::io::ErrorKind::AlreadyExists => Err(Error::Io {
+            path: path.to_owned(),
+            source,
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// Whether the file is SQLite's, or still empty. Asked before SQLite opens it:
+/// SQLite finds a file that is not its own only on the first read, and on
+/// closing it copies any `-wal` beside the file into it, then deletes the log.
+fn has_sqlite_header(path: &Path) -> Result<bool> {
+    let mut start = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(16).read_to_end(&mut start))
+        .map_err(|source| Error::Io {
+            path: path.to_owned(),
+            source,
+        })?;
+    Ok(start.is_empty() || start == b"SQLite format 3\0")
 }
 
 /// Switching a new file to WAL needs an exclusive lock, and SQLite returns BUSY
@@ -135,8 +144,8 @@ mod tests {
     fn a_transaction_that_reads_then_writes_waits_for_another_writer() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("companion.db");
-        let a = open(&path, "k").unwrap();
-        let b = open(&path, "k").unwrap();
+        let a = open(&path).unwrap();
+        let b = open(&path).unwrap();
         let tx = a.unchecked_transaction().unwrap();
         let _: i64 = tx
             .query_row("SELECT count(*) FROM meta", [], |r| r.get(0))

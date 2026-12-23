@@ -39,7 +39,7 @@ priv fn turn_over(mut p: Papers) -> Option<Response> {
 }
 
 /// Says what is on the desk, a round at a time, then nothing.
-layer Llm.Read(native: bool): Llm needs { Desk, Embedder, Now, clanka.db.Native, std.sys.Clock } {
+layer Llm.Read(native: bool): Llm needs { Desk, Embedder, Now, std.sys.Fs, std.sys.Clock } {
     fn tool_calls() -> bool { native }
     fn complete(request: Request) -> Response fails { Error } {
         Desk.saw(request)
@@ -69,17 +69,17 @@ priv fn round(calls: Vec<(str, str)>) -> Response {
 }
 priv fn says(text: str) -> Response { Response { text: text.clone() } }
 
-priv fn exchange(c: Companion, said: str, replied: str) -> (i64, i64) needs { Now, clanka.db.Native } fails { Error } {
+priv fn exchange(c: Companion, said: str, replied: str) -> (i64, i64) needs { Now, std.sys.Fs } fails { Error } {
     let s = c.open_session()?
     (c.record_turn(s, .User, said)?, c.record_turn(s, .Companion, replied)?)
 }
 
 /// Why a reflection failed, or nothing.
-priv fn failure(mut c: Companion, turns: (i64, i64)) -> str needs { Llm, Embedder, Now, clanka.db.Native, std.sys.Fs } {
+priv fn failure(mut c: Companion, turns: (i64, i64)) -> str needs { Llm, Embedder, Now, std.sys.Fs } {
     try { let _ = c.reflect(turns.0, turns.1)?; "" } catch { e => e.message() }
 }
 
-priv fn tally(c: Companion, what: str) -> i64 needs { clanka.db.Native } fails { Error } {
+priv fn tally(c: Companion, what: str) -> i64 needs { std.sys.Fs } fails { Error } {
     if row(c.db, "SELECT count(*) FROM $what", [])? is .Some(r) { int(r, 0)? } else { -1 }
 }
 
@@ -352,7 +352,7 @@ test "the prompt names the user and shows what is closed and what still nags" {
             // Two old hot threads, then eleven newer simmering ones; no vectors,
             // so none is another's duplicate.
             for (urgency, n) in [("hot", 2i64), ("simmering", 11)] {
-                let _ = run(c.db, "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?2) INSERT INTO memories (type, level, urgency, interpretation, persona_hash, created_at, updated_at) SELECT 'open_thread', 'normal', ?1, ?1 || ' thread ' || i || '.', 'h', 0, 0 FROM n", [clanka.db.text(urgency), .Int(n)])?
+                for i in 1..n + 1 { let _ = run(c.db, "INSERT INTO memories (type, level, urgency, interpretation, persona_hash, created_at, updated_at) VALUES ('open_thread', 'normal', ?, ?, 'h', 0, 0)", [clanka.db.text(urgency), clanka.db.text("$urgency thread $i.")])? }
             }
             let _ = c.reflect(said, replied)?
             let prompt = Desk.asked()[0].messages[0].content.clone()
@@ -451,14 +451,14 @@ test "an open companion takes up an accepted persona and notices another databas
         std.test.with_temp_dir("clanka") { dir =>
             let file = "$dir/soul.md"
             std.sys.Fs.write(file, std.bytes.of_str(soul_file("Honest.")))?
-            let c = open_file(dir, file, "k")?
+            let c = open_file(dir, file)?
             defer Companion.close(move c)
             std.sys.Fs.write(file, std.bytes.of_str(soul_file("Kind.")))?
             // An edit nobody accepted yet changes nothing here.
             c.refresh()?
             assert c.soul.body.contains("Honest.") && refused(c, draft(.Episode, "x")) == ""
             {
-                let other = open_file(dir, file, "k")?
+                let other = open_file(dir, file)?
                 defer Companion.close(move other)
                 other.continue_with_persona()?
             }

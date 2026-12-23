@@ -105,14 +105,14 @@ priv fn Budget.take(mut b: Budget, text: str) -> bool {
 priv struct Seen { session: i64, since: i64 }
 
 /// None before the user's first message in the session.
-priv fn Companion.seen(c: Companion) -> Option<Seen> needs { clanka.db.Native } fails { Error } {
+priv fn Companion.seen(c: Companion) -> Option<Seen> needs { std.sys.Fs } fails { Error } {
     let .Some(r) = row(c.db, "SELECT session_id, max(created_at) FROM kept_turns WHERE role = 'user' AND session_id = (SELECT id FROM sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1)", [])? else { return .None }
     if opt_int(r, 0)? is .Some(session) { if opt_int(r, 1)? is .Some(since) { return .Some(Seen { session, since }) } }
     .None
 }
 
 /// Whether the newest time `sql` finds is one the model hasn't seen.
-priv fn Companion.news(c: Companion, seen: Option<Seen>, sql: str, args: Vec<clanka.db.Value>) -> bool needs { clanka.db.Native } fails { Error } {
+priv fn Companion.news(c: Companion, seen: Option<Seen>, sql: str, args: Vec<clanka.db.Value>) -> bool needs { std.sys.Fs } fails { Error } {
     let .Some(s) = seen else { return true }
     let .Some(r) = row(c.db, sql, args)? else { return false }
     if opt_int(r, 0)? is .Some(newest) { newest >= s.since } else { false }
@@ -122,15 +122,15 @@ priv fn unseen(seen: Option<Seen>, m: Memory) -> bool { if seen is .Some(s) { m.
 
 /// The context for answering `message`, which isn't recorded yet, with memory
 /// within `budget` estimated tokens.
-pub fn Companion.assemble(c: Companion, message: str, budget: u64, ranking: Ranking) -> Context needs { Embedder, Now, clanka.db.Native } fails { Error } { built(c, message, budget, ranking, .None)? }
+pub fn Companion.assemble(c: Companion, message: str, budget: u64, ranking: Ranking) -> Context needs { Embedder, Now, std.sys.Fs } fails { Error } { built(c, message, budget, ranking, .None)? }
 
 /// `assemble` for a host that replays every message, and so pays for what one
 /// turn puts in on every later one: what the model saw earlier in the open
 /// session is left out before it takes any budget. Threads and memories count
 /// as seen once `mark_recalled` has them.
-pub fn Companion.assemble_new(c: Companion, message: str, budget: u64, ranking: Ranking) -> Context needs { Embedder, Now, clanka.db.Native } fails { Error } { built(c, message, budget, ranking, c.seen()?)? }
+pub fn Companion.assemble_new(c: Companion, message: str, budget: u64, ranking: Ranking) -> Context needs { Embedder, Now, std.sys.Fs } fails { Error } { built(c, message, budget, ranking, c.seen()?)? }
 
-priv fn built(c: Companion, message: str, budget: u64, ranking: Ranking, seen: Option<Seen>) -> Context needs { Embedder, Now, clanka.db.Native } fails { Error } {
+priv fn built(c: Companion, message: str, budget: u64, ranking: Ranking, seen: Option<Seen>) -> Context needs { Embedder, Now, std.sys.Fs } fails { Error } {
     if (meta(c.db, "persona_hash")? ?? "") != c.soul.hash { fail Error.PersonaUnresolved }
     let persona = c.soul.persona()
     let dreaming = c.dreaming()? is .Some(_)
@@ -247,7 +247,7 @@ pub fn fatigue(traits: clanka.core.soul.Traits, said: u64, allowance: u64) -> Fa
 /// cooler if not, fading over the user's first messages back. How it ended is
 /// the last mood from before this conversation: sleep, and a reflection still
 /// running at goodnight, write theirs after the session has ended.
-priv fn Companion.missed(c: Companion, m: Mood) -> Option<(Mood, TimeAway)> needs { Now, clanka.db.Native } fails { Error } {
+priv fn Companion.missed(c: Companion, m: Mood) -> Option<(Mood, TimeAway)> needs { Now, std.sys.Fs } fails { Error } {
     if !c.soul.traits.time_sense { return .None }
     // Dreams aren't time together.
     let .Some(r) = row(c.db, "SELECT max(ended_at) FROM sessions WHERE ended_at IS NOT NULL AND dream = 0", [])? else { return .None }
@@ -317,12 +317,12 @@ pub fn Companion.today(c: Companion) -> Option<i64> needs { Now } { if c.soul.tr
 /// recall would bury it: who they are rarely matches what is being said. The
 /// most important first, as this companion leveled them, then the most
 /// recalled.
-pub fn Companion.told(c: Companion) -> Vec<Memory> needs { clanka.db.Native } fails { Error } {
+pub fn Companion.told(c: Companion) -> Vec<Memory> needs { std.sys.Fs } fails { Error } {
     c.all_of("SELECT id FROM memories WHERE type IN ('user_fact', 'preference') AND status = 'active' AND dreamt = 0 ORDER BY CASE level WHEN 'seared' THEN 3 WHEN 'vivid' THEN 2 WHEN 'normal' THEN 1 ELSE 0 END DESC, recall_count DESC, id LIMIT ?", [.Int(TOLD_LIMIT)])?
 }
 
 /// The memories whose IDs `sql` answers with, in its order.
-pub fn Companion.all_of(c: Companion, sql: str, args: Vec<clanka.db.Value>) -> Vec<Memory> needs { clanka.db.Native } fails { Error } {
+pub fn Companion.all_of(c: Companion, sql: str, args: Vec<clanka.db.Value>) -> Vec<Memory> needs { std.sys.Fs } fails { Error } {
     let out: Vec<Memory> = []
     for r in rows(c.db, sql, args)? { out.push(c.memory(int(r, 0)?)?) }
     out

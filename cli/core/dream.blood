@@ -44,10 +44,10 @@ priv struct Survived {
     invented: Vec<str>
 }
 
-priv fn is_dream(db: clanka.db.Db, session: i64) -> bool needs { clanka.db.Native } fails { Error } { row(db, "SELECT 1 FROM sessions WHERE id = ? AND dream = 1", [.Int(session)])? is .Some(_) }
+priv fn is_dream(db: clanka.db.Db, session: i64) -> bool needs { std.sys.Fs } fails { Error } { row(db, "SELECT 1 FROM sessions WHERE id = ? AND dream = 1", [.Int(session)])? is .Some(_) }
 
 /// The open session, if it is a dream.
-pub fn Companion.dreaming(c: Companion) -> Option<i64> needs { clanka.db.Native } fails { Error } {
+pub fn Companion.dreaming(c: Companion) -> Option<i64> needs { std.sys.Fs } fails { Error } {
     match row(c.db, "SELECT id FROM sessions WHERE ended_at IS NULL AND dream = 1 ORDER BY id DESC LIMIT 1", [])? {
         .None => .None
         .Some(r) => .Some(int(r, 0)?)
@@ -57,7 +57,7 @@ pub fn Companion.dreaming(c: Companion) -> Option<i64> needs { clanka.db.Native 
 /// Answers the companion's `wake_up` call: whether it wakes, and what to tell
 /// it. Nothing it imagines wakes it, so `because` must be three words or more
 /// of what the user wrote in this dream, an echo included.
-pub fn Companion.wake_up(c: Companion, because: str) -> (bool, str) needs { clanka.db.Native } fails { Error } {
+pub fn Companion.wake_up(c: Companion, because: str) -> (bool, str) needs { std.sys.Fs } fails { Error } {
     let .Some(dream) = c.dreaming()? else { return (false, clanka.core.dream.NOT_DREAMING) }
     let quote = clanka.core.dream.unquoted(because)
     if clanka.core.sleep.words_in(quote) < clanka.core.dream.WAKE_WORDS { return (false, clanka.core.dream.STAY) }
@@ -71,14 +71,14 @@ pub fn Companion.wake_up(c: Companion, because: str) -> (bool, str) needs { clan
 /// on ends first, to be slept on behind it; an open session nothing was said in
 /// becomes the dream. Already dreaming, it is the same dream. Returns it and
 /// the night it closed, if any.
-pub fn Companion.start_dream(mut c: Companion) -> (i64, Option<i64>) needs { Now, clanka.db.Native } fails { Error } {
+pub fn Companion.start_dream(mut c: Companion) -> (i64, Option<i64>) needs { Now, std.sys.Fs } fails { Error } {
     let now = Now.ms()
     begin(c.db)?
     defer c.db.settle()
     ensure_writable(c.db, c.soul.hash, .Sleep)?
     let same: Option<i64> = .None
     let closed: Option<i64> = .None
-    if row(c.db, "SELECT s.id, s.dream, EXISTS (SELECT 1 FROM kept_turns WHERE session_id = s.id) FROM sessions s WHERE s.ended_at IS NULL ORDER BY s.id DESC LIMIT 1", [])? is .Some(r) {
+    if row(c.db, "SELECT id, dream, id IN (SELECT session_id FROM kept_turns) FROM sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1", [])? is .Some(r) {
         let open = int(r, 0)?
         if int(r, 1)? == 0 && int(r, 2)? == 1 {
             let _ = run(c.db, "UPDATE sessions SET ended_at = ?, ended_by = 'sleep' WHERE id = ?", [.Int(now), .Int(open)])?
@@ -97,7 +97,7 @@ pub fn Companion.start_dream(mut c: Companion) -> (i64, Option<i64>) needs { Now
 /// Drops the open dream: it ends with nothing written, and its turns never
 /// count as evidence. Not held back by the freeze, which must not keep a dream
 /// open.
-pub fn Companion.drop_dream(mut c: Companion) -> Option<i64> needs { Now, clanka.db.Native } fails { Error } {
+pub fn Companion.drop_dream(mut c: Companion) -> Option<i64> needs { Now, std.sys.Fs } fails { Error } {
     let .Some(dream) = c.dreaming()? else { return .None }
     let _ = run(c.db, "UPDATE sessions SET ended_at = ? WHERE id = ? AND ended_at IS NULL", [.Int(Now.ms()), .Int(dream)])?
     if c.dream == .Some(dream) { c.dream = .None }
@@ -106,7 +106,7 @@ pub fn Companion.drop_dream(mut c: Companion) -> Option<i64> needs { Now, clanka
 
 /// Drops an open dream this handle didn't start: whoever was dreaming it exited
 /// or died. Every front end calls this before a turn.
-pub fn Companion.drop_lost_dream(mut c: Companion) -> Option<i64> needs { Now, clanka.db.Native } fails { Error } {
+pub fn Companion.drop_lost_dream(mut c: Companion) -> Option<i64> needs { Now, std.sys.Fs } fails { Error } {
     if c.dreaming()? is .Some(dream) { if c.dream != .Some(dream) { return c.drop_dream()? } }
     .None
 }
@@ -114,7 +114,7 @@ pub fn Companion.drop_lost_dream(mut c: Companion) -> Option<i64> needs { Now, c
 /// Wakes from the dream and decides, in one pass, what stays of it. Slow, since
 /// it calls the model. Any handle may wake a dream. A pass that settles no mood
 /// is no waking, and waits for another.
-pub fn Companion.wake(mut c: Companion, session: i64) -> WakeReport needs { Llm, Embedder, Now, Seeds, clanka.db.Native, std.sys.Fs } fails { Error } {
+pub fn Companion.wake(mut c: Companion, session: i64) -> WakeReport needs { Llm, Embedder, Now, Seeds, std.sys.Fs } fails { Error } {
     let woken = try c.wake_from(session)
     match woken {
         .Ok(report) => report
@@ -125,7 +125,7 @@ pub fn Companion.wake(mut c: Companion, session: i64) -> WakeReport needs { Llm,
     }
 }
 
-priv fn Companion.wake_from(mut c: Companion, session: i64) -> WakeReport needs { Llm, Embedder, Now, Seeds, clanka.db.Native, std.sys.Fs } fails { Error } {
+priv fn Companion.wake_from(mut c: Companion, session: i64) -> WakeReport needs { Llm, Embedder, Now, Seeds, std.sys.Fs } fails { Error } {
     c.refresh()?
     ensure_writable(c.db, c.soul.hash, .Sleep)?
     let open = to_consolidate(c.db, session)?
@@ -139,14 +139,14 @@ priv fn Companion.wake_from(mut c: Companion, session: i64) -> WakeReport needs 
     WakeReport { fragments: waking.fragments, seared: waking.seared, faded: waking.faded, thread: waking.thread, drifted: waking.drifted, rounds }
 }
 
-priv fn Companion.waking_pass(c: Companion, session: i64, offers: Vec<Offer>, mut waking: Waking) -> u64 needs { Llm, Embedder, Now, clanka.db.Native } fails { Error } {
+priv fn Companion.waking_pass(c: Companion, session: i64, offers: Vec<Offer>, mut waking: Waking) -> u64 needs { Llm, Embedder, Now, std.sys.Fs } fails { Error } {
     let system = "${clanka.core.text.trim(c.soul.body)}\n\n${clanka.core.dream.instructions(c.soul.traits.name)}"
     // Its calls are capped here, not by the loop, which would stop at the cap:
     // lore's, once they are here, have none.
     tool_loop(system, c.wake_prompt(session, offers)?, clanka.core.dream.tools(), std.u64.MAX, [], { call => try c.capped_wake_tool(call, session, offers, mut waking) })?.rounds
 }
 
-priv fn Companion.capped_wake_tool(c: Companion, call: Call, session: i64, offers: Vec<Offer>, mut waking: Waking) -> str needs { Embedder, Now, clanka.db.Native } fails { Error } {
+priv fn Companion.capped_wake_tool(c: Companion, call: Call, session: i64, offers: Vec<Offer>, mut waking: Waking) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
     let most = clanka.core.sleep.MAX_ACTIONS
     if waking.calls >= most { fail Error.Rule { name: "too_many_calls", why: "not run; $most waking calls is the most one pass makes" } }
     let done = c.run_wake_tool(call, session, offers, mut waking)?
@@ -154,7 +154,7 @@ priv fn Companion.capped_wake_tool(c: Companion, call: Call, session: i64, offer
     done
 }
 
-priv fn Companion.wake_prompt(c: Companion, session: i64, offers: Vec<Offer>) -> str needs { clanka.db.Native } fails { Error } {
+priv fn Companion.wake_prompt(c: Companion, session: i64, offers: Vec<Offer>) -> str needs { std.sys.Fs } fails { Error } {
     let turns: Vec<str> = []
     for r in rows(c.db, "SELECT role, echo, content FROM kept_turns WHERE session_id = ? ORDER BY id", [.Int(session)])? {
         let who = if text(r, 0)? != "user" { "you" } else if int(r, 1)? == 1 { "echo" } else { "around you" }
@@ -163,7 +163,7 @@ priv fn Companion.wake_prompt(c: Companion, session: i64, offers: Vec<Offer>) ->
     "The dream:\n${std.text.join(clanka.core.sleep.newest_that_fit(turns, c.session_tokens), "\n")}\n\nYour mood going in: ${c.mood_line()?}\n\nMemories that came up in the dream:\n${c.drift_listing(offers)?}"
 }
 
-priv fn Companion.run_wake_tool(c: Companion, call: Call, session: i64, offers: Vec<Offer>, mut waking: Waking) -> str needs { Embedder, Now, clanka.db.Native } fails { Error } {
+priv fn Companion.run_wake_tool(c: Companion, call: Call, session: i64, offers: Vec<Offer>, mut waking: Waking) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
     match call.name {
         "settle_mood" => {
             let done = c.settle_mood_call(call)?
@@ -192,7 +192,7 @@ priv fn Companion.run_wake_tool(c: Companion, call: Call, session: i64, offers: 
     }
 }
 
-priv fn Companion.sear(c: Companion, call: Call, session: i64, mut waking: Waking) -> str needs { Embedder, Now, clanka.db.Native } fails { Error } {
+priv fn Companion.sear(c: Companion, call: Call, session: i64, mut waking: Waking) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
     if waking.seared is .Some(_) { fail invalid("one thing stays from a dream, and it is kept already") }
     let a = arguments(call)?
     let m = a.memory()?
@@ -237,7 +237,7 @@ priv fn Companion.check_fragment(c: Companion, words: str) fails { Error } {
 /// A name from the companion's own life may stay on the memory but proves
 /// nothing: it is said awake all the time. Every other proper name in the
 /// interpretation must be one the user wrote awake; the dream made up the rest.
-priv fn Companion.evidence(c: Companion, session: i64, facts: Vec<(str, std.json.Value)>, interpretation: str) -> Survived needs { clanka.db.Native } fails { Error } {
+priv fn Companion.evidence(c: Companion, session: i64, facts: Vec<(str, std.json.Value)>, interpretation: str) -> Survived needs { std.sys.Fs } fails { Error } {
     let echoes: Vec<str> = []
     for r in rows(c.db, "SELECT content FROM kept_turns WHERE session_id = ? AND role = 'user' AND echo = 1", [.Int(session)])? { echoes.push(text(r, 0)?) }
     let awake: Vec<(i64, str)> = []

@@ -38,7 +38,7 @@ const HELP: Styles = jfalava_ui_clap::HELP;
     styles = HELP,
     about = "Long-term memory for chat companions",
     long_about = "Long-term memory for chat companions.\n\n\
-        A companion is a soul.md (its persona and traits) plus an encrypted database of what \
+        A companion is a soul.md (its persona and traits) plus a database of what \
         it remembers. Start with `clanka init`, edit the soul.md it prints, then talk with \
         the companion through `clanka chat` or serve it to an MCP host with `clanka mcp`.",
     after_long_help = "Files (Linux):\n  \
@@ -279,10 +279,10 @@ enum DiagnosticsCommand {
     Send,
     /// Make the token the endpoint asks for, put away one you were given, or drop it.
     ///
-    /// The token is kept where the companions' database keys are: the system's key store
-    /// (the Secret Service on Linux, the login keychain on macOS, Windows Credential Manager
-    /// on Windows), or keys/diagnostics.token beside config.toml with
-    /// `[keys] store = "file"`. It is never in config.toml.
+    /// The token is kept in the system's key store (the Secret Service on Linux, the login
+    /// keychain on macOS, Windows Credential Manager on Windows), or
+    /// keys/diagnostics.token beside config.toml with `[keys] store = "file"`. It is never
+    /// in config.toml.
     ///
     /// With --new, clanka makes the token itself and prints its SHA-256 hash. Give the hash
     /// to whoever runs the endpoint, so it knows the token when it comes. The hash says

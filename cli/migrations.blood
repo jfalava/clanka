@@ -3,11 +3,11 @@ namespace clanka.migrations
 // The schema, one step per version. A shipped step never changes: a schema
 // change is a new one at the end of ALL.
 
-pub const ALL: [str; 9] = [INIT, MEMORY_VALENCE, PUSHBACKS, REFLECTIONS, REFLECTION_REFUNDS, DREAMS, CONSOLIDATION, LORE, OOC]
+pub const ALL: [str; 1] = [INIT]
 
 const INIT: str = """
     -- One database per companion. Rules that must hold for every process that
-    -- opens the file live here as constraints and triggers, not only in Rust.
+    -- opens the file live here as constraints and triggers, not only in the code.
 
     CREATE TABLE meta (
       key TEXT PRIMARY KEY,
@@ -19,7 +19,17 @@ const INIT: str = """
       started_at INTEGER NOT NULL,
       ended_at INTEGER,
       -- 'sleep', or 'doctor' when the doctor closed it.
-      ended_by TEXT CHECK (ended_by IN ('sleep', 'doctor'))
+      ended_by TEXT CHECK (ended_by IN ('sleep', 'doctor')),
+      -- A dream: a session the user narrates and the companion lives through, then
+      -- wakes from. One that woke ended by 'sleep' (the wake pass); one its front
+      -- end lost was dropped, and has an ended_at but no ended_by.
+      dream INTEGER NOT NULL DEFAULT 0 CHECK (dream IN (0, 1)),
+      -- A night ends when the goodnight reply is recorded, and sleep (or waking,
+      -- for a dream) consolidates it behind, so nobody waits for the model. A
+      -- session ended by 'sleep' with no consolidated_at still waits for that pass.
+      consolidated_at INTEGER,
+      -- Passes over it that failed on the model's side; past a few it is left.
+      consolidation_attempts INTEGER NOT NULL DEFAULT 0
     ) STRICT;
 
     -- The immutable transcript: the truth. Only a CLI hard delete removes rows.
@@ -28,7 +38,10 @@ const INIT: str = """
       session_id INTEGER NOT NULL REFERENCES sessions(id),
       role TEXT NOT NULL CHECK (role IN ('user', 'companion')),
       content TEXT NOT NULL,
-      created_at INTEGER NOT NULL
+      created_at INTEGER NOT NULL,
+      -- A dream message marked as an echo: a scene from the past. A fact survives
+      -- a dream only if an echo showed it.
+      echo INTEGER NOT NULL DEFAULT 0 CHECK (echo IN (0, 1))
     ) STRICT;
 
     CREATE TRIGGER turns_immutable BEFORE UPDATE ON turns
@@ -59,6 +72,15 @@ const INIT: str = """
       last_recalled_session INTEGER REFERENCES sessions(id),
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
+      -- How the memory feels to the companion, −1 to 1. Drives mood-congruent
+      -- recall: a sad mood surfaces sad memories first. NULL means neutral or
+      -- unknown.
+      valence REAL CHECK (valence IS NULL OR valence BETWEEN -1 AND 1),
+      -- Made in a dream: a fragment (faint, no facts, recalled only in later
+      -- dreams) or the one thing an echo seared in, recalled awake as learned in a
+      -- dream.
+      dreamt INTEGER NOT NULL DEFAULT 0
+        CHECK (dreamt IN (0, 1) AND (dreamt = 0 OR level = 'seared' OR (level = 'faint' AND facts = '{}'))),
       CHECK ((type = 'opinion') = (strength IS NOT NULL)),
       CHECK ((type = 'open_thread') = (urgency IS NOT NULL)),
       CHECK ((status = 'superseded') = (superseded_by IS NOT NULL))
@@ -87,7 +109,7 @@ const INIT: str = """
       level TEXT NOT NULL,
       persona_hash TEXT NOT NULL,
       reason TEXT NOT NULL CHECK (reason IN (
-        'written', 'drift', 'escalated', 'reinterpreted', 'cli', 'rollback')),
+        'written', 'drift', 'escalated', 'reinterpreted', 'cli', 'rollback', 'ooc')),
       drift_event_id INTEGER REFERENCES drift_events(id),
       created_at INTEGER NOT NULL
     ) STRICT;
@@ -137,10 +159,11 @@ const INIT: str = """
       created_at INTEGER NOT NULL
     ) STRICT;
 
-    -- Every write, for the doctor's "show writes since" and rollback.
+    -- Every write, for the doctor's "show writes since" and rollback. `ooc` is what
+    -- the user applied out of character.
     CREATE TABLE write_log (
       id INTEGER PRIMARY KEY,
-      actor TEXT NOT NULL CHECK (actor IN ('writer', 'sleep', 'doctor', 'cli')),
+      actor TEXT NOT NULL CHECK (actor IN ('writer', 'sleep', 'doctor', 'cli', 'ooc')),
       action TEXT NOT NULL,
       target TEXT NOT NULL,
       target_id INTEGER,
@@ -168,17 +191,13 @@ const INIT: str = """
       VALUES (NEW.id, NEW.interpretation, NEW.facts);
     END;
 
-    -- The vector table is created on open, sized by the embedder (see db.rs).
-    """
+    -- One vector per memory, little-endian f32s, all from the model that meta's
+    -- embedder_model names. A search reads every one.
+    CREATE TABLE memory_vectors (
+      memory_id INTEGER PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
+      embedding BLOB NOT NULL
+    ) STRICT;
 
-const MEMORY_VALENCE: str = """
-    -- How the memory feels to the companion, −1 to 1. Drives mood-congruent recall: a sad
-    -- mood surfaces sad memories first. NULL means neutral or unknown.
-    ALTER TABLE memories ADD COLUMN valence REAL
-      CHECK (valence IS NULL OR valence BETWEEN -1 AND 1);
-    """
-
-const PUSHBACKS: str = """
     -- Each time the companion pushed back on the user, for the rolling pushback budget. Clashes
     -- with a core value are recorded too but never count against the budget.
     CREATE TABLE pushbacks (
@@ -190,9 +209,7 @@ const PUSHBACKS: str = """
     ) STRICT;
 
     CREATE INDEX pushbacks_turn ON pushbacks(turn_id);
-    """
 
-const REFLECTIONS: str = """
     -- Which exchanges the writer has reflected on, so one whose reflection failed
     -- (the model was down, the process exited) is caught up on with a later one
     -- instead of being lost. Turns are immutable, so the mark is its own table.
@@ -202,65 +219,19 @@ const REFLECTIONS: str = """
       -- 'running' is a claim: no other handle reflects on the exchange meanwhile.
       state TEXT NOT NULL CHECK (state IN ('running', 'done', 'failed')),
       attempts INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL
+      updated_at INTEGER NOT NULL,
+      -- Tries that didn't count against an exchange because the model couldn't be
+      -- reached or memory was frozen. Counted so an outage that never ends, or a
+      -- model that fails the same way every time, stops being retried.
+      refunded INTEGER NOT NULL DEFAULT 0
     ) STRICT;
 
     CREATE INDEX reflections_user_turn ON reflections(user_turn_id);
 
-    -- Everything said before this table existed counts as reflected on: whether
-    -- it was is unknown, and reflecting twice would write the same memories again.
-    INSERT INTO reflections (companion_turn_id, user_turn_id, state, attempts, updated_at)
-    SELECT c.id, u.id, 'done', 0, c.created_at
-    FROM turns c
-    JOIN turns u ON u.id = (SELECT max(p.id) FROM turns p
-                            WHERE p.session_id = c.session_id AND p.id < c.id AND p.role = 'user')
-    WHERE c.role = 'companion';
-    """
-
-const REFLECTION_REFUNDS: str = """
-    -- Tries that didn't count against an exchange because the model couldn't be
-    -- reached or memory was frozen. Counted so an outage that never ends, or a
-    -- model that fails the same way every time, stops being retried.
-    ALTER TABLE reflections ADD COLUMN refunded INTEGER NOT NULL DEFAULT 0;
-
     -- Every reflection looks for the ones still owed, which are few; without this
     -- it read the mark of every exchange ever had.
     CREATE INDEX reflections_owed ON reflections(companion_turn_id) WHERE state != 'done';
-    """
 
-const DREAMS: str = """
-    -- Dreams: sessions the user narrates and the companion lives through, then
-    -- wakes from. Columns are added rather than CHECKs widened: SQLite can't
-    -- change a CHECK without rebuilding the table.
-
-    -- A dream. One that woke ended by 'sleep' (the wake pass); one its front end
-    -- lost was dropped, and has an ended_at but no ended_by.
-    ALTER TABLE sessions ADD COLUMN dream INTEGER NOT NULL DEFAULT 0 CHECK (dream IN (0, 1));
-
-    -- A dream message marked as an echo: a scene from the past. A fact survives a
-    -- dream only if an echo showed it.
-    ALTER TABLE turns ADD COLUMN echo INTEGER NOT NULL DEFAULT 0 CHECK (echo IN (0, 1));
-
-    -- Made in a dream: a fragment (faint, no facts, recalled only in later dreams)
-    -- or the one thing an echo seared in, recalled awake as learned in a dream.
-    ALTER TABLE memories ADD COLUMN dreamt INTEGER NOT NULL DEFAULT 0
-      CHECK (dreamt IN (0, 1) AND (dreamt = 0 OR level = 'seared' OR (level = 'faint' AND facts = '{}')));
-    """
-
-const CONSOLIDATION: str = """
-    -- A night ends when the goodnight reply is recorded, and sleep (or waking,
-    -- for a dream) consolidates it behind, so nobody waits for the model. A
-    -- session ended by 'sleep' with no consolidated_at still waits for that pass.
-    ALTER TABLE sessions ADD COLUMN consolidated_at INTEGER;
-
-    -- Passes over it that failed on the model's side; past a few it is left.
-    ALTER TABLE sessions ADD COLUMN consolidation_attempts INTEGER NOT NULL DEFAULT 0;
-
-    -- Every night slept before this was consolidated as it ended.
-    UPDATE sessions SET consolidated_at = ended_at WHERE ended_by = 'sleep';
-    """
-
-const LORE: str = """
     -- Lore: shared world reference that lives in files outside the database
     -- (crate::lore). What is the companion's own about it lives here.
 
@@ -321,9 +292,7 @@ const LORE: str = """
 
     CREATE INDEX lore_outbox_unflushed ON lore_outbox(flushed_at, id);
     CREATE INDEX lore_outbox_session ON lore_outbox(session_id, kind);
-    """
 
-const OOC: str = """
     -- Out of character (crate::ooc): the user stops the roleplay in one host chat
     -- to question the model that plays the companion. Memory is frozen meanwhile,
     -- and only what the user applies from that chat writes, as the actor `ooc`.
@@ -373,39 +342,4 @@ const OOC: str = """
       created_at INTEGER NOT NULL,
       applied_at INTEGER
     ) STRICT;
-
-    -- The actor `ooc` and the version reason `ooc`, for what the user applied out
-    -- of character. SQLite can't widen a CHECK, so both tables are rebuilt as they
-    -- were with the one word more. Nothing references either.
-    CREATE TABLE write_log_new (
-      id INTEGER PRIMARY KEY,
-      actor TEXT NOT NULL CHECK (actor IN ('writer', 'sleep', 'doctor', 'cli', 'ooc')),
-      action TEXT NOT NULL,
-      target TEXT NOT NULL,
-      target_id INTEGER,
-      payload TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(payload)),
-      created_at INTEGER NOT NULL
-    ) STRICT;
-    INSERT INTO write_log_new (id, actor, action, target, target_id, payload, created_at)
-    SELECT id, actor, action, target, target_id, payload, created_at FROM write_log;
-    DROP TABLE write_log;
-    ALTER TABLE write_log_new RENAME TO write_log;
-
-    CREATE TABLE memory_versions_new (
-      id INTEGER PRIMARY KEY,
-      memory_id INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
-      interpretation TEXT NOT NULL,
-      level TEXT NOT NULL,
-      persona_hash TEXT NOT NULL,
-      reason TEXT NOT NULL CHECK (reason IN (
-        'written', 'drift', 'escalated', 'reinterpreted', 'cli', 'rollback', 'ooc')),
-      drift_event_id INTEGER REFERENCES drift_events(id),
-      created_at INTEGER NOT NULL
-    ) STRICT;
-    INSERT INTO memory_versions_new
-      (id, memory_id, interpretation, level, persona_hash, reason, drift_event_id, created_at)
-    SELECT id, memory_id, interpretation, level, persona_hash, reason, drift_event_id, created_at
-    FROM memory_versions;
-    DROP TABLE memory_versions;
-    ALTER TABLE memory_versions_new RENAME TO memory_versions;
     """

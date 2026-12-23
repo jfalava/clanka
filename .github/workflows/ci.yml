@@ -155,10 +155,7 @@ jobs:
       - run: cli/smoke.sh target/debug/clanka
 
   # The same workspace as `rust`, on Windows (MSVC). Gated as `rust` is; `rust` checks its
-  # formatting. Only Install Rust runs under bash; the cargo steps keep the runner's PowerShell,
-  # because under Git Bash `perl` is MSYS's, which fails the vendored OpenSSL's Configure. No
-  # RUSTFLAGS: `-D warnings` there would fail on the linker's LNK4099 about the vendored
-  # OpenSSL's missing PDB.
+  # formatting.
   windows:
     needs: [changes, advisories]
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
@@ -199,17 +196,6 @@ jobs:
             Write-Output "::error::hermes/install.ps1 has $high bytes above 127, which Windows PowerShell 5.1 reads as ANSI"
             exit 1
           }
-      # Without NASM on PATH the vendored OpenSSL builds with no assembly, and says nothing, so the
-      # job fails without it. Checked here as in release.yml's build, so what is tested is what ships.
-      - name: NASM is on PATH
-        run: |
-          $nasm = Get-Command nasm -ErrorAction SilentlyContinue
-          if (-not $nasm) {
-            Write-Output "::error::nasm is not on PATH; the vendored OpenSSL would build without assembly"
-            exit 1
-          }
-          $nasm.Source
-          nasm -v
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo clippy --workspace --exclude clanka-app --all-targets --locked -- -D warnings
         env:

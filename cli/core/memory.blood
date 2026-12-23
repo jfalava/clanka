@@ -61,7 +61,7 @@ priv fn invalid(why: str) -> Error { .Invalid(why.clone()) }
 
 /// The open session, or a new one. Sessions end only at sleep or by the
 /// doctor, so every process shares the open one.
-pub fn Companion.open_session(c: Companion) -> i64 needs { Now, clanka.db.Native } fails { Error } {
+pub fn Companion.open_session(c: Companion) -> i64 needs { Now, std.sys.Fs } fails { Error } {
     let now = Now.ms()
     begin(c.db)?
     defer c.db.settle()
@@ -77,15 +77,15 @@ pub fn Companion.open_session(c: Companion) -> i64 needs { Now, clanka.db.Native
 /// The open session if something was said in it: what sleep would end. A host
 /// that sleeps at its own boundaries asks first, so an empty night never
 /// reaches the model.
-pub fn Companion.session_in_progress(c: Companion) -> Option<i64> needs { clanka.db.Native } fails { Error } {
-    match row(c.db, "SELECT s.id FROM sessions s WHERE s.ended_at IS NULL AND EXISTS (SELECT 1 FROM kept_turns WHERE session_id = s.id) ORDER BY s.id DESC LIMIT 1", [])? {
+pub fn Companion.session_in_progress(c: Companion) -> Option<i64> needs { std.sys.Fs } fails { Error } {
+    match row(c.db, "SELECT id FROM sessions WHERE ended_at IS NULL AND id IN (SELECT session_id FROM kept_turns) ORDER BY id DESC LIMIT 1", [])? {
         .None => .None
         .Some(r) => .Some(int(r, 0)?)
     }
 }
 
 /// When the last message of `session` was said; none when nothing was.
-pub fn Companion.last_turn_at(c: Companion, session: i64) -> Option<i64> needs { clanka.db.Native } fails { Error } {
+pub fn Companion.last_turn_at(c: Companion, session: i64) -> Option<i64> needs { std.sys.Fs } fails { Error } {
     match row(c.db, "SELECT max(created_at) FROM kept_turns WHERE session_id = ?", [.Int(session)])? {
         .None => .None
         .Some(r) => opt_int(r, 0)?
@@ -93,7 +93,7 @@ pub fn Companion.last_turn_at(c: Companion, session: i64) -> Option<i64> needs {
 }
 
 /// Whether the session's last message is the user's: its reply never came.
-pub fn Companion.unanswered(c: Companion, session: i64) -> bool needs { clanka.db.Native } fails { Error } {
+pub fn Companion.unanswered(c: Companion, session: i64) -> bool needs { std.sys.Fs } fails { Error } {
     match row(c.db, "SELECT role FROM kept_turns WHERE session_id = ? ORDER BY id DESC LIMIT 1", [.Int(session)])? {
         .None => false
         .Some(r) => text(r, 0)? == "user"
@@ -102,7 +102,7 @@ pub fn Companion.unanswered(c: Companion, session: i64) -> bool needs { clanka.d
 
 /// Not held back by the freeze: the doctor ends sessions while it is on. `by`
 /// is `sleep` or `doctor`.
-pub fn Companion.end_session(c: Companion, session: i64, by: str) needs { Now, clanka.db.Native } fails { Error } {
+pub fn Companion.end_session(c: Companion, session: i64, by: str) needs { Now, std.sys.Fs } fails { Error } {
     let now = Now.ms()
     begin(c.db)?
     defer c.db.settle()
@@ -114,7 +114,7 @@ pub fn Companion.end_session(c: Companion, session: i64, by: str) needs { Now, c
 /// Ends the conversation or the dream at once, to be slept on or woken from
 /// behind it (`consolidate`): the next message starts a new one whether or not
 /// that has run.
-pub fn Companion.close_night(mut c: Companion, session: i64) needs { Now, clanka.db.Native } fails { Error } {
+pub fn Companion.close_night(mut c: Companion, session: i64) needs { Now, std.sys.Fs } fails { Error } {
     c.end_session(session, "sleep")?
     if c.dream == .Some(session) { c.dream = .None }
 }
@@ -123,7 +123,7 @@ pub fn Companion.close_night(mut c: Companion, session: i64) needs { Now, clanka
 pub const CONSOLIDATION_ATTEMPTS: i64 = 3
 
 /// Nights and dreams that ended and wait for sleep or waking, oldest first.
-pub fn Companion.unconsolidated(c: Companion) -> Vec<i64> needs { clanka.db.Native } fails { Error } {
+pub fn Companion.unconsolidated(c: Companion) -> Vec<i64> needs { std.sys.Fs } fails { Error } {
     let out: Vec<i64> = []
     for r in rows(c.db, "SELECT id FROM sessions WHERE ended_by = 'sleep' AND consolidated_at IS NULL AND consolidation_attempts < ? ORDER BY id", [.Int(CONSOLIDATION_ATTEMPTS)])? { out.push(int(r, 0)?) }
     out
@@ -134,7 +134,7 @@ pub enum Consolidated { Slept(SleepReport), Woke(WakeReport) }
 /// Sleeps on every night, and wakes from every dream, that waits for it,
 /// oldest first. Slow, since it calls the model. It stops at the first that
 /// fails, which waits for the next call, a few times at most.
-pub fn Companion.consolidate(mut c: Companion) -> Vec<Consolidated> needs { Llm, Embedder, Now, Seeds, clanka.db.Native, std.sys.Fs } fails { Error } {
+pub fn Companion.consolidate(mut c: Companion) -> Vec<Consolidated> needs { Llm, Embedder, Now, Seeds, std.sys.Fs } fails { Error } {
     let done: Vec<Consolidated> = []
     for session in c.unconsolidated()? {
         done.push(if is_dream(c.db, session)? { Consolidated.Woke(c.wake(session)?) } else { Consolidated.Slept(c.sleep(session)?) })
@@ -145,7 +145,7 @@ pub fn Companion.consolidate(mut c: Companion) -> Vec<Consolidated> needs { Llm,
 /// For sleep or waking: whether `session` is still open, or closed and waiting
 /// for its pass. One already slept on, dropped or ended by the doctor is
 /// refused.
-priv fn to_consolidate(db: clanka.db.Db, session: i64) -> bool needs { clanka.db.Native } fails { Error } {
+priv fn to_consolidate(db: clanka.db.Db, session: i64) -> bool needs { std.sys.Fs } fails { Error } {
     let .Some(r) = row(db, "SELECT ended_at IS NULL, coalesce(ended_by = 'sleep' AND consolidated_at IS NULL, 0) FROM sessions WHERE id = ?", [.Int(session)])? else { fail invalid("session $session does not exist") }
     if int(r, 0)? == 1 { return true }
     if int(r, 1)? == 0 { fail Error.SessionClosed(session) }
@@ -154,15 +154,15 @@ priv fn to_consolidate(db: clanka.db.Db, session: i64) -> bool needs { clanka.db
 
 /// Counts a pass the model failed. A freeze or a database error isn't the
 /// night's fault.
-priv fn count_failed_pass(db: clanka.db.Db, session: i64, e: Error) needs { clanka.db.Native } {
+priv fn count_failed_pass(db: clanka.db.Db, session: i64, e: Error) needs { std.sys.Fs } {
     if e is .Llm(_) { let _ = try run(db, "UPDATE sessions SET consolidation_attempts = consolidation_attempts + 1 WHERE id = ? AND ended_by = 'sleep' AND consolidated_at IS NULL", [.Int(session)]) }
 }
 
-priv fn mark_consolidated(db: clanka.db.Db, session: i64) needs { Now, clanka.db.Native } fails { Error } {
+priv fn mark_consolidated(db: clanka.db.Db, session: i64) needs { Now, std.sys.Fs } fails { Error } {
     let _ = run(db, "UPDATE sessions SET consolidated_at = ? WHERE id = ?", [.Int(Now.ms()), .Int(session)])?
 }
 
-pub fn ensure_open(db: clanka.db.Db, session: i64) needs { clanka.db.Native } fails { Error } {
+pub fn ensure_open(db: clanka.db.Db, session: i64) needs { std.sys.Fs } fails { Error } {
     match row(db, "SELECT ended_at FROM sessions WHERE id = ?", [.Int(session)])? {
         .None => fail invalid("session $session does not exist")
         .Some(r) => if !r.is_null(0) { fail Error.SessionClosed(session) }
@@ -170,13 +170,13 @@ pub fn ensure_open(db: clanka.db.Db, session: i64) needs { clanka.db.Native } fa
 }
 
 /// Appends to the transcript, which nothing rewrites.
-pub fn Companion.record_turn(c: Companion, session: i64, speaker: clanka.core.words.Speaker, content: str) -> i64 needs { Now, clanka.db.Native } fails { Error } { turn(c, session, speaker, content, false)? }
+pub fn Companion.record_turn(c: Companion, session: i64, speaker: clanka.core.words.Speaker, content: str) -> i64 needs { Now, std.sys.Fs } fails { Error } { turn(c, session, speaker, content, false)? }
 
 /// Appends a message of the user's to a dream as an echo, a scene from the
 /// past: only what one showed outlives the dream.
-pub fn Companion.record_echo(c: Companion, session: i64, content: str) -> i64 needs { Now, clanka.db.Native } fails { Error } { turn(c, session, .User, content, true)? }
+pub fn Companion.record_echo(c: Companion, session: i64, content: str) -> i64 needs { Now, std.sys.Fs } fails { Error } { turn(c, session, .User, content, true)? }
 
-priv fn turn(c: Companion, session: i64, speaker: clanka.core.words.Speaker, content: str, echo: bool) -> i64 needs { Now, clanka.db.Native } fails { Error } {
+priv fn turn(c: Companion, session: i64, speaker: clanka.core.words.Speaker, content: str, echo: bool) -> i64 needs { Now, std.sys.Fs } fails { Error } {
     let now = Now.ms()
     begin(c.db)?
     defer c.db.settle()
@@ -208,7 +208,7 @@ pub fn validate(d: Draft) fails { Error } {
 
 /// Writes a memory with its version, sources, vector and log line, all or
 /// nothing. A near-copy of an active memory of its type is refused.
-pub fn Companion.write(c: Companion, actor: clanka.core.words.Actor, d: Draft) -> i64 needs { Embedder, Now, clanka.db.Native } fails { Error } {
+pub fn Companion.write(c: Companion, actor: clanka.core.words.Actor, d: Draft) -> i64 needs { Embedder, Now, std.sys.Fs } fails { Error } {
     validate(d)?
     let embedding = vector(c.db, d.interpretation)?
     let now = Now.ms()
@@ -225,7 +225,7 @@ pub fn Companion.write(c: Companion, actor: clanka.core.words.Actor, d: Draft) -
 /// its text and becomes the past. The only way facts change. A seared
 /// memory is never replaced: the model is who calls this, and what replaced it
 /// would be recalled in its place.
-pub fn Companion.supersede(c: Companion, actor: clanka.core.words.Actor, old: i64, d: Draft) -> i64 needs { Embedder, Now, clanka.db.Native } fails { Error } {
+pub fn Companion.supersede(c: Companion, actor: clanka.core.words.Actor, old: i64, d: Draft) -> i64 needs { Embedder, Now, std.sys.Fs } fails { Error } {
     validate(d)?
     let embedding = vector(c.db, d.interpretation)?
     let now = Now.ms()
@@ -247,7 +247,7 @@ pub fn Companion.supersede(c: Companion, actor: clanka.core.words.Actor, old: i6
 
 /// `replaces` is left out of the copy check: what replaces it is meant to be
 /// like it.
-priv fn add(c: Companion, actor: clanka.core.words.Actor, d: Draft, embedding: clanka.db.Value, now: i64, replaces: Option<i64>) -> i64 needs { clanka.db.Native } fails { Error } {
+priv fn add(c: Companion, actor: clanka.core.words.Actor, d: Draft, embedding: clanka.db.Value, now: i64, replaces: Option<i64>) -> i64 needs { std.sys.Fs } fails { Error } {
     let turns: Vec<i64> = []
     for t in d.turns { if !turns.contains(t) { turns.push(t) } }
     // One written late, days after the exchange, still happened when its last
@@ -262,11 +262,15 @@ priv fn add(c: Companion, actor: clanka.core.words.Actor, d: Draft, embedding: c
     }
     // Against every active memory of the type, not the nearest few of all
     // vectors: old versions and other types can crowd a copy out of those.
-    let near = row(c.db, "SELECT m.id, 1 - vec_distance_cosine(v.embedding, ?) AS similarity FROM memories m JOIN memory_vectors v ON v.memory_id = m.id WHERE m.status = 'active' AND m.type = ? AND m.id IS NOT ? ORDER BY similarity DESC LIMIT 1", [embedding.clone(), clanka.db.text(d.kind.text()), clanka.db.int_or_null(replaces)])?
-    if near is .Some(r) {
-        let similarity = real(r, 1)?
-        if similarity >= c.duplicate_similarity { fail Error.Duplicate { existing: int(r, 0)?, similarity } }
+    let (nearest, closest): (i64, f64) = (0, -1.0)
+    for r in rows(c.db, "SELECT m.id, v.embedding FROM memories m JOIN memory_vectors v ON v.memory_id = m.id WHERE m.status = 'active' AND m.type = ? AND m.id IS NOT ?", [clanka.db.text(d.kind.text()), clanka.db.int_or_null(replaces)])? {
+        let like = similarity(r.values[1], embedding)
+        if like > closest {
+            nearest = int(r, 0)?
+            closest = like
+        }
     }
+    if closest >= c.duplicate_similarity { fail Error.Duplicate { existing: nearest, similarity: closest } }
     let urgency = if d.urgency is .Some(u) { clanka.db.text(u.text()) } else { clanka.db.Value.Null }
     let id = insert(c.db, "INSERT INTO memories (type, level, facts, interpretation, occurred_at, persona_hash, strength, urgency, valence, created_at, updated_at, dreamt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [clanka.db.text(d.kind.text()), clanka.db.text(d.level.text()), clanka.db.text(d.facts), clanka.db.text(d.interpretation), clanka.db.int_or_null(occurred_at), clanka.db.text(c.soul.hash), clanka.db.real_or_null(d.strength), urgency, clanka.db.real_or_null(d.valence), .Int(now), .Int(now), .Int(if d.dreamt { 1 } else { 0 })])?
     for t in turns { let _ = run(c.db, "INSERT INTO memory_sources (memory_id, turn_id) VALUES (?, ?)", [.Int(id), .Int(t)])? }
@@ -277,13 +281,13 @@ priv fn add(c: Companion, actor: clanka.core.words.Actor, d: Draft, embedding: c
 }
 
 /// Adds how a memory reads now to its history.
-pub fn version(c: Companion, id: i64, reason: str, drift: Option<i64>, now: i64) needs { clanka.db.Native } fails { Error } {
+pub fn version(c: Companion, id: i64, reason: str, drift: Option<i64>, now: i64) needs { std.sys.Fs } fails { Error } {
     let _ = run(c.db, "INSERT INTO memory_versions (memory_id, interpretation, level, persona_hash, reason, drift_event_id, created_at) SELECT id, interpretation, level, ?, ?, ?, ? FROM memories WHERE id = ?", [clanka.db.text(c.soul.hash), clanka.db.text(reason), clanka.db.int_or_null(drift), .Int(now), .Int(id)])?
 }
 
 /// The companion only raises a level; the user sets any. Nobody changes a
 /// seared memory.
-pub fn Companion.set_level(c: Companion, actor: clanka.core.words.Actor, id: i64, level: clanka.core.words.Level) needs { Now, clanka.db.Native } fails { Error } {
+pub fn Companion.set_level(c: Companion, actor: clanka.core.words.Actor, id: i64, level: clanka.core.words.Level) needs { Now, std.sys.Fs } fails { Error } {
     let now = Now.ms()
     begin(c.db)?
     defer c.db.settle()
@@ -301,7 +305,7 @@ pub fn Companion.set_level(c: Companion, actor: clanka.core.words.Actor, id: i64
 }
 
 /// Closes an open thread. It stays a memory; it only stops chasing the user.
-pub fn Companion.resolve_thread(c: Companion, actor: clanka.core.words.Actor, id: i64) needs { Now, clanka.db.Native } fails { Error } {
+pub fn Companion.resolve_thread(c: Companion, actor: clanka.core.words.Actor, id: i64) needs { Now, std.sys.Fs } fails { Error } {
     let now = Now.ms()
     begin(c.db)?
     defer c.db.settle()
@@ -318,7 +322,7 @@ pub fn Companion.resolve_thread(c: Companion, actor: clanka.core.words.Actor, id
 /// How a memory reads once it has drifted in the companion's sleep, with the
 /// draw that set how far, so the doctor can explain it. Facts never drift and
 /// seared memories never change.
-pub fn Companion.drift_memory(c: Companion, session: i64, interpretation: str, offer: Offer) needs { Embedder, Now, clanka.db.Native } fails { Error } {
+pub fn Companion.drift_memory(c: Companion, session: i64, interpretation: str, offer: Offer) needs { Embedder, Now, std.sys.Fs } fails { Error } {
     if clanka.core.text.is_blank(interpretation) { fail invalid("interpretation is empty") }
     let id = offer.id
     let embedding = vector(c.db, interpretation)?
@@ -343,7 +347,7 @@ pub fn Companion.drift_memory(c: Companion, session: i64, interpretation: str, o
 /// The user's hard delete: the memory, its versions, drift events and vector,
 /// and the turns only it cited. Works on seared memories and under the freeze.
 /// If it had replaced another, that one is current again.
-pub fn Companion.delete(c: Companion, actor: clanka.core.words.Actor, id: i64) -> Deleted needs { Now, clanka.db.Native } fails { Error } {
+pub fn Companion.delete(c: Companion, actor: clanka.core.words.Actor, id: i64) -> Deleted needs { Now, std.sys.Fs } fails { Error } {
     let now = Now.ms()
     begin(c.db)?
     defer c.db.settle()
@@ -358,8 +362,6 @@ pub fn Companion.delete(c: Companion, actor: clanka.core.words.Actor, id: i64) -
     if restored is .Some(old) {
         let _ = run(c.db, "UPDATE memories SET status = 'active', superseded_by = NULL, updated_at = ? WHERE id = ?", [.Int(now), .Int(old)])?
     }
-    // vec0 is a virtual table: no foreign key takes its row along.
-    let _ = run(c.db, "DELETE FROM memory_vectors WHERE memory_id = ?", [.Int(id)])?
     let _ = run(c.db, "DELETE FROM memories WHERE id = ?", [.Int(id)])?
     for t in turns { let _ = run(c.db, "DELETE FROM turns WHERE id = ?", [.Int(t)])? }
     // The log keeps that a delete happened, never what went.
@@ -369,7 +371,7 @@ pub fn Companion.delete(c: Companion, actor: clanka.core.words.Actor, id: i64) -
 }
 
 pub fn level_of(s: str) -> clanka.core.words.Level fails { Error } {
-    clanka.core.words.level(s) ?? fail Error.Sqlite(clanka.db.Error { code: 20, message: "unknown Level \"$s\"" })
+    clanka.core.words.level(s) ?? fail Error.Sqlite(clanka.db.Error { kind: .Mismatch, message: "unknown Level \"$s\"" })
 }
 
 const COLUMNS: str = "id, type, level, facts, interpretation, superseded_by, occurred_at, persona_hash, strength, urgency, resolved_at, valence, dreamt, recall_count, last_recalled_session, created_at, updated_at"
@@ -379,7 +381,7 @@ priv fn read(r: clanka.db.Row) -> Memory fails { Error } {
     let urgency: Option<clanka.core.words.Urgency> = if opt_text(r, 9)? is .Some(u) { clanka.core.words.urgency(u) } else { .None }
     Memory {
         id: int(r, 0)?
-        kind: clanka.core.words.kind(kind) ?? fail Error.Sqlite(clanka.db.Error { code: 20, message: "unknown MemoryType \"$kind\"" })
+        kind: clanka.core.words.kind(kind) ?? fail Error.Sqlite(clanka.db.Error { kind: .Mismatch, message: "unknown MemoryType \"$kind\"" })
         level: level_of(text(r, 2)?)?
         facts: text(r, 3)?
         interpretation: text(r, 4)?
@@ -399,7 +401,7 @@ priv fn read(r: clanka.db.Row) -> Memory fails { Error } {
     }
 }
 
-pub fn Companion.memory(c: Companion, id: i64) -> Memory needs { clanka.db.Native } fails { Error } {
+pub fn Companion.memory(c: Companion, id: i64) -> Memory needs { std.sys.Fs } fails { Error } {
     let .Some(r) = row(c.db, "SELECT $COLUMNS FROM memories WHERE id = ?", [.Int(id)])? else { fail Error.NotFound(id) }
     let m = read(r)?
     for t in rows(c.db, "SELECT turn_id FROM memory_sources WHERE memory_id = ? ORDER BY turn_id", [.Int(id)])? { m.turns.push(int(t, 0)?) }
@@ -409,7 +411,7 @@ pub fn Companion.memory(c: Companion, id: i64) -> Memory needs { clanka.db.Nativ
 /// What the turns a memory cites say, a line each. With `ears`, only what the
 /// companion heard, for a model that must not learn the rest; a fact check
 /// reads it all, since an echo can reveal what was said out of earshot.
-pub fn Companion.source_text(c: Companion, id: i64, ears: bool) -> str needs { clanka.db.Native } fails { Error } {
+pub fn Companion.source_text(c: Companion, id: i64, ears: bool) -> str needs { std.sys.Fs } fails { Error } {
     let lines: Vec<str> = []
     for r in rows(c.db, "SELECT t.role, t.content FROM memory_sources s JOIN turns t ON t.id = s.turn_id WHERE s.memory_id = ? ORDER BY t.id", [.Int(id)])? {
         let said = text(r, 1)?
@@ -419,7 +421,7 @@ pub fn Companion.source_text(c: Companion, id: i64, ears: bool) -> str needs { c
 }
 
 /// Every memory, the past included, oldest first.
-pub fn Companion.memories(c: Companion) -> Vec<Memory> needs { clanka.db.Native } fails { Error } {
+pub fn Companion.memories(c: Companion) -> Vec<Memory> needs { std.sys.Fs } fails { Error } {
     let all: Vec<Memory> = []
     for r in rows(c.db, "SELECT $COLUMNS FROM memories ORDER BY id", [])? { all.push(read(r)?) }
     // Both lists are in ID order, so one pass hands each memory its turns.

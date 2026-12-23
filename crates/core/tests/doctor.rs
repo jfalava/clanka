@@ -174,7 +174,7 @@ fn rollback_restores_the_past_and_leaves_seared_alone() {
         ]
     );
     assert!(matches!(c.rollback_to(point), Err(Error::NotFrozen)));
-    let db = raw(c.db_path(), "k");
+    let db = raw(c.db_path());
     let turns = count(&db, "SELECT count(*) FROM turns");
 
     c.set_frozen(true).unwrap();
@@ -252,7 +252,7 @@ fn rollback_restores_the_past_and_leaves_seared_alone() {
 #[test]
 fn check_facts_finds_facts_their_turns_dont_back() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let s = c.open_session().unwrap();
     let t1 = c
         .record_turn(s, Speaker::User, "My sister LAURA called")
@@ -273,7 +273,7 @@ fn check_facts_finds_facts_their_turns_dont_back() {
     bad.source_turns = vec![t2];
     let bad = c.write(Actor::Writer, &bad).unwrap();
     // Corruption that the write path would never allow: facts without sources.
-    raw(c.db_path(), "k")
+    raw(c.db_path())
         .execute(
             "INSERT INTO memories (id, type, level, facts, interpretation, persona_hash, created_at, updated_at)
              VALUES (99, 'episode', 'normal', '{\"day\":\"Monday\"}', 'orphan', 'h', 0, 0)",
@@ -299,7 +299,7 @@ fn check_facts_finds_facts_their_turns_dont_back() {
 #[test]
 fn reinterpret_rereads_the_transcript_but_never_seared() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let s = c.open_session().unwrap();
     let t = c
         .record_turn(s, Speaker::User, "Laura took me to a concert")
@@ -364,7 +364,7 @@ fn reinterpret_rereads_the_transcript_but_never_seared() {
         "Laura is everything to Sam"
     );
     assert!(ids(&c, "dad concert").contains(&normal), "re-embedded");
-    let db = raw(c.db_path(), "k");
+    let db = raw(c.db_path());
     assert_eq!(
         count(
             &db,
@@ -379,7 +379,7 @@ fn reinterpret_rereads_the_transcript_but_never_seared() {
 #[test]
 fn update_persona_reinterprets_under_the_new_soul_and_unfreezes() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let s = c.open_session().unwrap();
     let t = c
         .record_turn(s, Speaker::User, "Laura and dad came to the concert")
@@ -422,7 +422,7 @@ fn update_persona_reinterprets_under_the_new_soul_and_unfreezes() {
         new_hash,
         "seared keeps the soul it was felt under"
     );
-    let db = raw(c.db_path(), "k");
+    let db = raw(c.db_path());
     assert_eq!(
         count(
             &db,
@@ -434,7 +434,7 @@ fn update_persona_reinterprets_under_the_new_soul_and_unfreezes() {
     );
     assert!(!c.is_frozen().unwrap());
     assert_eq!(
-        open(&f, "k").unwrap().persona_status(),
+        open(&f).unwrap().persona_status(),
         &PersonaStatus::Unchanged
     );
 }
@@ -442,16 +442,16 @@ fn update_persona_reinterprets_under_the_new_soul_and_unfreezes() {
 #[test]
 fn update_persona_leaves_an_earlier_freeze_on() {
     let f = fixture();
-    open(&f, "k").unwrap().set_frozen(true).unwrap();
+    open(&f).unwrap().set_frozen(true).unwrap();
     std::fs::write(&f.soul, soul_text(f.id, 0.7, &["Kindness over comfort"])).unwrap();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     c.update_persona(&mut |_, _| {}).unwrap();
     assert!(
         c.is_frozen().unwrap(),
         "the doctor's freeze is not the update's to lift"
     );
     assert_eq!(
-        open(&f, "k").unwrap().persona_status(),
+        open(&f).unwrap().persona_status(),
         &PersonaStatus::Unchanged
     );
 }
@@ -459,7 +459,7 @@ fn update_persona_leaves_an_earlier_freeze_on() {
 #[test]
 fn a_fork_archives_the_companion_and_starts_anew_without_deleting() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     c.write(
         Actor::Writer,
         &draft(MemoryType::Episode, Level::Normal, "Laura"),
@@ -483,7 +483,7 @@ fn a_fork_archives_the_companion_and_starts_anew_without_deleting() {
         soul_text(Uuid::now_v7(), 0.7, &["Honesty over comfort"]),
     )
     .unwrap();
-    let mut fresh = open(&f, "k").unwrap();
+    let mut fresh = open(&f).unwrap();
     assert_eq!(fresh.persona_status(), &PersonaStatus::New);
     assert!(
         fresh
@@ -498,7 +498,7 @@ fn a_fork_archives_the_companion_and_starts_anew_without_deleting() {
         )
         .unwrap();
     assert_eq!(
-        count(&raw(&old_db, "k"), "SELECT count(*) FROM memories"),
+        count(&raw(&old_db), "SELECT count(*) FROM memories"),
         1,
         "the old one is still there"
     );
@@ -563,14 +563,14 @@ impl Embedder for WrittenDuring {
 #[test]
 fn a_memory_written_during_a_reembed_gets_its_vector() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let laura = c
         .write(
             Actor::Writer,
             &draft(MemoryType::Episode, Level::Normal, "Laura"),
         )
         .unwrap();
-    let mut d = deps("k", "unused");
+    let mut d = deps("unused");
     d.embedder = Box::new(WrittenDuring(Mutex::new(Some(c))));
     let mut progress = Vec::new();
     let c = Companion::reembed(f.dir.path(), &f.soul, d, &mut |done, total| {
@@ -604,14 +604,14 @@ impl Embedder for Zeros {
 #[test]
 fn a_vector_of_zeros_is_never_stored() {
     let f = fixture();
-    let laura = open(&f, "k")
+    let laura = open(&f)
         .unwrap()
         .write(
             Actor::Writer,
             &draft(MemoryType::Episode, Level::Normal, "Laura"),
         )
         .unwrap();
-    let mut d = deps("k", "model-a");
+    let mut d = deps("model-a");
     d.embedder = Box::new(Zeros);
     let mut c = Companion::open(f.dir.path(), &f.soul, d).unwrap();
     let written = c.write(
@@ -620,13 +620,13 @@ fn a_vector_of_zeros_is_never_stored() {
     );
     assert!(matches!(written, Err(Error::Embedder(_))), "{written:?}");
     drop(c);
-    assert_eq!(ids(&open(&f, "k").unwrap(), "Laura"), [laura]);
+    assert_eq!(ids(&open(&f).unwrap(), "Laura"), [laura]);
 }
 
 #[test]
 fn reembed_rebuilds_every_vector_or_none() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let laura = c
         .write(
             Actor::Writer,
@@ -639,25 +639,25 @@ fn reembed_rebuilds_every_vector_or_none() {
     )
     .unwrap();
     drop(c);
-    let b = || Companion::open(f.dir.path(), &f.soul, deps("k", "model-b"));
+    let b = || Companion::open(f.dir.path(), &f.soul, deps("model-b"));
     assert!(matches!(b(), Err(Error::EmbedderChanged { .. })));
 
-    let mut broken = deps("k", "model-b");
+    let mut broken = deps("model-b");
     broken.embedder = Box::new(Broken);
     assert!(Companion::reembed(f.dir.path(), &f.soul, broken, &mut |_, _| true).is_err());
     assert_eq!(
-        ids(&open(&f, "k").unwrap(), "Laura"),
+        ids(&open(&f).unwrap(), "Laura"),
         [laura],
         "the old vectors survive a failed re-embed"
     );
 
     let wider = || {
-        let mut d = deps("k", "unused");
+        let mut d = deps("unused");
         d.embedder = Box::new(Wider);
         d
     };
     // A handle opened before the re-embed still holds the old model.
-    let mut stale = open(&f, "k").unwrap();
+    let mut stale = open(&f).unwrap();
     let c = Companion::reembed(f.dir.path(), &f.soul, wider(), &mut |_, _| true).unwrap();
     assert_eq!(ids(&c, "Laura"), [laura]);
     assert!(matches!(
@@ -673,21 +673,18 @@ fn reembed_rebuilds_every_vector_or_none() {
     ));
     drop(stale);
     assert_eq!(
-        count(
-            &raw(c.db_path(), "k"),
-            "SELECT count(*) FROM memory_vectors"
-        ),
+        count(&raw(c.db_path()), "SELECT count(*) FROM memory_vectors"),
         2
     );
     drop(c);
     assert!(Companion::open(f.dir.path(), &f.soul, wider()).is_ok());
-    assert!(matches!(open(&f, "k"), Err(Error::EmbedderChanged { .. })));
+    assert!(matches!(open(&f), Err(Error::EmbedderChanged { .. })));
 }
 
 #[test]
 fn a_reembed_stopped_by_its_progress_leaves_the_old_vectors() {
     let f = fixture();
-    let laura = open(&f, "k")
+    let laura = open(&f)
         .unwrap()
         .write(
             Actor::Writer,
@@ -695,7 +692,7 @@ fn a_reembed_stopped_by_its_progress_leaves_the_old_vectors() {
         )
         .unwrap();
     let mut calls = 0;
-    let stopped = Companion::reembed(f.dir.path(), &f.soul, deps("k", "model-b"), &mut |_, _| {
+    let stopped = Companion::reembed(f.dir.path(), &f.soul, deps("model-b"), &mut |_, _| {
         calls += 1;
         false
     });
@@ -706,9 +703,9 @@ fn a_reembed_stopped_by_its_progress_leaves_the_old_vectors() {
     );
     assert_eq!(calls, 1, "it stops at the first answer");
     // The old model still opens it and finds the memory; the new one still may not.
-    assert_eq!(ids(&open(&f, "k").unwrap(), "Laura"), [laura]);
+    assert_eq!(ids(&open(&f).unwrap(), "Laura"), [laura]);
     assert!(matches!(
-        Companion::open(f.dir.path(), &f.soul, deps("k", "model-b")),
+        Companion::open(f.dir.path(), &f.soul, deps("model-b")),
         Err(Error::EmbedderChanged { .. })
     ));
 }
@@ -716,7 +713,7 @@ fn a_reembed_stopped_by_its_progress_leaves_the_old_vectors() {
 #[test]
 fn delete_all_wipes_seared_memories_and_needs_the_freeze() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let s = c.open_session().unwrap();
     let shared = c
         .record_turn(s, Speaker::User, "Laura and my dad came to the concert")
@@ -755,7 +752,7 @@ fn delete_all_wipes_seared_memories_and_needs_the_freeze() {
     assert_eq!(report.leftover_turns, 1);
     assert_eq!(report.sessions, 1);
 
-    let db = raw(c.db_path(), "k");
+    let db = raw(c.db_path());
     for sql in [
         "SELECT count(*) FROM memories",
         "SELECT count(*) FROM memory_versions",
@@ -786,16 +783,13 @@ fn delete_all_wipes_seared_memories_and_needs_the_freeze() {
         clanka_core::DeleteAll::default()
     );
     c.set_frozen(false).unwrap();
-    assert_eq!(
-        count(&raw(c.db_path(), "k"), "SELECT count(*) FROM memories"),
-        0
-    );
+    assert_eq!(count(&raw(c.db_path()), "SELECT count(*) FROM memories"), 0);
 }
 
 #[test]
 fn delete_all_keeps_the_transcript_while_a_memory_refuses() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let s = c.open_session().unwrap();
     let stuck_turn = c.record_turn(s, Speaker::User, "I live in Madrid").unwrap();
     let tea_turn = c.record_turn(s, Speaker::User, "I like tea").unwrap();
@@ -807,7 +801,7 @@ fn delete_all_keeps_the_transcript_while_a_memory_refuses() {
     let tea = c.write(Actor::Writer, &tea).unwrap();
     // Recall points the stuck memory at the session, which then can't go.
     c.mark_recalled(s, &[stuck]).unwrap();
-    raw(c.db_path(), "k")
+    raw(c.db_path())
         .execute_batch(&format!(
             "CREATE TRIGGER stuck BEFORE DELETE ON memories WHEN OLD.id = {stuck}
              BEGIN SELECT RAISE(ABORT, 'stuck'); END;"
@@ -823,7 +817,7 @@ fn delete_all_keeps_the_transcript_while_a_memory_refuses() {
     assert_eq!((report.leftover_turns, report.sessions), (0, 0));
     assert!(matches!(c.memory(tea), Err(Error::NotFound(_))));
     assert_eq!(c.memory(stuck).unwrap().source_turns, vec![stuck_turn]);
-    let db = raw(c.db_path(), "k");
+    let db = raw(c.db_path());
     assert_eq!(count(&db, "SELECT count(*) FROM sessions"), 1);
 
     db.execute_batch("DROP TRIGGER stuck").unwrap();

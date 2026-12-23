@@ -5,8 +5,11 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("wrong key, or {0} is not a companion database")]
-    WrongKey(PathBuf),
+    #[error(
+        "{0} is not a companion database this version reads: it may be an encrypted one, which \
+         clanka made up to 0.15 and only those versions open"
+    )]
+    NotADatabase(PathBuf),
     #[error("database error: {0}")]
     Sqlite(#[from] rusqlite::Error),
     #[error(
@@ -90,8 +93,6 @@ pub enum Error {
     /// config.toml that doesn't parse, or that sets something it can't.
     #[error("config.toml has an error: {0}")]
     ConfigInvalid(String),
-    #[error("key source: {0}")]
-    Key(String),
     #[error("embedder: {0}")]
     Embedder(String),
     #[error("llm: {0}")]

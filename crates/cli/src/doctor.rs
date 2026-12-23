@@ -15,7 +15,7 @@ pub enum DoctorCommand {
     ///
     /// Irreversible. Deletes every memory, the whole transcript, the mood, the soul
     /// sections the companion wrote and every session, so the companion starts blank, and
-    /// then its snapshots, which hold all of it. The soul.md, the database key and the
+    /// then its snapshots, which hold all of it. The soul.md and the
     /// write log, which records only that deletes happened, are kept. If some memories
     /// refuse to delete, it lists them, keeps the transcript, sessions and snapshots and
     /// exits non-zero; run it again once they are fixed. The companion stays frozen

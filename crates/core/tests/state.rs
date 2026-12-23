@@ -17,7 +17,7 @@ fn mood(valence: f64, cause: &str) -> Mood {
 #[test]
 fn mood_keeps_history_and_reads_the_latest() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     assert_eq!(c.mood().unwrap(), None);
 
     c.set_mood(Actor::Writer, &mood(-0.4, "Sam blew me off"))
@@ -31,7 +31,7 @@ fn mood_keeps_history_and_reads_the_latest() {
         let r = c.set_mood(Actor::Writer, &bad);
         assert!(matches!(r, Err(Error::Invalid(_))), "{bad:?}: {r:?}");
     }
-    let db = raw(c.db_path(), "k");
+    let db = raw(c.db_path());
     let sessions = "SELECT group_concat(coalesce(session_id, 'none')) FROM (SELECT session_id FROM mood_states ORDER BY id)";
     let seen: String = db.query_row(sessions, [], |r| r.get(0)).unwrap();
     assert_eq!(seen, format!("none,{session}"));
@@ -40,7 +40,7 @@ fn mood_keeps_history_and_reads_the_latest() {
 #[test]
 fn the_last_turn_note_wins() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     assert_eq!(c.last_turn_note().unwrap(), None);
     let s = c.open_session().unwrap();
     let t1 = c
@@ -65,7 +65,7 @@ fn the_last_turn_note_wins() {
 #[test]
 fn sections_are_versioned_and_capped_in_characters() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     assert_eq!(c.section(Section::AboutUser).unwrap(), None);
 
     c.write_section(Actor::Writer, Section::AboutUser, "Lives in Madrid")
@@ -102,7 +102,7 @@ fn sections_are_versioned_and_capped_in_characters() {
     assert_eq!(c.section(Section::Relationship).unwrap(), Some(full));
     assert_eq!(
         count(
-            &raw(c.db_path(), "k"),
+            &raw(c.db_path()),
             "SELECT count(*) FROM soul_section_versions"
         ),
         4

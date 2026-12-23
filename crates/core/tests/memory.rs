@@ -43,7 +43,7 @@ fn footprint(db: &Connection) -> Vec<i64> {
 #[test]
 fn supersede_keeps_the_past_word_for_word() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let t1 = with_turn(&mut c, "I live in Madrid");
     let t2 = with_turn(&mut c, "I moved to Lisbon");
     let old = c
@@ -100,7 +100,7 @@ fn supersede_keeps_the_past_word_for_word() {
 #[test]
 fn freeze_from_another_handle_blocks_every_write_and_leaves_no_trace() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let turn = with_turn(&mut c, "My sister Laura called");
     let id = c
         .write(
@@ -109,10 +109,10 @@ fn freeze_from_another_handle_blocks_every_write_and_leaves_no_trace() {
         )
         .unwrap();
     let session = c.open_session().unwrap();
-    let db = raw(c.db_path(), "k");
+    let db = raw(c.db_path());
     let before = footprint(&db);
 
-    open(&f, "k").unwrap().set_frozen(true).unwrap();
+    open(&f).unwrap().set_frozen(true).unwrap();
     let frozen = |r: clanka_core::Result<()>| assert!(matches!(r, Err(Error::Frozen)), "{r:?}");
     frozen(c.open_session().map(drop));
     frozen(c.record_turn(session, Speaker::User, "hello?").map(drop));
@@ -155,9 +155,9 @@ fn freeze_from_another_handle_blocks_every_write_and_leaves_no_trace() {
 #[test]
 fn a_failed_write_leaves_nothing_behind() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let turn = with_turn(&mut c, "Laura is visiting");
-    let db = raw(c.db_path(), "k");
+    let db = raw(c.db_path());
     let before = footprint(&db);
     // The log entry is the last step of a write; failing it must undo the rest.
     db.execute_batch(
@@ -178,7 +178,7 @@ fn a_failed_write_leaves_nothing_behind() {
 #[test]
 fn only_the_cli_can_lower_a_level_and_nobody_touches_seared() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let id = c
         .write(
             Actor::Writer,
@@ -200,7 +200,7 @@ fn only_the_cli_can_lower_a_level_and_nobody_touches_seared() {
     c.set_level(Actor::Writer, id, Level::Vivid).unwrap();
     c.set_level(Actor::Cli, id, Level::Faint).unwrap();
     assert_eq!(c.memory(id).unwrap().level, Level::Faint);
-    let db = raw(c.db_path(), "k");
+    let db = raw(c.db_path());
     let levels: Vec<String> = db
         .prepare(
             "SELECT level || ':' || reason FROM memory_versions WHERE memory_id = ?1 ORDER BY id",
@@ -222,7 +222,7 @@ fn only_the_cli_can_lower_a_level_and_nobody_touches_seared() {
 #[test]
 fn near_duplicates_are_refused_but_similar_memories_are_not() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let first = c
         .write(
             Actor::Writer,
@@ -268,7 +268,7 @@ fn near_duplicates_are_refused_but_similar_memories_are_not() {
 #[test]
 fn writes_must_be_well_formed_and_cite_real_turns() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let turn = with_turn(&mut c, "I'm 34");
 
     let mut uncited = fact("age", "34", "Sam's 34", turn);
@@ -285,17 +285,14 @@ fn writes_must_be_well_formed_and_cite_real_turns() {
     thread.urgency = Some(Urgency::Hot);
     let id = c.write(Actor::Writer, &thread).unwrap();
     assert_eq!(c.memory(id).unwrap().urgency, Some(Urgency::Hot));
-    assert_eq!(
-        count(&raw(c.db_path(), "k"), "SELECT count(*) FROM memories"),
-        1
-    );
+    assert_eq!(count(&raw(c.db_path()), "SELECT count(*) FROM memories"), 1);
 }
 
 #[test]
 fn sessions_are_shared_until_they_end() {
     let f = fixture();
-    let mut a = open(&f, "k").unwrap();
-    let mut b = open(&f, "k").unwrap();
+    let mut a = open(&f).unwrap();
+    let mut b = open(&f).unwrap();
     let s = a.open_session().unwrap();
     assert_eq!(b.open_session().unwrap(), s);
 
@@ -315,7 +312,7 @@ fn sessions_are_shared_until_they_end() {
 #[test]
 fn delete_removes_everything_but_shared_turns_and_restores_the_past() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let t_madrid = with_turn(&mut c, "I live in Madrid");
     let t_shared = with_turn(&mut c, "Laura and my dad came to the concert");
     let t_own = with_turn(&mut c, "I moved to Lisbon for Laura");
@@ -355,7 +352,7 @@ fn delete_removes_everything_but_shared_turns_and_restores_the_past() {
     assert_eq!((m.status, m.superseded_by), (Status::Active, None));
     assert_eq!(c.memory(dad).unwrap().source_turns, [t_shared]);
 
-    let db = raw(c.db_path(), "k");
+    let db = raw(c.db_path());
     let turns: Vec<i64> = db
         .prepare("SELECT id FROM turns ORDER BY id")
         .unwrap()
@@ -376,11 +373,6 @@ fn delete_removes_everything_but_shared_turns_and_restores_the_past() {
     gone("SELECT count(*) FROM memory_vectors WHERE memory_id = ?");
     gone("SELECT count(*) FROM memories_fts WHERE memories_fts MATCH 'laura OR lisbon'");
     gone("SELECT count(*) FROM write_log WHERE payload LIKE '%Laura%' OR payload LIKE '%Lisbon%'");
-    let nearest: i64 = count(
-        &db,
-        "SELECT memory_id FROM memory_vectors WHERE embedding MATCH '[1, 0, 0, 0.1]' AND k = 1",
-    );
-    assert_ne!(nearest, lisbon);
 }
 
 /// The plan a front end shows before a delete is the delete's own report:
@@ -389,7 +381,7 @@ fn delete_removes_everything_but_shared_turns_and_restores_the_past() {
 #[test]
 fn a_delete_plan_is_what_the_delete_then_removes() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let t_madrid = with_turn(&mut c, "I live in Madrid");
     let t_lisbon = with_turn(&mut c, "I moved to Lisbon");
     let t_porto = with_turn(&mut c, "Porto now");
@@ -461,7 +453,7 @@ fn a_delete_plan_is_what_the_delete_then_removes() {
         left,
         [(old, Status::Active, None), (stayed, Status::Active, None)]
     );
-    let db = raw(c.db_path(), "k");
+    let db = raw(c.db_path());
     let turns: Vec<i64> = db
         .prepare("SELECT id FROM turns ORDER BY id")
         .unwrap()
@@ -477,7 +469,7 @@ fn a_delete_plan_is_what_the_delete_then_removes() {
 #[test]
 fn a_copy_is_refused_however_many_other_vectors_sit_as_near() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let fact = c
         .write(
             Actor::Writer,
@@ -505,7 +497,7 @@ fn a_copy_is_refused_however_many_other_vectors_sit_as_near() {
 #[test]
 fn the_whole_memory_reads_back_with_its_past_and_what_was_said() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let session = c.open_session().unwrap();
     let asked = c
         .record_turn(

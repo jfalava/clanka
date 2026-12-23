@@ -9,7 +9,7 @@ const nimbusConfig = defineNimbusConfig({
   site: "https://clanka.jfa.dev",
   title: "CLANKA by JFA",
   description:
-    "Long-term memory for chat companions: a soul.md persona plus an encrypted database of what the companion remembers.",
+    "Long-term memory for chat companions: a soul.md persona plus a database of what the companion remembers.",
   locale: "en",
   homeLabel: "Clanka",
   github: "https://github.com/jfalava/clanka",

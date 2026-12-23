@@ -5,8 +5,8 @@ sidebar:
   order: 1
 ---
 
-A companion is a `soul.md` (its persona and traits) plus an encrypted database
-of what it remembers. This page takes you from a clone of the repository to a
+A companion is a `soul.md` (its persona and traits) plus a database of
+what it remembers. This page takes you from a clone of the repository to a
 companion that remembers a conversation.
 
 ## Install
@@ -49,22 +49,6 @@ only [some of the commands](/building/#windows).
 ## Create a companion
 
 <Steps>
-<Step title="Choose where the database key goes">
-
-`clanka init` stores a random database key in the Secret Service (the login
-keychain on macOS, Windows Credential Manager on Windows). On a machine with
-no Secret Service, such as a headless server, put this in
-`~/.config/clanka/config.toml` first:
-
-```toml
-[keys]
-store = "file"
-```
-
-The key then goes in a file only you can read, `~/.config/clanka/keys/<id>.key`.
-See [Configuration](/configuration/#keys).
-
-</Step>
 <Step title="Run init">
 
 ```sh
@@ -72,8 +56,7 @@ clanka init Nova
 ```
 
 This writes a `soul.md` template under `~/.config/clanka/souls/` with a fresh
-ID and doctor token, stores the database key, and downloads the embedding
-model (about 23 MB) if it is missing. It prints the path of the new `soul.md`.
+ID and doctor token, and downloads the embedding model (about 23 MB) if it is missing. It prints the path of the new `soul.md`.
 Every other command takes that path.
 
 </Step>

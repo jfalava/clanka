@@ -20,7 +20,7 @@ fn again_path(f: &common::Fixture) -> std::path::PathBuf {
 }
 
 fn memories(c: &Companion) -> i64 {
-    count(&raw(c.db_path(), "k"), "SELECT count(*) FROM memories")
+    count(&raw(c.db_path()), "SELECT count(*) FROM memories")
 }
 
 // Unix only: Windows will not swap a database another handle has open, and
@@ -29,17 +29,17 @@ fn memories(c: &Companion) -> i64 {
 #[test]
 fn a_handle_held_across_a_restore_is_refused_at_its_next_refresh() {
     let f = fixture();
-    let mut a = open(&f, "k").unwrap();
+    let mut a = open(&f).unwrap();
     remember(&mut a, "Laura is Sam's sister");
     let snap = a.snapshot(Reason::Manual, 3).unwrap().unwrap();
     remember(&mut a, "Sam plays the cello");
-    let mut b = open(&f, "k").unwrap();
+    let mut b = open(&f).unwrap();
     a.set_frozen(true).unwrap();
     a.restore(&snap.name, 3).unwrap();
 
     assert!(matches!(b.refresh(), Err(Error::DatabaseGone(_))));
     assert!(matches!(a.refresh(), Err(Error::DatabaseGone(_))));
-    let c = open(&f, "k").unwrap();
+    let c = open(&f).unwrap();
     assert_eq!(memories(&c), 1, "the snapshot's memories");
     assert!(c.is_frozen().unwrap(), "frozen until unfrozen");
 }
@@ -52,11 +52,11 @@ fn a_handle_held_across_a_restore_is_refused_at_its_next_refresh() {
 #[test]
 fn an_old_connection_closing_late_leaves_the_restored_file_whole() {
     let f = fixture();
-    let mut a = open(&f, "k").unwrap();
+    let mut a = open(&f).unwrap();
     remember(&mut a, "Laura is Sam's sister");
     let snap = a.snapshot(Reason::Manual, 3).unwrap().unwrap();
     // Another process with the database open, mid-conversation.
-    let mut old = open(&f, "k").unwrap();
+    let mut old = open(&f).unwrap();
     let s = old.open_session().unwrap();
     old.record_turn(s, Speaker::User, "before the restore")
         .unwrap();
@@ -64,7 +64,7 @@ fn an_old_connection_closing_late_leaves_the_restored_file_whole() {
     a.restore(&snap.name, 3).unwrap();
     drop(a);
 
-    let mut new = open(&f, "k").unwrap();
+    let mut new = open(&f).unwrap();
     new.set_frozen(false).unwrap();
     let s = new.open_session().unwrap();
     for i in 0..20 {
@@ -79,15 +79,15 @@ fn an_old_connection_closing_late_leaves_the_restored_file_whole() {
         assert!(std::path::Path::new(&p).exists(), "{side} is still there");
     }
     // A third connection, while the new one is still open, sees its turns.
-    let third = raw(&again_path(&f), "k");
+    let third = raw(&again_path(&f));
     assert_eq!(count(&third, "SELECT count(*) FROM turns"), 20);
     drop(third);
     new.record_turn(s, Speaker::User, "after the old one closed")
         .unwrap();
     drop(new);
 
-    let again = open(&f, "k").unwrap();
-    let db = raw(again.db_path(), "k");
+    let again = open(&f).unwrap();
+    let db = raw(again.db_path());
     assert_eq!(count(&db, "SELECT count(*) FROM turns"), 21);
     assert_eq!(count(&db, "SELECT count(*) FROM memories"), 1);
     let ok: String = db
@@ -103,11 +103,11 @@ fn an_old_connection_closing_late_leaves_the_restored_file_whole() {
 #[test]
 fn a_restore_waits_until_no_other_handle_has_it_open() {
     let f = fixture();
-    let mut a = open(&f, "k").unwrap();
+    let mut a = open(&f).unwrap();
     remember(&mut a, "Laura is Sam's sister");
     let snap = a.snapshot(Reason::Manual, 3).unwrap().unwrap();
     remember(&mut a, "Sam plays the cello");
-    let mut b = open(&f, "k").unwrap();
+    let mut b = open(&f).unwrap();
     a.set_frozen(true).unwrap();
     let refused = a.restore(&snap.name, 3);
     assert!(
@@ -130,17 +130,13 @@ fn a_restore_waits_until_no_other_handle_has_it_open() {
 
     drop(b);
     a.restore(&snap.name, 3).unwrap();
-    assert_eq!(
-        memories(&open(&f, "k").unwrap()),
-        1,
-        "the snapshot's memories"
-    );
+    assert_eq!(memories(&open(&f).unwrap()), 1, "the snapshot's memories");
 }
 
 #[test]
 fn a_restore_brings_back_the_transcript_and_keeps_the_present_first() {
     let f = fixture();
-    let mut a = open(&f, "k").unwrap();
+    let mut a = open(&f).unwrap();
     let s = a.open_session().unwrap();
     a.record_turn(s, Speaker::User, "first").unwrap();
     let snap = a.snapshot(Reason::Manual, 3).unwrap().unwrap();
@@ -154,12 +150,12 @@ fn a_restore_brings_back_the_transcript_and_keeps_the_present_first() {
     let restored = a.restore(&snap.name, 0).unwrap();
     assert_eq!(restored.kept.reason, Reason::Restore);
 
-    let c = open(&f, "k").unwrap();
-    let db = raw(c.db_path(), "k");
+    let c = open(&f).unwrap();
+    let db = raw(c.db_path());
     assert_eq!(count(&db, "SELECT count(*) FROM turns"), 1);
     assert_eq!(count(&db, "SELECT count(*) FROM memories"), 0);
     // The present, kept even with keep 0, holds what the restore took away.
-    let kept = raw(&restored.kept.path, "k");
+    let kept = raw(&restored.kept.path);
     assert_eq!(count(&kept, "SELECT count(*) FROM turns"), 2);
     assert_eq!(count(&kept, "SELECT count(*) FROM memories"), 1);
 }
@@ -167,13 +163,13 @@ fn a_restore_brings_back_the_transcript_and_keeps_the_present_first() {
 #[test]
 fn a_restore_needs_the_freeze_and_a_copy_that_opens() {
     let f = fixture();
-    let mut a = open(&f, "k").unwrap();
+    let mut a = open(&f).unwrap();
     remember(&mut a, "Laura is Sam's sister");
     let snap = a.snapshot(Reason::Manual, 3).unwrap().unwrap();
     assert!(matches!(a.restore(&snap.name, 3), Err(Error::NotFrozen)));
 
-    // A copy under another key changes nothing.
-    std::fs::write(&snap.path, b"not a database at all, not under this key").unwrap();
+    // A copy that is no database changes nothing.
+    std::fs::write(&snap.path, b"not a database at all").unwrap();
     a.set_frozen(true).unwrap();
     remember_frozen_check(&a);
     assert!(a.restore(&snap.name, 3).is_err());
@@ -194,11 +190,11 @@ fn remember_frozen_check(a: &Companion) {
 #[test]
 fn a_restored_copy_of_another_models_vectors_asks_for_a_rebuild() {
     let f = fixture();
-    let mut a = open(&f, "k").unwrap();
+    let mut a = open(&f).unwrap();
     remember(&mut a, "Laura is Sam's sister");
     let snap = a.snapshot(Reason::Manual, 3).unwrap().unwrap();
     // As if another embedding model had made the snapshot's vectors.
-    raw(&snap.path, "k")
+    raw(&snap.path)
         .execute(
             "UPDATE meta SET value = 'model-b' WHERE key = 'embedder_model'",
             [],
@@ -206,13 +202,13 @@ fn a_restored_copy_of_another_models_vectors_asks_for_a_rebuild() {
         .unwrap();
     a.set_frozen(true).unwrap();
     a.restore(&snap.name, 3).unwrap();
-    assert!(matches!(open(&f, "k"), Err(Error::EmbedderChanged { .. })));
+    assert!(matches!(open(&f), Err(Error::EmbedderChanged { .. })));
 }
 
 #[test]
 fn automatic_snapshots_keep_the_newest_and_never_prune_one_by_hand() {
     let f = fixture();
-    let mut a = open(&f, "k").unwrap();
+    let mut a = open(&f).unwrap();
     remember(&mut a, "Laura is Sam's sister");
     let hand = a.snapshot(Reason::Manual, 3).unwrap().unwrap();
     let tidy: Vec<_> = (0..4)
@@ -234,8 +230,8 @@ fn automatic_snapshots_keep_the_newest_and_never_prune_one_by_hand() {
         "keep 0 takes none"
     );
 
-    // A snapshot opens with the companion's key and holds its memories.
-    let db = raw(&tidy[3].path, "k");
+    // A snapshot opens and holds its memories.
+    let db = raw(&tidy[3].path);
     assert_eq!(count(&db, "SELECT count(*) FROM memories"), 1);
     #[cfg(unix)]
     {
@@ -251,7 +247,7 @@ fn automatic_snapshots_keep_the_newest_and_never_prune_one_by_hand() {
 #[test]
 fn restoring_the_oldest_automatic_snapshot_keeps_it_until_the_swap() {
     let f = fixture();
-    let mut a = open(&f, "k").unwrap();
+    let mut a = open(&f).unwrap();
     remember(&mut a, "Laura is Sam's sister");
     let oldest = a.snapshot(Reason::Tidy, 3).unwrap().unwrap();
     remember(&mut a, "Sam plays the cello at the concert");
@@ -259,7 +255,7 @@ fn restoring_the_oldest_automatic_snapshot_keeps_it_until_the_swap() {
     a.snapshot(Reason::Tidy, 3).unwrap();
     a.set_frozen(true).unwrap();
     let restored = a.restore(&oldest.name, 3).unwrap();
-    let c = open(&f, "k").unwrap();
+    let c = open(&f).unwrap();
     assert_eq!(memories(&c), 1, "the oldest one's memory");
     let names: Vec<_> = snapshot::list(f.dir.path(), f.id)
         .unwrap()
@@ -274,12 +270,11 @@ fn restoring_the_oldest_automatic_snapshot_keeps_it_until_the_swap() {
 #[test]
 fn a_snapshot_says_the_time_its_name_says() {
     let f = fixture();
-    let a = open(&f, "k").unwrap();
+    let a = open(&f).unwrap();
     // Three at the same millisecond: the clock is shared, so take them by hand.
-    let key = "k";
     let taken: Vec<_> = (0..3)
         .map(|_| {
-            snapshot::take(f.dir.path(), f.id, key, Reason::Manual, 42, 3)
+            snapshot::take(f.dir.path(), f.id, Reason::Manual, 42, 3)
                 .unwrap()
                 .unwrap()
         })
@@ -294,10 +289,10 @@ fn a_snapshot_says_the_time_its_name_says() {
 #[test]
 fn a_snapshot_from_a_newer_clanka_is_refused_with_nothing_changed() {
     let f = fixture();
-    let mut a = open(&f, "k").unwrap();
+    let mut a = open(&f).unwrap();
     remember(&mut a, "Laura is Sam's sister");
     let snap = a.snapshot(Reason::Manual, 3).unwrap().unwrap();
-    raw(&snap.path, "k")
+    raw(&snap.path)
         .pragma_update(None, "user_version", 999)
         .unwrap();
     a.set_frozen(true).unwrap();
@@ -314,11 +309,11 @@ fn a_snapshot_from_a_newer_clanka_is_refused_with_nothing_changed() {
 #[test]
 fn an_exports_database_is_kept_by_when_it_was_written() {
     let f = fixture();
-    let mut a = open(&f, "k").unwrap();
+    let mut a = open(&f).unwrap();
     remember(&mut a, "Laura is Sam's sister");
     let out = tempfile::tempdir().unwrap();
     let export = out.path().join("companion.db");
-    Companion::export(f.dir.path(), a.soul(), "k", &export).unwrap();
+    Companion::export(f.dir.path(), a.soul(), &export).unwrap();
     let written = std::fs::metadata(&export)
         .unwrap()
         .modified()
@@ -326,7 +321,7 @@ fn an_exports_database_is_kept_by_when_it_was_written() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_millis() as i64;
-    let kept = snapshot::adopt(f.dir.path(), f.id, "k", &export, 3)
+    let kept = snapshot::adopt(f.dir.path(), f.id, &export, 3)
         .unwrap()
         .unwrap();
     assert_eq!((kept.reason, kept.taken_at), (Reason::Export, written));
@@ -336,20 +331,17 @@ fn an_exports_database_is_kept_by_when_it_was_written() {
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
     assert_eq!(left, [kept.name.as_str()], "no .part or its -wal and -shm");
-    assert_eq!(
-        count(&raw(&kept.path, "k"), "SELECT count(*) FROM memories"),
-        1
-    );
-    // Another key opens nothing, and the export stays where it was.
-    Companion::export(f.dir.path(), a.soul(), "k", &export).unwrap();
-    assert!(snapshot::adopt(f.dir.path(), f.id, "wrong", &export, 3).is_err());
+    assert_eq!(count(&raw(&kept.path), "SELECT count(*) FROM memories"), 1);
+    // Another companion's is refused, and the export stays where it was.
+    Companion::export(f.dir.path(), a.soul(), &export).unwrap();
+    assert!(snapshot::adopt(f.dir.path(), uuid::Uuid::now_v7(), &export, 3).is_err());
     assert!(export.exists());
 }
 
 #[test]
 fn a_delete_names_the_snapshots_that_still_hold_what_it_deletes() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let before = c.snapshot(Reason::Manual, 3).unwrap().unwrap();
     let first = remember(&mut c, "Laura is Sam's sister");
     let holds_first = c.snapshot(Reason::Manual, 3).unwrap().unwrap();
@@ -376,7 +368,7 @@ fn a_delete_names_the_snapshots_that_still_hold_what_it_deletes() {
 #[test]
 fn a_snapshot_between_the_turns_and_their_memory_is_named_by_a_delete() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let s = c.open_session().unwrap();
     let said = c
         .record_turn(s, Speaker::User, "My sister Laura moved to Porto")

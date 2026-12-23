@@ -1,23 +1,22 @@
 Package {
     name: "clanka"
     entry: "clanka.main"
-    deps: [Dep { name: "toml", source: .Blood }]
-    // SQLCipher, sqlite-vec and ONNX Runtime, which cli/blood.sh puts in vendor/. The flags are those
-    // libsqlite3-sys built the Rust engine's with; only the cryptography is the system's.
+    deps: [Dep { name: "toml", source: .Blood }, Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }]
+    // ONNX Runtime, which cli/blood.sh puts in vendor/.
     ffi: Ffi {
-        symbols: ["clanka_db_*", "clanka_embed_*"]
+        symbols: ["clanka_embed_*"]
         macos: Link {
-            c_sources: ["db.c", "embed.c", "vendor/sqlcipher/sqlcipher.c", "vendor/sqlite-vec/sqlite-vec.c"]
-            c_flags: ["-O2", "-w", "-Ivendor/sqlcipher", "-Ivendor/onnxruntime", "-DSQLCIPHER_CRYPTO_CC", "-DSQLITE_CORE", "-DSQLITE_DEFAULT_FOREIGN_KEYS=1", "-DSQLITE_ENABLE_API_ARMOR", "-DSQLITE_ENABLE_COLUMN_METADATA", "-DSQLITE_ENABLE_DBSTAT_VTAB", "-DSQLITE_ENABLE_FTS3", "-DSQLITE_ENABLE_FTS3_PARENTHESIS", "-DSQLITE_ENABLE_FTS5", "-DSQLITE_ENABLE_JSON1", "-DSQLITE_ENABLE_LOAD_EXTENSION=1", "-DSQLITE_ENABLE_RTREE", "-DSQLITE_ENABLE_STAT4", "-DSQLITE_SOUNDEX", "-DSQLITE_THREADSAFE=1", "-DSQLITE_USE_URI", "-DHAVE_USLEEP=1", "-DHAVE_ISNAN", "-DSQLITE_HAS_CODEC", "-DSQLITE_TEMP_STORE=2", "-DSQLITE_EXTRA_INIT=sqlcipher_extra_init", "-DSQLITE_EXTRA_SHUTDOWN=sqlcipher_extra_shutdown", "-DHAVE_STDINT_H=1", "-DNDEBUG"]
+            c_sources: ["embed.c"]
+            c_flags: ["-O2", "-w", "-Ivendor/onnxruntime", "-DNDEBUG"]
             lib_dirs: ["vendor/onnxruntime"]
             libs: ["onnxruntime", "c++"]
-            frameworks: ["Security", "CoreFoundation", "Foundation", "CoreML"]
+            frameworks: ["CoreFoundation", "Foundation", "CoreML"]
         }
         linux: Link {
-            c_sources: ["db.c", "embed.c", "vendor/sqlcipher/sqlcipher.c", "vendor/sqlite-vec/sqlite-vec.c"]
-            c_flags: ["-O2", "-w", "-Ivendor/sqlcipher", "-Ivendor/onnxruntime", "-DSQLCIPHER_CRYPTO_OPENSSL", "-DSQLITE_CORE", "-DSQLITE_DEFAULT_FOREIGN_KEYS=1", "-DSQLITE_ENABLE_API_ARMOR", "-DSQLITE_ENABLE_COLUMN_METADATA", "-DSQLITE_ENABLE_DBSTAT_VTAB", "-DSQLITE_ENABLE_FTS3", "-DSQLITE_ENABLE_FTS3_PARENTHESIS", "-DSQLITE_ENABLE_FTS5", "-DSQLITE_ENABLE_JSON1", "-DSQLITE_ENABLE_LOAD_EXTENSION=1", "-DSQLITE_ENABLE_RTREE", "-DSQLITE_ENABLE_STAT4", "-DSQLITE_SOUNDEX", "-DSQLITE_THREADSAFE=1", "-DSQLITE_USE_URI", "-DHAVE_USLEEP=1", "-DHAVE_ISNAN", "-DSQLITE_HAS_CODEC", "-DSQLITE_TEMP_STORE=2", "-DSQLITE_EXTRA_INIT=sqlcipher_extra_init", "-DSQLITE_EXTRA_SHUTDOWN=sqlcipher_extra_shutdown", "-DHAVE_STDINT_H=1", "-DNDEBUG"]
+            c_sources: ["embed.c"]
+            c_flags: ["-O2", "-w", "-Ivendor/onnxruntime", "-DNDEBUG"]
             lib_dirs: ["vendor/onnxruntime"]
-            libs: ["onnxruntime", "stdc++", "crypto"]
+            libs: ["onnxruntime", "stdc++"]
         }
     }
 }

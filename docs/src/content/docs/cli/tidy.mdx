@@ -131,10 +131,3 @@ when the companion is idle.
   words clanka spells out, never names, paths or anything said, because it
   is pasted into chats and bug reports. The report holds entry IDs, paths
   and lint quotes, so read `tidy.log` yourself.
-- **A scheduled run may not reach a companion's key.** A job from cron or
-  launchd runs outside your desktop session, where the Secret Service (the
-  login keychain on macOS) may not answer. On Windows, a task set to run
-  whether you are logged on or not may not reach Credential Manager. A
-  companion whose key is kept there is then reported as not opening. With
-  [`[keys] store = "file"`](/configuration/#keys), its key file is read
-  instead.

@@ -1,6 +1,6 @@
 ---
 title: Windows
-description: What is different on Windows, from the installer and where the files are to the key store, Hermes and restoring a snapshot.
+description: What is different on Windows, from the installer and where the files are to the upload token, Hermes and restoring a snapshot.
 ---
 
 clanka needs Windows 10 2004 (build 19041) or later, on x64. Everything
@@ -65,23 +65,20 @@ roaming profile does not copy the databases or the embedding model.
 `CLANKA_HOME` moves everything, on every system: with it set, config is in
 `%CLANKA_HOME%\config` and data in `%CLANKA_HOME%\data`.
 
-## Keys
+## The upload token
 
-`clanka init` stores a companion's database key in Windows Credential
-Manager, as a generic credential named `<id>.clanka`. The diagnostics upload
-token is `diagnostics-upload-token.clanka`. Both show in
-`cmdkey /list`.
+[`clanka diagnostics token`](/cli/diagnostics/#token) stores the diagnostics
+upload token in Windows Credential Manager, as a generic credential named
+`diagnostics-upload-token.clanka`, which shows in `cmdkey /list`.
 
-With `[keys] store = "file"`, the key goes in
-`%LOCALAPPDATA%\clanka\config\keys\<id>.key` instead. On Linux and macOS
+With `[keys] store = "file"`, the token goes in
+`%LOCALAPPDATA%\clanka\config\keys\diagnostics.token` instead. On Linux and macOS
 that file is mode 0600 and clanka refuses one that others can read. On
 Windows clanka writes the file with permissions of its own: only you,
-administrators and the system can read it, whatever its folder allows. The
-diagnostics upload token and the key in a [`clanka export`](/cli/export/)
-directory are written the same way.
+administrators and the system can read it, whatever its folder allows.
 
-clanka refuses a key file, or the upload token, that anyone else can read,
-by any permission, inherited or not, or that someone else owns. A key file
+clanka refuses a token file that anyone else can read, by any permission,
+inherited or not, or that someone else owns. A token file
 you copied in yourself takes the permissions of its folder, which on a
 default profile are the same three and pass; where a program has given
 another group access to `%LOCALAPPDATA%`, it is refused. The error names who
@@ -95,9 +92,8 @@ icacls "<file>" /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F *<your SID>:
 
 A file someone else owns needs `icacls "<file>" /setowner *<your SID>` first,
 which may need an administrator's prompt. A drive without permissions, such
-as FAT or exFAT, cannot keep a key file private, and clanka refuses one
-there. The key in a `clanka export` directory is not checked when
-[`clanka import`](/cli/import/) reads it.
+as FAT or exFAT, cannot keep a token file private, and clanka refuses one
+there.
 
 The other files clanka writes take the permissions of their folder, which on
 a default profile only you, administrators and the system can read: the
@@ -106,8 +102,8 @@ databases and their snapshots, each `soul.md`, the diagnostics log and the
 access to `%LOCALAPPDATA%` gives that group those files too.
 
 A program that runs without you logged on, such as a scheduled task set to
-run whether or not you are, may not reach Credential Manager. Keep the keys
-of the companions it needs in files.
+run whether or not you are, may not reach Credential Manager. Keep the token in
+a file if it sends diagnostics.
 
 ## Hermes
 

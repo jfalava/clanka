@@ -2445,7 +2445,7 @@ fn a_refused_import_unfreezes_the_source_and_deletes_nothing() {
         LOG.lock().unwrap().push("scp".into());
         Ok(())
     }
-    let refused = Err(RpcError::new(RpcError::REFUSED, "the key does not open it"));
+    let refused = Err(RpcError::new(RpcError::REFUSED, "the copy does not open"));
     let mut rt = move_to_oci_box(&LOG, Vec::new(), false, refused, copied);
     until(&mut rt, "the plan", |rt| shown(rt, "move-steps"));
     press(&mut rt, "start-move");
@@ -2462,7 +2462,7 @@ fn a_refused_import_unfreezes_the_source_and_deletes_nothing() {
     );
     let m = rt.state.moving.as_ref().unwrap();
     assert_eq!(m.unfroze, Some(Ok(())));
-    assert!(shown(&rt, "move-failed") && says(&rt, "the key does not open it"));
+    assert!(shown(&rt, "move-failed") && says(&rt, "the copy does not open"));
     assert!(says(&rt, "Left in place"), "it names what it left");
 
     // Delete what it left… asks first, naming each directory and machine.
@@ -2767,7 +2767,7 @@ fn the_real_scp_copies_a_directory_and_says_why_it_could_not() {
     let root = scratch("scp");
     let from = root.join("kestrel-export");
     std::fs::create_dir(&from).unwrap();
-    std::fs::write(from.join("key"), "k").unwrap();
+    std::fs::write(from.join("soul.md"), "k").unwrap();
     let to = root.join("there");
     let args = |a: &std::path::Path, b: &std::path::Path| {
         vec![
@@ -2777,7 +2777,7 @@ fn the_real_scp_copies_a_directory_and_says_why_it_could_not() {
         ]
     };
     actions::scp(&args(&from, &to), None, &AtomicBool::new(false)).unwrap();
-    assert_eq!(std::fs::read_to_string(to.join("key")).unwrap(), "k");
+    assert_eq!(std::fs::read_to_string(to.join("soul.md")).unwrap(), "k");
 
     let missing = root.join("not-there");
     let why = actions::scp(

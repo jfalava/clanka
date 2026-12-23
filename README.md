@@ -10,7 +10,7 @@ Documentation: <https://clanka.jfa.dev>
 
 | Path                 | What it is                                                                                                         |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `crates/core`        | The memory engine: storage (SQLCipher, sqlite-vec), souls, recall, reflection, sleep and the doctor. No transport. |
+| `crates/core`        | The memory engine: storage (SQLite), souls, recall, reflection, sleep and the doctor. No transport.                |
 | `crates/cli`         | The `clanka` command: set up companions, chat, serve one over MCP, move and repair them.                           |
 | `crates/protocol`    | The messages `clanka rpc` and the app exchange: JSON-RPC 2.0 over stdio.                                           |
 | `crates/app`         | The macOS app, on [Rune](https://github.com/anomalyco/rune): companions here and on other machines over SSH.       |
@@ -48,7 +48,7 @@ Visual C++ runtime.
 
 The `clanka` command is written in [Blood](https://github.com/anomalyco/blood)
 (`cli/`) and runs the memory engine, in Rust, as `clanka-engine` beside it.
-Needs Rust 1.99, Clang 16 or newer, `perl` (for the vendored OpenSSL) and
+Needs Rust 1.99, Clang 16 or newer and
 Python 3.11 or newer (for `crates/py`); `cli/blood.sh` installs the Blood it
 needs under `~/.blood`.
 
@@ -80,9 +80,9 @@ model = "some-model"
 api_key_env = "CLANKA_MODEL_API_KEY" # the environment variable holding the key
 ```
 
-The database key goes in the Secret Service (the login keychain on macOS,
-Windows Credential Manager on Windows). On a machine without one, add `[keys]`
-with `store = "file"` before `clanka init`.
+A companion's database is a plain SQLite file that only you can read. It is not
+encrypted, and this version cannot open the encrypted databases clanka made up to
+0.15.
 
 Every command explains itself: `clanka help <command>`.
 

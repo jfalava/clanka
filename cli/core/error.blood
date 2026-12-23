@@ -24,7 +24,6 @@ pub enum Error {
     /// A write refused by a named rule. Diagnostics record the rule, which
     /// says nothing of what was written.
     Rule { name: str, why: str }
-    Key(str)
     Embedder(str)
     Llm(str)
 }
@@ -50,7 +49,6 @@ pub fn Error.message(e: Error) -> str {
         .Seared(id) => "memory $id is seared and never changes"
         .Invalid(why) => "invalid write: $why"
         .Rule { why, .. } => "invalid write: $why"
-        .Key(why) => "key source: $why"
         .Embedder(why) => "embedder: $why"
         .Llm(why) => "llm: $why"
     }

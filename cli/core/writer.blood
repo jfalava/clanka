@@ -54,7 +54,7 @@ pub struct Outcome {
 /// handle is on it, does nothing. Up to CATCH_UP earlier ones that failed are
 /// made up for first. A dream's never are: what stays of a dream is decided
 /// when the companion wakes.
-pub fn Companion.reflect(mut c: Companion, user: i64, companion: i64) -> Reflection needs { Llm, Embedder, Now, clanka.db.Native, std.sys.Fs } fails { Error } {
+pub fn Companion.reflect(mut c: Companion, user: i64, companion: i64) -> Reflection needs { Llm, Embedder, Now, std.sys.Fs } fails { Error } {
     c.refresh()?
     ensure_writable(c.db, c.soul.hash, .Writer)?
     if row(c.db, "SELECT 1 FROM turns t JOIN sessions s ON s.id = t.session_id WHERE t.id = ? AND s.dream = 1", [.Int(companion)])? is .Some(_) { return Reflection {} }
@@ -74,7 +74,7 @@ pub fn Companion.reflect(mut c: Companion, user: i64, companion: i64) -> Reflect
     reflection
 }
 
-priv fn Companion.reflect_once(c: Companion, user: i64, companion: i64) -> Reflection needs { Llm, Embedder, Now, clanka.db.Native } fails { Error } {
+priv fn Companion.reflect_once(c: Companion, user: i64, companion: i64) -> Reflection needs { Llm, Embedder, Now, std.sys.Fs } fails { Error } {
     let (exchange, said) = c.said_before(user, companion)?
     let replied = c.turn_text(companion, .Companion)?
     let .Some(claimed) = c.claim_reflection(user, companion)? else { return Reflection {} }
@@ -90,7 +90,7 @@ priv fn Companion.reflect_once(c: Companion, user: i64, companion: i64) -> Refle
     match result { .Ok(r) => r, .Err(e) => fail e }
 }
 
-priv fn Companion.reflection(c: Companion, exchange: Vec<i64>, said: str, replied: str) -> Reflection needs { Llm, Embedder, Now, clanka.db.Native } fails { Error } {
+priv fn Companion.reflection(c: Companion, exchange: Vec<i64>, said: str, replied: str) -> Reflection needs { Llm, Embedder, Now, std.sys.Fs } fails { Error } {
     let prompt = c.reflection_prompt(exchange, said, replied)?
     let system = "${clanka.core.text.trim(c.soul.body)}\n\n${instructions(c.soul.traits.name)}"
     let spoken = "$said\n$replied"
@@ -100,11 +100,11 @@ priv fn Companion.reflection(c: Companion, exchange: Vec<i64>, said: str, replie
 /// What the user said that `companion` replied to: `user`, and before it any
 /// message of theirs that never got a reply, which no other exchange covers.
 /// The turns and what the companion heard of them.
-priv fn Companion.said_before(c: Companion, user: i64, companion: i64) -> (Vec<i64>, str) needs { clanka.db.Native } fails { Error } {
+priv fn Companion.said_before(c: Companion, user: i64, companion: i64) -> (Vec<i64>, str) needs { std.sys.Fs } fails { Error } {
     let last = heard(c.turn_text(user, .User)?)
     let ids: Vec<i64> = []
     let texts: Vec<str> = []
-    for r in rows(c.db, "SELECT u.id, u.content FROM kept_turns u JOIN turns c ON c.id = ?1 WHERE u.session_id = c.session_id AND u.role = 'user' AND u.id < c.id AND u.id > coalesce((SELECT max(p.id) FROM kept_turns p WHERE p.session_id = c.session_id AND p.id < c.id AND p.role = 'companion'), 0) ORDER BY u.id", [.Int(companion)])? {
+    for r in rows(c.db, "SELECT id, content FROM kept_turns WHERE role = 'user' AND id < ?1 AND session_id = (SELECT session_id FROM turns WHERE id = ?1) AND id > coalesce((SELECT max(id) FROM kept_turns WHERE role = 'companion' AND id < ?1 AND session_id = (SELECT session_id FROM turns WHERE id = ?1)), 0) ORDER BY id", [.Int(companion)])? {
         ids.push(int(r, 0)?)
         texts.push(heard(text(r, 1)?))
     }
@@ -115,7 +115,7 @@ priv fn Companion.said_before(c: Companion, user: i64, companion: i64) -> (Vec<i
 
 /// Marks the exchange as being reflected on and says when; none when it was
 /// already, or another handle is on it.
-priv fn Companion.claim_reflection(c: Companion, user: i64, companion: i64) -> Option<i64> needs { Now, clanka.db.Native } fails { Error } {
+priv fn Companion.claim_reflection(c: Companion, user: i64, companion: i64) -> Option<i64> needs { Now, std.sys.Fs } fails { Error } {
     let now = Now.ms()
     let claimed = run(c.db, "INSERT INTO reflections (companion_turn_id, user_turn_id, state, attempts, updated_at) VALUES (?1, ?2, 'running', 1, ?3) ON CONFLICT (companion_turn_id) DO UPDATE SET state = 'running', attempts = attempts + 1, updated_at = ?3 WHERE state = 'failed' OR (state = 'running' AND updated_at < ?4)", [.Int(companion), .Int(user), .Int(now), .Int(now - STALE_CLAIM_MS)])?
     if claimed == 1 { .Some(now) } else { .None }
@@ -124,9 +124,9 @@ priv fn Companion.claim_reflection(c: Companion, user: i64, companion: i64) -> O
 /// Exchanges before `companion` whose reflection failed or was cut off and has
 /// tries left. In its own session, those that never started too; not in an
 /// earlier one, whose last exchange was left to sleep, which read them all.
-priv fn Companion.missed_reflections(c: Companion, companion: i64) -> Vec<(i64, i64)> needs { Now, clanka.db.Native } fails { Error } {
+priv fn Companion.missed_reflections(c: Companion, companion: i64) -> Vec<(i64, i64)> needs { Now, std.sys.Fs } fails { Error } {
     let out: Vec<(i64, i64)> = []
-    for r in rows(c.db, "SELECT said, replied FROM (SELECT u.id AS said, c.id AS replied FROM kept_turns c JOIN kept_turns u ON u.id = (SELECT max(p.id) FROM kept_turns p WHERE p.session_id = c.session_id AND p.id < c.id AND p.role = 'user') WHERE c.role = 'companion' AND c.id < ?1 AND c.session_id = (SELECT session_id FROM turns WHERE id = ?1) AND NOT EXISTS (SELECT 1 FROM reflections r WHERE r.companion_turn_id = c.id) UNION ALL SELECT r.user_turn_id, r.companion_turn_id FROM reflections r WHERE r.state != 'done' AND r.companion_turn_id < ?1 AND r.attempts < ?2 AND (r.state = 'failed' OR r.updated_at < ?3) AND r.companion_turn_id NOT IN (SELECT turn_id FROM hidden_turns)) ORDER BY replied LIMIT ?4", [.Int(companion), .Int(REFLECTION_ATTEMPTS), .Int(Now.ms() - STALE_CLAIM_MS), .Int(CATCH_UP)])? {
+    for r in rows(c.db, "SELECT max(u.id) AS said, c.id AS replied FROM kept_turns c JOIN kept_turns u ON u.session_id = c.session_id AND u.role = 'user' AND u.id < c.id WHERE c.role = 'companion' AND c.id < ?1 AND c.session_id = (SELECT session_id FROM turns WHERE id = ?1) AND c.id NOT IN (SELECT companion_turn_id FROM reflections) GROUP BY c.id UNION ALL SELECT user_turn_id, companion_turn_id FROM reflections WHERE state != 'done' AND companion_turn_id < ?1 AND attempts < ?2 AND (state = 'failed' OR updated_at < ?3) AND companion_turn_id NOT IN (SELECT turn_id FROM hidden_turns) ORDER BY replied LIMIT ?4", [.Int(companion), .Int(REFLECTION_ATTEMPTS), .Int(Now.ms() - STALE_CLAIM_MS), .Int(CATCH_UP)])? {
         out.push((int(r, 0)?, int(r, 1)?))
     }
     out
@@ -202,13 +202,13 @@ pub fn tool_loop(system: str, prompt: str, tools: Vec<Tool>, most: u64, optional
 /// value the schema refuses (SQLITE_CONSTRAINT) is its to correct.
 priv fn not_the_models_doing(e: Error) -> bool {
     match e {
-        .Sqlite(why) => !why.is(19)
+        .Sqlite(why) => why.kind != .Constraint
         .Frozen | .Archived | .PersonaUnresolved | .EmbedderChanged { .. } | .Embedder(_) | .Io { .. } | .Store(_) => true
         _ => false
     }
 }
 
-priv fn Companion.turn_text(c: Companion, id: i64, speaker: clanka.core.words.Speaker) -> str needs { clanka.db.Native } fails { Error } {
+priv fn Companion.turn_text(c: Companion, id: i64, speaker: clanka.core.words.Speaker) -> str needs { std.sys.Fs } fails { Error } {
     let .Some(r) = row(c.db, "SELECT role, content FROM turns WHERE id = ?", [.Int(id)])? else { fail invalid("turn $id does not exist") }
     let role = text(r, 0)?
     if role != speaker.text() { fail invalid("turn $id was said by the $role") }
@@ -216,7 +216,7 @@ priv fn Companion.turn_text(c: Companion, id: i64, speaker: clanka.core.words.Sp
 }
 
 /// What the companion knows going in, each memory with the ID its tools need.
-priv fn Companion.reflection_prompt(c: Companion, exchange: Vec<i64>, said: str, replied: str) -> str needs { Embedder, Now, clanka.db.Native } fails { Error } {
+priv fn Companion.reflection_prompt(c: Companion, exchange: Vec<i64>, said: str, replied: str) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
     let out: Vec<str> = []
     for section in [clanka.core.words.Section.AboutUser, clanka.core.words.Section.Relationship] {
         out.push("Section ${section.text()} (current):\n${or_none(c.section(section)? ?? "")}")
@@ -249,7 +249,7 @@ priv fn Companion.reflection_prompt(c: Companion, exchange: Vec<i64>, said: str,
 }
 
 /// The name the user first gave, from the oldest fact that has one.
-pub fn Companion.user_name(c: Companion) -> Option<str> needs { clanka.db.Native } fails { Error } {
+pub fn Companion.user_name(c: Companion) -> Option<str> needs { std.sys.Fs } fails { Error } {
     let .Some(r) = row(c.db, "SELECT json_extract(facts, '$$.name') FROM memories WHERE type = 'user_fact' AND status = 'active' AND json_type(facts, '$$.name') = 'text' ORDER BY id LIMIT 1", [])? else { return .None }
     let name = clanka.core.text.trim(text(r, 0)?)
     if name.is_empty() { .None } else { .Some(name) }
@@ -279,7 +279,7 @@ priv fn or_none(s: str) -> str { if clanka.core.text.is_blank(s) { "(none)" } el
 /// Runs one tool call and says what happened, for the model. `exchange` is the
 /// user's turns and last the reply; every fact must be quoted from `spoken`,
 /// their text.
-priv fn Companion.run_tool(c: Companion, call: Call, exchange: Vec<i64>, spoken: str) -> str needs { Embedder, Now, clanka.db.Native } fails { Error } {
+priv fn Companion.run_tool(c: Companion, call: Call, exchange: Vec<i64>, spoken: str) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
     let reply = exchange[exchange.len() - 1]
     match call.name {
         "remember" => {

@@ -260,7 +260,7 @@ fn sleep_writes_the_night_and_drifts_only_what_came_up() {
         c.memory(unrecalled).unwrap().interpretation,
         "Sam's dad is strict"
     );
-    let db = raw(c.db_path(), "k");
+    let db = raw(c.db_path());
     assert_eq!(
         count(&db, &format!("SELECT count(*) FROM memory_versions v JOIN drift_events d ON d.id = v.drift_event_id
                              WHERE v.reason = 'drift' AND d.seed = '42' AND d.session_id = {s} AND d.memory_id = {normal}")),
@@ -323,7 +323,7 @@ fn no_episode_means_no_sleep_and_a_retry_never_drifts_twice() {
     assert!(report.drifted.is_empty(), "already drifted this session");
     assert!(c.unconsolidated().unwrap().is_empty());
     assert_eq!(
-        count(&raw(c.db_path(), "k"), "SELECT count(*) FROM drift_events"),
+        count(&raw(c.db_path()), "SELECT count(*) FROM drift_events"),
         1
     );
 }

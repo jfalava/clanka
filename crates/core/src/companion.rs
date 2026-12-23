@@ -117,8 +117,7 @@ impl Companion {
         let soul = Soul::load(soul_path)?;
         let id = soul.traits.id;
         let db_path = data_dir.join(format!("{id}.db"));
-        let key = deps.keys.key(id)?;
-        let conn = db::open(&db_path, &key)?;
+        let conn = db::open(&db_path)?;
         let db_file = file_id(&db_path).map_err(|source| Error::Io {
             path: db_path.clone(),
             source,
@@ -135,7 +134,7 @@ impl Companion {
         }
 
         if !reembed {
-            ensure_vectors(&conn, deps.embedder.model_id(), deps.embedder.dimensions())?;
+            claim_vectors(&conn, deps.embedder.model_id())?;
         }
 
         // One transaction: an accepted hash is never stored without its log line.
@@ -273,20 +272,19 @@ impl Companion {
     }
 
     /// Writes a copy of the companion's whole database, as it is at this
-    /// moment, to a new file under the same key. Safe while other processes
-    /// write: the copy is one consistent snapshot. Refuses to overwrite a file.
+    /// moment, to a new file. Safe while other processes write: the copy is one consistent snapshot. Refuses to overwrite a file.
     ///
     /// The companion isn't opened: a copy needs no embedding model, so one
     /// whose vectors came from another model, or whose persona changed, can
     /// still be moved.
-    pub fn export(data_dir: &Path, soul: &Soul, key: &str, to: &Path) -> Result<()> {
+    pub fn export(data_dir: &Path, soul: &Soul, to: &Path) -> Result<()> {
         if to.exists() {
             return Err(Error::Invalid(format!("{} already exists", to.display())));
         }
         let target = to
             .to_str()
             .ok_or_else(|| Error::Invalid(format!("{} is not valid UTF-8", to.display())))?;
-        let conn = db::open(&data_dir.join(format!("{}.db", soul.traits.id)), key)?;
+        let conn = db::open(&data_dir.join(format!("{}.db", soul.traits.id)))?;
         conn.execute("VACUUM INTO ?1", [target])?;
         Ok(())
     }
@@ -301,11 +299,9 @@ impl Companion {
 
     /// Takes a snapshot of this companion's database now.
     pub fn snapshot(&self, reason: Reason, keep: usize) -> Result<Option<Snapshot>> {
-        let key = self.deps.keys.key(self.id())?;
         snapshot::take(
             self.data_dir(),
             self.id(),
-            &key,
             reason,
             self.deps.clock.now_ms(),
             keep,
@@ -336,8 +332,8 @@ impl Companion {
 
     /// Puts the database back as snapshot `name` holds it. Needs the freeze.
     ///
-    /// The copy is checked first, as the companion would open it (the key,
-    /// the ID, the schema, migrated when older), and marked frozen, with its
+    /// The copy is checked first, as the companion would open it (the ID,
+    /// the schema, migrated when older), and marked frozen, with its
     /// log written into it and synced: a copy that fails any of it changes
     /// nothing. Then a snapshot of the present is taken, even with `keep` 0,
     /// so a restore can always be undone, and the copy replaces the file.
@@ -366,7 +362,6 @@ impl Companion {
         let id = self.id();
         let data_dir = self.data_dir().to_owned();
         let from = snapshot::find(&data_dir, id, name)?;
-        let key = self.deps.keys.key(id)?;
         let part = self.db_path.with_extension("db.restoring");
         snapshot::remove_with_sidecars(&part);
         std::fs::copy(&from.path, &part).map_err(|source| Error::Io {
@@ -374,8 +369,8 @@ impl Companion {
             source,
         })?;
         let now = self.deps.clock.now_ms();
-        let prepared = prepare(&part, &key, id, &from.name, now)
-            .and_then(|()| snapshot::take_unpruned(&data_dir, id, &key, Reason::Restore, now));
+        let prepared = prepare(&part, id, &from.name, now)
+            .and_then(|()| snapshot::take_unpruned(&data_dir, id, Reason::Restore, now));
         let kept = match prepared {
             Ok(kept) => kept,
             Err(e) => {
@@ -394,7 +389,7 @@ impl Companion {
                 snapshot::remove_with_sidecars(&kept.path);
             }
             // Never a handle that passes `refresh` on an empty database.
-            if let Ok(conn) = db::open(&self.db_path, &key) {
+            if let Ok(conn) = db::open(&self.db_path) {
                 self.conn = conn;
             }
             return Err(e);
@@ -530,14 +525,7 @@ impl Companion {
     ///
     /// [`compact`]: Companion::compact
     pub fn storage(&self) -> Result<Storage> {
-        // SQLCipher answers this one as text.
-        let page: i64 = match self.conn.query_row("PRAGMA page_size", [], |r| {
-            r.get::<_, rusqlite::types::Value>(0)
-        })? {
-            rusqlite::types::Value::Integer(n) => n,
-            rusqlite::types::Value::Text(t) => t.parse().unwrap_or(0),
-            _ => 0,
-        };
+        let page: i64 = self.conn.query_row("PRAGMA page_size", [], |r| r.get(0))?;
         let free: i64 = self
             .conn
             .query_row("PRAGMA freelist_count", [], |r| r.get(0))?;
@@ -583,7 +571,7 @@ impl Companion {
             .zip(vectors)
             .map(|((id, text), vector)| (id, (text, vector)))
             .collect();
-        let (model, dimensions) = (embedder.model_id().to_owned(), embedder.dimensions());
+        let model = embedder.model_id().to_owned();
         let now = self.deps.clock.now_ms();
         let tx = self
             .conn
@@ -603,9 +591,8 @@ impl Companion {
         {
             ready.insert(id, (text, vector));
         }
-        tx.execute_batch("DROP TABLE IF EXISTS memory_vectors")?;
-        tx.execute("DELETE FROM meta WHERE key = 'embedder_model'", [])?;
-        ensure_vectors(&tx, &model, dimensions)?;
+        tx.execute("DELETE FROM memory_vectors", [])?;
+        set_meta(&tx, "embedder_model", &model)?;
         for (id, _) in &current {
             tx.execute(
                 "INSERT INTO memory_vectors (memory_id, embedding) VALUES (?1, ?2)",
@@ -626,7 +613,7 @@ fn interpretations(conn: &Connection) -> Result<Vec<(i64, String)>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// One sqlite-vec blob per memory, in order, unless `progress` answers false.
+/// One blob per memory, in order, unless `progress` answers false.
 fn embed_all(
     embedder: &dyn Embedder,
     memories: &[(i64, String)],
@@ -653,7 +640,7 @@ fn embed_all(
     Ok(vectors)
 }
 
-/// A vector as sqlite-vec's little-endian f32 blob. Refuses one of the wrong
+/// A vector as memory_vectors keeps it, little-endian f32s. Refuses one of the wrong
 /// size, and one that is all zeros or not finite: its cosine similarity is
 /// undefined, and a single such row makes every recall fail.
 pub(crate) fn blob(vector: &[f32], dimensions: usize) -> Result<Vec<u8>> {
@@ -687,22 +674,10 @@ pub(crate) fn ensure_embedder(conn: &Connection, model: &str) -> Result<()> {
 
 /// Vectors are tied to the model that made them. A different model means the
 /// doctor has to re-embed; searching old vectors with new queries is meaningless.
-fn ensure_vectors(conn: &Connection, model: &str, dimensions: usize) -> Result<()> {
-    match meta(conn, "embedder_model")? {
-        Some(stored) if stored != model => {
-            return Err(Error::EmbedderChanged {
-                stored,
-                current: model.to_owned(),
-            });
-        }
-        Some(_) => {}
-        None => {
-            conn.execute_batch(&format!(
-                "CREATE VIRTUAL TABLE IF NOT EXISTS memory_vectors USING vec0(\
-                   memory_id INTEGER PRIMARY KEY, embedding float[{dimensions}] distance_metric=cosine)"
-            ))?;
-            set_meta(conn, "embedder_model", model)?;
-        }
+fn claim_vectors(conn: &Connection, model: &str) -> Result<()> {
+    ensure_embedder(conn, model)?;
+    if meta(conn, "embedder_model")?.is_none() {
+        set_meta(conn, "embedder_model", model)?;
     }
     Ok(())
 }
@@ -772,8 +747,8 @@ pub(crate) fn ensure_writable_by(
 /// The copy a restore puts in place, made ready beside the database: opened
 /// as the companion would be, frozen, its restore logged, and all of that
 /// written into the file itself and synced, so the -wal it leaves is empty.
-fn prepare(part: &Path, key: &str, id: Uuid, from: &str, now: i64) -> Result<()> {
-    let conn = db::open(part, key)?;
+fn prepare(part: &Path, id: Uuid, from: &str, now: i64) -> Result<()> {
+    let conn = db::open(part)?;
     match meta(&conn, "companion_id")? {
         Some(stored) if stored == id.to_string() => {}
         stored => {

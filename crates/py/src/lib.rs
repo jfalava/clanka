@@ -80,8 +80,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// One companion, opened from its soul.md, with its key from the Secret
-/// Service and the embedding model `clanka init` downloaded.
+/// One companion, opened from its soul.md, with the
+/// embedding model `clanka init` downloaded.
 /// What `/ooc` answers: the text, what to do next, and the old and new
 /// persona when soul.md's changed.
 type OocReply = (String, &'static str, Option<(String, String)>);

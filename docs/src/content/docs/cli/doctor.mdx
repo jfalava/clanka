@@ -254,9 +254,9 @@ clanka doctor snapshot <soul>
 Takes a snapshot of the whole memory now, to go back to with
 [`restore`](#restore). It works frozen or not, while anything writes.
 
-A snapshot is a copy of the companion's database, encrypted under its own
-key, in `<data dir>/snapshots/<id>/`, one file named `<ms>-<reason>.db`. The
-`soul.md` is not part of it, and the key is never written beside it.
+A snapshot is a copy of the companion's database in
+`<data dir>/snapshots/<id>/`, one file named `<ms>-<reason>.db`. The `soul.md`
+is not part of it.
 
 One taken here is kept until you [delete it](#delete-snapshot). The ones
 taken without being asked are pruned to the newest
@@ -322,7 +322,7 @@ companion is frozen.
 
 Everything written since the snapshot goes: memories, the transcript, the
 mood and every repair. The `soul.md` is not touched. The snapshot is checked
-first, as the companion would open it (its key, its ID, its schema), and one
+first, as the companion would open it (its ID, its schema), and one
 that fails changes nothing.
 
 A snapshot of the present is taken first, even with
@@ -364,8 +364,8 @@ companion is frozen.
   blank, and then its [snapshots](#snapshots), which hold all of it.
 </Aside>
 
-The `soul.md`, the database key and the write log, which records only that
-deletes happened, are kept.
+The `soul.md` and the write log, which records only that deletes happened, are
+kept.
 
 If some memories refuse to delete, it lists them, keeps the transcript,
 sessions and snapshots and exits non-zero. Run it again once they are fixed.

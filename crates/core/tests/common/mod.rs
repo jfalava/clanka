@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use clanka_core::deps::{Clock, Embedder, KeySource, Llm, LlmRequest, LlmResponse, Rng};
+use clanka_core::deps::{Clock, Embedder, Llm, LlmRequest, LlmResponse, Rng};
 use clanka_core::{Companion, Deps, Result};
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
@@ -63,13 +63,6 @@ impl Rng for FixedRng {
     }
 }
 
-struct Key(&'static str);
-impl KeySource for Key {
-    fn key(&self, _: Uuid) -> Result<String> {
-        Ok(self.0.to_owned())
-    }
-}
-
 /// A model whose every reply comes from a closure, so tests script it.
 type Reply = Box<dyn FnMut(&LlmRequest) -> LlmResponse + Send>;
 pub struct FnLlm(Mutex<Reply>);
@@ -92,7 +85,7 @@ pub fn open_fallible(
     f: &Fixture,
     llm: impl FnMut(&LlmRequest) -> Result<LlmResponse> + Send + 'static,
 ) -> Companion {
-    let mut deps = deps("k", "model-a");
+    let mut deps = deps("model-a");
     deps.llm = Box::new(FallibleLlm(Mutex::new(Box::new(llm))));
     Companion::open(f.dir.path(), &f.soul, deps).unwrap()
 }
@@ -113,7 +106,7 @@ pub fn open_text_only(
     f: &Fixture,
     llm: impl FnMut(&LlmRequest) -> LlmResponse + Send + 'static,
 ) -> Companion {
-    let mut deps = deps("k", "model-a");
+    let mut deps = deps("model-a");
     deps.llm = Box::new(TextOnlyLlm(FnLlm(Mutex::new(Box::new(llm)))));
     Companion::open(f.dir.path(), &f.soul, deps).unwrap()
 }
@@ -130,19 +123,18 @@ pub fn open_full(
     llm: impl FnMut(&LlmRequest) -> LlmResponse + Send + 'static,
     clock: Arc<AtomicI64>,
 ) -> Companion {
-    let mut deps = deps("k", "model-a");
+    let mut deps = deps("model-a");
     deps.llm = Box::new(FnLlm(Mutex::new(Box::new(llm))));
     deps.clock = Box::new(TestClock(clock));
     Companion::open(f.dir.path(), &f.soul, deps).unwrap()
 }
 
-pub fn deps(key: &'static str, model: &'static str) -> Deps {
+pub fn deps(model: &'static str) -> Deps {
     Deps {
         llm: Box::new(NoLlm),
         embedder: Box::new(KeywordEmbedder(model)),
         clock: Box::new(TestClock(clock())),
         rng: Box::new(FixedRng),
-        keys: Box::new(Key(key)),
         diagnostics: Box::new(clanka_core::diagnostics::Silent),
     }
 }
@@ -173,15 +165,13 @@ pub fn fixture() -> Fixture {
     Fixture { dir, soul, id }
 }
 
-pub fn open(f: &Fixture, key: &'static str) -> Result<Companion> {
-    Companion::open(f.dir.path(), &f.soul, deps(key, "model-a"))
+pub fn open(f: &Fixture) -> Result<Companion> {
+    Companion::open(f.dir.path(), &f.soul, deps("model-a"))
 }
 
 /// A raw connection, as another process would open the file.
-pub fn raw(path: &Path, key: &str) -> Connection {
-    let conn = Connection::open(path).unwrap();
-    conn.pragma_update(None, "key", key).unwrap();
-    conn
+pub fn raw(path: &Path) -> Connection {
+    Connection::open(path).unwrap()
 }
 
 pub fn count(db: &Connection, sql: &str) -> i64 {

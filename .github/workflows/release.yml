@@ -179,19 +179,6 @@ jobs:
           esac
           # No AppleDouble files: they would break the bundle's seal.
           COPYFILE_DISABLE=1 tar -czf "$dir.tar.gz" -C "$dir" clanka cli hermes skills $app
-      # Without NASM on PATH the vendored OpenSSL builds with no assembly, and says nothing, so the
-      # build fails without it. As in ci.yml's `windows` job.
-      - name: NASM is on PATH
-        if: runner.os == 'Windows'
-        run: |
-          $nasm = Get-Command nasm -ErrorAction SilentlyContinue
-          if (-not $nasm) {
-            Write-Output "::error::nasm is not on PATH; the vendored OpenSSL would build without assembly"
-            exit 1
-          }
-          $nasm.Source
-          nasm -v
-      # In PowerShell: under Git's bash `perl` is MSYS's, which fails OpenSSL's Configure.
       - name: Build (Windows)
         if: runner.os == 'Windows'
         env:

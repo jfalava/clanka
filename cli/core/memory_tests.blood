@@ -19,31 +19,31 @@ layer Now.Ticks: Now {
     fn ms() -> i64 { at.fetch_add(1000, .SeqCst).to_i64() }
 }
 
-bundle Bench = { std.sys.Host, clanka.db.Native, Embedder.Keywords, Now.Ticks }
+bundle Bench = { std.sys.Host, Embedder.Keywords, Now.Ticks }
 
 priv fn nova(body: str) -> clanka.core.soul.Soul fails { Error } {
     clanka.core.soul.parse("+++\nid = \"01a2a373-c7cc-777e-9839-af5727d68623\"\nname = \"Nova\"\ncontrariness = 0.6\npersistence = 0.7\ntime_sense = true\nrecall_window = 2\ndrift = 0.4\ntired_at = 0.7\nsleep_at = 0.9\npushback_window = 20\ndoctor_token = \"5f1c0e2a9b7d4c3e8a6f\"\n+++\n$body\n")?
 }
 
-priv fn begun(dir: str) -> Companion needs { Embedder, Now, clanka.db.Native, std.sys.Clock } fails { Error } { open(dir, nova("Honest.")?, "k")? }
+priv fn begun(dir: str) -> Companion needs { Embedder, Now, std.sys.Fs, std.sys.Clock } fails { Error } { open(dir, nova("Honest.")?)? }
 
 priv fn draft(kind: clanka.core.words.Kind, words: str) -> Draft { Draft { kind, level: .Normal, interpretation: words.clone() } }
 
 priv fn fact(facts: str, words: str, turns: Vec<i64>) -> Draft { Draft { facts: facts.clone(), turns: turns.clone(), ..draft(.UserFact, words) } }
 
 /// Why a write was refused, or nothing.
-priv fn refused(c: Companion, d: Draft) -> str needs { Embedder, Now, clanka.db.Native } {
+priv fn refused(c: Companion, d: Draft) -> str needs { Embedder, Now, std.sys.Fs } {
     try { let _ = c.write(.Writer, d)?; "" } catch { e => e.message() }
 }
 
-priv fn ids(c: Companion, message: str) -> Vec<i64> needs { Embedder, clanka.db.Native } fails { Error } {
+priv fn ids(c: Companion, message: str) -> Vec<i64> needs { Embedder, std.sys.Fs } fails { Error } {
     let out: Vec<i64> = []
     for r in c.recall(message, Ranking {})? { out.push(r.memory.id) }
     out
 }
 
 /// Rows in every table a write touches.
-priv fn footprint(c: Companion) -> Vec<i64> needs { clanka.db.Native } fails { Error } {
+priv fn footprint(c: Companion) -> Vec<i64> needs { std.sys.Fs } fails { Error } {
     let out: Vec<i64> = []
     for sql in ["sessions", "turns", "memories", "memory_versions", "memory_sources", "memory_vectors", "memories_fts WHERE memories_fts MATCH 'laura'", "write_log WHERE action NOT IN ('freeze', 'unfreeze')", "mood_states", "turn_notes", "soul_section_versions"] {
         if row(c.db, "SELECT count(*) FROM $sql", [])? is .Some(r) { out.push(int(r, 0)?) }
@@ -52,8 +52,10 @@ priv fn footprint(c: Companion) -> Vec<i64> needs { clanka.db.Native } fails { E
 }
 
 /// Pushes memories down by volume, with rows that are never recalled.
-priv fn bury(c: Companion, n: i64) needs { clanka.db.Native } fails { Error } {
-    let _ = run(c.db, "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) INSERT INTO memories (type, level, interpretation, persona_hash, created_at, updated_at) SELECT 'episode', 'faint', 'filler ' || i, 'h', 0, 0 FROM n", [.Int(n)])?
+priv fn bury(c: Companion, n: i64) needs { std.sys.Fs } fails { Error } {
+    begin(c.db)?
+    for i in 1..n + 1 { let _ = run(c.db, "INSERT INTO memories (type, level, interpretation, persona_hash, created_at, updated_at) VALUES ('episode', 'faint', ?, 'h', 0, 0)", [clanka.db.text("filler $i")])? }
+    commit(c.db)?
 }
 
 test "a changed persona is refused until it is continued" {
@@ -64,7 +66,7 @@ test "a changed persona is refused until it is continued" {
                 defer Companion.close(move c)
                 assert c.persona is .New
             }
-            let c = open(dir, nova("Kind.")?, "k")?
+            let c = open(dir, nova("Kind.")?)?
             defer Companion.close(move c)
             assert c.persona is .Changed { .. }
             assert refused(c, draft(.Episode, "x")).starts_with("the persona changed")
@@ -139,7 +141,7 @@ test "a write that fails at its last step leaves nothing behind" {
             let said = c.record_turn(c.open_session()?, .User, "Laura is visiting")?
             let before = footprint(c)?
             c.db.exec("CREATE TRIGGER fail_log BEFORE INSERT ON write_log BEGIN SELECT RAISE(ABORT, 'boom'); END")?
-            assert refused(c, fact("{\"sister\":\"Laura\"}", "Laura is coming", [said])).contains("boom")
+            assert refused(c, fact("{\"sister\":\"Laura\"}", "Laura is coming", [said])).contains("constraint failed, in: INSERT INTO write_log")
             assert footprint(c)? == before
         }?
     }
@@ -226,7 +228,7 @@ test "a delete takes the turns only it cited and brings the past back" {
             assert gone.turns == [own] && gone.restored == .Some(madrid)
             assert (try { let _ = c.delete(.Cli, lisbon)?; "" } catch { e => e.message() }) == "memory $lisbon not found"
             assert c.memory(madrid)?.superseded_by is .None && c.memory(dad)?.turns == [shared]
-            for sql in ["memory_versions WHERE memory_id = $lisbon", "memory_sources WHERE memory_id = $lisbon", "memory_vectors WHERE memory_id = $lisbon", "memories_fts WHERE memories_fts MATCH 'laura OR lisbon'", "turns WHERE id = $own", "write_log WHERE payload LIKE '%Laura%' OR payload LIKE '%Lisbon%'"] {
+            for sql in ["memory_versions WHERE memory_id = $lisbon", "memory_sources WHERE memory_id = $lisbon", "memory_vectors WHERE memory_id = $lisbon", "memories_fts WHERE memories_fts MATCH 'laura'", "memories_fts WHERE memories_fts MATCH 'lisbon'", "turns WHERE id = $own", "write_log WHERE payload LIKE '%Laura%' OR payload LIKE '%Lisbon%'"] {
                 assert row(c.db, "SELECT count(*) FROM $sql", [])? is .Some(r) && int(r, 0)? == 0
             }
         }?

@@ -67,7 +67,7 @@ pub fn OpenTurn.hints(t: OpenTurn) -> Vec<str> {
 
 /// Assembles the turn's memory and records the user's message. A dream another
 /// handle left open is lost, and dropped first; this one's goes on.
-pub fn Companion.begin_turn(mut c: Companion, message: str) -> Begin needs { Embedder, Now, clanka.db.Native, std.sys.Fs } fails { Error } {
+pub fn Companion.begin_turn(mut c: Companion, message: str) -> Begin needs { Embedder, Now, std.sys.Fs } fails { Error } {
     c.refresh()?
     if c.soul.is_doctor_token(message) {
         c.set_frozen(true)?
@@ -105,7 +105,7 @@ pub fn Companion.begin_turn(mut c: Companion, message: str) -> Begin needs { Emb
 /// Answers the companion's `wake_up` call in this turn; when it wakes, the
 /// dream ends with the reply. A dream that ends with it anyway wakes whatever
 /// the call quotes: the model was told so, and quotes that line.
-pub fn Companion.wake_in_turn(c: Companion, mut t: OpenTurn, because: str) -> str needs { clanka.db.Native } fails { Error } {
+pub fn Companion.wake_in_turn(c: Companion, mut t: OpenTurn, because: str) -> str needs { std.sys.Fs } fails { Error } {
     if t.wake { return clanka.core.dream.WAKING.clone() }
     let (wakes, answer) = c.wake_up(because)?
     t.wake = wakes
@@ -115,7 +115,7 @@ pub fn Companion.wake_in_turn(c: Companion, mut t: OpenTurn, because: str) -> st
 /// Records the reply, without its em dashes, and marks what was recalled. A
 /// goodnight or a waking ends the night or the dream with it, so the next
 /// message starts a new conversation at once. Returns the reply's turn.
-pub fn Companion.end_turn(mut c: Companion, t: OpenTurn, reply: str) -> i64 needs { Now, clanka.db.Native } fails { Error } {
+pub fn Companion.end_turn(mut c: Companion, t: OpenTurn, reply: str) -> i64 needs { Now, std.sys.Fs } fails { Error } {
     let turn = c.record_turn(t.session, .Companion, clanka.core.tics.without_dashes(reply))?
     c.mark_recalled(t.session, t.recalled)?
     if t.sleep || t.wake { c.close_night(t.session)? }

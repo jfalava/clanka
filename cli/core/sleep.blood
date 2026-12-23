@@ -33,7 +33,7 @@ pub struct Offer {
 priv struct Night { ran: bool, episode: Option<i64>, drifted: Vec<(i64, f64)> }
 
 /// Sleeps on the session. Slow, since it calls the model.
-pub fn Companion.sleep(mut c: Companion, session: i64) -> SleepReport needs { Llm, Embedder, Now, Seeds, clanka.db.Native, std.sys.Fs } fails { Error } {
+pub fn Companion.sleep(mut c: Companion, session: i64) -> SleepReport needs { Llm, Embedder, Now, Seeds, std.sys.Fs } fails { Error } {
     let slept = try c.sleep_on(session)
     match slept {
         .Ok(report) => report
@@ -44,7 +44,7 @@ pub fn Companion.sleep(mut c: Companion, session: i64) -> SleepReport needs { Ll
     }
 }
 
-priv fn Companion.sleep_on(mut c: Companion, session: i64) -> SleepReport needs { Llm, Embedder, Now, Seeds, clanka.db.Native, std.sys.Fs } fails { Error } {
+priv fn Companion.sleep_on(mut c: Companion, session: i64) -> SleepReport needs { Llm, Embedder, Now, Seeds, std.sys.Fs } fails { Error } {
     c.refresh()?
     ensure_writable(c.db, c.soul.hash, .Sleep)?
     let open = to_consolidate(c.db, session)?
@@ -63,7 +63,7 @@ priv fn Companion.sleep_on(mut c: Companion, session: i64) -> SleepReport needs 
 /// The model's part, and the rounds it took. A prompt too large for the model
 /// fails its first call; that is tried once more with half the night, which
 /// costs one call instead of every retry.
-priv fn Companion.night_pass(c: Companion, session: i64, offers: Vec<Offer>, mut night: Night) -> u64 needs { Llm, Embedder, Now, clanka.db.Native } fails { Error } {
+priv fn Companion.night_pass(c: Companion, session: i64, offers: Vec<Offer>, mut night: Night) -> u64 needs { Llm, Embedder, Now, std.sys.Fs } fails { Error } {
     let system = "${clanka.core.text.trim(c.soul.body)}\n\n${clanka.core.sleep.instructions(c.soul.traits.name)}"
     let room = c.session_tokens
     while true {
@@ -84,10 +84,10 @@ priv fn Companion.night_pass(c: Companion, session: i64, offers: Vec<Offer>, mut
 /// Raises each open thread one level once it has stayed open for enough
 /// conversations since it was written or last raised, sooner for a soul that
 /// chases. It stops at vivid: nothing is seared by itself.
-priv fn Companion.escalate_threads(c: Companion) -> Vec<(i64, clanka.core.words.Level)> needs { Now, clanka.db.Native } fails { Error } {
+priv fn Companion.escalate_threads(c: Companion) -> Vec<(i64, clanka.core.words.Level)> needs { Now, std.sys.Fs } fails { Error } {
     let every = std.num.max(std.f64.round(5.0 - 4.0 * c.soul.traits.persistence).to_i64(), 1)
     let due: Vec<(i64, clanka.core.words.Level)> = []
-    for r in rows(c.db, "SELECT m.id, m.level FROM memories m WHERE m.type = 'open_thread' AND m.status = 'active' AND m.resolved_at IS NULL AND m.level IN ('faint', 'normal') AND (SELECT count(*) FROM sessions s WHERE s.dream = 0 AND s.started_at > max(m.created_at, coalesce((SELECT max(v.created_at) FROM memory_versions v WHERE v.memory_id = m.id AND v.reason = 'escalated'), 0))) >= ?", [.Int(every)])? {
+    for r in rows(c.db, "SELECT m.id, m.level FROM memories m LEFT JOIN (SELECT memory_id, max(created_at) AS raised FROM memory_versions WHERE reason = 'escalated' GROUP BY memory_id) v ON v.memory_id = m.id JOIN sessions s ON s.dream = 0 AND s.started_at > max(m.created_at, coalesce(v.raised, 0)) WHERE m.type = 'open_thread' AND m.status = 'active' AND m.resolved_at IS NULL AND m.level IN ('faint', 'normal') GROUP BY m.id HAVING count(*) >= ? ORDER BY m.id", [.Int(every)])? {
         due.push((int(r, 0)?, level_of(text(r, 1)?)?.escalated()))
     }
     for (id, level) in due { c.set_level(.Sleep, id, level)? }
@@ -99,14 +99,14 @@ priv fn Companion.escalate_threads(c: Companion) -> Vec<(i64, clanka.core.words.
 /// chases. It stays open and recall still favours it, but it is no longer
 /// shown on every turn. Only the writer closes a thread, so one the user never
 /// comes back to would stay hot forever.
-priv fn Companion.cool_threads(c: Companion) -> Vec<i64> needs { Now, clanka.db.Native } fails { Error } {
+priv fn Companion.cool_threads(c: Companion) -> Vec<i64> needs { Now, std.sys.Fs } fails { Error } {
     let after = std.f64.round(4.0 + 8.0 * c.soul.traits.persistence).to_i64()
     let now = Now.ms()
     begin(c.db)?
     defer c.db.settle()
     ensure_writable(c.db, c.soul.hash, .Sleep)?
     let due: Vec<i64> = []
-    for r in rows(c.db, "SELECT m.id FROM memories m WHERE m.type = 'open_thread' AND m.urgency = 'hot' AND m.status = 'active' AND m.resolved_at IS NULL AND (SELECT count(*) FROM sessions s WHERE s.dream = 0 AND s.started_at > m.created_at) >= ?", [.Int(after)])? { due.push(int(r, 0)?) }
+    for r in rows(c.db, "SELECT m.id FROM memories m JOIN sessions s ON s.dream = 0 AND s.started_at > m.created_at WHERE m.type = 'open_thread' AND m.urgency = 'hot' AND m.status = 'active' AND m.resolved_at IS NULL GROUP BY m.id HAVING count(*) >= ? ORDER BY m.id", [.Int(after)])? { due.push(int(r, 0)?) }
     for id in due {
         let _ = run(c.db, "UPDATE memories SET urgency = 'simmering', updated_at = ? WHERE id = ?", [.Int(now), .Int(id)])?
         log(c.db, "sleep", "cool_thread", "memory", .Some(id), "{\"from\":\"hot\",\"to\":\"simmering\"}", now)?
@@ -119,7 +119,7 @@ priv fn Companion.cool_threads(c: Companion) -> Vec<i64> needs { Now, clanka.db.
 /// each with a draw under the `drift` dial. Not one written in it, which came
 /// up only because it was just made and has had no night to blur, nor what the
 /// user told about themselves: that is their word, not a memory of it.
-pub fn Companion.drift_offers(c: Companion, session: i64, drift: f64) -> Vec<Offer> needs { Seeds, clanka.db.Native } fails { Error } {
+pub fn Companion.drift_offers(c: Companion, session: i64, drift: f64) -> Vec<Offer> needs { Seeds, std.sys.Fs } fails { Error } {
     let offers: Vec<Offer> = []
     for r in rows(c.db, "SELECT id, level FROM memories WHERE last_recalled_session = ?1 AND status = 'active' AND level != 'seared' AND type NOT IN ('user_fact', 'preference') AND created_at < (SELECT started_at FROM sessions WHERE id = ?1) AND NOT EXISTS (SELECT 1 FROM drift_events d WHERE d.memory_id = memories.id AND d.session_id = ?1) ORDER BY id", [.Int(session)])? {
         let seed = Seeds.next()?
@@ -134,7 +134,7 @@ pub fn Companion.drift_offers(c: Companion, session: i64, drift: f64) -> Vec<Off
 }
 
 /// The night's prompt, with the newest `room` estimated tokens of it.
-priv fn Companion.sleep_prompt(c: Companion, session: i64, offers: Vec<Offer>, room: u64) -> str needs { clanka.db.Native } fails { Error } {
+priv fn Companion.sleep_prompt(c: Companion, session: i64, offers: Vec<Offer>, room: u64) -> str needs { std.sys.Fs } fails { Error } {
     let user = c.user_name()? ?? "user"
     let turns: Vec<str> = []
     for r in rows(c.db, "SELECT role, content FROM kept_turns WHERE session_id = ? ORDER BY id", [.Int(session)])? {
@@ -156,7 +156,7 @@ priv fn Companion.sleep_prompt(c: Companion, session: i64, offers: Vec<Offer>, r
 
 priv fn or_nothing(lines: Vec<str>) -> str { if lines.is_empty() { "(nothing)" } else { std.text.join(lines, "\n") } }
 
-pub fn Companion.mood_line(c: Companion) -> str needs { clanka.db.Native } fails { Error } {
+pub fn Companion.mood_line(c: Companion) -> str needs { std.sys.Fs } fails { Error } {
     match c.mood()? {
         .Some(m) => "valence ${signed(m.valence)}, energy ${signed(m.energy)}, warmth ${signed(m.warmth)}. Why: ${m.cause}"
         .None => "not set"
@@ -164,7 +164,7 @@ pub fn Companion.mood_line(c: Companion) -> str needs { clanka.db.Native } fails
 }
 
 /// The memories offered to drift, as the model reads them.
-pub fn Companion.drift_listing(c: Companion, offers: Vec<Offer>) -> str needs { clanka.db.Native } fails { Error } {
+pub fn Companion.drift_listing(c: Companion, offers: Vec<Offer>) -> str needs { std.sys.Fs } fails { Error } {
     let lines: Vec<str> = []
     for o in offers {
         let m = c.memory(o.id)?
@@ -173,7 +173,7 @@ pub fn Companion.drift_listing(c: Companion, offers: Vec<Offer>) -> str needs { 
     if lines.is_empty() { "(none)" } else { std.text.join(lines, "\n") }
 }
 
-priv fn Companion.run_sleep_tool(c: Companion, call: Call, session: i64, offers: Vec<Offer>, mut night: Night) -> str needs { Embedder, Now, clanka.db.Native } fails { Error } {
+priv fn Companion.run_sleep_tool(c: Companion, call: Call, session: i64, offers: Vec<Offer>, mut night: Night) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
     night.ran = true
     match call.name {
         "write_episode" => {
@@ -213,7 +213,7 @@ priv fn Companion.run_sleep_tool(c: Companion, call: Call, session: i64, offers:
 /// A name from the soul's cast that the user has never said. Small models
 /// comfort the user with the companion's own life ("you've got a friend you
 /// run a shop with") and then write it down as the user's.
-priv fn Companion.borrowed_from_cast(c: Companion, content: str) -> Option<str> needs { clanka.db.Native } fails { Error } {
+priv fn Companion.borrowed_from_cast(c: Companion, content: str) -> Option<str> needs { std.sys.Fs } fails { Error } {
     for name in c.soul.cast {
         if !content.contains(name) { continue }
         let said = false
@@ -230,7 +230,7 @@ priv fn Companion.borrowed_from_cast(c: Companion, content: str) -> Option<str> 
 /// Told facts never drift, so a change the reflections missed would otherwise
 /// stay in view on every turn; sleep has the whole night to catch it. Its facts
 /// must be tonight's words, or those of the memory it replaces.
-priv fn Companion.supersede_told(c: Companion, call: Call, session: i64) -> str needs { Embedder, Now, clanka.db.Native } fails { Error } {
+priv fn Companion.supersede_told(c: Companion, call: Call, session: i64) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
     let a = arguments(call)?
     let m = a.memory()?
     let old = c.memory(a.memory_id()?)?
@@ -248,14 +248,14 @@ priv fn Companion.supersede_told(c: Companion, call: Call, session: i64) -> str 
 }
 
 /// `settle_mood`, falling asleep or waking up.
-pub fn Companion.settle_mood_call(c: Companion, call: Call) -> str needs { Now, clanka.db.Native } fails { Error } {
+pub fn Companion.settle_mood_call(c: Companion, call: Call) -> str needs { Now, std.sys.Fs } fails { Error } {
     let a = arguments(call)?
     c.set_mood(.Sleep, Mood { valence: a.needed("valence")?, energy: a.needed("energy")?, warmth: a.needed("warmth")?, cause: a.text("cause", .None)? })?
     "mood settled"
 }
 
 /// `drift` on one of the memories offered, at most once each.
-pub fn Companion.drift_call(c: Companion, call: Call, session: i64, offers: Vec<Offer>, mut drifted: Vec<(i64, f64)>) -> str needs { Embedder, Now, clanka.db.Native } fails { Error } {
+pub fn Companion.drift_call(c: Companion, call: Call, session: i64, offers: Vec<Offer>, mut drifted: Vec<(i64, f64)>) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
     let a = arguments(call)?
     let id = a.memory_id()?
     let words = a.text("interpretation", .None)?

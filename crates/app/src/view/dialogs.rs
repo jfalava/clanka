@@ -281,7 +281,7 @@ fn question(s: &App, open: &Open, k: &Kit) -> Option<Question> {
                 title: format!("Start over from {}'s soul.md?", open.name),
                 description: format!(
                     "{}'s memory is archived: kept, and read-only for good. The soul.md gets a \
-                     new ID and a new database key, so the next conversation starts a companion \
+                     new ID, so the next conversation starts a companion \
                      with no memories, under the soul.md as it is now. There is no undo.",
                     open.name
                 ),

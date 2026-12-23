@@ -89,7 +89,7 @@ pub struct Machine {
     fetching: Mutex<()>,
     /// What `doctor.reembed` runs; `serve` gives it the opener's model.
     reembed: Rebuild,
-    /// What `doctor.snapshot` and tidy take; `serve` gives it the key store.
+    /// What `doctor.snapshot` and tidy take; `serve` gives it the real one.
     snapshot: TakeOne,
     /// Whether the clanka plugin for Hermes is installed here.
     hermes: Box<dyn Fn() -> bool + Send + Sync>,
@@ -573,9 +573,7 @@ impl Machine {
             }),
             SoulUpdate::NAME => call::<SoulUpdate>(params, |p| self.update(p.companion, r)),
             SoulFork::NAME => call::<SoulFork>(params, |p| {
-                let forked = self.repair(p.companion, r, "soul fork", |c| {
-                    actions::fork(&self.paths, c)
-                });
+                let forked = self.repair(p.companion, r, "soul fork", actions::fork);
                 // Archived, or half forked: either way the next request opens
                 // what is on disk.
                 lock(&self.opened).remove(&p.companion);

@@ -198,11 +198,7 @@ impl Companion {
                 params![changed.then, changed.then_level, now, id],
             )?;
             if let Some(embedding) = embedding {
-                tx.execute("DELETE FROM memory_vectors WHERE memory_id = ?1", [id])?;
-                tx.execute(
-                    "INSERT INTO memory_vectors (memory_id, embedding) VALUES (?1, ?2)",
-                    params![id, embedding],
-                )?;
+                crate::memory::set_vector(&tx, id, &embedding)?;
             }
         }
         report.reopened = reopening(&tx, to)?;

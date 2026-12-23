@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use clanka_core::deps::{Clock, Embedder, KeySource, Llm, LlmRequest, LlmResponse, Rng};
+use clanka_core::deps::{Clock, Embedder, Llm, LlmRequest, LlmResponse, Rng};
 use clanka_core::{Companion, Deps, Result};
 use std::path::Path;
 use std::sync::Mutex;
@@ -46,11 +46,6 @@ impl Clock for Ticking {
 impl Rng for Dummy {
     fn next_seed(&self) -> u64 {
         1
-    }
-}
-impl KeySource for Dummy {
-    fn key(&self, _: uuid::Uuid) -> Result<String> {
-        Ok("k".into())
     }
 }
 
@@ -118,7 +113,6 @@ fn deps(
         embedder: Box::new(embedder),
         clock: Box::new(Ticking(AtomicI64::new(1))),
         rng: Box::new(Dummy),
-        keys: Box::new(Dummy),
         diagnostics: Box::new(diagnostics),
     }
 }

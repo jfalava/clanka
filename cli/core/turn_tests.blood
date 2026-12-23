@@ -1,14 +1,14 @@
 namespace clanka.core
 
 /// Begins a turn that is expected to open.
-priv fn opened(mut c: Companion, message: str) -> OpenTurn needs { Embedder, Now, clanka.db.Native, std.sys.Fs } fails { Error } {
+priv fn opened(mut c: Companion, message: str) -> OpenTurn needs { Embedder, Now, std.sys.Fs } fails { Error } {
     match c.begin_turn(message)? {
         .Open(t) => t
         _ => fail invalid("the turn did not open")
     }
 }
 
-priv fn history(c: Companion) -> Vec<str> needs { Embedder, Now, clanka.db.Native } fails { Error } { [t.content.clone() for t in c.assemble("x", 100_000, Ranking {})?.turns] }
+priv fn history(c: Companion) -> Vec<str> needs { Embedder, Now, std.sys.Fs } fails { Error } { [t.content.clone() for t in c.assemble("x", 100_000, Ranking {})?.turns] }
 
 test "a mark at the start of a message says what it is, and anywhere else it is text" {
     for text in ["zzz", "so zz", "zzap", "z z"] { assert clanka.core.turn.goodnight(text) == (false, text.clone()) }

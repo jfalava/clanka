@@ -1,25 +1,22 @@
 namespace clanka.store
 
-/// Why the database at `path` doesn't open with `key`, or nothing.
-priv fn refusal(path: str, key: str) -> str needs { clanka.db.Native, std.sys.Clock } {
-    try { clanka.db.Db.close(open(path, key)?); "" } catch { e => e.message() }
+/// Why the database at `path` doesn't open, or nothing.
+priv fn refusal(path: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    try { clanka.db.Db.close(open(path)?); "" } catch { e => e.message() }
 }
 
-test "a database keeps its rows under its key, and is noise without it" {
-    provide { std.sys.Host, clanka.db.Native } {
+test "a database keeps its rows, for its owner alone" {
+    provide { std.sys.Host } {
         std.test.with_temp_dir("clanka") { dir =>
             let path = std.path.join(dir, "a.db")
             {
-                let db = open(path, "right")?
+                let db = open(path)?
                 defer clanka.db.Db.close(move db)
-                assert version(db)? == 9
+                assert version(db)? == clanka.migrations.ALL.len().to_i64()
                 let _ = db.run("INSERT INTO meta (key, value) VALUES (?, ?)", [clanka.db.text("Zoë"), clanka.db.text("")])?
+                for file in [path.clone(), "$path-wal"] { assert std.sys.Fs.stat(file)?.mode & 0o777 == 0o600 }
             }
-            let raw = std.sys.Fs.read(path)?
-            assert raw.len() > 4096 && !raw.view_of().starts_with(b"SQLite format 3")
-            assert refusal(path, "wrong") == "wrong key, or $path is not a companion database"
-
-            let db = open(path, "right")?
+            let db = open(path)?
             defer clanka.db.Db.close(move db)
             let rows = db.rows("SELECT key, value FROM meta", [])?
             assert rows.len() == 1 && rows[0].text(0)? == "Zoë" && rows[0].text(1)? == ""
@@ -27,24 +24,60 @@ test "a database keeps its rows under its key, and is noise without it" {
     }
 }
 
-test "a database from a newer clanka is refused" {
-    provide { std.sys.Host, clanka.db.Native } {
+// As an encrypted one of an earlier version reads. It must stay as it is, for
+// that version to open.
+test "a file that is no database is refused and left alone" {
+    provide { std.sys.Host } {
         std.test.with_temp_dir("clanka") { dir =>
             let path = std.path.join(dir, "a.db")
+            let noise: Vec<u8> = [((i * 167) % 251).to_u8() for i in 0u64..8192]
+            std.sys.Fs.write(path, noise)?
+            assert refusal(path).starts_with("$path is not a companion database this version reads")
+            assert std.sys.Fs.read(path)? == noise
+        }?
+    }
+}
+
+test "the log beside a refused file is left alone too" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let live = std.path.join(dir, "a.db")
+            let path = std.path.join(dir, "b.db")
+            let db = open(live)?
+            defer clanka.db.Db.close(move db)
+            let _ = db.run("INSERT INTO meta (key, value) VALUES ('a', '1')", [])?
+            let data = std.sys.Fs.read(live)?
+            for i in 0u64..16 { data[i] = 0xa7 }
+            let log = std.sys.Fs.read("$live-wal")?
+            assert !log.is_empty()
+            std.sys.Fs.write(path, data)?
+            std.sys.Fs.write("$path-wal", log)?
+            assert refusal(path).starts_with("$path is not a companion database this version reads")
+            assert std.sys.Fs.read(path)? == data
+            assert std.sys.Fs.read("$path-wal")? == log
+        }?
+    }
+}
+
+test "a database from a newer clanka is refused" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let path = std.path.join(dir, "a.db")
+            let supported = clanka.migrations.ALL.len().to_i64()
             {
-                let db = open(path, "k")?
+                let db = open(path)?
                 defer clanka.db.Db.close(move db)
-                db.exec("PRAGMA user_version = 10")?
+                db.exec("PRAGMA user_version = ${supported + 1}")?
             }
-            assert refusal(path, "k") == "database $path has schema version 10, newer than this build supports (9)"
+            assert refusal(path) == "database $path has schema version ${supported + 1}, newer than this build supports ($supported)"
         }?
     }
 }
 
 test "what was not committed is rolled back" {
-    provide { std.sys.Host, clanka.db.Native } {
+    provide { std.sys.Host } {
         std.test.with_temp_dir("clanka") { dir =>
-            let db = open(std.path.join(dir, "a.db"), "k")?
+            let db = open(std.path.join(dir, "a.db"))?
             defer clanka.db.Db.close(move db)
             db.begin()?
             let _ = db.run("INSERT INTO meta (key, value) VALUES ('a', '1')", [])?
@@ -62,7 +95,7 @@ test "what was not committed is rolled back" {
 // Until crates/core goes, which has the same schema in files.
 test "the schema is the one the Rust engine makes" {
     provide { std.sys.Host } {
-        let names = ["0001_init", "0002_memory_valence", "0003_pushbacks", "0004_reflections", "0005_reflection_refunds", "0006_dreams", "0007_consolidation", "0008_lore", "0009_ooc"]
+        let names = ["0001_init"]
         assert names.len() == clanka.migrations.ALL.len()
         for i in 0..names.len() {
             assert std.sys.Fs.read_text("../crates/core/src/migrations/${names[i]}.sql")? == "${clanka.migrations.ALL[i]}\n"

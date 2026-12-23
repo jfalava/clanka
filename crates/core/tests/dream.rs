@@ -181,7 +181,7 @@ fn an_echo_sears_only_what_was_written_awake() {
         )
     );
     assert_eq!(seared.source_turns, [whisper], "it cites the waking turn");
-    let db = raw(c.db_path(), "k");
+    let db = raw(c.db_path());
     assert_eq!(
         count(&db, "SELECT count(*) FROM memories WHERE level = 'seared'"),
         1
@@ -310,7 +310,7 @@ fn a_wake_without_a_mood_leaves_the_dream_open() {
 #[test]
 fn a_dream_ends_the_conversation_and_a_lost_one_is_dropped() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     let s = c.open_session().unwrap();
     c.record_turn(s, Speaker::User, "hi").unwrap();
     let (first, closed) = c.start_dream().unwrap();
@@ -346,14 +346,14 @@ fn a_dream_ends_the_conversation_and_a_lost_one_is_dropped() {
     assert_eq!(reflection.rounds, 0);
     assert_eq!(c.drop_lost_dream().unwrap(), None, "it is this handle's");
 
-    let mut other = open(&f, "k").unwrap();
+    let mut other = open(&f).unwrap();
     assert!(
         matches!(other.wake(s), Err(Error::Invalid(_))),
         "it is no dream"
     );
     assert_eq!(other.drop_lost_dream().unwrap(), Some(dream));
     assert_eq!(other.dreaming().unwrap(), None);
-    let db = raw(other.db_path(), "k");
+    let db = raw(other.db_path());
     assert_eq!(
         count(
             &db,
@@ -379,7 +379,7 @@ fn a_dream_ends_the_conversation_and_a_lost_one_is_dropped() {
 #[test]
 fn only_what_the_dream_told_it_can_wake_it() {
     let f = fixture();
-    let mut c = open(&f, "k").unwrap();
+    let mut c = open(&f).unwrap();
     assert_eq!(
         c.wake_up("the sea is glass").unwrap(),
         (false, NOT_DREAMING)

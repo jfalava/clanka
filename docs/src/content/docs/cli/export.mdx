@@ -7,17 +7,16 @@ description: Copy a companion into a new directory, to move it to another machin
 clanka export <soul> <dir>
 ```
 
-Writes three files into a new directory:
+Writes two files into a new directory:
 
-| File           | What it is                                                                        |
-| -------------- | --------------------------------------------------------------------------------- |
-| `soul.md`      | The companion's soul.                                                             |
-| `companion.db` | A snapshot of the encrypted database. Safe to take while the companion is in use. |
-| `key`          | The database key, in plain text.                                                  |
+| File           | What it is                                                              |
+| -------------- | ----------------------------------------------------------------------- |
+| `soul.md`      | The companion's soul.                                                   |
+| `companion.db` | A snapshot of the database. Safe to take while the companion is in use. |
 
 <Aside type="caution">
-  Whoever has the directory can read every memory. Move it over a channel you
-  trust and delete it afterwards.
+  The database is not encrypted: whoever has the directory can read every
+  memory. Move it over a channel you trust and delete it afterwards.
 </Aside>
 
 It changes nothing here. A companion that was never opened gets its empty

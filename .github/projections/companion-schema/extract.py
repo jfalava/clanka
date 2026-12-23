@@ -3,9 +3,7 @@
 It applies the migrations `MIGRATIONS` in crates/core/src/db.rs lists, in that
 order, to an empty in-memory SQLite database and reads the schema SQLite built:
 tables, columns, keys, CHECKs, indexes and triggers. Each table and column
-records the migration that added it. `memory_vectors`, the sqlite-vec table
-crates/core/src/companion.rs creates on open, is read from its SQL there and
-marked inferred, since plain SQLite has no vec0 module to create it.
+records the migration that added it.
 """
 
 import re
@@ -15,7 +13,6 @@ import sys
 from projections import request, result
 
 DB = "crates/core/src/db.rs"
-VECTORS = "crates/core/src/companion.rs"
 
 if not request.subject_exists(DB):
     result(entities={})
@@ -106,16 +103,13 @@ shadow = {n for n, _ in tables for v in virtual if n.startswith(f"{v}_")}
 entities, relationships = {}, []
 
 
-def table_entity(name, data, source, inferred=False):
-    entity = {
+def table_entity(name, data, source):
+    entities[f"table:{name}"] = {
         "kind": "table",
         "label": name,
         "data": data,
         "evidence": [{"kind": "migration", "source": source}],
     }
-    if inferred:
-        entity["confidence"] = "inferred"
-    entities[f"table:{name}"] = entity
 
 
 def column(table, name, data, source):
@@ -275,37 +269,5 @@ for name, table, sql in conn.execute(
     key = f"trigger:{name}"
     constraint(table, key, "trigger", name, data)
     entities[key]["evidence"] = [{"kind": "migration", "source": born_other[name]}]
-
-vectors = re.search(
-    r"CREATE VIRTUAL TABLE IF NOT EXISTS (\w+) USING (\w+)\((.*?)\)\"",
-    read(VECTORS),
-    re.DOTALL,
-)
-if vectors:
-    vname, module, cols = vectors.groups()
-    table_entity(vname, {"module": module, "createdOn": "open"}, VECTORS, inferred=True)
-    for part in top_level_parts(cols.replace("\\", " ")):
-        col, ctype = part.split()[:2]
-        cdata = {
-            "type": ctype.split("[")[0] if "{" in ctype else ctype,
-            "nullable": False,
-            "primaryKey": "PRIMARY KEY" in part.upper(),
-        }
-        if "[" in ctype:
-            cdata["databaseType"] = ctype.replace("{dimensions}", "N")
-        column(vname, col, cdata, VECTORS)
-    relationships.append(
-        {
-            "id": f"relation:{vname}(memory_id)->memories",
-            "kind": "relation",
-            "from": f"table:{vname}",
-            "to": "table:memories",
-            "data": {
-                "columns": ["memory_id"],
-                "principalColumns": ["id"],
-                "enforced": False,
-            },
-        }
-    )
 
 result(schema="database/v0", entities=entities, relationships=relationships)

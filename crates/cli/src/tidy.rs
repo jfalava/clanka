@@ -783,7 +783,7 @@ mod tests {
                     busy(TidyStep::Compacting),
                     failed(TidyStep::Compacting),
                     Chore::DoesNotOpen {
-                        error: "wrong key".into(),
+                        error: "not a database".into(),
                     },
                     Chore::PersonaChanged,
                     Chore::Frozen,
@@ -860,7 +860,7 @@ Nova  /s/nova.md
   - opening it failed: disk full
   - skipped compacting the database: another process is writing to it, such as the Hermes gateway; run tidy again when it is idle
   - compacting the database failed: disk full
-  - does not open: wrong key
+  - does not open: not a database
   - its persona changed since its memories were written: `clanka soul continue`, `update` or `fork` /s/nova.md
   - frozen by the doctor: `clanka doctor unfreeze /s/nova.md` when the repair is done
   - 2 facts were never said in the turns they cite: `clanka doctor check-facts /s/nova.md`

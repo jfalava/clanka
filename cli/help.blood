@@ -96,12 +96,12 @@ pub fn short(text: str) -> str {
 
 const ROOT: str = r##"Long-term memory for chat companions.
 
-A companion is a soul.md (its persona and traits) plus an encrypted database of what it remembers. Start with `clanka init`, edit the soul.md it prints, then talk with the companion through `clanka chat` or serve it to an MCP host with `clanka mcp`.
+A companion is a soul.md (its persona and traits) plus a database of what it remembers. Start with `clanka init`, edit the soul.md it prints, then talk with the companion through `clanka chat` or serve it to an MCP host with `clanka mcp`.
 
 Usage: clanka <COMMAND>
 
 Commands:
-  init         Create a new companion: a soul.md to edit, its database key and the embedding model
+  init         Create a new companion: a soul.md to edit, and the embedding model
   soul         Check or print a soul.md, or settle a change to its persona
   doctor       The doctor's tools for when a companion's memory goes wrong
   memories     Print what a companion remembers: mood, sections, open threads and every memory
@@ -151,11 +151,9 @@ Environment:
 
 Every command explains itself: `clanka help <command>`, `clanka <command> help` or `clanka <command> --help`."##
 
-const INIT: str = r##"Create a new companion: a soul.md to edit, its database key and the embedding model.
+const INIT: str = r##"Create a new companion: a soul.md to edit, and the embedding model.
 
-Downloads the embedding model if it is missing, then stores a random database key in the system's key store (the Secret Service on Linux, the login keychain on macOS, Windows Credential Manager on Windows) and writes a soul.md template under ~/.config/clanka/souls/ with a fresh ID and doctor token. A download that fails makes nothing. The database itself is created the first time the companion opens. Prints the soul.md path that every other command takes.
-
-On a machine with no key store, put `[keys]` and `store = "file"` in ~/.config/clanka/config.toml first: the key then goes in ~/.config/clanka/keys/<id>.key, a file only you can read (mode 0600; on Windows only you, administrators and the system).
+Downloads the embedding model if it is missing, then writes a soul.md template under ~/.config/clanka/souls/ with a fresh ID and doctor token. A download that fails makes nothing. The database itself is created the first time the companion opens. Prints the soul.md path that every other command takes.
 
 Usage: clanka init [OPTIONS] <NAME>
 
@@ -321,7 +319,7 @@ Example:
 
 const SOUL_FORK: str = r##"Start a new companion from this soul.md and archive the old one.
 
-Archives the companion's database, which keeps everything but becomes read-only for good, then gives the soul.md a new ID and a new database key in the system's key store. The next open starts the new companion with no memories, under the soul.md as it is now. Nothing is deleted. Works whether or not the persona changed; if it stops halfway, run it again.
+Archives the companion's database, which keeps everything but becomes read-only for good, then gives the soul.md a new ID. The next open starts the new companion with no memories, under the soul.md as it is now. Nothing is deleted. Works whether or not the persona changed; if it stops halfway, run it again.
 
 Usage: clanka soul fork <SOUL>
 
@@ -536,7 +534,7 @@ Example, after setting [embedding] model = "multilingual":
 
 const DOCTOR_SNAPSHOT: str = r##"Take a snapshot of the whole memory now, to go back to with `restore`.
 
-A copy of the companion's database, encrypted under its own key, in <data dir>/snapshots/<id>/. One taken here is kept until you delete it; the ones tidy and a restore take are pruned to `[snapshots] keep` in config.toml. The soul.md is not part of a snapshot. Works frozen or not, while anything writes.
+A copy of the companion's database, in <data dir>/snapshots/<id>/. One taken here is kept until you delete it; the ones tidy and a restore take are pruned to `[snapshots] keep` in config.toml. The soul.md is not part of a snapshot. Works frozen or not, while anything writes.
 
 Usage: clanka doctor snapshot <SOUL>
 
@@ -652,7 +650,7 @@ Example:
 
 const EXPORT: str = r##"Copy a companion into a new directory, to move it to another machine or keep a copy.
 
-Writes three files: soul.md, companion.db (a snapshot of the encrypted database, safe to take while the companion is in use) and key, the database key in plain text. Whoever has the directory can read every memory, so move it over a channel you trust and delete it afterwards. Changes nothing here (a companion that was never opened gets its empty database first). Needs no embedding model, so it also works after `[embedding] model` changed and before `clanka doctor reembed`.
+Writes two files: soul.md and companion.db, a snapshot of the database, safe to take while the companion is in use. It is not encrypted: whoever has the directory can read every memory, so move it over a channel you trust and delete it afterwards. Changes nothing here (a companion that was never opened gets its empty database first). Needs no embedding model, so it also works after `[embedding] model` changed and before `clanka doctor reembed`.
 
 Usage: clanka export <SOUL> <DIR>
 
@@ -673,7 +671,7 @@ Example:
 
 const IMPORT: str = r##"Set up the companion a `clanka export` directory holds.
 
-Stores its key (in the system's key store, or a key file with `[keys] store = "file"` in config.toml), then copies its database and soul.md into place and opens it once to check the key fits. Never overwrites: it refuses if a companion with that ID is already here. If its vectors came from another embedding model than this machine's config names, it says to run `clanka doctor reembed`.
+Copies its database and soul.md into place and opens it once to check that the copy is whole. Never overwrites: it refuses if a companion with that ID is already here. If its vectors came from another embedding model than this machine's config names, it says to run `clanka doctor reembed`.
 
 Usage: clanka import <DIR>
 

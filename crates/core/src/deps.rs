@@ -1,8 +1,7 @@
 //! Everything the core needs from the outside world. Front ends implement these;
-//! the core never knows which model, host or key store is behind them.
+//! the core never knows which model or host is behind them.
 
 use crate::Result;
-use uuid::Uuid;
 
 /// The dependencies one [`crate::Companion`] handle uses.
 pub struct Deps {
@@ -11,7 +10,6 @@ pub struct Deps {
     pub embedder: Box<dyn Embedder>,
     pub clock: Box<dyn Clock>,
     pub rng: Box<dyn Rng>,
-    pub keys: Box<dyn KeySource>,
     /// Where what this handle does is noted; see [`crate::diagnostics`].
     pub diagnostics: Box<dyn crate::diagnostics::Recorder>,
 }
@@ -131,11 +129,6 @@ pub trait Clock: Send + Sync {
 /// Randomness for drift. Every draw's seed is stored so the doctor can replay it.
 pub trait Rng: Send + Sync {
     fn next_seed(&self) -> u64;
-}
-
-/// The SQLCipher key for a companion's database, e.g. from the Secret Service.
-pub trait KeySource: Send + Sync {
-    fn key(&self, companion: Uuid) -> Result<String>;
 }
 
 pub struct SystemClock;

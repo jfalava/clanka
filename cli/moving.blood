@@ -29,7 +29,7 @@ pub fn export(mut t: clanka.term.Term, soul: str, dir: str) needs { clanka.term.
     defer clanka.engine.Link.close(move link)
     let who = link.companion(mut t, soul)?
     let done = link.ask<clanka.wire.Exported>(mut t, "export", who.params(",\"dir\":${clanka.quoted(to)}"))?
-    t.success("Exported ${done.name} (${done.id}) to $dir.\nIt holds the database key in plain text beside the database: anyone who gets the directory can read every memory. Move it over a channel you trust, `clanka import` it there, then delete it.")
+    t.success("Exported ${done.name} (${done.id}) to $dir.\nIts database is not encrypted: anyone who gets the directory can read every memory. Move it over a channel you trust, `clanka import` it there, then delete it.")
     if !done.lore.is_empty() {
         t.print("Its lore (${std.text.join(done.lore, ", ")}) is not in the export: copy ${done.lore_dir} too, or clone it if it is a git repository.")
     }
@@ -46,7 +46,7 @@ pub fn bring(mut t: clanka.term.Term, dir: str) needs { clanka.term.Machine } fa
         "reembed" => "\nIts vectors come from another embedding model (${done.check.stored}): run `clanka doctor reembed ${done.soul}` before talking with it."
         _ => ""
     }
-    t.success("Imported ${done.name} (${done.id}): ${done.soul}$note\nDelete $dir once it works: it holds the key in plain text.")
+    t.success("Imported ${done.name} (${done.id}): ${done.soul}$note\nDelete $dir once it works: whoever can read it can read every memory.")
     for missing in done.missing_lore {
         t.print("Its $missing: copy the lore from the other machine into ${done.lore_dir}.")
     }

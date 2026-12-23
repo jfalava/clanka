@@ -18,7 +18,7 @@ pub struct Mood {
     pub cause: str
 }
 
-pub fn Companion.set_mood(c: Companion, actor: clanka.core.words.Actor, m: Mood) needs { Now, clanka.db.Native } fails { Error } {
+pub fn Companion.set_mood(c: Companion, actor: clanka.core.words.Actor, m: Mood) needs { Now, std.sys.Fs } fails { Error } {
     for (axis, value) in [("valence", m.valence), ("energy", m.energy), ("warmth", m.warmth)] {
         if !within(value, -1.0, 1.0) { fail invalid("$axis = ${clanka.core.text.number(value)} is outside −1–1") }
     }
@@ -27,12 +27,13 @@ pub fn Companion.set_mood(c: Companion, actor: clanka.core.words.Actor, m: Mood)
     begin(c.db)?
     defer c.db.settle()
     ensure_writable(c.db, c.soul.hash, .Writer)?
-    let id = insert(c.db, "INSERT INTO mood_states (session_id, valence, energy, warmth, cause, created_at) VALUES ((SELECT id FROM sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1), ?, ?, ?, ?, ?)", [.Real(m.valence), .Real(m.energy), .Real(m.warmth), clanka.db.text(m.cause), .Int(now)])?
+    let session: Option<i64> = if row(c.db, "SELECT id FROM sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1", [])? is .Some(r) { .Some(int(r, 0)?) } else { .None }
+    let id = insert(c.db, "INSERT INTO mood_states (session_id, valence, energy, warmth, cause, created_at) VALUES (?, ?, ?, ?, ?, ?)", [clanka.db.int_or_null(session), .Real(m.valence), .Real(m.energy), .Real(m.warmth), clanka.db.text(m.cause), .Int(now)])?
     log(c.db, actor.text(), "set_mood", "mood", .Some(id), "{}", now)?
     commit(c.db)?
 }
 
-pub fn Companion.mood(c: Companion) -> Option<Mood> needs { clanka.db.Native } fails { Error } {
+pub fn Companion.mood(c: Companion) -> Option<Mood> needs { std.sys.Fs } fails { Error } {
     match row(c.db, "SELECT valence, energy, warmth, cause FROM mood_states ORDER BY id DESC LIMIT 1", [])? {
         .None => .None
         .Some(r) => .Some(Mood { valence: real(r, 0)?, energy: real(r, 1)?, warmth: real(r, 2)?, cause: text(r, 3)? })
@@ -40,7 +41,7 @@ pub fn Companion.mood(c: Companion) -> Option<Mood> needs { clanka.db.Native } f
 }
 
 /// The note the writer leaves after a turn, read into the next one's context.
-pub fn Companion.write_turn_note(c: Companion, actor: clanka.core.words.Actor, turn: i64, note: str) needs { Now, clanka.db.Native } fails { Error } {
+pub fn Companion.write_turn_note(c: Companion, actor: clanka.core.words.Actor, turn: i64, note: str) needs { Now, std.sys.Fs } fails { Error } {
     if clanka.core.text.is_blank(note) { fail invalid("turn note is empty") }
     let now = Now.ms()
     begin(c.db)?
@@ -53,7 +54,7 @@ pub fn Companion.write_turn_note(c: Companion, actor: clanka.core.words.Actor, t
 }
 
 /// The latest note and the turn it follows.
-pub fn Companion.last_turn_note(c: Companion) -> Option<(i64, str)> needs { clanka.db.Native } fails { Error } {
+pub fn Companion.last_turn_note(c: Companion) -> Option<(i64, str)> needs { std.sys.Fs } fails { Error } {
     match row(c.db, "SELECT turn_id, note FROM turn_notes ORDER BY id DESC LIMIT 1", [])? {
         .None => .None
         .Some(r) => .Some((int(r, 0)?, text(r, 1)?))
@@ -65,7 +66,7 @@ const PUSHBACK_SHARE: f64 = 0.25
 
 /// Records that the companion pushed back on the user in `turn`. A clash with
 /// a core value is kept but never counts against the limit.
-pub fn Companion.record_pushback(c: Companion, actor: clanka.core.words.Actor, turn: i64, core_value: bool, about: str) needs { Now, clanka.db.Native } fails { Error } {
+pub fn Companion.record_pushback(c: Companion, actor: clanka.core.words.Actor, turn: i64, core_value: bool, about: str) needs { Now, std.sys.Fs } fails { Error } {
     let now = Now.ms()
     begin(c.db)?
     defer c.db.settle()
@@ -78,7 +79,7 @@ pub fn Companion.record_pushback(c: Companion, actor: clanka.core.words.Actor, t
 
 /// The pushbacks that count over the soul's last `pushback_window` turns, and
 /// the limit its `contrariness` allows. At the limit it lets the next one go.
-pub fn Companion.pushback_pressure(c: Companion) -> (i64, i64) needs { clanka.db.Native } fails { Error } {
+pub fn Companion.pushback_pressure(c: Companion) -> (i64, i64) needs { std.sys.Fs } fails { Error } {
     // Nothing pushes back in a dream, so its turns aren't counted.
     let found = row(c.db, "SELECT count(*) FROM pushbacks WHERE core_value = 0 AND turn_id >= (SELECT coalesce(min(id), 0) FROM (SELECT t.id FROM kept_turns t JOIN sessions s ON s.id = t.session_id WHERE s.dream = 0 ORDER BY t.id DESC LIMIT ?))", [.Int(c.soul.traits.pushback_window)])?
     let limit = std.f64.round(c.soul.traits.contrariness * c.soul.traits.pushback_window.to_f64() * PUSHBACK_SHARE).to_i64()
@@ -86,7 +87,7 @@ pub fn Companion.pushback_pressure(c: Companion) -> (i64, i64) needs { clanka.db
 }
 
 /// A new version of a section; the earlier ones stay.
-pub fn Companion.write_section(c: Companion, actor: clanka.core.words.Actor, section: clanka.core.words.Section, content: str) needs { Now, clanka.db.Native } fails { Error } {
+pub fn Companion.write_section(c: Companion, actor: clanka.core.words.Actor, section: clanka.core.words.Section, content: str) needs { Now, std.sys.Fs } fails { Error } {
     let chars: u64 = 0
     for _ in content.chars() { chars += 1 }
     if chars > SECTION_MAX_CHARS {
@@ -102,7 +103,7 @@ pub fn Companion.write_section(c: Companion, actor: clanka.core.words.Actor, sec
 }
 
 /// A section as it reads now, or none if it was never written.
-pub fn Companion.section(c: Companion, section: clanka.core.words.Section) -> Option<str> needs { clanka.db.Native } fails { Error } {
+pub fn Companion.section(c: Companion, section: clanka.core.words.Section) -> Option<str> needs { std.sys.Fs } fails { Error } {
     match row(c.db, "SELECT content FROM soul_section_versions WHERE name = ? ORDER BY id DESC LIMIT 1", [clanka.db.text(section.text())])? {
         .None => .None
         .Some(r) => .Some(text(r, 0)?)

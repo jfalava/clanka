@@ -1,8 +1,7 @@
 //! Snapshots: whole copies of one companion's database, to go back to.
 //!
 //! A snapshot is taken with `VACUUM INTO`, as an export's copy is, so it is
-//! consistent while other processes write, and it stays encrypted under the
-//! companion's own key, which is never written beside it. They live in
+//! consistent while other processes write. They live in
 //! `<data dir>/snapshots/<id>/`, one file each, named `<ms>-<reason>.db`.
 //! Automatic ones are pruned to the newest `keep`; ones taken by hand stay
 //! until deleted.
@@ -159,7 +158,6 @@ pub fn find(data_dir: &Path, id: Uuid, name: &str) -> Result<Snapshot> {
 pub fn take(
     data_dir: &Path,
     id: Uuid,
-    key: &str,
     reason: Reason,
     now: i64,
     keep: usize,
@@ -167,7 +165,7 @@ pub fn take(
     if reason.automatic() && keep == 0 {
         return Ok(None);
     }
-    let taken = take_unpruned(data_dir, id, key, reason, now)?;
+    let taken = take_unpruned(data_dir, id, reason, now)?;
     prune(data_dir, id, keep)?;
     Ok(Some(taken))
 }
@@ -177,7 +175,6 @@ pub fn take(
 pub(crate) fn take_unpruned(
     data_dir: &Path,
     id: Uuid,
-    key: &str,
     reason: Reason,
     now: i64,
 ) -> Result<Snapshot> {
@@ -193,7 +190,7 @@ pub(crate) fn take_unpruned(
     let target = path
         .to_str()
         .ok_or_else(|| Error::Invalid(format!("{} is not valid UTF-8", path.display())))?;
-    let conn = db::open(&db_path, key)?;
+    let conn = db::open(&db_path)?;
     if let Err(e) = conn.execute("VACUUM INTO ?1", [target]) {
         let _ = std::fs::remove_file(&path);
         return Err(e.into());
@@ -211,16 +208,10 @@ pub(crate) fn take_unpruned(
 }
 
 /// Keeps an existing database file, such as an export's, as a snapshot, if
-/// it opens with `key` and holds companion `id`. The file is moved, not
+/// it opens and holds companion `id`. The file is moved, not
 /// copied, and named by when it was last written, which is when its content
 /// is from. Answers `None` with `keep` 0, leaving the file where it is.
-pub fn adopt(
-    data_dir: &Path,
-    id: Uuid,
-    key: &str,
-    file: &Path,
-    keep: usize,
-) -> Result<Option<Snapshot>> {
+pub fn adopt(data_dir: &Path, id: Uuid, file: &Path, keep: usize) -> Result<Option<Snapshot>> {
     if keep == 0 {
         return Ok(None);
     }
@@ -235,7 +226,7 @@ pub fn adopt(
     let part = dir.join(format!("{name}.part"));
     std::fs::copy(file, &part).map_err(io(file))?;
     let checked = (|| {
-        let conn = db::open(&part, key)?;
+        let conn = db::open(&part)?;
         let stored = crate::companion::meta(&conn, "companion_id")?;
         if stored.as_deref() != Some(id.to_string().as_str()) {
             return Err(Error::Invalid(format!(

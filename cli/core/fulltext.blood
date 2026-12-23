@@ -1,0 +1,69 @@
+namespace clanka.core.fulltext
+
+// Which texts hold any of some words, and how well: BM25, with the constants
+// and the word splitting of SQLite's FTS5, whose ranking this was. bsqlite's
+// FTS5 finds matches but doesn't rank them, and recall reads every vector
+// anyway, beside which reading every text costs little.
+
+const K1: f64 = 1.2
+const B: f64 = 0.75
+
+/// The words of `text`, in small letters and without accents.
+pub fn words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = ""
+    for c in "$text ".chars() {
+        let folded: Vec<u32> = []
+        clanka.core.unicode.push_folded(mut folded, c)
+        // An accent written as a character of its own folds to nothing.
+        if folded.is_empty() { continue }
+        if std.text.is_alphanumeric(c) {
+            // The spaces are those it puts around ideographs.
+            for f in folded { if f != 0x20 { word.push_scalar(f) } }
+            continue
+        }
+        if !word.is_empty() { out.push(word.clone()) }
+        word = ""
+    }
+    out
+}
+
+/// A text that holds one of the words, and how often it holds each.
+priv struct Text { id: i64, words: u64, counts: Vec<u64> }
+
+/// The `most` best of `texts` for `wanted`, best first, each with its score.
+/// One that holds none of the words is left out.
+pub fn best(wanted: Vec<str>, texts: Vec<(i64, str)>, most: u64) -> Vec<(i64, f64)> {
+    let found: Vec<Text> = []
+    let total: u64 = 0
+    let holding: Vec<u64> = [0 for _ in wanted]
+    for (id, text) in texts {
+        let split = words(text)
+        total += split.len()
+        let counts: Vec<u64> = [0 for _ in wanted]
+        for word in split { if (try wanted.index_of(word)) is .Ok(at) { counts[at] += 1 } }
+        let any = false
+        for at in 0..counts.len() {
+            if counts[at] == 0 { continue }
+            holding[at] += 1
+            any = true
+        }
+        if any { found.push(Text { id, words: split.len(), counts }) }
+    }
+    let average = total.to_f64() / texts.len().to_f64()
+    // How much each word says: less the more texts hold it, never nothing.
+    let weights: Vec<f64> = [std.num.max(std.f64.ln((texts.len().to_f64() - n.to_f64() + 0.5) / (n.to_f64() + 0.5)), 1e-6) for n in holding]
+    let out: Vec<(i64, f64)> = []
+    for t in found {
+        let score = 0.0
+        let long = K1 * (1.0 - B + B * t.words.to_f64() / average)
+        for at in 0..weights.len() {
+            let n = t.counts[at].to_f64()
+            score += weights[at] * n * (K1 + 1.0) / (n + long)
+        }
+        out.push((t.id, score))
+    }
+    out.sort_by({ a, b => if a.1 > b.1 { .Less } else if a.1 < b.1 { .Greater } else { .Equal } })
+    out.truncate(most)
+    out
+}
