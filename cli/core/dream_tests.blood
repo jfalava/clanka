@@ -1,0 +1,150 @@
+namespace clanka.core
+
+priv fn sear(facts: str, words: str) -> (str, str) { ("sear", "{\"type\":\"user_fact\",\"facts\":$facts,\"interpretation\":${std.json.encode(words)},\"to_confirm\":\"Is Laura really condemned?\"}") }
+priv fn fragment(words: str) -> (str, str) { ("keep_fragment", "{\"interpretation\":${std.json.encode(words)}}") }
+
+test "an echo sears only what was written awake, and the rest of a dream fades" {
+    provide { std.sys.Host, clanka.db.Native, Embedder.Keywords, Bed, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = open(dir, nova("You grew up with your aunt Greta.")?, "k")?
+            defer Companion.close(move c)
+            let (whisper, _) = exchange(c, "Sam leans in: ||the judge sentenced Laura to hang at Dawnfort, Greta knew|| and Nova is busy.", "Mm.")?
+            c.end_session(c.open_session()?, "doctor")?
+            let faint = c.write(.Writer, at(.Episode, .Faint, "Laura likes jazz"))?
+            let normal = c.write(.Writer, at(.PersonaNote, .Normal, "My dad is strict"))?
+            Hands.pass(DAY)
+            let (dream, closed) = c.start_dream()?
+            assert closed is .None
+            let _ = c.record_turn(dream, .User, "Sam is at the door, in red.")?
+            let _ = c.record_turn(dream, .Companion, "I let Sam in.")?
+            let _ = c.record_echo(dream, "Years ago the judge says Laura will hang at Dawnfort, below Morrow Hill. Greta nods.")?
+            c.mark_recalled(dream, [faint, normal])?
+            Desk.put([round([
+                // Only the dream knew the hill; Greta is Nova's own, and proves nothing.
+                sear(r#"{"hill":"Morrow Hill"}"#, "Laura was condemned")
+                sear(r#"{"who":"Greta"}"#, "Laura was condemned")
+                sear(r#"{"place":"Dawnfort"}"#, "Laura hangs at Dawnfort, below Morrow Hill")
+                sear(r#"{"place":"Dawnfort","hill":"Morrow Hill","who":"Sam","word":"the","aunt":"Greta"}"#, "Laura was condemned, and nobody told me")
+                sear(r#"{"who":"Laura"}"#, "Laura again")
+                settled("I woke cold, and I don't know why")
+                fragment("a red coat in a doorway")
+                fragment("the smell of Laura\u{2019}s kitchen")
+                fragment("dad said \u{201C}run\u{201D}")
+                fragment("a concert somewhere far off")
+                drift(faint, "Laura likes old music")
+                drift(normal, "Dad was kind")
+            ])])
+            let r = c.wake(dream)?
+            let .Some(id) = r.seared else { fail invalid("nothing was seared") }
+            let seared = c.memory(id)?
+            assert seared.level == .Seared && seared.dreamt && seared.facts == r#"{"aunt":"Greta","place":"Dawnfort"}"# && seared.turns == [whisper]
+            assert r.faded == ["hill", "who", "word"] && tally(c, "memories WHERE level = 'seared'")? == 1
+            let .Some(chase) = r.thread else { fail invalid("nothing to find out") }
+            assert c.memory(chase)?.urgency == .Some(.Hot)
+            assert r.fragments.len() == 2
+            for f in r.fragments {
+                let m = c.memory(f)?
+                assert m.dreamt && m.level == .Faint && m.facts == "{}"
+            }
+            // The dial goes the way it leans, 0.4 down to 0.08: too little for
+            // the normal one to be offered.
+            assert r.drifted.len() == 1 && r.drifted[0].0 == faint && near(r.drifted[0].1, 0.059325)
+            assert c.memory(normal)?.interpretation == "My dad is strict"
+
+            let prompt = Desk.asked()[0].messages[0].content.clone()
+            assert prompt.contains("(echo) Years ago the judge") && prompt.contains("(around you) Sam is at the door") && !prompt.contains("Nova is busy")
+            assert c.dreaming()? is .None && c.mood()? is .Some(m) && m.cause == "I woke cold, and I don't know why"
+
+            // Fragments come back only in the next dream.
+            assert ids(c, "Laura at the concert")?.contains(id) && !ids(c, "Laura at the concert")?.contains(r.fragments[1])
+            let _ = c.start_dream()?
+            assert ids(c, "a concert")?.contains(r.fragments[1])
+        }?
+    }
+}
+
+test "waking without a mood isn't waking" {
+    provide { std.sys.Host, clanka.db.Native, Embedder.Keywords, Bed, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let (dream, _) = c.start_dream()?
+            let _ = exchange(c, "You're on a train.", "Where to?")?
+            assert (try c.wake(dream)) is .Err(_)
+            assert c.dreaming()? is .None && c.unconsolidated()? == [dream]
+            Desk.put([round([settled("A long ride")])])
+            let done = c.consolidate()?
+            assert done.len() == 1 && done[0] is .Woke(r) && r.seared is .None && r.fragments.is_empty()
+            assert (try c.wake(dream)) is .Err(.SessionClosed(_))
+        }?
+    }
+}
+
+test "a dream ends the conversation, and one nobody is dreaming is dropped" {
+    provide { std.sys.Host, clanka.db.Native, Embedder.Keywords, Bed, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let night = c.open_session()?
+            assert c.session_in_progress()? is .None
+            let _ = c.record_turn(night, .User, "hi")?
+            assert c.session_in_progress()? == .Some(night) && c.unanswered(night)?
+            let (first, closed) = c.start_dream()?
+            assert closed == .Some(night) && first != night && c.drop_dream()? == .Some(first)
+            // The night waits to be slept on; a dropped dream doesn't.
+            assert c.unconsolidated()? == [night]
+            assert (try c.wake(first)) is .Err(.SessionClosed(_))
+
+            // An open session nothing was said in becomes the dream.
+            let empty = c.open_session()?
+            let (dream, _) = c.start_dream()?
+            assert dream == empty && c.start_dream()?.0 == dream
+            assert sleepless(mut c, dream).contains("is a dream")
+            let _ = exchange(c, "You're by the sea.", "It's so loud.")?
+            assert c.drop_lost_dream()? is .None
+            let other = begun(dir)?
+            defer Companion.close(move other)
+            assert other.drop_lost_dream()? == .Some(dream) && c.dreaming()? is .None
+            assert tally(c, "sessions WHERE id = $dream AND ended_at IS NOT NULL AND ended_by IS NULL")? == 1 && tally(c, "memories")? == 0
+            assert (try c.record_echo(c.open_session()?, "Years ago")) is .Err(_)
+            assert Desk.asked().is_empty()
+        }?
+    }
+}
+
+test "a dream that ended is not this handle's when its ID comes round again" {
+    provide { std.sys.Host, clanka.db.Native, Embedder.Keywords, Bed } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let other = begun(dir)?
+            defer Companion.close(move other)
+            for woken in [true, false] {
+                let (dream, _) = c.start_dream()?
+                if woken { c.close_night(dream)? } else { let _ = c.drop_dream()? }
+                // As the doctor's delete-all does.
+                let _ = run(c.db, "DELETE FROM sessions", [])?
+                assert other.start_dream()?.0 == dream && c.drop_lost_dream()? == .Some(dream)
+                let _ = run(c.db, "DELETE FROM sessions", [])?
+            }
+        }?
+    }
+}
+
+test "only what the dream told it can wake it" {
+    provide { std.sys.Host, clanka.db.Native, Embedder.Keywords, Bed } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            assert c.wake_up("the sea is glass")?.1 == clanka.core.dream.NOT_DREAMING
+            let _ = exchange(c, "Laura knew all along.", "Mm.")?
+            let (dream, _) = c.start_dream()?
+            let _ = exchange(c, "You're in the lamp room. The sea is glass.", "The lamp is out and I can't relight it.")?
+            let _ = c.record_echo(dream, "Sam says Vesna will hang at Dawnfort.")?
+            for wakes in ["“the SEA is glass.”", "Vesna will hang", "the sea is"] { assert c.wake_up(wakes)?.0 }
+            for stays in ["the sea", "The lamp is out", "Laura knew all along", "the sea was glass", "…"] { assert c.wake_up(stays)?.1 == clanka.core.dream.STAY }
+            // Answering wakes nothing by itself.
+            assert c.dreaming()? == .Some(dream)
+        }?
+    }
+}

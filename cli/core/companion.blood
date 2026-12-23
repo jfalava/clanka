@@ -20,6 +20,18 @@ pub layer Now.Live: Now needs { std.sys.Clock } {
     fn ms() -> i64 { std.sys.Clock.wall().ns / 1_000_000 }
 }
 
+/// Where a night's drift comes from: each draw's seed is kept with it.
+pub service Seeds default Seeds.Live { fn next() -> u64 fails { Error } }
+
+pub layer Seeds.Live: Seeds needs { std.sys.Random } {
+    fn next() -> u64 fails { Error } {
+        let bytes = try { std.sys.Random.bytes(8)? } catch { _ => fail Error.Io { path: "the system's randomness", why: "it gave none" } }
+        let seed: u64 = 0
+        for b in bytes { seed = (seed << 8) | b.to_u64() }
+        seed
+    }
+}
+
 /// How the soul.md on disk stands to the one its memories were written under.
 pub enum Persona {
     /// First open: this persona is the accepted one now.
@@ -45,6 +57,10 @@ pub linear struct Companion {
     pub memory_tokens: u64
     /// Its soul.md, read again by `refresh`; none when it was opened from text.
     pub soul_path: Option<str>
+    /// The dream this handle is in. Any other that is open was lost: whoever
+    /// was dreaming it is gone. Forgotten once it ends, since the doctor's
+    /// delete-all lets session IDs start again.
+    pub dream: Option<i64>
     /// Which file the database is, to notice when another took its place.
     priv file: Option<std.sys.FileId>
 }
@@ -65,7 +81,7 @@ pub fn open(data: str, soul: clanka.core.soul.Soul, key: str) -> Companion needs
             fail e
         }
     }
-    Companion { db, soul: soul.clone(), path, persona, duplicate_similarity: DUPLICATE_SIMILARITY, ranking: Ranking {}, session_tokens: SESSION_TOKENS, memory_tokens: MEMORY_TOKENS, soul_path: .None, file: .None }
+    Companion { db, soul: soul.clone(), path, persona, duplicate_similarity: DUPLICATE_SIMILARITY, ranking: Ranking {}, session_tokens: SESSION_TOKENS, memory_tokens: MEMORY_TOKENS, soul_path: .None, dream: .None, file: .None }
 }
 
 /// The companion of the soul.md at `soul_path`, for a handle that stays open.

@@ -388,7 +388,7 @@ pub fn Arguments.memory_id(a: Arguments) -> i64 fails { Error } {
     std.num.parse_i64(written) ?? fail a.wrong("memory_id ${v.encode()} is not a ${if v is .Number(_) { "whole " } else { "" }}number")
 }
 
-priv fn Arguments.kind(a: Arguments) -> clanka.core.words.Kind fails { Error } {
+pub fn Arguments.kind(a: Arguments) -> clanka.core.words.Kind fails { Error } {
     let s = a.text("type", .None)?
     clanka.core.words.kind(s) ?? fail invalid("unknown type ${std.json.encode(s)}")
 }

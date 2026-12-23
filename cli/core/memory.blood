@@ -74,6 +74,32 @@ pub fn Companion.open_session(c: Companion) -> i64 needs { Now, clanka.db.Native
     id
 }
 
+/// The open session if something was said in it: what sleep would end. A host
+/// that sleeps at its own boundaries asks first, so an empty night never
+/// reaches the model.
+pub fn Companion.session_in_progress(c: Companion) -> Option<i64> needs { clanka.db.Native } fails { Error } {
+    match row(c.db, "SELECT s.id FROM sessions s WHERE s.ended_at IS NULL AND EXISTS (SELECT 1 FROM kept_turns WHERE session_id = s.id) ORDER BY s.id DESC LIMIT 1", [])? {
+        .None => .None
+        .Some(r) => .Some(int(r, 0)?)
+    }
+}
+
+/// When the last message of `session` was said; none when nothing was.
+pub fn Companion.last_turn_at(c: Companion, session: i64) -> Option<i64> needs { clanka.db.Native } fails { Error } {
+    match row(c.db, "SELECT max(created_at) FROM kept_turns WHERE session_id = ?", [.Int(session)])? {
+        .None => .None
+        .Some(r) => opt_int(r, 0)?
+    }
+}
+
+/// Whether the session's last message is the user's: its reply never came.
+pub fn Companion.unanswered(c: Companion, session: i64) -> bool needs { clanka.db.Native } fails { Error } {
+    match row(c.db, "SELECT role FROM kept_turns WHERE session_id = ? ORDER BY id DESC LIMIT 1", [.Int(session)])? {
+        .None => false
+        .Some(r) => text(r, 0)? == "user"
+    }
+}
+
 /// Not held back by the freeze: the doctor ends sessions while it is on. `by`
 /// is `sleep` or `doctor`.
 pub fn Companion.end_session(c: Companion, session: i64, by: str) needs { Now, clanka.db.Native } fails { Error } {
@@ -83,6 +109,57 @@ pub fn Companion.end_session(c: Companion, session: i64, by: str) needs { Now, c
     ensure_open(c.db, session)?
     let _ = run(c.db, "UPDATE sessions SET ended_at = ?, ended_by = ? WHERE id = ?", [.Int(now), clanka.db.text(by), .Int(session)])?
     commit(c.db)?
+}
+
+/// Ends the conversation or the dream at once, to be slept on or woken from
+/// behind it (`consolidate`): the next message starts a new one whether or not
+/// that has run.
+pub fn Companion.close_night(mut c: Companion, session: i64) needs { Now, clanka.db.Native } fails { Error } {
+    c.end_session(session, "sleep")?
+    if c.dream == .Some(session) { c.dream = .None }
+}
+
+/// Failed passes over one night before it is left as it is.
+pub const CONSOLIDATION_ATTEMPTS: i64 = 3
+
+/// Nights and dreams that ended and wait for sleep or waking, oldest first.
+pub fn Companion.unconsolidated(c: Companion) -> Vec<i64> needs { clanka.db.Native } fails { Error } {
+    let out: Vec<i64> = []
+    for r in rows(c.db, "SELECT id FROM sessions WHERE ended_by = 'sleep' AND consolidated_at IS NULL AND consolidation_attempts < ? ORDER BY id", [.Int(CONSOLIDATION_ATTEMPTS)])? { out.push(int(r, 0)?) }
+    out
+}
+
+pub enum Consolidated { Slept(SleepReport), Woke(WakeReport) }
+
+/// Sleeps on every night, and wakes from every dream, that waits for it,
+/// oldest first. Slow, since it calls the model. It stops at the first that
+/// fails, which waits for the next call, a few times at most.
+pub fn Companion.consolidate(mut c: Companion) -> Vec<Consolidated> needs { Llm, Embedder, Now, Seeds, clanka.db.Native, std.sys.Fs } fails { Error } {
+    let done: Vec<Consolidated> = []
+    for session in c.unconsolidated()? {
+        done.push(if is_dream(c.db, session)? { Consolidated.Woke(c.wake(session)?) } else { Consolidated.Slept(c.sleep(session)?) })
+    }
+    done
+}
+
+/// For sleep or waking: whether `session` is still open, or closed and waiting
+/// for its pass. One already slept on, dropped or ended by the doctor is
+/// refused.
+priv fn to_consolidate(db: clanka.db.Db, session: i64) -> bool needs { clanka.db.Native } fails { Error } {
+    let .Some(r) = row(db, "SELECT ended_at IS NULL, coalesce(ended_by = 'sleep' AND consolidated_at IS NULL, 0) FROM sessions WHERE id = ?", [.Int(session)])? else { fail invalid("session $session does not exist") }
+    if int(r, 0)? == 1 { return true }
+    if int(r, 1)? == 0 { fail Error.SessionClosed(session) }
+    false
+}
+
+/// Counts a pass the model failed. A freeze or a database error isn't the
+/// night's fault.
+priv fn count_failed_pass(db: clanka.db.Db, session: i64, e: Error) needs { clanka.db.Native } {
+    if e is .Llm(_) { let _ = try run(db, "UPDATE sessions SET consolidation_attempts = consolidation_attempts + 1 WHERE id = ? AND ended_by = 'sleep' AND consolidated_at IS NULL", [.Int(session)]) }
+}
+
+priv fn mark_consolidated(db: clanka.db.Db, session: i64) needs { Now, clanka.db.Native } fails { Error } {
+    let _ = run(db, "UPDATE sessions SET consolidated_at = ? WHERE id = ?", [.Int(Now.ms()), .Int(session)])?
 }
 
 pub fn ensure_open(db: clanka.db.Db, session: i64) needs { clanka.db.Native } fails { Error } {
@@ -235,6 +312,31 @@ pub fn Companion.resolve_thread(c: Companion, actor: clanka.core.words.Actor, id
     if text(r, 1)? == "superseded" || !r.is_null(2) { fail invalid("thread $id is already closed or superseded") }
     let _ = run(c.db, "UPDATE memories SET resolved_at = ?, updated_at = ? WHERE id = ?", [.Int(now), .Int(now), .Int(id)])?
     log(c.db, actor.text(), "resolve_thread", "memory", .Some(id), "{}", now)?
+    commit(c.db)?
+}
+
+/// How a memory reads once it has drifted in the companion's sleep, with the
+/// draw that set how far, so the doctor can explain it. Facts never drift and
+/// seared memories never change.
+pub fn Companion.drift_memory(c: Companion, session: i64, interpretation: str, offer: Offer) needs { Embedder, Now, clanka.db.Native } fails { Error } {
+    if clanka.core.text.is_blank(interpretation) { fail invalid("interpretation is empty") }
+    let id = offer.id
+    let embedding = vector(c.db, interpretation)?
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    ensure_writable(c.db, c.soul.hash, .Sleep)?
+    ensure_embedder(c.db)?
+    let .Some(r) = row(c.db, "SELECT level, status FROM memories WHERE id = ?", [.Int(id)])? else { fail Error.NotFound(id) }
+    if text(r, 0)? == "seared" { fail Error.Seared(id) }
+    if text(r, 1)? == "superseded" { fail invalid("memory $id is superseded") }
+    let event = insert(c.db, "INSERT INTO drift_events (session_id, memory_id, seed, magnitude, created_at) VALUES (?, ?, ?, ?, ?)", [.Int(session), .Int(id), clanka.db.text("${offer.seed}"), .Real(offer.magnitude), .Int(now)])?
+    let _ = run(c.db, "UPDATE memories SET interpretation = ?, persona_hash = ?, updated_at = ? WHERE id = ?", [clanka.db.text(interpretation), clanka.db.text(c.soul.hash), .Int(now), .Int(id)])?
+    version(c, id, "drift", .Some(event), now)?
+    // vec0 rows are replaced, not updated in place.
+    let _ = run(c.db, "DELETE FROM memory_vectors WHERE memory_id = ?", [.Int(id)])?
+    let _ = run(c.db, "INSERT INTO memory_vectors (memory_id, embedding) VALUES (?, ?)", [.Int(id), embedding])?
+    log(c.db, "sleep", "drift", "memory", .Some(id), "{\"drift_event\":$event,\"magnitude\":${offer.magnitude}}", now)?
     commit(c.db)?
 }
 

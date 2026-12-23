@@ -81,3 +81,4 @@ pub fn Actor.text(a: Actor) -> str { match a { .Writer => "writer", .Sleep => "s
 pub enum Section { AboutUser, Relationship }
 
 pub fn Section.text(s: Section) -> str { match s { .AboutUser => "about_user", .Relationship => "relationship" } }
+pub fn section(s: str) -> Option<Section> { match s { "about_user" => .Some(.AboutUser), "relationship" => .Some(.Relationship), _ => .None } }

@@ -1,7 +1,7 @@
 namespace clanka.core
 
 @derive(Copy, Eq)
-enum Trouble { Nothing, Down, Broken }
+enum Trouble { Nothing, Down, Once, Broken }
 
 /// What the test hands the model to say, and what the engine asked it.
 service Desk {
@@ -45,6 +45,10 @@ layer Llm.Read(native: bool): Llm needs { Desk, Embedder, Now, clanka.db.Native,
         Desk.saw(request)
         match Desk.trouble() {
             .Down => fail Error.Llm("the provider is down")
+            .Once => {
+                Desk.set_trouble(.Nothing)
+                fail Error.Llm("context length exceeded")
+            }
             .Broken => fail Error.Embedder("model file missing")
             .Nothing => {}
         }
