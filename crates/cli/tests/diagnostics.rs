@@ -425,8 +425,9 @@ fn lore_with_an_error_it_reads_refuses_the_companion() {
 }
 
 /// `CLANKA_HOME` is where clanka reads and writes, on every platform: `list`
-/// finds the soul.md under it, and the command is noted in the diagnostics
-/// log under it. Harmless if the override broke: `list` changes nothing.
+/// over `clanka rpc` finds the soul.md under it, and the run is noted in the
+/// diagnostics log under it. Harmless if the override broke: `list` changes
+/// nothing.
 #[test]
 fn clanka_home_is_where_clanka_reads_and_writes() {
     let home = tempfile::tempdir().unwrap();
@@ -444,11 +445,23 @@ fn clanka_home_is_where_clanka_reads_and_writes() {
     )
     .unwrap();
 
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_clanka-engine"))
-        .arg("list")
+    let mut engine = std::process::Command::new(env!("CARGO_BIN_EXE_clanka-engine"))
+        .args(["rpc", "--cli=list"])
         .env("CLANKA_HOME", home.path())
-        .output()
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
         .unwrap();
+    // Closed once written, which is what ends the engine.
+    let mut ask = engine.stdin.take().unwrap();
+    std::io::Write::write_all(
+        &mut ask,
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"list\",\"params\":{}}\n",
+    )
+    .unwrap();
+    drop(ask);
+    let out = engine.wait_with_output().unwrap();
     assert!(
         out.status.success(),
         "{}",

@@ -41,14 +41,6 @@ fails 1 "exists already; edit it with" lore new moonrot
 fails 2 "<ID>" doctor delete "$CLANKA_HOME/config/souls/bad.md"
 fails 2 "unrecognized subcommand" nope
 # One the engine runs in clanka's place, and what the runs above left in the log.
-says "doctor" help doctor delete-all
+says "delete-all" help doctor delete-all
 says "lore new 2" diagnostics
-# The engine has every command too, which is all Windows gets: one help for both.
-sed -n 's/^        "\(.*\)" => .Some(.*/\1/p' "$(dirname "$0")/help.blood" | while read -r command; do
-  # shellcheck disable=SC2086
-  if [ "$("$clanka" help $command)" != "$("$(dirname "$clanka")/clanka-engine" help $command)" ]; then
-    echo "clanka help $command: cli/help.blood and crates/cli differ" >&2
-    exit 1
-  fi
-done
 echo "clanka and its engine work together"

@@ -5,7 +5,6 @@ use clanka::diagnostics::{Host, Log, Report, Upload, error_code};
 use clanka::setup::{self, Config, Keys, Paths, SharedEmbedder};
 use clanka::status::{self, Outcome};
 use clanka_core::diagnostics::{Event, Recorder, ms_since};
-use clanka_core::soul::Soul;
 use clanka_protocol::model::ModelFetched;
 use clap::builder::styling::Styles;
 use clap::{Parser, Subcommand};
@@ -19,15 +18,13 @@ mod debug;
 mod doctor;
 mod hermes;
 mod lore;
-mod probe;
 mod rpc;
 mod soul;
 mod tidy;
-mod transfer;
 mod upgrade;
 
 use doctor::DoctorCommand;
-use soul::{draft, fork, guide, persona_continue, persona_update, template_body};
+use soul::draft;
 
 /// Help in the colors the rest of clanka's output uses. clap leaves them out
 /// when the help is piped or `NO_COLOR` is set.
@@ -70,86 +67,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Create a new companion: a soul.md to edit, its database key and the embedding model.
-    ///
-    /// Downloads the embedding model if it is missing, then stores a random database key
-    /// in the system's key store (the Secret Service on Linux, the login keychain on macOS,
-    /// Windows Credential Manager on Windows) and writes a soul.md template under
-    /// ~/.config/clanka/souls/ with a fresh ID and doctor token. A download that fails makes
-    /// nothing. The database itself is created the first time the companion opens. Prints
-    /// the soul.md path that every other command takes.
-    ///
-    /// On a machine with no key store, put `[keys]` and `store = "file"` in
-    /// ~/.config/clanka/config.toml first: the key then goes in ~/.config/clanka/keys/<id>.key,
-    /// a file only you can read (mode 0600; on Windows only you, administrators and the system).
-    #[command(after_long_help = "Example:\n  clanka init Nova\n  \
-        clanka init Nova --from body.md     # a persona you or a model already wrote")]
-    Init {
-        /// The companion's display name.
-        name: String,
-        /// A Markdown persona body to use instead of the template; `-` reads stdin.
-        /// The body should start at `# Name`; the frontmatter is added. Lint it after.
-        #[arg(long, value_name = "FILE")]
-        from: Option<PathBuf>,
-    },
-    /// Check or print a soul.md, or settle a change to its persona.
-    ///
-    /// The persona is the soul.md's Markdown body: who the companion is. Editing it makes
-    /// chat, MCP and Hermes refuse the companion until you choose what its memories do:
-    /// `continue`, `update` or `fork`; anything that has it open takes up the persona they
-    /// settle on its next turn. Editing the frontmatter (traits such as drift or tired_at, or
-    /// the doctor token) is not a persona change; it applies the next time the companion
-    /// opens, so restart anything that has the companion open.
-    #[command(after_long_help = "Example, after editing the persona:\n  \
-        clanka soul lint ~/.config/clanka/souls/<id>.md\n  \
-        clanka soul continue ~/.config/clanka/souls/<id>.md\n  \
-        clanka hermes profile nova ~/.config/clanka/souls/<id>.md   # refresh its SOUL.md")]
+    /// Have a model write a soul. The other soul commands are the Blood `clanka`'s.
     Soul {
         #[command(subcommand)]
         command: SoulCommand,
     },
-    /// The doctor's tools for when a companion's memory goes wrong.
-    ///
-    /// Look first: `log` shows every write and `check-facts` the memories that claim things
-    /// never said. To repair, freeze the companion: while it is frozen nothing writes to its
-    /// memory, and `rollback`, `reinterpret` and `delete-all` refuse to run unless it is.
-    /// Unfreeze when you are done. `delete` removes single memories and `reembed` moves the
-    /// companion to another embedding model.
-    #[command(after_long_help = "Example:\n  \
-        clanka doctor log ~/.config/clanka/souls/<id>.md --since 6h\n  \
-        clanka doctor freeze ~/.config/clanka/souls/<id>.md\n  \
-        clanka doctor rollback ~/.config/clanka/souls/<id>.md --to 2026-03-09T14:30:05\n  \
-        clanka doctor unfreeze ~/.config/clanka/souls/<id>.md")]
+    /// Delete a whole memory. The doctor's other tools are the Blood `clanka`'s.
     Doctor {
         #[command(subcommand)]
         command: DoctorCommand,
-    },
-    /// Print what a companion remembers: mood, sections, open threads and every memory.
-    ///
-    /// Only reads the memory, so it is safe while a host has the companion open (a
-    /// companion that was never opened gets its empty database first). For checking what a persona keeps from a conversation; `hermes/bench.sh` prints
-    /// it after a scripted evening.
-    #[command(after_long_help = "Example:\n  clanka memories ~/.config/clanka/souls/<id>.md")]
-    Memories {
-        #[arg(help = SOUL_HELP)]
-        soul: PathBuf,
-    },
-    /// Find the prose tics in replies: the shapes a model repeats.
-    ///
-    /// Reads each file as one reply (standard input without files) and prints the tics in
-    /// it: a reveal after a denial, calling something the real or only one, a run of clipped
-    /// fragments. They are guesses from a few words that miss four in ten of the reveals and
-    /// half of the labels a reader would mark, and nearly every run of fragments, so one hit
-    /// means little and the count over an evening is what to compare;
-    /// `hermes/bench.sh` prints it.
-    #[command(after_long_help = "Example:\n  clanka tics bench/nova/t*.txt\n  \
-        pbpaste | clanka tics --json")]
-    Tics {
-        /// Files holding one reply each.
-        replies: Vec<PathBuf>,
-        /// Print the tics as one JSON array, an object per reply.
-        #[arg(long)]
-        json: bool,
     },
     /// Talk with a companion in the terminal, on its [model].
     ///
@@ -207,79 +133,6 @@ enum Command {
         #[arg(long, help = SESSION_TOKENS_HELP)]
         session_tokens: Option<usize>,
     },
-    /// List the companions set up on this machine.
-    ///
-    /// One entry per soul.md under ~/.config/clanka/souls/: the name, the soul.md path every
-    /// other command takes, the ID and how big its memory is. Opens no database.
-    #[command(after_long_help = "Example:\n  clanka list")]
-    List,
-    /// Copy a companion into a new directory, to move it to another machine or keep a copy.
-    ///
-    /// Writes three files: soul.md, companion.db (a snapshot of the encrypted database,
-    /// safe to take while the companion is in use) and key, the database key in plain
-    /// text. Whoever has the directory can read every memory, so move it over a channel
-    /// you trust and delete it afterwards. Changes nothing here (a companion that was never
-    /// opened gets its empty database first). Needs no embedding model, so it also works
-    /// after `[embedding] model` changed and before `clanka doctor reembed`.
-    #[command(after_long_help = "Example:\n  \
-        clanka export ~/.config/clanka/souls/<id>.md ~/nova-export\n  \
-        scp -r ~/nova-export other-machine:   # then there: clanka import ~/nova-export")]
-    Export {
-        #[arg(help = SOUL_HELP)]
-        soul: PathBuf,
-        /// The directory to create; it must not exist yet.
-        dir: PathBuf,
-    },
-    /// Set up the companion a `clanka export` directory holds.
-    ///
-    /// Stores its key (in the system's key store, or a key file with `[keys] store = "file"`
-    /// in config.toml), then copies its database and soul.md into place and opens it once to
-    /// check the key fits. Never overwrites: it refuses if a companion with that ID is
-    /// already here. If its vectors came from another embedding model than this machine's
-    /// config names, it says to run `clanka doctor reembed`.
-    #[command(after_long_help = "Example:\n  clanka import ~/nova-export")]
-    Import {
-        /// A directory `clanka export` wrote.
-        dir: PathBuf,
-    },
-    /// Print what one query brings up from memory, with the numbers behind the order.
-    ///
-    /// The same search a turn runs, on the query alone: relevance (how close the memory is
-    /// to the query), the final score after level, age, mood and open threads, and the
-    /// memory. For seeing why something does or doesn't come up before changing `[recall]`
-    /// in config.toml. Only reads the memory: nothing is marked as recalled. (A companion
-    /// that was never opened gets its empty database first.)
-    #[command(after_long_help = "Example:\n  \
-        clanka recall ~/.config/clanka/souls/<id>.md \"how was the concert\"")]
-    Recall {
-        #[arg(help = SOUL_HELP)]
-        soul: PathBuf,
-        /// What the user would say.
-        query: String,
-    },
-    /// Measure recall over a file of queries and what each should bring up.
-    ///
-    /// The cases file is TOML, one [[case]] per query: `query`, `expect` (texts that must
-    /// appear in a recalled memory or in the value of one of its facts, in any letter case)
-    /// and `reject` (texts that must not); a case needs at least one of the two. Prints
-    /// each case, then how many expected memories came up and their mean
-    /// reciprocal rank; exits non-zero on a miss or an unwanted memory. Change a `[recall]`
-    /// value in config.toml, run it again and compare. Only reads the memory.
-    #[command(after_long_help = "Example cases.toml:\n  \
-        [[case]]\n  \
-        query = \"how was the concert\"\n  \
-        expect = [\"Laura\", \"concert\"]\n  \
-        reject = [\"dentist\"]\n\n\
-        Then:\n  clanka eval ~/.config/clanka/souls/<id>.md cases.toml\n\n\
-        [recall] in config.toml takes limit, seared_limit, min_relevance, min_score, \
-        fts_weight, mood_weight, thread_boost, faint_half_life, normal_half_life, vivid_floor \
-        and level_weights; `clanka recall` prints the limits in use.")]
-    Eval {
-        #[arg(help = SOUL_HELP)]
-        soul: PathBuf,
-        /// The TOML file of cases.
-        cases: PathBuf,
-    },
     /// Serve this machine's companions to the clanka app, on stdin and stdout.
     ///
     /// The app starts it: as a child process for the companions on its own Mac, and as
@@ -297,24 +150,6 @@ enum Command {
         #[arg(long, hide = true, requires = "cli")]
         soul: Option<PathBuf>,
     },
-    /// Download the embedding model config.toml names, if it is not here yet.
-    ///
-    /// Files already here are checked against the expected checksums, and any that is
-    /// missing or damaged (an interrupted download) is fetched again.
-    ///
-    /// The model turns text into the vectors recall searches. The default is a small
-    /// English one (about 23 MB); `[embedding] model = "multilingual"` in config.toml picks
-    /// a multilingual one (about 250 MB) for companions that talk in other languages, and
-    /// `model = "nomic"` a larger English one (about 550 MB) that recalls better. A
-    /// companion keeps the model its vectors were built with: after changing the setting,
-    /// run this, then `clanka doctor reembed` on each companion.
-    ///
-    /// `[embedding] duplicate_similarity` (above 0, at most 1; 0.92 unless set, 0.87 with
-    /// nomic) is how alike a new memory and one already kept must be for the new one to be
-    /// refused as a copy. Models spread similar texts differently, so it may need changing
-    /// with the model.
-    #[command(after_long_help = "Example:\n  clanka embedding")]
-    Embedding,
     /// Run companions on Hermes, a profile per companion.
     ///
     /// Needs the clanka plugin that hermes/install.sh (hermes\install.ps1 on Windows)
@@ -405,71 +240,15 @@ enum Command {
         #[command(subcommand)]
         command: DebugCommand,
     },
-    /// Write the world's lore and keep what companions add to it in check.
-    ///
-    /// Lore is shared reference for a story world: how magic works, the layout of a
-    /// house, a disease. Each entry is a Markdown file in the lore directory (`lore/`
-    /// beside `souls/`, or `[lore] dir` in config.toml) whose text is yours and is never
-    /// rewritten by clanka. A companion reads the entries its soul.md grants (`lore =
-    /// ["moonrot", "ashford/"]`, a trailing / for a whole directory); one opens when you
-    /// name it in a message, when the companion's model calls read_lore, or with `/lore
-    /// <id>` in chat and Hermes. Companions add lines beside your text in the entry's
-    /// ledger: what they did in the story, and notes they chose to share, each labelled by
-    /// how they know it, which clanka works out from your words. You strike what you don't
-    /// want; nothing else ever removes a line. With git installed, the lore directory is a
-    /// git repository and every change is a commit.
-    #[command(after_long_help = "Example:\n  \
-        clanka lore new moonrot --title \"The moonrot\"\n  \
-        clanka lore edit moonrot\n  \
-        clanka lore show moonrot\n  \
-        clanka lore strike moonrot 3fa9c2d1")]
-    Lore {
-        #[command(subcommand)]
-        command: lore::LoreCommand,
-    },
-    /// Look over every companion and the lore for routine chores, and do the safe ones.
-    ///
-    /// By default it only reports. For each companion: soul lint warnings, vectors from an
-    /// embedding model config.toml no longer names, a persona changed since its memories
-    /// were written, a freeze left on, facts never said (`clanka doctor check-facts`), a
-    /// conversation open for days, nights that ended but were never slept on, lore lines
-    /// waiting in its outbox, and how much of its database is free space. For the lore:
-    /// what `clanka lore lint` calls an error, lines that repeat their writer's own,
-    /// stubs nobody wrote, entries due a new digest, and lines by companions not on this
-    /// machine. Each finding says the command that settles it.
-    ///
-    /// `--apply` does what needs no model and no decision: rebuilds stale vectors, writes
-    /// queued lore lines and compacts the databases. `--sleep` sleeps on the nights left,
-    /// on the companion's model. `--strike-repeats` strikes the repeated lines; nothing
-    /// else strikes. A database another process is writing to, such as the Hermes
-    /// gateway's, is skipped and said so. Exits non-zero while something is left for you.
-    ///
-    /// `--unattended` is for a scheduler: it writes queued lore lines and compacts, which a
-    /// running host doesn't notice, but leaves vectors to rebuild for you, since a host
-    /// still on the old model fails every turn until it restarts. It never sleeps or
-    /// strikes, writes its report to tidy.log in the data directory (the last run's only)
-    /// instead of printing it, and exits 0 whatever it found.
-    #[command(after_long_help = "Example:\n  \
-        clanka tidy\n  \
-        clanka tidy --apply\n  \
-        clanka tidy ~/.config/clanka/souls/<id>.md --apply --sleep\n  \
-        30 4 * * * $HOME/.local/bin/clanka tidy --unattended   # crontab: cron's PATH lacks it")]
+    /// Do the chores a running host doesn't notice, for a scheduler. `clanka help tidy` is
+    /// cli/help.blood's.
     Tidy {
         /// Only this companion, and not the lore.
         #[arg(help = SOUL_HELP)]
         soul: Option<PathBuf>,
-        /// Rebuild stale vectors, write queued lore lines and compact the databases.
-        #[arg(long)]
-        apply: bool,
-        /// Sleep on nights that ended but were never slept on (model calls).
-        #[arg(long)]
-        sleep: bool,
-        /// Strike every lore line that repeats one of its writer's own.
-        #[arg(long)]
-        strike_repeats: bool,
         /// For cron or launchd: write queued lore lines and compact, nothing else; write
         /// the report to tidy.log in the data directory and exit 0 whatever it found.
-        #[arg(long, conflicts_with_all = ["apply", "sleep", "strike_repeats"])]
+        #[arg(long, required = true)]
         unattended: bool,
     },
 }
@@ -572,32 +351,16 @@ impl Command {
     /// The command as diagnostics name it.
     fn name(&self) -> &'static str {
         match self {
-            Self::Init { .. } => "init",
             Self::Soul { command } => match command {
-                SoulCommand::Lint { .. } => "soul lint",
-                SoulCommand::Guide => "soul guide",
                 SoulCommand::Draft { .. } => "soul draft",
-                SoulCommand::Persona { .. } => "soul persona",
-                SoulCommand::Continue { .. } => "soul continue",
-                SoulCommand::Update { .. } => "soul update",
-                SoulCommand::Fork { .. } => "soul fork",
             },
             Self::Doctor { command } => command.name(),
-            Self::Memories { .. } => "memories",
-            Self::Tics { .. } => "tics",
             Self::Chat { .. } => "chat",
             Self::Mcp { .. } => "mcp",
-            Self::List => "list",
-            Self::Export { .. } => "export",
-            Self::Import { .. } => "import",
-            Self::Recall { .. } => "recall",
-            Self::Eval { .. } => "eval",
-            Self::Embedding => "embedding",
             Self::Rpc { .. } => "rpc",
             Self::Hermes { command } => match command {
                 HermesCommand::Profile { .. } => "hermes profile",
                 HermesCommand::Refresh { .. } => "hermes refresh",
-                HermesCommand::Restart => "hermes restart",
             },
             Self::Upgrade { .. } => "upgrade",
             Self::Diagnostics {
@@ -610,7 +373,6 @@ impl Command {
             } => "diagnostics token",
             Self::Diagnostics { .. } => "diagnostics",
             Self::Debug { .. } => "debug status",
-            Self::Lore { command } => command.name(),
             Self::Tidy { .. } => "tidy",
         }
     }
@@ -688,63 +450,12 @@ enum HermesCommand {
         #[arg(long)]
         no_restart: bool,
     },
-    /// Restart the Hermes gateway, so it opens every companion again as it is on disk.
-    ///
-    /// For after `clanka doctor restore`, or a `clanka doctor reembed` that changed the
-    /// model: until then a gateway that had the companion open answers nothing from it. It
-    /// restarts every companion's conversations on this machine, and cuts any that are
-    /// live without asking. Under systemd it is `systemctl --user restart` of the running
-    /// hermes-gateway and hermes-serve units; anywhere else `hermes gateway restart --yes
-    /// --detach`. Refused where the clanka plugin is not installed.
-    Restart,
 }
 
 #[derive(Subcommand)]
 enum SoulCommand {
-    /// Check a soul.md for errors and say what the persona costs.
-    ///
-    /// Fails if the frontmatter or the persona does not parse. Warns, without failing, when
-    /// a TODO from the template is still there, when there are no core values, when a core
-    /// value is too vague to defend, when the persona repeats a prose tic the companion would
-    /// copy (a reveal after a denial, a maxim to end a voice line, clipped fragments) or asks
-    /// for one ("you speak in images"), or when the persona is long enough to crowd every
-    /// turn. A tic seen once is a note, which needs no change: the shapes are guessed from a
-    /// few words, and one such sentence is how people talk.
-    /// Prints the estimated tokens the persona adds to each chat turn and each memory write.
-    /// Changes nothing.
-    #[command(
-        after_long_help = "Example:\n  clanka soul lint ~/.config/clanka/souls/<id>.md\n  \
-        clanka soul lint --json --strict body.md   # in a script or an agent loop"
-    )]
-    Lint {
-        #[arg(help = SOUL_HELP)]
-        soul: PathBuf,
-        /// Print the report as one JSON object instead of text.
-        #[arg(long)]
-        json: bool,
-        /// Exit non-zero while there are warnings, not only on errors.
-        #[arg(long)]
-        strict: bool,
-    },
-    /// Print the guide to writing a soul, for you or for a model that will write one.
-    ///
-    /// The same text as the `clanka-soul-writer` skill under skills/ in the repository: what
-    /// a good body looks like, what each trait does, a checklist and a short example. Pipe it
-    /// to any model as its instructions, then `clanka init <Name> --from` what it wrote.
-    #[command(after_long_help = "Example:\n  clanka soul guide | less")]
-    Guide,
-    /// Have a model write a soul from a short brief, lint it and create the companion.
-    ///
-    /// Sends the guide and your brief to the [model] in ~/.config/clanka/config.toml, or to
-    /// the --writer command, takes the body it writes, runs the lint, and sends the warnings
-    /// back for another try up to --rounds times. Then creates the companion as `clanka init
-    /// --from` would and prints the lint report. The persona is a draft: read it before
-    /// anyone talks to it.
-    #[command(after_long_help = "Examples:\n  \
-        clanka soul draft Mara --brief \"a night-shift radiographer in a coastal town, dry, kind\"\n  \
-        clanka soul draft Mara --brief \"$(cat brief.md)\" \\\n      \
-        --writer 'hermes chat -Q -m claude-opus-5-5 --query-file -'\n\n\
-        `clanka soul guide` says what a brief should hold (section \"The brief\").")]
+    /// `clanka help soul draft` is cli/help.blood's; with `--writer` it runs here, since the
+    /// writer has the terminal.
     Draft {
         /// The companion's display name.
         name: String,
@@ -758,53 +469,6 @@ enum SoulCommand {
         /// prompt on stdin and prints the body. Any model with a command line will do.
         #[arg(long, value_name = "COMMAND")]
         writer: Option<String>,
-    },
-    /// Print the persona without its frontmatter, for a host's own persona file.
-    ///
-    /// Use it to fill a persona file such as Hermes's SOUL.md. The frontmatter is left out
-    /// because it holds the doctor token, which must never reach the model. Changes nothing.
-    #[command(
-        after_long_help = "Example:\n  clanka soul persona ~/.config/clanka/souls/<id>.md > SOUL.md"
-    )]
-    Persona {
-        #[arg(help = SOUL_HELP)]
-        soul: PathBuf,
-    },
-    /// Accept an edited persona and keep every memory as it was felt.
-    ///
-    /// Old memories stay as they were written under the old persona; new ones are written
-    /// under the new one. Instant, and calls no model. Does nothing if the persona did not
-    /// change.
-    #[command(after_long_help = "Example:\n  clanka soul continue ~/.config/clanka/souls/<id>.md")]
-    Continue {
-        #[arg(help = SOUL_HELP)]
-        soul: PathBuf,
-    },
-    /// Accept an edited persona and have the companion re-read its memories under it.
-    ///
-    /// Needs the [model] in ~/.config/clanka/config.toml. Freezes writes, accepts the
-    /// persona, then asks the model to re-interpret every active memory that cites what was
-    /// said, in batches, from the transcript. Seared memories never change. Unfreezes when
-    /// it is done, unless the companion was frozen before. If it fails, the persona is
-    /// already accepted and the companion stays frozen: run it again to retry, or `clanka
-    /// doctor unfreeze` to keep the memories as they are. Takes a model call per batch.
-    /// Does nothing if the persona did not change and the companion is not frozen.
-    #[command(after_long_help = "Example:\n  clanka soul update ~/.config/clanka/souls/<id>.md")]
-    Update {
-        #[arg(help = SOUL_HELP)]
-        soul: PathBuf,
-    },
-    /// Start a new companion from this soul.md and archive the old one.
-    ///
-    /// Archives the companion's database, which keeps everything but becomes read-only for
-    /// good, then gives the soul.md a new ID and a new database key in the system's key store.
-    /// The next open starts the new companion with no memories, under the soul.md as it is
-    /// now. Nothing is deleted. Works whether or not the persona changed; if it stops
-    /// halfway, run it again.
-    #[command(after_long_help = "Example:\n  clanka soul fork ~/.config/clanka/souls/<id>.md")]
-    Fork {
-        #[arg(help = SOUL_HELP)]
-        soul: PathBuf,
     },
 }
 
@@ -920,47 +584,6 @@ fn stop_on_interrupt(session: status::Session) {
 fn run(command: Command) -> Result<bool> {
     let paths = Paths::get()?;
     match command {
-        Command::Init { name, from } => {
-            let body = match from {
-                None => template_body(&name),
-                Some(path) if path == Path::new("-") => std::io::read_to_string(std::io::stdin())?,
-                Some(path) => std::fs::read_to_string(&path)
-                    .with_context(|| format!("reading {}", path.display()))?,
-            };
-            let created = actions::init(&paths, &name, Some(&body), &mut || {
-                download_model(&paths).map(drop)
-            })?;
-            let (soul, id) = (created.soul, created.id);
-            clanka::ui::success(&format!("Created {name} ({id})."));
-            status::summary(&format!("Created {name}"));
-            clanka::ui::print(&format!("Edit the persona: {soul}"));
-            clanka::ui::print(&format!("Then try it: clanka chat {soul}"));
-            Ok(())
-        }
-        Command::Soul {
-            command: SoulCommand::Lint { soul, json, strict },
-        } => {
-            let report = actions::soul_lint(&paths, &Soul::load(&soul)?);
-            if json {
-                clanka::ui::print(&serde_json::to_string_pretty(&report)?);
-            } else {
-                clanka::ui::print_lines(&soul::lint_text(
-                    &report,
-                    &soul,
-                    clanka::ui::lines(clanka::ui::look().out),
-                ));
-            }
-            if strict && !report.warnings.is_empty() {
-                return Ok(false);
-            }
-            Ok(())
-        }
-        Command::Soul {
-            command: SoulCommand::Guide,
-        } => {
-            clanka::ui::print(guide());
-            Ok(())
-        }
         Command::Soul {
             command:
                 SoulCommand::Draft {
@@ -970,58 +593,12 @@ fn run(command: Command) -> Result<bool> {
                     writer,
                 },
         } => draft(&paths, &name, &brief, rounds, writer.as_deref()),
-        Command::Soul {
-            command: SoulCommand::Persona { soul },
-        } => {
-            clanka::ui::print(&Soul::load(&soul)?.persona());
-            Ok(())
-        }
-        Command::Soul {
-            command: SoulCommand::Continue { soul },
-        } => persona_continue(&paths, &soul),
-        Command::Soul {
-            command: SoulCommand::Update { soul },
-        } => persona_update(&paths, &soul),
-        Command::Soul {
-            command: SoulCommand::Fork { soul },
-        } => fork(&paths, &soul),
         Command::Doctor { command } => doctor::run(&paths, command),
-        Command::List => transfer::list(&paths),
-        Command::Export { soul, dir } => transfer::export(&paths, &soul, &dir),
-        Command::Import { dir } => transfer::import(&paths, &dir),
-        Command::Recall { soul, query } => probe::recall(&paths, &soul, &query),
-        Command::Eval { soul, cases } => return probe::eval(&paths, &soul, &cases),
-        Command::Lore { command } => return lore::run(&paths, command),
-        Command::Tidy {
-            soul,
-            apply,
-            sleep,
-            strike_repeats,
-            unattended,
-        } => {
-            return tidy::run(
-                &paths,
-                &tidy::Asked {
-                    soul,
-                    apply,
-                    sleep,
-                    strike_repeats,
-                    unattended,
-                },
-            );
+        Command::Tidy { soul, .. } => {
+            return tidy::run(&paths, soul);
         }
-        Command::Embedding => {
-            let fetched = download_model(&paths)?;
-            clanka::ui::print(&format!(
-                "The embedding model is {} in {}.",
-                fetched.model, fetched.dir
-            ));
-            Ok(())
-        }
-        Command::Memories { soul } => memories(&paths, &soul),
         Command::Rpc { cli: None, .. } => rpc::serve(paths),
         Command::Rpc { soul, .. } => return rpc::serve_command(paths, soul),
-        Command::Tics { replies, json } => tics(&replies, json),
         Command::Hermes {
             command:
                 HermesCommand::Profile {
@@ -1043,15 +620,6 @@ fn run(command: Command) -> Result<bool> {
         Command::Hermes {
             command: HermesCommand::Refresh { no_restart },
         } => hermes::refresh(!no_restart),
-        Command::Hermes {
-            command: HermesCommand::Restart,
-        } => {
-            status::phase("Restarting the gateway");
-            let done = actions::hermes_restart(hermes::plugin_installed(), hermes::restart)?;
-            status::quiet();
-            clanka::ui::success(&format!("Restarted {}.", done.restarted.join(" and ")));
-            Ok(())
-        }
         Command::Upgrade { no_restart } => upgrade::run(!no_restart),
         Command::Chat {
             soul,
@@ -1295,131 +863,6 @@ fn send_quietly(paths: &Paths, config: &Config) {
     }
 }
 
-fn tics(replies: &[PathBuf], json: bool) -> Result<()> {
-    let mut texts = Vec::new();
-    if replies.is_empty() {
-        texts.push(("-".to_owned(), std::io::read_to_string(std::io::stdin())?));
-    }
-    for path in replies {
-        let text =
-            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        texts.push((path.display().to_string(), text));
-    }
-    let bodies: Vec<&str> = texts.iter().map(|(_, text)| text.as_str()).collect();
-    let found: Vec<_> = texts
-        .iter()
-        .map(|(name, _)| name)
-        .zip(actions::tics(&bodies))
-        .collect();
-    if json {
-        let all: Vec<_> = found
-            .iter()
-            .map(|(name, reply)| {
-                let tics: Vec<_> = reply
-                    .tics
-                    .iter()
-                    .map(|t| {
-                        serde_json::json!({"kind": actions::tic_name(t.kind), "quote": t.quote})
-                    })
-                    .collect();
-                serde_json::json!({"reply": name, "tics": tics})
-            })
-            .collect();
-        clanka::ui::print(&serde_json::to_string_pretty(&all)?);
-        return Ok(());
-    }
-    for (name, reply) in &found {
-        for t in &reply.tics {
-            clanka::ui::print(&format!(
-                "{name}: {}: \"{}\"",
-                actions::tic_name(t.kind),
-                t.quote
-            ));
-        }
-    }
-    let total: usize = found.iter().map(|(_, r)| r.tics.len()).sum();
-    let with = found.iter().filter(|(_, r)| !r.tics.is_empty()).count();
-    clanka::ui::print(&format!(
-        "{total} tics in {with} of {} replies",
-        found.len()
-    ));
-    Ok(())
-}
-
-fn memories(paths: &Paths, soul: &Path) -> Result<()> {
-    use clanka_protocol::model::Status;
-    let companion = setup::open(paths, soul, SharedEmbedder::load(paths)?, None)?;
-    let overview = actions::overview(&companion, None)?;
-    if overview.ooc {
-        clanka::ui::print(
-            "Out of character in a Hermes chat (/ooc): memory is frozen until `/ooc resume`, \
-             `sleep` or `discard` there.",
-        );
-    }
-    match &overview.mood {
-        Some(m) => clanka::ui::print(&format!(
-            "Mood: valence {:+.1}, energy {:+.1}, warmth {:+.1}. Why: {}",
-            m.valence, m.energy, m.warmth, m.cause
-        )),
-        None => clanka::ui::print("Mood: not set yet."),
-    }
-    if let Some(note) = &overview.note {
-        clanka::ui::print(&format!("Note for the next reply: {note}"));
-    }
-    for section in &overview.sections {
-        clanka::ui::print(&format!(
-            "\n{}:\n{}",
-            section.name.as_str(),
-            section
-                .versions
-                .last()
-                .map(|v| v.content.as_str())
-                .filter(|c| !c.trim().is_empty())
-                .unwrap_or("(empty)")
-        ));
-    }
-    let all: Vec<_> = actions::memories(&companion)?
-        .into_iter()
-        .filter(|m| m.status == Status::Active)
-        .collect();
-    let (threads, memories): (Vec<_>, Vec<_>) = all.iter().partition(|m| m.is_open_thread());
-    clanka::ui::print(&format!("\nOpen threads ({}):", threads.len()));
-    for m in threads {
-        let urgency = m.urgency.map(|u| u.as_str()).unwrap_or("?");
-        clanka::ui::print(&format!(
-            "#{} [{urgency}, {}, {}] {}",
-            m.id,
-            m.level.as_str(),
-            clanka_core::context::date(m.created_at),
-            m.interpretation
-        ));
-    }
-    clanka::ui::print(&format!("\nMemories ({}):", memories.len()));
-    for m in memories {
-        let valence = m.valence.map(|v| format!(", {v:+.1}")).unwrap_or_default();
-        let facts = if m.facts.is_empty() {
-            String::new()
-        } else {
-            format!(" facts {}", serde_json::Value::Object(m.facts.clone()))
-        };
-        let closed = if m.resolved_at.is_some() {
-            ", closed"
-        } else {
-            ""
-        };
-        let dreamt = if m.dreamt { ", dreamt" } else { "" };
-        clanka::ui::print(&format!(
-            "#{} [{}{closed}{dreamt}, {}{valence}, {}] {}{facts}",
-            m.id,
-            m.kind.as_str(),
-            m.level.as_str(),
-            clanka_core::context::date(m.created_at),
-            m.interpretation
-        ));
-    }
-    Ok(())
-}
-
 /// Makes sure of the embedding model config.toml names, with the download
 /// in the terminal.
 fn download_model(paths: &Paths) -> Result<ModelFetched> {
@@ -1458,51 +901,10 @@ mod tests {
     use clap::Parser;
     use clap::error::ErrorKind;
 
-    /// The commands the app runs, each as the `clanka rpc` method that does
-    /// what it does.
-    const IN_THE_APP: &[(&str, &str)] = &[
-        ("list", "list"),
-        ("memories", "memories"),
-        ("recall", "recall"),
-        ("doctor log", "doctor.log"),
-        ("doctor check-facts", "doctor.check_facts"),
-        ("doctor freeze", "doctor.freeze"),
-        ("doctor unfreeze", "doctor.unfreeze"),
-        ("doctor end-session", "doctor.end_session"),
-        ("doctor rollback", "doctor.rollback"),
-        ("doctor delete", "doctor.delete"),
-        ("doctor reinterpret", "doctor.reinterpret"),
-        ("doctor snapshot", "doctor.snapshot"),
-        ("doctor snapshots", "doctor.snapshots"),
-        ("doctor delete-snapshot", "doctor.snapshot_remove"),
-        ("doctor restore", "doctor.restore"),
-        ("hermes restart", "hermes.restart"),
-        ("soul lint", "soul.lint"),
-        ("soul guide", "soul.guide"),
-        ("soul draft", "soul.draft"),
-        ("soul persona", "soul.persona"),
-        ("soul continue", "soul.continue"),
-        ("soul update", "soul.update"),
-        ("soul fork", "soul.fork"),
-        ("lore new", "lore.new"),
-        ("lore edit", "lore.set"),
-        ("lore set", "lore.set"),
-        ("lore list", "lore.list"),
-        ("lore show", "lore.show"),
-        ("lore lint", "lore.lint"),
-        ("lore notes", "lore.notes"),
-        ("lore forget", "lore.forget"),
-        ("lore strike", "lore.strike"),
-        ("lore redigest", "lore.redigest"),
-        ("init", "init"),
-        ("embedding", "embedding.download"),
-        ("doctor reembed", "doctor.reembed"),
-        ("import", "import"),
-        ("export", "export"),
-        ("tidy", "tidy"),
-        ("tics", "tics"),
-        ("eval", "eval"),
-    ];
+    /// The commands the app runs too, each as the `clanka rpc` method that does
+    /// what it does. Those of the Blood `clanka` are not here: it has no way to
+    /// do anything but over such a method.
+    const IN_THE_APP: &[(&str, &str)] = &[("soul draft", "soul.draft"), ("tidy", "tidy")];
 
     /// The commands that stay in the terminal, with everything under them.
     const CLI_ONLY: &[&str] = &[
@@ -1576,17 +978,8 @@ mod tests {
             super::Cli::try_parse_from(super::args(words)).map(|_| ())
         };
         for line in [
-            "clanka init help",
             "clanka chat help",
             "clanka doctor delete-all help",
-            "clanka doctor log help",
-            "clanka doctor rollback help",
-            "clanka list help",
-            "clanka export help",
-            "clanka import help",
-            "clanka recall help",
-            "clanka eval help",
-            "clanka embedding help",
             "clanka rpc help",
             "clanka upgrade help",
             "clanka diagnostics help",
@@ -1596,16 +989,12 @@ mod tests {
             let err = parse(line).expect_err(line);
             assert_eq!(err.kind(), ErrorKind::DisplayHelp, "{line}");
         }
-        assert!(parse("clanka init Nova").is_ok());
-        assert!(parse("clanka init Nova --from -").is_ok());
-        assert!(parse("clanka soul lint --json --strict x.md").is_ok());
         assert!(parse("clanka soul draft Mara --brief dry").is_ok());
-        assert!(parse("clanka doctor log x.md --since 6h").is_ok());
-        assert!(parse("clanka doctor rollback x.md --to 2026-03-09T14:30:05").is_ok());
-        assert!(parse("clanka doctor delete x.md 12 15").is_ok());
-        assert!(parse("clanka doctor restore x.md 1796420000000-manual.db").is_ok());
-        assert!(parse("clanka export x.md out").is_ok());
-        assert!(parse("clanka recall x.md concert").is_ok());
+        assert!(parse("clanka tidy --unattended").is_ok());
+        assert!(
+            parse("clanka tidy").is_err(),
+            "the engine tidies only for a scheduler"
+        );
         assert!(parse("clanka diagnostics --since 2d --json").is_ok());
         assert!(parse("clanka diagnostics send").is_ok());
         assert!(parse("clanka diagnostics token --clear").is_ok());

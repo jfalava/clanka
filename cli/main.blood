@@ -148,7 +148,8 @@ pub fn engine_runs(words: Vec<str>) -> bool {
         "doctor" => second == "delete-all"
         "hermes" => second == "profile" || second == "refresh"
         "soul" => second == "draft" && has(words, "--writer")
-        "tidy" => has(words, "--unattended")
+        // With an option it can't go with, it is ours to refuse.
+        "tidy" => has(words, "--unattended") && !has(words, "--apply") && !has(words, "--sleep") && !has(words, "--strike-repeats")
         _ => false
     }
 }

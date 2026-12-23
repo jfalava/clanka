@@ -1369,18 +1369,6 @@ pub fn tics(replies: &[&str]) -> Vec<ReplyTics> {
         .collect()
 }
 
-/// A tic's kind as `clanka tics` names it.
-pub fn tic_name(kind: TicKind) -> &'static str {
-    use clanka_core::tics::Kind;
-    match kind {
-        TicKind::Negation => Kind::Negation,
-        TicKind::Label => Kind::Label,
-        TicKind::Fragments => Kind::Fragments,
-        TicKind::Maxim => Kind::Maxim,
-    }
-    .name()
-}
-
 #[cfg(test)]
 mod tests {
     use super::{Round, draft, draft_body};

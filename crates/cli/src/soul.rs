@@ -1,93 +1,15 @@
-//! `clanka init` and `clanka soul`: writing a soul.md, checking it and settling a
-//! changed persona.
+//! Making a soul.md: from a persona body, or drafted by a model.
 
 use crate::actions::{self, Round};
 use anyhow::{Context, Result, bail};
 use clanka::lint::lint;
-use clanka::setup::{self, Config, Paths, SharedEmbedder};
+use clanka::setup::{self, Config, Paths};
 use clanka::status;
 use clanka::ui;
 use clanka_core::soul::Soul;
 use clanka_protocol::RpcError;
 use clanka_protocol::model::Lint;
 use std::path::{Path, PathBuf};
-
-/// The persona choices open the companion as the doctor does, without the
-/// refusal `open_pair` gives a changed persona: settling that is their job.
-pub fn persona_continue(paths: &Paths, soul: &Path) -> Result<()> {
-    let mut companion = setup::open(paths, soul, SharedEmbedder::load(paths)?, None)?;
-    if !actions::persona_continue(&mut companion)?.changed {
-        clanka::ui::print(&format!(
-            "{}: the persona has not changed; nothing to do.",
-            soul.display()
-        ));
-        return Ok(());
-    }
-    clanka::ui::success(&format!(
-        "Continued {} under its new persona; its memories stay as they were felt. \
-         Anything that has it open takes up the new persona on its next turn.",
-        soul.display()
-    ));
-    Ok(())
-}
-
-pub fn persona_update(paths: &Paths, soul: &Path) -> Result<()> {
-    let config = Config::load(paths)?;
-    let Some(model) = &config.model_of(soul)? else {
-        bail!(
-            "no companion model configured to re-read the memories; add a [model] section to {}, \
-             or use `clanka soul continue`",
-            paths.config_file().display()
-        );
-    };
-    let mut companion = setup::open(paths, soul, SharedEmbedder::load(paths)?, Some(model))?;
-    let mut started = false;
-    let updated = actions::persona_update(&mut companion, &mut |done, of| {
-        if !started {
-            started = true;
-            status::phase("Re-reading memories");
-            status::session().count("model call");
-        }
-        status::progress(done, of);
-    })?;
-    status::quiet();
-    if !updated.changed {
-        clanka::ui::print(&format!(
-            "{}: the persona has not changed; nothing to do.",
-            soul.display()
-        ));
-        return Ok(());
-    }
-    let (rewritten, calls) = (updated.rewritten, updated.model_calls);
-    clanka::ui::success(&format!(
-        "Updated {}: {rewritten} memories re-read under the new persona in {calls} model \
-         calls. Anything that has it open takes up the new persona on its next turn.",
-        soul.display()
-    ));
-    status::summary(&format!(
-        "{rewritten} memories re-read under the new persona"
-    ));
-    if updated.frozen {
-        clanka::ui::print(&format!(
-            "It is still frozen, as it was before; run `clanka doctor unfreeze {}` when ready.",
-            soul.display()
-        ));
-    }
-    Ok(())
-}
-
-pub fn fork(paths: &Paths, soul: &Path) -> Result<()> {
-    let mut companion = setup::open(paths, soul, SharedEmbedder::load(paths)?, None)?;
-    let forked = actions::fork(paths, &mut companion)?;
-    clanka::ui::success(&format!(
-        "Forked {}: {} is archived and read-only, and the soul.md now starts {} with no \
-         memories. Restart anything that has it open.",
-        soul.display(),
-        forked.archived,
-        forked.id
-    ));
-    Ok(())
-}
 
 /// The soul.md text with its frontmatter `id` changed, and nothing else.
 pub(crate) fn with_id(text: &str, old: uuid::Uuid, new: uuid::Uuid) -> Result<String> {

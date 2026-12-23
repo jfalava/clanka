@@ -1,11 +1,9 @@
-//! `clanka tidy`: the routine chores over every companion and the lore. It
-//! reports by default; `--apply` does what needs no model and no decision,
-//! `--sleep` the nights left unslept and `--strike-repeats` strikes lines.
-//! Anything that needs a decision is only reported, with the command to run.
-//! `--unattended` is for a scheduler: the chores a running host doesn't
-//! notice, and the report to a file instead of the terminal.
+//! Tidy: the routine chores over every companion and the lore. `clanka rpc`
+//! runs them for the app and the Blood `clanka tidy`; here it is run for a
+//! scheduler (`--unattended`): only the chores a running host doesn't notice,
+//! and the report to a file.
 //!
-//! The report is data ([`TidyReport`]): the terminal prints it with [`text`],
+//! The report is data ([`TidyReport`]): the file has it as [`text`],
 //! and `clanka rpc` sends it to the app, which words each chore itself.
 
 use crate::doctor::now;
@@ -188,37 +186,35 @@ impl Host for Terminal<'_> {
     }
 }
 
-/// False when something is left for you to do, unless unattended.
-pub fn run(paths: &Paths, asked: &Asked) -> Result<bool> {
+/// `clanka tidy --unattended`. Always true: a scheduler reads the file.
+pub fn run(paths: &Paths, soul: Option<PathBuf>) -> Result<bool> {
     let config = Config::load(paths)?;
     let host = Terminal {
         paths,
         config: &config,
         embedder: SharedEmbedder::load(paths)?,
     };
+    let asked = Asked {
+        soul,
+        apply: false,
+        sleep: false,
+        strike_repeats: false,
+        unattended: true,
+    };
     let log = Log::open(paths, &config);
-    let found = crate::actions::tidy(paths, asked, &host, &log)?;
-    let left = summary(&found);
-    if asked.unattended {
-        let file = log_file(paths);
-        std::fs::write(
-            &file,
-            format!(
-                "clanka tidy --unattended, {} UTC\n{}{left}\n",
-                crate::doctor::date_time(now()),
-                text(&found)
-            ),
-        )
-        .with_context(|| format!("writing {}", file.display()))?;
-        return Ok(true);
-    }
-    clanka::ui::print_lines(&text(&found));
-    if found.left == 0 {
-        clanka::ui::success(&left);
-    } else {
-        clanka::ui::print(&left);
-    }
-    Ok(found.left == 0)
+    let found = crate::actions::tidy(paths, &asked, &host, &log)?;
+    let file = log_file(paths);
+    std::fs::write(
+        &file,
+        format!(
+            "clanka tidy --unattended, {} UTC\n{}{}\n",
+            crate::doctor::date_time(now()),
+            text(&found),
+            summary(&found)
+        ),
+    )
+    .with_context(|| format!("writing {}", file.display()))?;
+    Ok(true)
 }
 
 /// Tidy's chores over `asked.soul`, or every companion and the lore. A cancel
