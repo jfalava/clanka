@@ -42,7 +42,7 @@ pub fn rollback(mut t: clanka.term.Term, soul: str, to: str) needs { clanka.term
     let to = clanka.since(to)?
     let c = clanka.opened(soul)?
     defer clanka.core.Companion.close(move c)
-    let done = clanka.done(try c.rollback(to))?
+    let done = clanka.done(try c.rollback(to, .None))?
     t.success("Rolled $soul back to ${clanka.when.date_time(to)} UTC: ${done.removed.len()} memories removed, ${done.restored.len()} restored to their earlier text, ${done.reopened.len()} threads reopened or made hot again, ${done.state_rows} mood, note and section entries dropped.")
     if !done.kept_seared.is_empty() {
         t.print("Seared memories are never rolled back; left as they are: ${clanka.numbered(done.kept_seared)}.")
@@ -127,7 +127,10 @@ pub fn delete_all(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machin
 pub fn reembed(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.engine.Failed } {
     let place = clanka.placed(soul)?
     let label = "Embedding the memories of ${place.name}"
-    let rebuilt = clanka.done(try clanka.core.reembed(place.data, clanka.done(try clanka.core.soul.load(soul))?) { at, total => t.working(label, at, total, false) })?
+    let rebuilt = clanka.done(try clanka.core.reembed(place.data, clanka.done(try clanka.core.soul.load(soul))?) { at, total =>
+        t.working(label, at, total, false)
+        true
+    })?
     t.quiet()
     t.summary = "Rebuilt the vectors"
     t.success("Rebuilt the vectors of $soul with ${rebuilt.model}.")

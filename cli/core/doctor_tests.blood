@@ -46,11 +46,13 @@ test "a rollback puts memory back as it was and leaves what is seared" {
             c.record_pushback(.Writer, reply, false, "cousin")?
             c.write_turn_note(.Writer, reply, "cousin?")?
             assert ids(c, "dad")?.contains(raised)
+            let history = c.memory_versions(raised)?
+            assert history.len() == 4 && history[0].level == "faint" && history[3].interpretation == "Sam hates the hall, like dad"
 
-            assert (try { let _ = c.rollback(to)?; "" } catch { e => e.message() }) == Error.NotFrozen.message()
+            assert (try { let _ = c.rollback(to, .None)?; "" } catch { e => e.message() }) == Error.NotFrozen.message()
             c.set_frozen(true)?
             let turns = footprint(c)?[1]
-            let done = c.rollback(to)?
+            let done = c.rollback(to, .None)?
             assert done.removed == [late, cousin, new] && done.restored == [raised]
             assert done.reopened == [asked, left] && done.kept_seared == [feared, born] && done.state_rows == 4
 
@@ -83,8 +85,8 @@ test "a rollback counts from its moment on, and the log says what was written si
             assert [(e.action.clone(), e.target_id) for e in c.writes(at)?] == [("write", Option.Some(gone))]
             assert c.writes(at + 1)?.is_empty() && c.writes(c.memory(kept)?.created_at)?.len() == 2
             c.set_frozen(true)?
-            assert c.rollback(at + 1)?.removed.is_empty()
-            assert c.rollback(at)?.removed == [gone]
+            assert c.rollback(at + 1, .None)?.removed.is_empty()
+            assert c.rollback(at, .None)?.removed == [gone]
             assert c.memories()?.len() == 1
         }?
     }
@@ -177,7 +179,7 @@ test "a cooled thread whose ID a newer one took over is not heated" {
             let kept = c.write(.Writer, Draft { level: .Seared, ..open_thread(.Simmering, "Will dad call?") })?
             assert kept == gone
             c.set_frozen(true)?
-            let done = c.rollback(to)?
+            let done = c.rollback(to, .None)?
             assert done.reopened.is_empty() && done.kept_seared == [kept] && c.memory(kept)?.urgency is .Some(.Simmering)
         }?
     }
@@ -207,10 +209,13 @@ test "a rollback changes nothing when something was written while it was worked 
             let new = c.write(.Writer, draft(.Episode, "Laura called"))?
             c.set_frozen(true)?
             provide { Embedder.Interrupted(c.path.clone()) } {
-                assert (try { let _ = c.rollback(to)?; "" } catch { e => e.message() }).contains("written to while the rollback")
+                // The plan alone embeds nothing, so nothing interrupts it.
+                let plan = c.rollback_plan(to)?
+                assert plan.undone.removed == [new] && plan.undone.restored == [hall]
+                assert (try { let _ = c.rollback(to, .None)?; "" } catch { e => e.message() }).contains("written to while the rollback")
             }
             assert c.memory(hall)?.interpretation == "The night with dad" && c.memory(new)?.id == new
-            assert c.rollback(to)?.removed == [new]
+            assert c.rollback(to, .None)?.removed == [new]
         }?
     }
 }
@@ -352,7 +357,7 @@ test "an archived companion can be read and learns nothing more" {
             assert refused(c, draft(.Episode, "x")) == Error.Archived.message()
             // Nor by the doctor. Deleting stays the user's right.
             c.set_frozen(true)?
-            assert (try { let _ = c.rollback(0)?; "" } catch { e => e.message() }) == Error.Archived.message()
+            assert (try { let _ = c.rollback(0, .None)?; "" } catch { e => e.message() }) == Error.Archived.message()
             let _ = c.delete_memories([kept])?
             assert c.memories()?.is_empty()
         }?

@@ -97,6 +97,16 @@ fails 2 "unrecognized subcommand" nope
 fails 1 "invalid soul" chat "$CLANKA_HOME/config/souls/bad.md"
 fails 2 "--budget" chat --budget lots "$CLANKA_HOME/config/souls/bad.md"
 says "Talk with a companion in the terminal" help chat
+answers() {
+  want=$1
+  shift
+  got=$(printf '%s\n' "$@" | "$clanka" rpc)
+  case $got in *"$want"*) ;; *) echo "rpc: got: $got" >&2 && exit 1 ;; esac
+}
+answers '"id":1,"result":{"protocol":' '{"jsonrpc":"2.0","id":1,"method":"hello"}'
+answers '"name":"Nova"' '{"jsonrpc":"2.0","id":1,"method":"list"}'
+# Passed on to the engine, as what has not moved is.
+answers '"setting":"english"' '{"jsonrpc":"2.0","id":1,"method":"embedding.state"}'
 # The engine runs what is still its own.
 says "tidy" diagnostics
 echo "clanka and its engine work together"

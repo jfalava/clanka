@@ -24,6 +24,7 @@ pub enum Clanka {
         @cli.Command(positional: true) replies: Vec<str>
         json: bool
     }
+    Rpc
     List
     Export {
         @cli.Command(positional: true) soul: str
@@ -150,7 +151,7 @@ pub fn engine_runs(words: Vec<str>) -> bool {
     if words.is_empty() { return false }
     let second = if words.len() > 1 { words[1].clone() } else { "" }
     match words[0] {
-        "mcp" | "rpc" | "upgrade" | "diagnostics" | "debug" => true
+        "mcp" | "upgrade" | "diagnostics" | "debug" => true
         "hermes" => second == "profile" || second == "refresh"
         // With an option it can't go with, it is ours to refuse.
         "tidy" => has(words, "--unattended") && !has(words, "--apply") && !has(words, "--sleep") && !has(words, "--strike-repeats")
@@ -199,10 +200,11 @@ priv fn help_text(words: Vec<str>) -> Option<str> {
 
 /// Runs a command. False is one that worked and found something wrong: its
 /// report is printed and the exit status says the rest.
-priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
+priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Models, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
     match command {
         .Init { name, from } => clanka.soul.init(mut t, name, from)?
         .Chat { soul, budget, session_tokens } => return clanka.chat.run(mut t, soul, budget, session_tokens)?
+        .Rpc => clanka.rpc.run()
         .Memories(soul) => clanka.memory.memories(mut t, soul)?
         .Tics { replies, json } => clanka.memory.tics(mut t, replies, json)?
         .List => clanka.memory.list(mut t)?
@@ -318,7 +320,7 @@ pub fn main() -> u8 needs { clanka.term.Machine, clanka.chat.Online } {
     }
     t.setting = clanka.config.glyphs()
     try {
-        let well = provide { std.tasks.PoolTasks, clanka.core.Now.Live, clanka.core.Seeds.Live, clanka.core.Embedder.Local(clanka.config.models(), clanka.config.embedding()) } { run(mut t, command)? }
+        let well = provide { std.tasks.PoolTasks, clanka.core.Now.Live, clanka.core.Seeds.Live, clanka.core.Models.In(clanka.config.models()), clanka.core.Embedder.Local(clanka.config.embedding()) } { run(mut t, command)? }
         let summary = t.summary.clone()
         t.close(if well { "done" } else { "error" }, summary)
         if well { 0 } else { 1 }

@@ -30,6 +30,8 @@ pub enum Error {
     LoreInvalid(Vec<str>)
     Embedder(str)
     Llm(str)
+    /// Whoever asked for it stopped it, and nothing changed.
+    Cancelled
 }
 
 pub fn Error.message(e: Error) -> str {
@@ -57,5 +59,6 @@ pub fn Error.message(e: Error) -> str {
         .LoreInvalid(all) => "the lore this companion reads has errors; fix them (`clanka lore lint` lists them), then reopen the companion:\n${std.text.join(all, "\n")}"
         .Embedder(why) => "embedder: $why"
         .Llm(why) => "llm: $why"
+        .Cancelled => "cancelled"
     }
 }

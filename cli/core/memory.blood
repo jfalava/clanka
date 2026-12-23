@@ -484,6 +484,50 @@ pub fn Companion.memories(c: Companion) -> Vec<Memory> needs { std.sys.Fs } fail
     all
 }
 
+/// How a memory read once, and what changed it.
+@derive(std.Json)
+pub struct MemoryVersion {
+    pub id: i64
+    pub interpretation: str
+    pub level: str
+    pub persona_hash: str
+    pub reason: str
+    /// How far sleep or a dream moved it, when one did.
+    pub drift_magnitude: Option<f64>
+    pub created_at: i64
+}
+
+/// Oldest first; the last is how it reads now.
+pub fn Companion.memory_versions(c: Companion, id: i64) -> Vec<MemoryVersion> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<MemoryVersion> = []
+    for r in rows(c.db, "SELECT v.id, v.interpretation, v.level, v.persona_hash, v.reason, d.magnitude, v.created_at FROM memory_versions v LEFT JOIN drift_events d ON d.id = v.drift_event_id WHERE v.memory_id = ? ORDER BY v.id", [.Int(id)])? {
+        out.push(MemoryVersion { id: int(r, 0)?, interpretation: text(r, 1)?, level: text(r, 2)?, persona_hash: text(r, 3)?, reason: text(r, 4)?, drift_magnitude: opt_real(r, 5)?, created_at: int(r, 6)? })
+    }
+    out
+}
+
+@derive(std.Json)
+pub struct SourceTurn {
+    pub id: i64
+    pub session: i64
+    pub speaker: str
+    pub content: str
+    pub echo: bool
+    pub created_at: i64
+    /// Taken out of the conversation by a rewind out of character.
+    pub hidden: bool
+}
+
+/// The turns a memory cites, in the order they were said, with everything in
+/// them: what was said out of the companion's earshot too.
+pub fn Companion.source_turns(c: Companion, id: i64) -> Vec<SourceTurn> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<SourceTurn> = []
+    for r in rows(c.db, "SELECT t.id, t.session_id, t.role, t.content, t.echo, t.created_at, t.id IN (SELECT turn_id FROM hidden_turns) FROM memory_sources s JOIN turns t ON t.id = s.turn_id WHERE s.memory_id = ? ORDER BY t.id", [.Int(id)])? {
+        out.push(SourceTurn { id: int(r, 0)?, session: int(r, 1)?, speaker: text(r, 2)?, content: text(r, 3)?, echo: int(r, 4)? != 0, created_at: int(r, 5)?, hidden: int(r, 6)? != 0 })
+    }
+    out
+}
+
 /// What the companion heard of a turn: without the spans said out of its
 /// earshot, each between a pair of `||`. One with no pair is just text. Memory
 /// reads the user's words through this; the transcript keeps them whole.

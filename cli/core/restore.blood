@@ -102,6 +102,7 @@ priv fn swap(part: str, path: str) needs { std.sys.Fs } fails { Error } {
     } catch { e => fail Error.Io { path: path.clone(), why: e.kind.message() } }
 }
 
+@derive(std.Json)
 pub struct Reembedded {
     pub model: str
     pub memories: u64
@@ -112,8 +113,9 @@ pub struct Reembedded {
 
 /// Rebuilds every vector of the companion with the embedding model there is
 /// now, whatever model made the old ones. They stay until all the new ones are
-/// there. `progress` hears how many memories are done, of how many.
-pub fn reembed(data: str, soul: clanka.core.soul.Soul, progress: (u64, u64) -> ()) -> Reembedded needs { Embedder, Now, std.sys.Clock, std.sys.Fs } fails { Error } {
+/// there. `progress` hears how many memories are done, of how many, and says
+/// whether to go on.
+pub fn reembed(data: str, soul: clanka.core.soul.Soul, progress: (u64, u64) -> bool) -> Reembedded needs { Embedder, Now, std.sys.Clock, std.sys.Fs } fails { Error } {
     let c = open_any(data, soul)?
     defer Companion.close(move c)
     // Slow, so before the write lock is taken.
@@ -121,7 +123,7 @@ pub fn reembed(data: str, soul: clanka.core.soul.Soul, progress: (u64, u64) -> (
     let before = interpretations(c.db)?
     for (id, words) in before {
         ready.insert(id, (words.clone(), embedded(words)?))
-        progress(ready.len(), before.len())
+        if !progress(ready.len(), before.len()) { fail Error.Cancelled }
     }
     let now = Now.ms()
     begin(c.db)?

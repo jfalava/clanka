@@ -7,12 +7,15 @@ namespace clanka.core
 // them and says which. Only a delete removes one.
 
 /// One line of the write log.
+@derive(std.Json)
 pub struct WriteEntry {
     pub id: i64
     pub actor: str
     pub action: str
     pub target: str
     pub target_id: Option<i64>
+    /// JSON.
+    @std.Json(raw: true)
     pub payload: str
     pub created_at: i64
 }
@@ -63,6 +66,7 @@ pub fn Companion.end_open(mut c: Companion) -> Ended needs { Now, std.sys.Fs } f
     .Conversation
 }
 
+@derive(std.Json)
 pub struct Rollback {
     /// Written since, now gone.
     pub removed: Vec<i64> = []
@@ -81,10 +85,26 @@ pub struct Rollback {
 priv struct Changed { id: i64, was: str, now: str, level: str }
 
 /// Undoes every write at or after `to`. The transcript and the write log are
-/// never touched.
-pub fn Companion.rollback(c: Companion, to: i64) -> Rollback needs { Embedder, Now, std.sys.Fs } fails { Error } {
+/// never touched. With the `seen` of a plan, nothing may have been written
+/// since that plan.
+pub fn Companion.rollback(c: Companion, to: i64, seen: Option<i64>) -> Rollback needs { Embedder, Now, std.sys.Fs } fails { Error } {
     ensure_doctor(c.db)?
+    c.undo(to, seen ?? head(c.db)?, true)?
+}
+
+/// What a rollback would undo, and the newest line of the write log it was
+/// worked out against.
+pub struct RollbackPlan { pub undone: Rollback, pub seen: i64 }
+
+/// The rollback itself, taken back before anyone sees it, so the plan can't
+/// differ from what is then done. It needs no freeze.
+pub fn Companion.rollback_plan(c: Companion, to: i64) -> RollbackPlan needs { Embedder, Now, std.sys.Fs } fails { Error } {
     let seen = head(c.db)?
+    RollbackPlan { undone: c.undo(to, seen, false)?, seen }
+}
+
+/// Rolls back to `to`, for good or, without `keep`, only to say what it does.
+priv fn Companion.undo(c: Companion, to: i64, seen: i64, keep: bool) -> Rollback needs { Embedder, Now, std.sys.Fs } fails { Error } {
     let done = Rollback {}
     for r in rows(c.db, "SELECT id, level FROM memories WHERE created_at >= ? ORDER BY id DESC", [.Int(to)])? {
         if text(r, 1)? == "seared" { done.kept_seared.push(int(r, 0)?) } else { done.removed.push(int(r, 0)?) }
@@ -100,7 +120,7 @@ pub fn Companion.rollback(c: Companion, to: i64) -> Rollback needs { Embedder, N
         done.restored.push(id)
         let one = Changed { id, was: text(old, 0)?, now: text(r, 2)?, level: text(old, 1)? }
         // Embedded before the write lock, so nobody waits on the model.
-        let embedding: Option<clanka.db.Value> = if one.was == one.now { .None } else { .Some(vector(c.db, one.was)?) }
+        let embedding: Option<clanka.db.Value> = if !keep || one.was == one.now { .None } else { .Some(vector(c.db, one.was)?) }
         changed.push((one, embedding))
     }
     done.kept_seared.sort()
@@ -108,8 +128,10 @@ pub fn Companion.rollback(c: Companion, to: i64) -> Rollback needs { Embedder, N
     let now = Now.ms()
     begin(c.db)?
     defer c.db.settle()
-    ensure_doctor(c.db)?
-    ensure_embedder(c.db)?
+    if keep {
+        ensure_doctor(c.db)?
+        ensure_embedder(c.db)?
+    }
     if head(c.db)? != seen { fail Error.Rule { name: "written_since", why: "the memory was written to while the rollback was worked out; run it again" } }
     for id in done.removed { let _ = remove(c.db, id, now)? }
     for (one, embedding) in changed {
@@ -124,7 +146,7 @@ pub fn Companion.rollback(c: Companion, to: i64) -> Rollback needs { Embedder, N
     }
     // `to` as the log has always had it: the last millisecond that stays.
     log(c.db, "doctor", "rollback", "companion", .None, "{\"kept_seared\":${std.json.encode(done.kept_seared)},\"removed\":${done.removed.len()},\"reopened\":${done.reopened.len()},\"restored\":${done.restored.len()},\"to\":${to - 1}}", now)?
-    commit(c.db)?
+    if keep { commit(c.db)? }
     done
 }
 
@@ -146,6 +168,7 @@ priv fn reopen(db: clanka.db.Db, to: i64, now: i64) -> Vec<i64> needs { std.sys.
 }
 
 /// What the user's delete took, and where a copy of it still is.
+@derive(std.Json)
 pub struct Deletion {
     /// Turns only those memories cited.
     pub turns: Vec<i64> = []
@@ -157,7 +180,12 @@ pub struct Deletion {
 
 /// Deletes several memories, seared ones too: all of them, or none when one is
 /// not there.
-pub fn Companion.delete_memories(c: Companion, ids: Vec<i64>) -> Deletion needs { Now, std.sys.Fs } fails { Error } {
+pub fn Companion.delete_memories(c: Companion, ids: Vec<i64>) -> Deletion needs { Now, std.sys.Fs } fails { Error } { c.take_out(ids, true)? }
+
+/// What deleting them would take: the delete itself, taken back.
+pub fn Companion.delete_plan(c: Companion, ids: Vec<i64>) -> Deletion needs { Now, std.sys.Fs } fails { Error } { c.take_out(ids, false)? }
+
+priv fn Companion.take_out(c: Companion, ids: Vec<i64>, keep: bool) -> Deletion needs { Now, std.sys.Fs } fails { Error } {
     // Newest first, so a memory goes before the one it had replaced.
     let doomed = ids.clone()
     doomed.sort_by({ a, b => b.cmp(a) })
@@ -179,7 +207,7 @@ pub fn Companion.delete_memories(c: Companion, ids: Vec<i64>) -> Deletion needs 
         // One restored on the way and then deleted itself is not current.
         if gone.restored is .Some(old) { if !doomed.contains(old) { out.restored.push(old) } }
     }
-    commit(c.db)?
+    if keep { commit(c.db)? }
     out.turns.sort()
     out.restored.sort()
     for s in kept { if s.taken_at >= first { out.snapshots.push(s.name.clone()) } }

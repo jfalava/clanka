@@ -12,7 +12,7 @@ Documentation: <https://clanka.jfa.dev>
 | -------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `crates/core`        | The memory engine: storage (SQLite), souls, recall, reflection, sleep and the doctor. No transport.                |
 | `cli`                | The `clanka` command, in Blood: set up companions, move and repair them, and chat, on its own memory engine.       |
-| `crates/cli`         | `clanka-engine`, which the command runs for the rest: `clanka rpc`, MCP, upgrades, and the code hosts share.       |
+| `crates/cli`         | `clanka-engine`, which the command runs for the rest: MCP, tidying, upgrades, and the code hosts share.            |
 | `crates/protocol`    | The messages `clanka rpc` and the app exchange: JSON-RPC 2.0 over stdio.                                           |
 | `crates/app`         | The macOS app, on [Rune](https://github.com/anomalyco/rune): companions here and on other machines over SSH.       |
 | `crates/py`          | Python bindings (`_clanka`) for host plugins.                                                                      |

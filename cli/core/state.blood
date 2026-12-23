@@ -7,6 +7,7 @@ namespace clanka.core
 /// Longest a section may be, in characters: they go into every turn.
 const SECTION_MAX_CHARS: u64 = 2000
 
+@derive(std.Json)
 pub struct Mood {
     /// Bad or good, −1 to 1.
     pub valence: f64
@@ -100,6 +101,19 @@ pub fn Companion.write_section(c: Companion, actor: clanka.core.words.Actor, sec
     let id = insert(c.db, "INSERT INTO soul_section_versions (name, content, persona_hash, created_at) VALUES (?, ?, ?, ?)", [clanka.db.text(section.text()), clanka.db.text(content), clanka.db.text(c.soul.hash), .Int(now)])?
     log(c.db, actor.text(), "write_section", "soul_section", .Some(id), "{\"chars\":$chars,\"section\":\"${section.text()}\"}", now)?
     commit(c.db)?
+}
+
+/// One version of a section.
+@derive(std.Json)
+pub struct SectionVersion { pub id: i64, pub content: str, pub persona_hash: str, pub created_at: i64 }
+
+/// Every version of a section, oldest first.
+pub fn Companion.section_history(c: Companion, section: clanka.core.words.Section) -> Vec<SectionVersion> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<SectionVersion> = []
+    for r in rows(c.db, "SELECT id, content, persona_hash, created_at FROM soul_section_versions WHERE name = ? ORDER BY id", [clanka.db.text(section.text())])? {
+        out.push(SectionVersion { id: int(r, 0)?, content: text(r, 1)?, persona_hash: text(r, 2)?, created_at: int(r, 3)? })
+    }
+    out
 }
 
 /// A section as it reads now, or none if it was never written.

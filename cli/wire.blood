@@ -1,12 +1,19 @@
 namespace clanka.wire
 
-// What `clanka-engine rpc` answers with: crates/protocol/src/model.rs, without
-// the fields no command prints. Raise PROTOCOL with that crate's.
+// The messages of `clanka rpc`, as crates/protocol/src/model.rs has them: what
+// `clanka-engine rpc` answers a command, without the fields no command prints,
+// and what `clanka rpc` itself takes from the app and answers it with. The app
+// refuses a field it doesn't know. Those that are the engine's own types are
+// not here. Raise PROTOCOL with that crate's.
 
 pub const PROTOCOL: u32 = 4
 
 @derive(std.Json)
 pub struct Greeting { pub protocol: u32, pub clanka: str }
+
+/// `hello`, answered.
+@derive(std.Json)
+pub struct Hello { pub protocol: u32, pub clanka: str, pub os: str, pub arch: str, pub hermes: bool }
 
 @derive(std.Json)
 pub struct RpcError { pub code: i64, pub message: str }
@@ -36,6 +43,122 @@ pub struct Listed {
     pub db_bytes: Option<u64> = .None
     pub error: Option<str> = .None
 }
+
+@derive(std.Json)
+pub struct Of { pub companion: str }
+@derive(std.Json)
+pub struct OfMemory { pub companion: str, pub memory: i64 }
+@derive(std.Json)
+pub struct OfMemories { pub companion: str, pub ids: Vec<i64> }
+@derive(std.Json)
+pub struct Query { pub companion: str, pub query: str }
+@derive(std.Json)
+pub struct Since { pub companion: str, pub since: Option<i64> = .None }
+@derive(std.Json)
+pub struct RollbackTo { pub companion: str, pub to: i64 }
+@derive(std.Json)
+pub struct RollbackOrder { pub companion: str, pub to: i64, pub seen: i64 }
+@derive(std.Json)
+pub struct OfSnapshot { pub companion: str, pub snapshot: str }
+
+@derive(std.Json)
+pub struct SectionHistory { pub name: str, pub versions: Vec<clanka.core.SectionVersion> }
+
+@derive(std.Json)
+pub struct Overview {
+    pub id: str
+    pub name: str
+    pub soul: str
+    pub frozen: bool
+    pub ooc: bool
+    pub archived: bool
+    pub persona_changed: bool
+    pub session: str
+    pub nights_waiting: u64
+    pub mood: Option<clanka.core.Mood>
+    pub note: Option<str>
+    pub sections: Vec<SectionHistory>
+    pub model: Option<str>
+}
+
+@derive(std.Json)
+pub struct Memory {
+    pub id: i64
+    pub kind: str
+    pub level: str
+    @std.Json(raw: true)
+    pub facts: str
+    pub interpretation: str
+    pub status: str
+    pub superseded_by: Option<i64>
+    pub occurred_at: Option<i64>
+    pub persona_hash: str
+    pub strength: Option<f64>
+    pub urgency: Option<str>
+    pub resolved_at: Option<i64>
+    pub valence: Option<f64>
+    pub dreamt: bool
+    pub recall_count: i64
+    pub last_recalled_session: Option<i64>
+    pub source_turns: Vec<i64>
+    pub created_at: i64
+    pub updated_at: i64
+}
+
+pub fn memory(m: clanka.core.Memory) -> Memory {
+    Memory {
+        id: m.id
+        kind: m.kind.text()
+        level: m.level.text()
+        facts: m.facts.clone()
+        interpretation: m.interpretation.clone()
+        status: if m.superseded_by is .Some(_) { "superseded" } else { "active" }
+        superseded_by: m.superseded_by
+        occurred_at: m.occurred_at
+        persona_hash: m.persona_hash.clone()
+        strength: m.strength
+        urgency: if m.urgency is .Some(u) { .Some(u.text()) } else { .None }
+        resolved_at: m.resolved_at
+        valence: m.valence
+        dreamt: m.dreamt
+        recall_count: m.recall_count
+        last_recalled_session: m.last_recalled_session
+        source_turns: m.turns.clone()
+        created_at: m.created_at
+        updated_at: m.updated_at
+    }
+}
+
+@derive(std.Json)
+pub struct Detail { pub versions: Vec<clanka.core.MemoryVersion>, pub turns: Vec<clanka.core.SourceTurn> }
+
+@derive(std.Json)
+pub struct Recalled { pub memory: Memory, pub relevance: f64, pub score: f64 }
+
+@derive(std.Json)
+pub struct Found { pub found: Vec<Recalled>, pub limit: u64, pub min_relevance: f64, pub min_score: f64 }
+
+@derive(std.Json)
+pub struct FactIssue { pub memory: i64, pub fact: Option<Vec<str>> }
+
+@derive(std.Json)
+pub struct Frozen { pub frozen: bool }
+@derive(std.Json)
+pub struct Ended { pub ended: str }
+
+@derive(std.Json)
+pub struct RollbackPlan { pub plan: clanka.core.Rollback, pub seen: i64 }
+
+@derive(std.Json)
+pub struct Snapshot { pub name: str, pub taken_at: i64, pub reason: str, pub bytes: u64 }
+
+pub fn snapshot(s: clanka.core.snapshot.Snapshot) -> Snapshot { Snapshot { name: s.name.clone(), taken_at: s.taken_at, reason: s.reason.text(), bytes: s.bytes } }
+
+@derive(std.Json)
+pub struct RestorePlan { pub snapshot: Snapshot, pub memories: i64, pub turns: i64, pub writes: i64 }
+
+@derive(std.Json)
+pub struct Restored { pub from: Snapshot, pub kept: Snapshot }
 
 /// What `clanka soul lint` says, and as JSON with `--json`.
 @derive(std.Json)

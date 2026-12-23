@@ -11,22 +11,34 @@ pub fn souls() -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { clanka.engi
     out
 }
 
-/// Opens no database.
-pub fn list(mut t: clanka.term.Term) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
-    let souls = souls()?
-    if souls.is_empty() {
-        t.print("No companions in ${clanka.config.dir()}/souls. Make one with `clanka init <name>`.")
-    }
-    for path in souls {
+/// Every soul.md, whose it is and how big its memory. Opens no database.
+pub fn listed() -> Vec<clanka.wire.Listed> needs { std.sys.Env, std.sys.Fs } fails { clanka.engine.Failed } {
+    let out: Vec<clanka.wire.Listed> = []
+    for path in souls()? {
         let loaded = try clanka.core.soul.load(path)
-        match loaded {
-            .Err(e) => t.print("?  $path\n   does not load: ${e.message()}")
+        out.push(match loaded {
+            .Err(e) => clanka.wire.Listed { soul: path.clone(), error: .Some(e.message()) }
             .Ok(soul) => {
                 let db = try std.sys.Fs.stat(std.path.join(clanka.config.data(), "${soul.traits.id}.db"))
-                let memory = if db is .Ok(file) { "${clanka.mb(file.len)} MB of memory" } else { "never opened" }
-                t.print("${soul.traits.name}  $path\n   ${soul.traits.id}, $memory")
+                clanka.wire.Listed { soul: path.clone(), id: .Some(soul.traits.id.clone()), name: .Some(soul.traits.name.clone()), db_bytes: if db is .Ok(file) { .Some(file.len) } else { .None } }
             }
+        })
+    }
+    out
+}
+
+pub fn list(mut t: clanka.term.Term) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+    let all = listed()?
+    if all.is_empty() {
+        t.print("No companions in ${clanka.config.dir()}/souls. Make one with `clanka init <name>`.")
+    }
+    for one in all {
+        if one.error is .Some(why) {
+            t.print("?  ${one.soul}\n   does not load: $why")
+            continue
         }
+        let memory = if one.db_bytes is .Some(bytes) { "${clanka.mb(bytes)} MB of memory" } else { "never opened" }
+        t.print("${one.name ?? ""}  ${one.soul}\n   ${one.id ?? ""}, $memory")
     }
 }
 

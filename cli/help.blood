@@ -34,6 +34,7 @@ pub fn of(command: str) -> Option<str> {
         "doctor restore" => .Some(DOCTOR_RESTORE)
         "memories" => .Some(MEMORIES)
         "tics" => .Some(TICS)
+        "rpc" => .Some(RPC)
         "list" => .Some(LIST)
         "export" => .Some(EXPORT)
         "import" => .Some(IMPORT)
@@ -750,6 +751,19 @@ Options:
 
 Example:
   clanka recall ~/.config/clanka/souls/<id>.md "how was the concert""##
+
+const RPC: str = r##"Serve this machine's companions to the clanka app, on stdin and stdout.
+
+The app starts it: as a child process for the companions on its own Mac, and as `ssh <machine> clanka rpc` for those on another machine, so it needs nothing but SSH and this binary there. It speaks JSON-RPC 2.0, one message per line, and runs until stdin closes. Nothing listens on a port: whoever can run it can already run every other clanka command as you. Not for typing at.
+
+Usage: clanka rpc
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Example, as the app runs it:
+  ssh oci-box clanka rpc"##
 
 const EVAL: str = r##"Measure recall over a file of queries and what each should bring up.
 

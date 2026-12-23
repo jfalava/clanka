@@ -199,7 +199,7 @@ test "every vector is rebuilt by the model there is now, or none" {
             }
             provide { Embedder.Other } {
                 assert (try { Companion.close(begun(dir)?); "" } catch { e => e.message() }).starts_with("vectors were built with keywords")
-                assert (try { let _ = reembed(dir, nova("Honest.")?) { _, _ => () }?; "" } catch { e => e.message() }) == "embedder: it broke"
+                assert (try { let _ = reembed(dir, nova("Honest.")?) { _, _ => true }?; "" } catch { e => e.message() }) == "embedder: it broke"
             }
             {
                 // The old model still opens it, and finds.
@@ -210,12 +210,15 @@ test "every vector is rebuilt by the model there is now, or none" {
             }
             provide { Embedder.Other } {
                 let heard: Vec<(u64, u64)> = []
-                let done = reembed(dir, nova("Honest.")?) { at, of => heard.push((at, of)) }?
+                let done = reembed(dir, nova("Honest.")?) { at, of =>
+                    heard.push((at, of))
+                    true
+                }?
                 assert done.model == "other" && done.memories == 2 && done.changed && heard == [(1, 2), (2, 2)]
                 let c = begun(dir)?
                 defer Companion.close(move c)
                 assert ids(c, "the cello")? == [cello]
-                assert !reembed(dir, nova("Honest.")?) { _, _ => () }?.changed
+                assert !reembed(dir, nova("Honest.")?) { _, _ => true }?.changed
             }
         }?
     }
@@ -231,6 +234,7 @@ test "a memory reworded while the vectors are rebuilt gets the vector of its new
                 // Each already has its vector by the last call.
                 let _ = reembed(dir, nova("Honest.")?) { at, of =>
                     if at == of { let _ = try run(c.db, "UPDATE memories SET interpretation = 'Sam sold the cello' WHERE id = 1", []) }
+                    true
                 }?
             }
             let vectors = rows(c.db, "SELECT v.embedding FROM memory_vectors v JOIN memories m ON m.id = v.memory_id WHERE m.interpretation LIKE '%cello%'", [])?

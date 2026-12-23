@@ -117,19 +117,28 @@ pub fn Model.embed(m: Model, text: str) -> Vec<f32> needs { Onnx } fails { clank
 
 namespace clanka.core
 
-/// The model `choice` names, from its directory under `models`. It is read at
-/// the first text: what needs no vector doesn't wait for it.
-pub layer Embedder.Local(move models: str, choice: clanka.core.embed.Choice): Embedder needs { clanka.core.embed.Onnx, std.sys.Fs } {
-    let loaded: std.sync.Mutex<Option<clanka.core.embed.Model>> = std.sync.Mutex.new<Option<clanka.core.embed.Model>>(.None)
-    fn model() -> str { choice.id() }
-    fn dimensions() -> u64 { choice.dimensions() }
-    fn embed(text: str) -> Vec<f32> fails { Error } {
-        let answer: Result<Vec<f32>, Error> = loaded.with({ mut slot => try through(mut slot, models, choice, text) })
+/// The models on this machine. Each is read at its first text, and once: what
+/// needs no vector doesn't wait for it.
+pub shareable service Models { fn embed(choice: clanka.core.embed.Choice, text: str) -> Vec<f32> fails { Error } }
+
+/// Those in the directory `dir`, each in its own.
+pub layer Models.In(move dir: str): Models needs { clanka.core.embed.Onnx, std.sys.Fs } {
+    let loaded: std.sync.Mutex<Vec<(clanka.core.embed.Choice, clanka.core.embed.Model)>> = std.sync.Mutex.new<Vec<(clanka.core.embed.Choice, clanka.core.embed.Model)>>([])
+    fn embed(choice: clanka.core.embed.Choice, text: str) -> Vec<f32> fails { Error } {
+        let answer: Result<Vec<f32>, Error> = loaded.with({ mut all => try through(mut all, dir, choice, text) })
         match answer { .Ok(v) => v, .Err(e) => fail e }
     }
 }
 
-priv fn through(mut slot: Option<clanka.core.embed.Model>, models: str, choice: clanka.core.embed.Choice, text: str) -> Vec<f32> needs { clanka.core.embed.Onnx, std.sys.Fs } fails { Error } {
-    if slot is .None { slot = .Some(clanka.core.embed.load(models, choice)?) }
-    if slot is .Some(m) { m.embed(text)? } else { [] }
+priv fn through(mut all: Vec<(clanka.core.embed.Choice, clanka.core.embed.Model)>, dir: str, choice: clanka.core.embed.Choice, text: str) -> Vec<f32> needs { clanka.core.embed.Onnx, std.sys.Fs } fails { Error } {
+    if !all.any({ one => one.0 == choice }) { all.push((choice, clanka.core.embed.load(dir, choice)?)) }
+    for (which, model) in all { if which == choice { return model.embed(text)? } }
+    []
+}
+
+/// The one `choice` names.
+pub layer Embedder.Local(choice: clanka.core.embed.Choice): Embedder needs { Models } {
+    fn model() -> str { choice.id() }
+    fn dimensions() -> u64 { choice.dimensions() }
+    fn embed(text: str) -> Vec<f32> fails { Error } { Models.embed(choice, text)? }
 }
