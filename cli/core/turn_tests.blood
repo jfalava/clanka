@@ -1,0 +1,131 @@
+namespace clanka.core
+
+/// Begins a turn that is expected to open.
+priv fn opened(mut c: Companion, message: str) -> OpenTurn needs { Embedder, Now, clanka.db.Native, std.sys.Fs } fails { Error } {
+    match c.begin_turn(message)? {
+        .Open(t) => t
+        _ => fail invalid("the turn did not open")
+    }
+}
+
+priv fn history(c: Companion) -> Vec<str> needs { Embedder, Now, clanka.db.Native } fails { Error } { [t.content.clone() for t in c.assemble("x", 100_000, Ranking {})?.turns] }
+
+test "a mark at the start of a message says what it is, and anywhere else it is text" {
+    for text in ["zzz", "so zz", "zzap", "z z"] { assert clanka.core.turn.goodnight(text) == (false, text.clone()) }
+    assert clanka.core.turn.goodnight(" Zz night, love") == (true, "night, love") && clanka.core.turn.goodnight("zz") == (true, "Goodnight.")
+    for text in ["~~not~~ a dream", "~~~\ncode\n~~~", "~~~ a fence", "a ~~ b"] { assert clanka.core.turn.falls_asleep(text) == (false, text.clone()) }
+    assert clanka.core.turn.falls_asleep("~~You're in a kitchen.") == (true, "You're in a kitchen.")
+    assert clanka.core.turn.falls_asleep("~~ a ~~b~~ c") == (true, "a ~~b~~ c") && clanka.core.turn.falls_asleep("~~") == (true, clanka.core.turn.DREAM_OPENING)
+    for text in ["<<Hola>>, she says.", "<<", "a << b"] { assert clanka.core.turn.echo(text) == (false, text.clone()) }
+    assert clanka.core.turn.echo("<<Rain.") == (true, "Rain.") && clanka.core.turn.echo("<<>>3 Rain.") == (true, ">>3 Rain.")
+    for text in ["a >>3 b", ">>3rd try", ">> hm", ">>99999999999999999999 x", ">>4294967296 x"] {
+        let (n, rest) = clanka.core.turn.stretch(text)
+        assert n is .None && rest == text
+    }
+    for (text, n, rest) in [(" >>3 she ducks", 3u64, "she ducks"), (">> 2 she parries", 2, "she parries"), (">>40", 10, "Go on."), (">>0 x", 1, "x")] {
+        assert clanka.core.turn.stretch(text) == (.Some(n), rest.clone())
+    }
+}
+
+test "the doctor token freezes memory and is never recorded" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            assert c.begin_turn(" 5f1c0e2a9b7d4c3e8a6f\n")? is .Doctor
+            assert c.is_frozen()? && c.begin_turn("hello?")? is .Frozen
+            // A host's chat out of character says so, frozen as memory is.
+            let _ = run(c.db, "INSERT INTO ooc_sessions (chat, started_at, doctor_frozen) VALUES ('hermes', 0, 0)", [])?
+            assert c.begin_turn("hello?")? is .OutOfCharacter
+            c.set_frozen(false)?
+            assert opened(mut c, "hi")?.user_turn == 1
+        }?
+    }
+}
+
+test "a turn has the conversation before its message, and ends with the reply" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let id = c.write(.Writer, draft(.Episode, "Laura visited"))?
+            let first = opened(mut c, "Laura called")?
+            assert first.context.turns.is_empty() && first.context.render().contains("Honest.") && first.recalled == [id]
+            let session = first.session
+            let first_said = first.user_turn
+            assert c.end_turn(first, "Oh \u{2014} what did she want?")? == 2
+            let m = c.memory(id)?
+            assert m.recall_count == 1 && m.last_recalled_session == .Some(session)
+            // What it was told and what stays hot are shown whatever is said, and count as recalled.
+            let told = c.write(.Writer, fact("{\"caller\":\"Laura\"}", "She rang at last", [first_said]))?
+            let hot = c.write(.Writer, Draft { urgency: .Some(.Hot), ..draft(.OpenThread, "Where did the ring go") })?
+            let second = opened(mut c, ">>3 ||she lied|| and then?")?
+            assert [t.content.clone() for t in second.context.turns] == ["Laura called", "Oh, what did she want?"] && second.message == "||she lied|| and then?"
+            assert second.hints() == [clanka.core.turn.UNHEARD_HINT, clanka.core.turn.stretch_hint(3)]
+            assert second.recalled.contains(told) && second.recalled.contains(hot)
+            let _ = c.end_turn(second, "Then nothing.")?
+            // The model still sees those words, so it is still told about them.
+            assert opened(mut c, "go on")?.hints() == [clanka.core.turn.UNHEARD_HINT]
+        }?
+    }
+}
+
+test "a dream begins, shows echoes and wakes by its marks, which memory never sees" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            // Awake, an echo's mark is text.
+            let awake = opened(mut c, "<< years ago")?
+            let night = awake.session
+            assert !awake.dream && !awake.echo && awake.message == "<< years ago" && !awake.consolidates()
+            let _ = c.end_turn(awake, "Mm.")?
+            let dream = opened(mut c, "~~You're in a kitchen.")?
+            let asleep = dream.session
+            assert dream.dream && !dream.wake && dream.closed == .Some(night) && dream.consolidates() && c.unconsolidated()? == [night]
+            // Only what the dream told it wakes it.
+            assert c.wake_in_turn(mut dream, "it smells of bread")? == clanka.core.dream.STAY && !dream.wake
+            let _ = c.end_turn(dream, "It smells of bread.")?
+            let echo = opened(mut c, "<< >>3 The judge ||reads|| the sentence.")?
+            assert echo.echo && !echo.unheard && echo.hints() == [clanka.core.dream.ECHO_HINT, clanka.core.turn.stretch_hint(3)]
+            let _ = c.end_turn(echo, "No.")?
+            assert history(c)? == ["You're in a kitchen.", "It smells of bread.", "The judge ||reads|| the sentence.", "No."]
+            assert tally(c, "turns WHERE echo = 1")? == 1
+            let heard = opened(mut c, "Her voice: the ring went with her.")?
+            assert c.wake_in_turn(mut heard, "\u{201c}the ring went with her\u{201d}")? == clanka.core.dream.WAKING && heard.wake && heard.consolidates()
+            let last = opened(mut c, "zz")?
+            assert last.wake && !last.sleep && last.hints() == [clanka.core.turn.WAKE_MARK_HINT] && last.context.render().contains(clanka.core.dream.WAKING_HINT)
+            // It was told it wakes, so whatever it quotes does wake it.
+            assert c.wake_in_turn(mut last, "you wake with this reply")? == clanka.core.dream.WAKING
+            let _ = c.end_turn(last, "I wake.")?
+            assert c.dreaming()? is .None && c.unconsolidated()? == [night, asleep]
+        }?
+    }
+}
+
+test "a goodnight ends the night with its reply, before sleep runs" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let night = opened(mut c, "ZZ night, love")?
+            let s = night.session
+            assert night.sleep && !night.wake && night.consolidates() && night.hints() == [clanka.core.turn.GOODNIGHT_HINT]
+            let _ = c.end_turn(night, "Sleep well.")?
+            assert c.unconsolidated()? == [s] && opened(mut c, "one more thing")?.session != s
+            // A dream someone else left open is lost.
+            let other = begun(dir)?
+            defer Companion.close(move other)
+            let (lost, _) = other.start_dream()?
+            assert !opened(mut c, "still there?")?.dream && c.dreaming()? is .None && lost > s
+        }?
+    }
+}
+
+priv fn called(name: str, arguments: str) -> Call { Call { id: "c", name: name.clone(), arguments: arguments.clone() } }
+
+test "a reply's wake_up call is read for the words it quotes" {
+    assert clanka.core.turn.wake_call([]) is .None && clanka.core.turn.wake_call([called("read_lore", "{\"because\":\"x\"}")]) is .None
+    assert clanka.core.turn.wake_call([called("read_lore", "{}"), called("wake_up", "{\"because\":\"the sea is glass\"}")]) == .Some("the sea is glass")
+    assert clanka.core.turn.wake_call([called("wake_up", "{not json")]) == .Some("")
+}

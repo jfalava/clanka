@@ -1,0 +1,206 @@
+namespace clanka.core
+
+// One exchange: `begin_turn` before the model replies, `end_turn` after.
+//
+// Markers at the start of a message, read in this order: `zz` says goodnight
+// (the companion sleeps after this reply, or wakes from a dream), `~~` falls
+// asleep into a dream, `<<` shows the dreaming companion an echo of the past,
+// `>>N` asks for a reply of about N paragraphs. Anywhere in a waking message,
+// text between a pair of `||` is said out of earshot.
+//
+// Not here yet: what a host that keeps its own history needs, lore, and what
+// crates/cli notes in the diagnostics log.
+
+/// What came of a message.
+pub enum Begin {
+    /// It was the doctor token: memory is frozen now and nothing was recorded.
+    /// It must not reach the model.
+    Doctor
+    /// Memory is frozen by the doctor: nothing is recorded.
+    Frozen
+    /// The same, while a host's chat is out of character.
+    OutOfCharacter
+    Open(OpenTurn)
+}
+
+/// A turn waiting for its reply.
+pub struct OpenTurn {
+    pub context: Context
+    /// The message as recorded: without its markers.
+    pub message: str
+    pub session: i64
+    pub user_turn: i64
+    /// Every memory shown on this turn.
+    pub recalled: Vec<i64>
+    /// Nothing is reflected on, and the reply may wake the companion.
+    pub dream: bool
+    /// The dream ends with this reply: it fills the conversation's allowance,
+    /// the user said `zz`, or the companion's `wake_up` woke it.
+    pub wake: bool
+    /// The night ends with this reply, with no reflection on it.
+    pub sleep: bool
+    /// The conversation `~~` ended to start this dream.
+    pub closed: Option<i64>
+    pub echo: bool
+    /// Something the model is shown was said out of earshot.
+    pub unheard: bool
+    /// It was `zz` that ended the dream.
+    pub woken: bool
+    /// Paragraphs `>>N` asked for.
+    pub stretch: Option<u64>
+}
+
+/// Whether `end_turn` leaves a night or a dream to `consolidate`.
+pub fn OpenTurn.consolidates(t: OpenTurn) -> bool { t.sleep || t.wake || t.closed is .Some(_) }
+
+/// The lines for this reply only. They go last: models follow the latest
+/// instruction.
+pub fn OpenTurn.hints(t: OpenTurn) -> Vec<str> {
+    let out: Vec<str> = []
+    if t.echo { out.push(clanka.core.dream.ECHO_HINT.clone()) }
+    if t.unheard { out.push(clanka.core.turn.UNHEARD_HINT.clone()) }
+    if t.sleep { out.push(clanka.core.turn.GOODNIGHT_HINT.clone()) }
+    if t.woken { out.push(clanka.core.turn.WAKE_MARK_HINT.clone()) }
+    if t.stretch is .Some(n) { out.push(clanka.core.turn.stretch_hint(n)) }
+    out
+}
+
+/// Assembles the turn's memory and records the user's message. A dream another
+/// handle left open is lost, and dropped first; this one's goes on.
+pub fn Companion.begin_turn(mut c: Companion, message: str) -> Begin needs { Embedder, Now, clanka.db.Native, std.sys.Fs } fails { Error } {
+    c.refresh()?
+    if c.soul.is_doctor_token(message) {
+        c.set_frozen(true)?
+        return .Doctor
+    }
+    if row(c.db, "SELECT 1 FROM ooc_sessions WHERE ended_at IS NULL LIMIT 1", [])? is .Some(_) { return .OutOfCharacter }
+    if c.is_frozen()? { return .Frozen }
+    let _ = c.drop_lost_dream()?
+    let (goodnight, awake) = clanka.core.turn.goodnight(message)
+    let (asleep, unmarked) = clanka.core.turn.falls_asleep(awake)
+    let dreaming = c.dreaming()?
+    let closed: Option<i64> = .None
+    if dreaming is .None { if asleep {
+        let (started, night) = c.start_dream()?
+        dreaming = .Some(started)
+        closed = night
+    } }
+    let dream = dreaming is .Some(_)
+    let (echo, scene) = if dream { clanka.core.turn.echo(unmarked) } else { (false, unmarked) }
+    let (stretch, said) = clanka.core.turn.stretch(scene)
+    let context = c.assemble(said, c.memory_tokens, c.ranking)?
+    // In a dream, goodnight wakes the companion, as filling the allowance does.
+    if goodnight && dream { context.spent = true }
+    let unheard = !dream && (heard(said) != said || context.turns.any({ t => heard(t.content) != t.content }))
+    let session = if dreaming is .Some(id) { id } else { c.open_session()? }
+    let user_turn = if echo { c.record_echo(session, said)? } else { c.record_turn(session, .User, said)? }
+    let recalled: Vec<i64> = []
+    for m in context.told { recalled.push(m.id) }
+    for m in context.hot_threads { recalled.push(m.id) }
+    for r in context.memories { recalled.push(r.memory.id) }
+    let wake = dream && context.spent
+    .Open(OpenTurn { context, message: said, session, user_turn, recalled, dream, wake, sleep: goodnight && !dream, closed, echo, unheard, woken: goodnight && dream, stretch })
+}
+
+/// Answers the companion's `wake_up` call in this turn; when it wakes, the
+/// dream ends with the reply. A dream that ends with it anyway wakes whatever
+/// the call quotes: the model was told so, and quotes that line.
+pub fn Companion.wake_in_turn(c: Companion, mut t: OpenTurn, because: str) -> str needs { clanka.db.Native } fails { Error } {
+    if t.wake { return clanka.core.dream.WAKING.clone() }
+    let (wakes, answer) = c.wake_up(because)?
+    t.wake = wakes
+    answer
+}
+
+/// Records the reply, without its em dashes, and marks what was recalled. A
+/// goodnight or a waking ends the night or the dream with it, so the next
+/// message starts a new conversation at once. Returns the reply's turn.
+pub fn Companion.end_turn(mut c: Companion, t: OpenTurn, reply: str) -> i64 needs { Now, clanka.db.Native } fails { Error } {
+    let turn = c.record_turn(t.session, .Companion, clanka.core.tics.without_dashes(reply))?
+    c.mark_recalled(t.session, t.recalled)?
+    if t.sleep || t.wake { c.close_night(t.session)? }
+    turn
+}
+
+namespace clanka.core.turn
+
+/// What a bare `~~` puts in the dream: somewhere to be.
+pub const DREAM_OPENING: str = "You are somewhere you almost know."
+/// What a bare `zz` says.
+pub const GOODNIGHT: str = "Goodnight."
+/// The model knows what was said out of earshot, so the story holds together;
+/// the companion never acts as if it heard.
+pub const UNHEARD_HINT: str = "Words between || were said out of your earshot: they happened, but you didn't hear them. Never acknowledge them, in word or deed."
+/// Without it the mark reads as part of the scene, and a small model weighs
+/// calling `wake_up` instead of waking.
+pub const WAKE_MARK_HINT: str = "A `zz` mark at the start of their message woke you: it is not something that happened, so never mention it. You wake with this reply; don't call wake_up."
+/// What follows `zz` can be a story beat: told "this reply is your goodnight",
+/// a model played the beat and then left the scene to go to bed.
+pub const GOODNIGHT_HINT: str = "Their message ends the conversation: answer it short, in character and in the moment, as its last beat, and you fall asleep after this reply. Say goodnight or speak of bed only if their message does. A `zz` mark at the start of their message ended it: it is not something they said, so never mention it."
+/// Most paragraphs `>>N` can ask for: about what fits in a reply.
+pub const MAX_STRETCH: u64 = 10
+
+/// A leading `zz`, in any case since phone keyboards capitalize it, and the
+/// message without it. Glued to a word (`zzz`) it is just text.
+pub fn goodnight(message: str) -> (bool, str) {
+    let text = clanka.core.text.trim_start(message)
+    if !std.text.ascii_lower_str(text).starts_with("zz") || !ends_word(text[2..]) { return (false, message.clone()) }
+    (true, said_or(text[2..], GOODNIGHT))
+}
+
+/// A leading `~~`, and the dream's opening. Glued to a word and closed later it
+/// is strikethrough, and `~~~` is a code fence: neither is a marker.
+pub fn falls_asleep(message: str) -> (bool, str) {
+    let text = clanka.core.text.trim_start(message)
+    if !text.starts_with("~~") { return (false, message.clone()) }
+    let rest = text[2..].clone()
+    if !ends_word(rest) && (rest.starts_with("~") || rest.contains("~~")) { return (false, message.clone()) }
+    (true, said_or(rest, DREAM_OPENING))
+}
+
+/// A leading `<<` with a scene after it. Glued and closed by a later `>>` it is
+/// typed guillemets; a `>>N` right after it is still the length marker.
+pub fn echo(message: str) -> (bool, str) {
+    let text = clanka.core.text.trim_start(message)
+    if !text.starts_with("<<") { return (false, message.clone()) }
+    let rest = text[2..].clone()
+    if clanka.core.text.is_blank(rest) { return (false, message.clone()) }
+    if !ends_word(rest) && !rest.starts_with(">>") && rest.contains(">>") { return (false, message.clone()) }
+    (true, clanka.core.text.trim(rest))
+}
+
+/// A leading `>>N`: about how many paragraphs this one reply runs to. Alone it
+/// means go on. One without a number is not a marker.
+pub fn stretch(message: str) -> (Option<u64>, str) {
+    let text = clanka.core.text.trim_start(message)
+    if !text.starts_with(">>") { return (.None, message.clone()) }
+    let from = 2 + clanka.core.text.after_blanks(text[2..])
+    let to = text.skip_bytes(from, { b => b >= '0' && b <= '9' })
+    let n = std.num.parse_u64(text[from..to]) ?? return (.None, message.clone())
+    if n > 4_294_967_295 || !ends_word(text[to..]) { return (.None, message.clone()) }
+    (.Some(std.num.min(std.num.max(n, 1), MAX_STRETCH)), said_or(text[to..], "Go on."))
+}
+
+/// Lifts the persona's length rule for one reply.
+pub fn stretch_hint(paragraphs: u64) -> str { "This reply only: set aside the length rule. Write it out in full, about $paragraphs paragraph${if paragraphs == 1 { "" } else { "s" }}. A `>>` mark at the start of their message asked for this: it is not something they said, so never mention it." }
+
+/// The words a reply's `wake_up` call quotes; none when it didn't call it.
+pub fn wake_call(calls: Vec<clanka.core.Call>) -> Option<str> {
+    for call in calls {
+        if call.name != "wake_up" { continue }
+        let arguments = std.json.Value.parse(call.arguments) ?? std.json.Value.Null
+        return .Some((arguments.get("because") ?? std.json.Value.Null).as_str() ?? "")
+    }
+    .None
+}
+
+/// Whether nothing, or a space, comes next.
+priv fn ends_word(rest: str) -> bool {
+    for c in rest.chars() { return std.text.is_whitespace(c) }
+    true
+}
+
+priv fn said_or(rest: str, otherwise: str) -> str {
+    let said = clanka.core.text.trim(rest)
+    if said.is_empty() { otherwise.clone() } else { said }
+}

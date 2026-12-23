@@ -1,0 +1,73 @@
+namespace clanka.core.tics
+
+// Em dashes, taken out of a reply. A model that writes one writes one in
+// almost every reply whatever its persona says about them, and its own replies
+// teach it the next, so they go before the reply is shown or recorded.
+//
+// The finder of the other tics, for lint and triage, is still in crates/core.
+
+/// A reply on its way through. Pieces go in as they arrive and come out with
+/// the dashes gone; spaces and dashes are held back until what follows them is
+/// known, so call `finish` last.
+pub struct Dashless {
+    /// The last character written on this line that is not a space.
+    priv last: Option<std.text.Char> = Option.None
+    /// Spaces and dashes not yet written.
+    priv held: str = ""
+}
+
+pub fn dashless() -> Dashless { Dashless {} }
+
+pub fn Dashless.push(mut d: Dashless, piece: str) -> str {
+    let out = ""
+    for c in piece.chars() {
+        if c == ' ' || among(c, "\u{2013}\u{2014}\u{2015}") {
+            d.held.push_char(c)
+            continue
+        }
+        out.push(d.release(.Some(c)))
+        out.push_char(c)
+        d.last = if c == '\n' { .None } else { .Some(c) }
+    }
+    out
+}
+
+/// What was held back at the end of the reply.
+pub fn Dashless.finish(mut d: Dashless) -> str { d.release(.None) }
+
+/// What is written for the spaces and dashes held back, now that `next` is known.
+priv fn Dashless.release(mut d: Dashless, next: Option<std.text.Char>) -> str {
+    let held = d.held.clone()
+    d.held = ""
+    let spaced = held.contains(" ")
+    // An en dash stands for an em dash only with a space beside it: 1914–1918
+    // is a range.
+    if !(held.contains("\u{2014}") || held.contains("\u{2015}") || held.contains("\u{2013}") && spaced) { return held }
+    // A line that opens on a dash: dialogue, or a name under a quote.
+    let .Some(last) = d.last else { return "" }
+    if next is .Some(n) { if digit(last) && digit(n) && !spaced { return "-" } }
+    if among(last, "([\"\u{201c}\u{2018}*_") { return "" }
+    let stopped = among(last, ".,;:!?\u{2026}")
+    // Speech that breaks off: "I would never—"
+    let breaks_off = if next is .Some(n) { among(n, "\n\"\u{201d}*_)") } else { true }
+    if breaks_off { return if stopped { "" } else { "..." } }
+    if stopped { return " " }
+    if next is .Some(n) { if among(n, ".,;:!?") { return "" } }
+    ", "
+}
+
+priv fn digit(c: std.text.Char) -> bool { c >= '0' && c <= '9' }
+
+priv fn among(c: std.text.Char, set: str) -> bool {
+    for s in set.chars() { if s == c { return true } }
+    false
+}
+
+/// `text` without its em dashes: each becomes a comma, and one that breaks a
+/// sentence off becomes "...".
+pub fn without_dashes(text: str) -> str {
+    let d = dashless()
+    let out = d.push(text)
+    out.push(d.finish())
+    out
+}

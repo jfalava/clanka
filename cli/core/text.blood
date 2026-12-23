@@ -15,6 +15,11 @@ pub fn trim(s: str) -> str {
     if from >= to { "" } else { s[from..to].clone() }
 }
 
+pub fn trim_start(s: str) -> str {
+    for (at, c) in s.char_indices() { if !std.text.is_whitespace(c) { return s[at..].clone() } }
+    ""
+}
+
 pub fn is_blank(s: str) -> bool { trim(s).is_empty() }
 
 /// The bytes `c` takes in UTF-8.
