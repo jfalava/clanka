@@ -40,7 +40,7 @@ memory_pass.reflect: 96 (hermes 96)
 
 An event holds numbers, yes or no, and words clanka spells out itself, such
 as the kind of an error or the name of a tool. Every line also carries when
-it was, the build, the front end (`cli`, `chat`, `mcp` or `hermes`), the
+it was, the build, the front end (`cli`, `mcp` or `hermes`), the
 process, and the last eight characters of the companion's ID.
 
 An event never holds what was said, a memory, a soul, a path or the text of
@@ -159,7 +159,7 @@ Sends are refused with a 401 until the hash is let in, and the events wait
 in the log until then.
 
 With sending on, clanka also sends at the end of each conversation: when
-`chat` or `mcp` exits, and when a companion on Hermes falls asleep. That send
+`mcp` exits, and when a companion on Hermes falls asleep. That send
 takes at most four seconds, and what it does not get to goes with the next.
 
 ### What is sent

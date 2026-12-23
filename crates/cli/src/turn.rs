@@ -1,6 +1,6 @@
 //! One exchange as a host sees it: `begin` before the model replies, `end`
-//! after. Shared by every front end (MCP, the Hermes extension, and `clanka
-//! chat` through `open`), so the doctor token and freeze behave the same in all.
+//! after. Shared by every front end the engine runs (MCP and the Hermes
+//! extension), so the doctor token and freeze behave the same in all.
 //!
 //! Such a host replays everything it was given on every later turn, so a turn
 //! carries only what the model hasn't seen this session: the first turn gets
@@ -15,7 +15,7 @@
 //! earshot.
 
 use clanka_core::diagnostics::{Event, Tics, ms_since};
-use clanka_core::dream::{ECHO_HINT, WAKE_UP, WAKING};
+use clanka_core::dream::{ECHO_HINT, WAKING};
 use clanka_core::memory::has_unheard;
 use clanka_core::model::Speaker;
 use clanka_core::{Companion, Context, Error, Recalled, Result};
@@ -196,10 +196,9 @@ pub fn stretch_hint(paragraphs: u32) -> String {
     )
 }
 
-/// A turn opened with its whole [`Context`], for a front end that builds the
-/// model's prompt itself (`clanka chat`).
+/// A turn opened with its whole [`Context`].
 #[derive(Debug, Clone, PartialEq)]
-pub enum Opened {
+enum Opened {
     /// See [`Begin::Doctor`].
     Doctor,
     /// See [`Begin::Frozen`].
@@ -217,7 +216,7 @@ pub enum Opened {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Open {
+struct Open {
     pub context: Context,
     /// The message as recorded: without its markers.
     pub message: String,
@@ -241,7 +240,7 @@ pub struct Open {
 impl Open {
     /// The lines for this reply only, after everything else: the echo, the
     /// out-of-earshot rule and the length. Models follow the latest instruction.
-    pub fn hints(&self) -> Vec<String> {
+    fn hints(&self) -> Vec<String> {
         let mut hints = Vec::new();
         if self.echo {
             hints.push(ECHO_HINT.to_owned());
@@ -258,14 +257,6 @@ impl Open {
         hints.extend(self.stretch.map(stretch_hint));
         hints
     }
-}
-
-/// The words a reply's `wake_up` call quotes as what wakes the companion, or
-/// `None` when the reply didn't call it.
-pub fn wake_call(calls: &[clanka_core::deps::ToolCall]) -> Option<String> {
-    let call = calls.iter().find(|c| c.name == WAKE_UP)?;
-    let args: serde_json::Value = serde_json::from_str(&call.arguments).unwrap_or_default();
-    Some(args["because"].as_str().unwrap_or_default().to_owned())
 }
 
 /// Answers the companion's `wake_up` call in the turn `pending` holds, quoting
@@ -331,7 +322,7 @@ pub fn go_to_sleep(c: &Companion, pending: Option<&Pending>) {
 ///
 /// A dream another handle left open (its front end exited or died) is lost
 /// and dropped first. A dream this handle started goes on.
-pub fn open(c: &mut Companion, message: &str, first: bool, chat: Option<&str>) -> Result<Opened> {
+fn open(c: &mut Companion, message: &str, first: bool, chat: Option<&str>) -> Result<Opened> {
     let started = Instant::now();
     let opened = open_turn(c, message, first, chat);
     let open = match &opened {
@@ -475,7 +466,7 @@ fn open_turn(c: &mut Companion, message: &str, first: bool, chat: Option<&str>) 
     })))
 }
 
-/// [`open`] for a host that keeps the persona and the history itself: the
+/// Opens a turn for a host that keeps the persona and the history itself: the
 /// turn's memory comes back as one text to put in front of the model.
 pub fn begin(c: &mut Companion, message: &str, first: bool, chat: Option<&str>) -> Result<Begin> {
     let open = match open(c, message, first, chat)? {
@@ -560,7 +551,7 @@ pub fn recall(c: &mut Companion, query: &str) -> Result<Vec<Recalled>> {
     found
 }
 
-/// `/lore` in a front end that takes commands (chat, Hermes), with what
+/// `/lore` in a front end that takes commands (Hermes), with what
 /// followed it: nothing lists the entries the companion knows of, `<id>`
 /// opens one (an ID, title or alias) and shows it as the companion reads it,
 /// and `strike <id> <line>` hides a companion's line from every reader.

@@ -77,44 +77,6 @@ enum Command {
         #[command(subcommand)]
         command: DoctorCommand,
     },
-    /// Talk with a companion in the terminal, on its [model].
-    ///
-    /// Needs a [model] section in ~/.config/clanka/config.toml (base_url, model and
-    /// api_key_env, which names the environment variable holding the key). A
-    /// [companions.<id>] section there puts one companion on a model, an effort or an
-    /// endpoint of its own. Type a message
-    /// and press Enter; each reply is remembered in the background. Send /sleep to end the
-    /// conversation and turn it into memories, or send the soul's doctor_token to freeze
-    /// the memory and quit without recording anything. Send /triage to see the companion's
-    /// state and last diagnostics events, without any conversation text, and /lore to list or
-    /// read the lore it may read (`/lore <id>`, `/lore strike <id> <line>`). Refuses to start
-    /// if the persona changed since its memories were written, or if the lore it reads has
-    /// an error `clanka lore lint` reports.
-    ///
-    /// Markers at the start of a message: `zz` says goodnight: the companion answers it
-    /// and falls asleep, as on /sleep. `>>N` asks for a reply of about N paragraphs.
-    /// `~~` starts a dream, ending the conversation first if one is going on: what you write is what
-    /// happens to the companion, as "you", and it lives it without knowing it dreams. In a
-    /// dream, `<<` shows it an echo of the past. It wakes when it chooses to, when the dream
-    /// fills the session, or on /sleep or `zz`; only fragments and its mood stay, and at most one
-    /// thing an echo showed that you had also written while it was awake. Leaving mid-dream
-    /// keeps nothing of it. `>>`, `~~` and `<<` work with a space after them or without.
-    /// Anywhere in a waking message, text between || and || is said out of the companion's
-    /// earshot: it plays along without hearing it, and never keeps it.
-    #[command(
-        after_long_help = "Example:\n  clanka chat ~/.config/clanka/souls/<id>.md\n\n\
-        A dream:\n  \
-        you> ~~ You're standing in your mother's kitchen. It is too quiet.\n  \
-        you> << >>3 Years ago, in this room, the judge reads the sentence aloud."
-    )]
-    Chat {
-        #[arg(help = SOUL_HELP)]
-        soul: PathBuf,
-        #[arg(long, help = BUDGET_HELP)]
-        budget: Option<usize>,
-        #[arg(long, help = SESSION_TOKENS_HELP)]
-        session_tokens: Option<usize>,
-    },
     /// Serve a companion to an MCP host over stdio, for trying it out.
     ///
     /// The host does the talking and calls the tools: begin_turn before each reply, end_turn
@@ -355,7 +317,6 @@ impl Command {
                 SoulCommand::Draft { .. } => "soul draft",
             },
             Self::Doctor { command } => command.name(),
-            Self::Chat { .. } => "chat",
             Self::Mcp { .. } => "mcp",
             Self::Rpc { .. } => "rpc",
             Self::Hermes { command } => match command {
@@ -505,7 +466,6 @@ fn main() -> ExitCode {
         Err(_) => Log::off(),
     };
     clanka::diagnostics::start(match cli.command {
-        Command::Chat { .. } => Host::Chat,
         Command::Mcp { .. } => Host::Mcp,
         _ => Host::Cli,
     });
@@ -621,27 +581,6 @@ fn run(command: Command) -> Result<bool> {
             command: HermesCommand::Refresh { no_restart },
         } => hermes::refresh(!no_restart),
         Command::Upgrade { no_restart } => upgrade::run(!no_restart),
-        Command::Chat {
-            soul,
-            budget,
-            session_tokens,
-        } => {
-            let config = Config::load(&paths)?;
-            if config.model_of(&soul)?.is_none() {
-                bail!(
-                    "no companion model configured; add a [model] section to {}",
-                    paths.config_file().display()
-                );
-            }
-            let (chat, writer) = open_pair(&paths, &soul, &config, budget, session_tokens)?;
-            let log = config
-                .diagnostics
-                .enabled
-                .then(|| clanka::diagnostics::Log::file(&paths));
-            let chatted = clanka::chat::run(chat, writer.expect("a model is configured"), log);
-            send_quietly(&paths, &config);
-            chatted
-        }
         Command::Mcp {
             soul,
             budget,
@@ -908,7 +847,6 @@ mod tests {
 
     /// The commands that stay in the terminal, with everything under them.
     const CLI_ONLY: &[&str] = &[
-        "chat",
         "mcp",
         "debug",
         "diagnostics",
@@ -978,7 +916,7 @@ mod tests {
             super::Cli::try_parse_from(super::args(words)).map(|_| ())
         };
         for line in [
-            "clanka chat help",
+            "clanka mcp help",
             "clanka doctor delete-all help",
             "clanka rpc help",
             "clanka upgrade help",

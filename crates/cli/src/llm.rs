@@ -1,12 +1,11 @@
 //! The companion's model over any OpenAI-compatible `/chat/completions`
-//! endpoint with tool calls. The same client serves conversation (`clanka
-//! chat`) and memory writing (the writer, sleep and the doctor).
+//! endpoint with tool calls. It serves memory writing (the writer, sleep
+//! and the doctor); `clanka chat` has its own, `cli/llm.blood`.
 
 use crate::setup::ModelConfig;
 use clanka_core::deps::{Llm, LlmRequest, LlmResponse, Role, ToolCall};
 use clanka_core::{Error, Result};
 use serde_json::{Value, json};
-use std::io::{BufRead, BufReader};
 use std::time::{Duration, Instant};
 
 /// Most one reply or reflection round runs to.
@@ -24,7 +23,7 @@ const MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
 /// retries and the waits between them included: a turn is waiting on it.
 const TIMEOUT: Duration = Duration::from_secs(180);
 
-/// Most of a response that isn't an event stream that is read.
+/// Most of a response that is read.
 const MAX_BODY: usize = 16 * 1024 * 1024;
 
 pub struct OpenAiModel {
@@ -162,109 +161,6 @@ impl Llm for OpenAiModel {
         let mut response = self.send(&body(&self.config, request)?)?;
         parse(&read(&mut response)?)
     }
-
-    /// Server-sent events for plain replies. A request with tools is answered
-    /// whole: tool calls are bookkeeping nobody watches arrive.
-    fn stream(&self, request: &LlmRequest, on_text: &mut dyn FnMut(&str)) -> Result<LlmResponse> {
-        if !request.tools.is_empty() {
-            let response = self.complete(request)?;
-            if !response.text.is_empty() {
-                on_text(&response.text);
-            }
-            return Ok(response);
-        }
-        let mut body = body(&self.config, request)?;
-        body["stream"] = true.into();
-        let response = self.send(&body)?;
-        let mut text = String::new();
-        // What came before any event: the whole body, when it is no stream.
-        let mut plain = String::new();
-        let (mut events, mut finished) = (false, false);
-        for line in BufReader::new(response.into_body().into_reader()).lines() {
-            let line = line.map_err(|e| Error::Llm(format!("reading the model's reply: {e}")))?;
-            if !events && !line.starts_with("data:") {
-                if plain.len() + line.len() > MAX_BODY {
-                    return Err(Error::Llm("the model's response is too large".into()));
-                }
-                plain.push_str(&line);
-                plain.push('\n');
-                continue;
-            }
-            events = true;
-            match event(&line)? {
-                Event::Text(piece) => {
-                    on_text(&piece);
-                    text.push_str(&piece);
-                }
-                Event::Finished(piece) => {
-                    if !piece.is_empty() {
-                        on_text(&piece);
-                        text.push_str(&piece);
-                    }
-                    finished = true;
-                }
-                Event::Other => {}
-                Event::Done => {
-                    finished = true;
-                    break;
-                }
-            }
-        }
-        // An endpoint that ignores `stream` answers whole, and some send an
-        // error with status 200: both read like any unstreamed response.
-        if !events {
-            let response = parse(plain.trim())?;
-            if !response.text.is_empty() {
-                on_text(&response.text);
-            }
-            return Ok(response);
-        }
-        // A connection closed mid-reply looks like the end of the stream.
-        if !finished {
-            return Err(Error::Llm(
-                "the model's reply was cut off before it finished".into(),
-            ));
-        }
-        Ok(LlmResponse {
-            text,
-            tool_calls: Vec::new(),
-        })
-    }
-}
-
-#[derive(Debug, PartialEq)]
-enum Event {
-    Text(String),
-    /// The chunk that says why the reply ended, with any last text in it.
-    Finished(String),
-    /// A comment, a blank line or a chunk without text (role, usage).
-    Other,
-    Done,
-}
-
-/// One line of a `stream: true` response.
-fn event(line: &str) -> Result<Event> {
-    let Some(data) = line.strip_prefix("data:") else {
-        return Ok(Event::Other);
-    };
-    let data = data.trim();
-    if data == "[DONE]" {
-        return Ok(Event::Done);
-    }
-    let value: Value = serde_json::from_str(data)
-        .map_err(|_| Error::Llm(format!("unexpected stream chunk: {data}")))?;
-    if !value["error"].is_null() {
-        return Err(Error::Llm(format!("the model stopped mid-reply: {data}")));
-    }
-    let choice = &value["choices"][0];
-    let piece = choice["delta"]["content"].as_str().unwrap_or_default();
-    Ok(if !choice["finish_reason"].is_null() {
-        Event::Finished(piece.into())
-    } else if piece.is_empty() {
-        Event::Other
-    } else {
-        Event::Text(piece.into())
-    })
 }
 
 fn body(config: &ModelConfig, request: &LlmRequest) -> Result<Value> {
@@ -572,63 +468,6 @@ mod tests {
         assert_eq!(delay(second, 3, Some(second * 7)), second * 7);
         assert!(retryable_status(429) && retryable_status(502));
         assert!(!retryable_status(400) && !retryable_status(404));
-    }
-
-    #[test]
-    fn a_streamed_reply_arrives_in_pieces() {
-        let events = "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n\
-                      data: {\"choices\":[{\"delta\":{\"content\":\"hel\"}}]}\n\n\
-                      : keep-alive\n\n\
-                      data: {\"choices\":[{\"delta\":{\"content\":\"lo\"}}]}\n\n\
-                      data: [DONE]\n\n";
-        let url = provider(vec![http(
-            "200 OK",
-            "Content-Type: text/event-stream\r\n",
-            events,
-        )]);
-        let mut pieces = Vec::new();
-        let reply = model(url)
-            .stream(&hello(), &mut |piece| pieces.push(piece.to_owned()))
-            .unwrap();
-        assert_eq!(pieces, ["hel", "lo"]);
-        assert_eq!(reply.text, "hello");
-        assert!(event(r#"data: {"error":{"message":"overloaded"}}"#).is_err());
-    }
-
-    fn streamed(body: &str) -> (Result<LlmResponse>, Vec<String>) {
-        let url = provider(vec![http("200 OK", "", body)]);
-        let mut pieces = Vec::new();
-        let reply = model(url).stream(&hello(), &mut |piece| pieces.push(piece.to_owned()));
-        (reply, pieces)
-    }
-
-    #[test]
-    fn a_stream_must_say_it_finished_and_a_plain_answer_is_read_whole() {
-        // The connection closed mid-reply: not a reply to record.
-        let cut = "data: {\"choices\":[{\"delta\":{\"content\":\"hel\"}}]}\n\n";
-        let error = streamed(cut).0.unwrap_err().to_string();
-        assert!(error.contains("cut off"), "{error}");
-
-        // A finish reason ends it as well as [DONE] does, last text included.
-        let ended = format!(
-            "{cut}data: {{\"choices\":[{{\"delta\":{{\"content\":\"lo\"}},\
-             \"finish_reason\":\"stop\"}}]}}\n\n"
-        );
-        let (reply, pieces) = streamed(&ended);
-        assert_eq!(reply.unwrap().text, "hello");
-        assert_eq!(pieces, ["hel", "lo"]);
-
-        // An endpoint that ignores `stream`.
-        let whole = r#"{"choices":[{"message":{"content":"plain reply"}}]}"#;
-        let (reply, pieces) = streamed(whole);
-        assert_eq!(reply.unwrap().text, "plain reply");
-        assert_eq!(pieces, ["plain reply"]);
-
-        // An error sent with status 200 is shown, not turned into an empty reply.
-        let error = streamed(r#"{"error":{"message":"overloaded"}}"#)
-            .0
-            .unwrap_err();
-        assert!(error.to_string().contains("overloaded"), "{error}");
     }
 
     #[test]

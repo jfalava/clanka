@@ -1,8 +1,7 @@
 //! The host side of clanka: config and key setup, the companion's model over
-//! OpenAI-compatible HTTP, the turn protocol shared by hosts, and the MCP and
-//! terminal front ends. The `clanka` binary and the Hermes extension use it.
+//! OpenAI-compatible HTTP, the turn protocol shared by hosts, and the MCP
+//! front end. The `clanka-engine` binary and the Hermes extension use it.
 
-pub mod chat;
 pub mod diagnostics;
 pub mod lint;
 pub mod llm;

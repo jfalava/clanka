@@ -27,9 +27,8 @@ const MAX_BYTES: u64 = 8 * 1024 * 1024;
 /// The front end a process is, written on each of its events.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Host {
-    /// A `clanka` command other than `chat` and `mcp`.
+    /// A `clanka` command other than `mcp`.
     Cli,
-    Chat,
     Mcp,
     Hermes,
 }
@@ -38,7 +37,6 @@ impl Host {
     fn as_str(self) -> &'static str {
         match self {
             Self::Cli => "cli",
-            Self::Chat => "chat",
             Self::Mcp => "mcp",
             Self::Hermes => "hermes",
         }

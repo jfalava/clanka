@@ -10,7 +10,7 @@
 
 pub use jfalava_ui_clap::glyphs::GlyphSetting;
 pub use jfalava_ui_clap::look::{Above, Look, log, look, print, start};
-pub use jfalava_ui_clap::paint::{BOLD, CYAN, DIM, GREEN, Paint, RED, YELLOW};
+pub use jfalava_ui_clap::paint::{DIM, Paint};
 pub use jfalava_ui_clap::style::Ui;
 
 /// What a marked line is.
