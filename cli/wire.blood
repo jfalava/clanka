@@ -38,15 +38,6 @@ pub struct Listed {
 }
 
 @derive(std.Json)
-pub struct Snapshot { pub name: str, pub taken_at: i64, pub reason: str, pub bytes: u64 }
-
-@derive(std.Json)
-pub struct RestorePlan { pub memories: u64, pub turns: u64, pub writes: u64 }
-
-@derive(std.Json)
-pub struct Restored { pub from: Snapshot, pub kept: Snapshot }
-
-@derive(std.Json)
 pub struct Reread { pub rewritten: u64, pub model_calls: u64, pub refused: Vec<str> }
 
 /// `soul lint --json` prints it as it is, so its fields keep their order.
@@ -82,28 +73,6 @@ pub struct Drafted { pub soul: str, pub id: str, pub lint: Lint }
 
 @derive(std.Json)
 pub struct Created { pub soul: str, pub id: str }
-
-@derive(std.Json)
-pub struct Exported {
-    pub dir: str
-    pub name: str
-    pub id: str
-    pub lore: Vec<str>
-    pub lore_dir: str
-}
-
-@derive(std.Json)
-pub struct Check { pub state: str, pub why: str = "", pub stored: str = "" }
-
-@derive(std.Json)
-pub struct Imported {
-    pub soul: str
-    pub name: str
-    pub id: str
-    pub check: Check
-    pub missing_lore: Vec<str>
-    pub lore_dir: str
-}
 
 @derive(std.Json)
 pub struct TidyHead { pub kind: str, pub name: str = "", pub soul: str = "", pub dir: str = "" }
@@ -144,9 +113,6 @@ pub struct ReplyTics { pub tics: Vec<Tic> }
 
 @derive(std.Json)
 pub struct ModelFetched { pub model: str, pub dir: str }
-
-@derive(std.Json)
-pub struct Reembedded { pub model: str, pub changed: bool }
 
 @derive(std.Json)
 pub struct GatewayRestarted { pub restarted: Vec<str> }

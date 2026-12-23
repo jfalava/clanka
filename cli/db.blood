@@ -86,6 +86,84 @@ pub fn Db.settle(db: Db) needs { std.sys.Fs } {
     if db.inner.with({ mut d => d.is_in_transaction() }) { let _ = try db.exec("ROLLBACK") }
 }
 
+/// Writes the database at `path`, which `db` has open, to the new file `to` as
+/// it is at this moment, while other processes read and write it. The copy
+/// is one file that only its owner can read. Nothing is left of one that fails.
+pub fn Db.copy_to(db: Db, path: str, to: str) needs { std.sys.Fs } fails { Error } {
+    if std.sys.Fs.exists(to) ?? true { fail Error { kind: .Other, message: "$to already exists" } }
+    try {
+        db.duplicate(path, to)?
+        fold(to)?
+    } catch {
+        e => {
+            remove(to)
+            fail e
+        }
+    }
+}
+
+/// A read is held open meanwhile, which makes no writer wait. While it is, no
+/// process starts a log that has something in it again, and only pages this
+/// read could see move from the log into the file. Those are in the log too,
+/// which wins, so the file goes first. What is committed while the log is read
+/// may be in the copy, whole.
+///
+/// A log that was empty to this read may still hold old frames and be started
+/// while it is copied. Old frames before new ones would take the copy back in
+/// time, and it would look sound, so then the log is copied again.
+///
+/// Reading them here drops no lock: bsqlite's belong to its own handles.
+priv fn Db.duplicate(db: Db, path: str, to: str) needs { std.sys.Fs } fails { Error } {
+    db.exec("BEGIN")?
+    defer db.settle()
+    let _ = db.count("SELECT count(*) FROM sqlite_schema", [])?
+    private_copy(path, to)?
+    loop {
+        let start = log_start(path)?
+        if start.is_empty() {
+            let _ = try std.sys.Fs.remove("$to-wal")
+            break
+        }
+        private_copy("$path-wal", "$to-wal")?
+        if log_start(path)?.view_of().eq(start.view_of()) { break }
+    }
+}
+
+/// The header of the log beside `path`, another each time the log is started.
+priv fn log_start(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { Error } {
+    let head = std.bytes.Bytes.new()
+    try {
+        let file = std.sys.Fs.open("$path-wal", .Read)?
+        defer std.sys.close_quiet(move file)
+        let _ = std.sys.Fs.read_at(file, 0, 32, mut head)?
+    } catch { e => if !(e.kind is .NotFound) { fail Error { kind: .Other, message: "reading $path-wal: ${e.kind.message()}" } } }
+    head
+}
+
+priv fn private_copy(from: str, to: str) needs { std.sys.Fs } fails { Error } {
+    try {
+        let _ = std.sys.Fs.copy_file_with(from, to, std.sys.CopyOptions {})?
+        let file = std.sys.Fs.open(to, .ReadWrite)?
+        defer std.sys.close_quiet(move file)
+        std.sys.set_file_mode(file, 0o600)?
+    } catch { e => fail Error { kind: .Other, message: "copying $from: ${e.kind.message()}" } }
+}
+
+/// Takes the log beside a copy into it, and leaves out what was deleted, which
+/// stays in the file it came from until something else is written there.
+priv fn fold(path: str) needs { std.sys.Fs } fails { Error } {
+    let db = open(path, 0)?
+    defer Db.close(move db)
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)")?
+    db.exec("VACUUM MAIN")?
+    db.exec("PRAGMA journal_mode = DELETE")?
+}
+
+/// Removes a database's file and what may be beside it.
+pub fn remove(path: str) needs { std.sys.Fs } {
+    for name in [path.clone(), "$path-wal", "$path-shm"] { let _ = try std.sys.Fs.remove(name) }
+}
+
 priv fn bound(args: Vec<Value>) -> Vec<bsqlite.OwnedVal> {
     let out: Vec<bsqlite.OwnedVal> = []
     for arg in args {

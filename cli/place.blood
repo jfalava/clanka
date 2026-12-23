@@ -16,6 +16,7 @@ pub struct Place {
     pub session_tokens: u64
     pub memory_tokens: u64
     pub lore: clanka.core.lore.Lore
+    pub snapshots_kept: u64
 }
 
 /// The companion of the soul.md `soul`. Nothing is opened yet.
@@ -41,6 +42,7 @@ pub fn place(config: clanka.config.Config, soul: str, name: str, budget: Option<
     if lore.tokens == 0 { fail clanka.engine.failed("$file: [lore] tokens is 0; lore needs some room") }
     Place {
         lore
+        snapshots_kept: config.snapshots_kept
         data: clanka.config.data()
         soul: soul.clone()
         name: name.clone()
@@ -64,7 +66,10 @@ pub fn Place.open(p: Place) -> clanka.core.Companion needs { clanka.core.Embedde
 
 /// The companion of the soul.md `soul`, open for a command.
 pub fn opened(soul: str) -> clanka.core.Companion needs { Memory, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { clanka.engine.Failed } {
-    let place = placed(soul)?
+    open_at(placed(soul)?)?
+}
+
+pub fn open_at(place: Place) -> clanka.core.Companion needs { Memory, std.sys.Fs, std.sys.Clock } fails { clanka.engine.Failed } {
     try { place.open()? } catch { e => fail clanka.engine.failed(e.message()) }
 }
 

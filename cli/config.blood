@@ -17,6 +17,8 @@ pub struct Config {
     pub ranking: clanka.core.Ranking
     pub session_tokens: u64
     pub memory_tokens: u64
+    /// How many snapshots taken without being asked each companion keeps.
+    pub snapshots_kept: u64
     /// `[lore]`. Its directory is in the config directory unless it says where.
     priv lore_dir: str
     priv lore_tokens: u64
@@ -99,7 +101,6 @@ pub fn parse(text: str) -> Config fails { Error } {
 
     let _ = top.part("keys", ["store"])?.word("store", STORES)?
     let _ = top.part("ui", ["glyphs"])?.word("glyphs", GLYPHS)?
-    let _ = top.part("snapshots", ["keep"])?.count("keep")?
     let lore = top.part("lore", ["dir", "tokens"])?
     let diagnostics = top.part("diagnostics", ["enabled", "upload"])?
     let _ = diagnostics.flag("enabled")?
@@ -116,6 +117,7 @@ pub fn parse(text: str) -> Config fails { Error } {
         ranking: ranking(top, choice)?
         session_tokens: top.part("session", ["tokens"])?.count("tokens")? ?? clanka.core.SESSION_TOKENS
         memory_tokens: top.part("memory", ["tokens"])?.count("tokens")? ?? clanka.core.MEMORY_TOKENS
+        snapshots_kept: top.part("snapshots", ["keep"])?.count("keep")? ?? 3
         lore_dir: lore.text("dir")? ?? "lore"
         lore_tokens: lore.count("tokens")? ?? clanka.core.lore.TOKENS
     }

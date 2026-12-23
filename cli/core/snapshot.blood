@@ -52,3 +52,53 @@ pub fn list(data: str, id: str) -> Vec<Snapshot> needs { std.sys.Fs } fails { cl
     out.sort_by({ a, b => if a.taken_at == b.taken_at { b.name.cmp(a.name) } else { b.taken_at.cmp(a.taken_at) } })
     out
 }
+
+/// One snapshot by its name.
+pub fn find(data: str, id: str, name: str) -> Snapshot needs { std.sys.Fs } fails { clanka.core.Error } {
+    for s in list(data, id)? { if s.name == name { return s.clone() } }
+    fail clanka.core.Error.Invalid("no snapshot $name")
+}
+
+/// Deletes one snapshot, by hand.
+pub fn remove(data: str, id: str, name: str) needs { std.sys.Fs } fails { clanka.core.Error } { unlink(find(data, id, name)?.path)? }
+
+priv fn unlink(path: str) needs { std.sys.Fs } fails { clanka.core.Error } {
+    try { std.sys.Fs.remove(path)? } catch { e => fail clanka.core.Error.Io { path: path.clone(), why: e.kind.message() } }
+}
+
+/// Removes those not taken by hand beyond the newest `keep`.
+pub fn prune(data: str, id: str, keep: u64) needs { std.sys.Fs } fails { clanka.core.Error } {
+    let seen: u64 = 0
+    for s in list(data, id)? {
+        if s.reason == .Manual { continue }
+        seen += 1
+        if seen > keep { unlink(s.path)? }
+    }
+}
+
+/// Copies the companion's database as it is now, without opening the
+/// companion: its embedding model and its persona don't matter. Named by the
+/// time, or the next free millisecond. Prunes nothing.
+pub fn take(data: str, id: str, reason: Reason) -> Snapshot needs { clanka.core.Now, std.sys.Clock, std.sys.Fs } fails { clanka.core.Error } {
+    let from = std.path.join(data, "$id.db")
+    if !(std.sys.Fs.exists(from) ?? true) { fail clanka.core.Error.Invalid("$from has no database to copy yet: it was never opened") }
+    let dir = dir(data, id)
+    for d in [std.path.join(data, "snapshots"), dir.clone()] {
+        try { std.sys.Fs.create_dir_mode(d, 0o700)? } catch { e => if !(e.kind is .Exists) { fail clanka.core.Error.Io { path: d.clone(), why: e.kind.message() } } }
+    }
+    let taken_at = clanka.core.Now.ms()
+    while std.sys.Fs.exists(std.path.join(dir, "$taken_at-${reason.text()}.db")) ?? false { taken_at += 1 }
+    let name = "$taken_at-${reason.text()}.db"
+    let path = std.path.join(dir, name)
+    copy(from, path)?
+    let bytes = try { std.sys.Fs.stat(path)?.len } catch { e => fail clanka.core.Error.Io { path, why: e.kind.message() } }
+    Snapshot { name, path, taken_at, reason, bytes }
+}
+
+/// Copies the database at `from`, made when it is not there, to the new file
+/// `to`.
+pub fn copy(from: str, to: str) needs { std.sys.Clock, std.sys.Fs } fails { clanka.core.Error } {
+    let db = try { clanka.store.open(from)? } catch { e => fail clanka.core.Error.Store(e) }
+    defer clanka.db.Db.close(move db)
+    try { db.copy_to(from, to)? } catch { e => fail clanka.core.Error.Sqlite(e) }
+}

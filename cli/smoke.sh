@@ -50,7 +50,19 @@ says "doctor  rollback  companion" doctor log "$nova"
 fails 1 "memory 3 not found" doctor delete "$nova" 3
 says "has no conversation open" doctor end-session "$nova"
 says "Every fact was said" doctor check-facts "$nova"
+says "Took snapshot" doctor snapshot "$nova"
+snapshot=$("$clanka" doctor snapshots "$nova" | head -n 1 | cut -d ' ' -f 1)
+says "Restored" doctor restore "$nova" "$snapshot"
+says "2 snapshots of" doctor snapshots "$nova"
+says "Deleted snapshot" doctor delete-snapshot "$nova" "$snapshot"
 says "Unfrozen" doctor unfreeze "$nova"
+says "Exported Nova" export "$nova" "$CLANKA_HOME/out"
+fails 1 "already exists" export "$nova" "$CLANKA_HOME/out"
+fails 1 "is already here" import "$CLANKA_HOME/out"
+rm "$nova" "$CLANKA_HOME"/data/*.db*
+says "Imported Nova" import "$CLANKA_HOME/out"
+nova=$CLANKA_HOME/config/souls/01a2a373-c7cc-777e-9839-af5727d68623.md
+says "doctor  unfreeze  companion" doctor log "$nova"
 fails 2 "<ID>" doctor delete "$CLANKA_HOME/config/souls/bad.md"
 fails 2 "unrecognized subcommand" nope
 fails 1 "invalid soul" chat "$CLANKA_HOME/config/souls/bad.md"

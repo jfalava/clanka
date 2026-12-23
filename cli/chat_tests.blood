@@ -68,7 +68,7 @@ priv bundle Bench = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
 priv fn nova(dir: str) -> clanka.Place needs { std.sys.Fs } fails { std.sys.IoError } {
     let soul = std.path.join(dir, "soul.md")
     std.sys.Fs.write(soul, std.bytes.of_str("+++\nid = \"01a2a373-c7cc-777e-9839-af5727d68623\"\nname = \"Nova\"\ncontrariness = 0.6\npersistence = 0.7\ntime_sense = false\nrecall_window = 2\ndrift = 0.4\ntired_at = 0.7\nsleep_at = 0.9\npushback_window = 20\ndoctor_token = \"$TOKEN\"\n+++\nHonest.\n"))?
-    clanka.Place { data: dir.clone(), soul, name: "Nova", duplicate_similarity: 0.92, ranking: clanka.core.Ranking {}, session_tokens: 64_000, memory_tokens: 16_000, lore: clanka.core.lore.Lore { dir: std.path.join(dir, "lore"), tokens: clanka.core.lore.TOKENS } }
+    clanka.Place { data: dir.clone(), soul, name: "Nova", duplicate_similarity: 0.92, ranking: clanka.core.Ranking {}, session_tokens: 64_000, memory_tokens: 16_000, lore: clanka.core.lore.Lore { dir: std.path.join(dir, "lore"), tokens: clanka.core.lore.TOKENS }, snapshots_kept: 3 }
 }
 
 priv fn plain() -> clanka.term.Term {

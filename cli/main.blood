@@ -1,8 +1,8 @@
 namespace clanka
 
-// `clanka`: the commands a person types. Each asks `clanka-engine rpc`, as the
-// clanka app does, and prints the answer; those in `engine_runs` the engine
-// runs itself, in this process's place.
+// `clanka`: the commands a person types. Most run on `clanka.core`; the rest ask
+// `clanka-engine rpc`, as the clanka app does, and print the answer. Those in
+// `engine_runs` the engine runs itself, in this process's place.
 
 pub const VERSION: str = "0.15.0"
 

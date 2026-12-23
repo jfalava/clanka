@@ -1,0 +1,148 @@
+namespace clanka.core
+
+// Going back to a snapshot, and rebuilding every vector: the two repairs that
+// replace what is there whole.
+
+/// What a restore takes away: what was written since the snapshot.
+pub struct RestorePlan { pub memories: i64, pub turns: i64, pub writes: i64 }
+
+pub fn Companion.restore_plan(c: Companion, name: str) -> RestorePlan needs { std.sys.Fs } fails { Error } {
+    let since = clanka.core.snapshot.find(c.data(), c.soul.traits.id, name)?.taken_at
+    RestorePlan { memories: count_since(c.db, "memories", since)?, turns: count_since(c.db, "turns", since)?, writes: count_since(c.db, "write_log", since)? }
+}
+
+priv fn count_since(db: clanka.db.Db, table: str, at: i64) -> i64 needs { std.sys.Fs } fails { Error } {
+    if row(db, "SELECT count(*) FROM $table WHERE created_at > ?", [.Int(at)])? is .Some(r) { int(r, 0)? } else { 0 }
+}
+
+/// Where its database and its snapshots are.
+fn Companion.data(c: Companion) -> str { std.path.parent(c.path) ?? "." }
+
+/// The snapshot gone back to, and the one of what it replaced.
+pub struct Restored { pub from: clanka.core.snapshot.Snapshot, pub kept: clanka.core.snapshot.Snapshot }
+
+/// Puts the database back as snapshot `name` holds it, and stays frozen.
+/// Needs the freeze. This handle is closed by it, whatever comes of it.
+///
+/// The copy is made ready beside the database first, and one that isn't this
+/// companion's or that this version can't read changes nothing. Then the
+/// present is kept as a snapshot, whatever `keep` says, so a restore can be
+/// undone.
+///
+/// The file is replaced, not written into: every other handle is refused with
+/// DatabaseGone at its next `refresh`, and one that closes late leaves the new
+/// file's log alone. One thing stays open: a process that opens the database
+/// between the removal of the old log and the rename, and writes without a
+/// `refresh`, writes into a log beside the new file. Both snapshots survive it.
+pub fn Companion.restore(move c: Companion, name: str, keep: u64) -> Restored needs { Now, std.sys.Clock, std.sys.Fs } fails { Error } {
+    let (path, data, id) = (c.path.clone(), c.data(), c.soul.traits.id.clone())
+    let part = "$path.restoring"
+    let ready = try c.ready_to_restore(name, part)
+    // Closed before the new file takes the name, so it folds in its own log.
+    Companion.close(move c)
+    let done = match ready { .Ok(done) => done, .Err(e) => fail e }
+    try { swap(part, path)? } catch {
+        e => {
+            clanka.db.remove(part)
+            fail e
+        }
+    }
+    // Only now, or it could take the one being restored. One that fails
+    // leaves a snapshot too many.
+    let _ = try clanka.core.snapshot.prune(data, id, std.num.max(keep, 1))
+    done
+}
+
+priv fn Companion.ready_to_restore(c: Companion, name: str, part: str) -> Restored needs { Now, std.sys.Clock, std.sys.Fs } fails { Error } {
+    ensure_doctor(c.db)?
+    let from = clanka.core.snapshot.find(c.data(), c.soul.traits.id, name)?
+    clanka.db.remove(part)
+    try {
+        prepare(from, part, c.soul.traits.id)?
+        Restored { from, kept: clanka.core.snapshot.take(c.data(), c.soul.traits.id, .Restore)? }
+    } catch {
+        e => {
+            clanka.db.remove(part)
+            fail e
+        }
+    }
+}
+
+/// The snapshot's copy as it will be used: of this version's schema, frozen,
+/// with the restore in its write log, all of it in the one file and on disk.
+priv fn prepare(from: clanka.core.snapshot.Snapshot, part: str, id: str) needs { Now, std.sys.Clock, std.sys.Fs } fails { Error } {
+    try { let _ = std.sys.Fs.copy_file_with(from.path, part, std.sys.CopyOptions {})? } catch { e => fail Error.Io { path: from.path.clone(), why: e.kind.message() } }
+    {
+        let db = try { clanka.store.open(part)? } catch { e => fail Error.Store(e) }
+        defer clanka.db.Db.close(move db)
+        let stored = meta(db, "companion_id")? ?? "none"
+        if stored != id { fail Error.CompanionMismatch { stored, soul: id.clone() } }
+        set_meta(db, "frozen", "1")?
+        log(db, "doctor", "restore", "companion", .None, "{\"snapshot\":${std.json.encode(from.name)}}", Now.ms())?
+        try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)")? } catch { e => fail Error.Sqlite(e) }
+    }
+    if (try std.sys.Fs.stat("$part-wal")) is .Ok(left) {
+        if left.len > 0 { fail Error.Invalid("the copy's log was not written into $part; nothing was restored") }
+    }
+    try {
+        let file = std.sys.Fs.open(part, .ReadWrite)?
+        defer std.sys.close_quiet(move file)
+        std.sys.Fs.sync(file, .Stable)?
+    } catch { e => fail Error.Io { path: part.clone(), why: e.kind.message() } }
+}
+
+/// The old log goes first, so it never meets the new file.
+priv fn swap(part: str, path: str) needs { std.sys.Fs } fails { Error } {
+    for old in ["$path-wal", "$path-shm"] {
+        try { std.sys.Fs.remove(old)? } catch { e => if !(e.kind is .NotFound) { fail Error.Io { path: old.clone(), why: e.kind.message() } } }
+    }
+    try {
+        std.sys.Fs.rename(part, path)?
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.parent(path) ?? "."))?
+    } catch { e => fail Error.Io { path: path.clone(), why: e.kind.message() } }
+}
+
+pub struct Reembedded {
+    pub model: str
+    pub memories: u64
+    /// Whether another model had made the old vectors: a process still open on
+    /// that one has to be started again.
+    pub changed: bool
+}
+
+/// Rebuilds every vector of the companion with the embedding model there is
+/// now, whatever model made the old ones. They stay until all the new ones are
+/// there. `progress` hears how many memories are done, of how many.
+pub fn reembed(data: str, soul: clanka.core.soul.Soul, progress: (u64, u64) -> ()) -> Reembedded needs { Embedder, Now, std.sys.Clock, std.sys.Fs } fails { Error } {
+    let c = open_any(data, soul)?
+    defer Companion.close(move c)
+    // Slow, so before the write lock is taken.
+    let ready: Map<i64, (str, clanka.db.Value)> = Map.new()
+    let before = interpretations(c.db)?
+    for (id, words) in before {
+        ready.insert(id, (words.clone(), embedded(words)?))
+        progress(ready.len(), before.len())
+    }
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    let stored = meta(c.db, "embedder_model")?
+    let memories = interpretations(c.db)?
+    let _ = run(c.db, "DELETE FROM memory_vectors", [])?
+    for (id, words) in memories {
+        // Written or reworded meanwhile: embedded now, under the lock.
+        let vector = if ready.lookup(id) is .Some((was, v)) && was == words { v.clone() } else { embedded(words)? }
+        let _ = run(c.db, "INSERT INTO memory_vectors (memory_id, embedding) VALUES (?, ?)", [.Int(id), vector])?
+    }
+    let model = Embedder.model()
+    set_meta(c.db, "embedder_model", model)?
+    log(c.db, "doctor", "reembed", "companion", .None, "{\"memories\":${memories.len()},\"model\":${std.json.encode(model)}}", now)?
+    commit(c.db)?
+    Reembedded { changed: stored is .Some(old) && old != model, model, memories: memories.len() }
+}
+
+priv fn interpretations(db: clanka.db.Db) -> Vec<(i64, str)> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<(i64, str)> = []
+    for r in rows(db, "SELECT id, interpretation FROM memories ORDER BY id", [])? { out.push((int(r, 0)?, text(r, 1)?)) }
+    out
+}

@@ -113,11 +113,11 @@ pub fn delete(mut t: clanka.term.Term, soul: str, ids: Vec<i64>) needs { clanka.
     if !gone.snapshots.is_empty() { t.warning(still_held(gone.snapshots)) }
 }
 
-pub fn reembed(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
-    let link = clanka.engine.open(soul)?
-    defer clanka.engine.Link.close(move link)
-    let who = link.companion(mut t, soul)?
-    let rebuilt = link.ask<clanka.wire.Reembedded>(mut t, "doctor.reembed", who.params(""))?
+pub fn reembed(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.engine.Failed } {
+    let place = clanka.placed(soul)?
+    let label = "Embedding the memories of ${place.name}"
+    let rebuilt = clanka.done(try clanka.core.reembed(place.data, clanka.done(try clanka.core.soul.load(soul))?) { at, total => t.working(label, at, total, false) })?
+    t.quiet()
     t.summary = "Rebuilt the vectors"
     t.success("Rebuilt the vectors of $soul with ${rebuilt.model}.")
     if rebuilt.changed {
@@ -125,42 +125,43 @@ pub fn reembed(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine }
     }
 }
 
-pub fn snapshot(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
-    let link = clanka.engine.open(soul)?
-    defer clanka.engine.Link.close(move link)
-    let who = link.companion(mut t, soul)?
-    let taken = link.ask<clanka.wire.Snapshot>(mut t, "doctor.snapshot", who.params(""))?
+/// Whose snapshots they are. The companion is not opened: a copy of one whose
+/// persona or embedding model changed is as good.
+priv fn id_of(soul: str) -> str needs { std.sys.Fs } fails { clanka.engine.Failed } { clanka.done(try clanka.core.soul.load(soul))?.traits.id }
+
+pub fn snapshot(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.engine.Failed } {
+    let place = clanka.placed(soul)?
+    let id = id_of(soul)?
+    let taken = clanka.done(try clanka.core.snapshot.take(place.data, id, .Manual))?
+    clanka.done(try clanka.core.snapshot.prune(place.data, id, place.snapshots_kept))?
     t.success("Took snapshot ${taken.name} of $soul (${clanka.mb(taken.bytes)} MB). `clanka doctor restore $soul ${taken.name}` goes back to it.")
 }
 
 pub fn snapshots(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
-    let link = clanka.engine.open(soul)?
-    defer clanka.engine.Link.close(move link)
-    let who = link.companion(mut t, soul)?
-    let listed = link.ask<Vec<clanka.wire.Snapshot>>(mut t, "doctor.snapshots", who.params(""))?
+    let listed = clanka.done(try clanka.core.snapshot.list(clanka.config.data(), id_of(soul)?))?
     for s in listed {
         let line = "${s.name}  ${clanka.when.date_time(s.taken_at)}  "
-        std.text.push_pad_end(mut line, s.reason, 7, std.text.Char(' '))
+        std.text.push_pad_end(mut line, s.reason.text(), 7, std.text.Char(' '))
         t.print("$line  ${clanka.mb(s.bytes)} MB")
     }
     t.print("${listed.len()} snapshots of $soul.")
 }
 
 pub fn delete_snapshot(mut t: clanka.term.Term, soul: str, name: str) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
-    let link = clanka.engine.open(soul)?
-    defer clanka.engine.Link.close(move link)
-    let who = link.companion(mut t, soul)?
-    let _ = link.ask<clanka.wire.Done>(mut t, "doctor.snapshot_remove", who.params(",\"snapshot\":${clanka.quoted(name)}"))?
+    clanka.done(try clanka.core.snapshot.remove(clanka.config.data(), id_of(soul)?, name))?
     t.success("Deleted snapshot $name of $soul.")
 }
 
-pub fn restore(mut t: clanka.term.Term, soul: str, name: str) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
-    let link = clanka.engine.open(soul)?
-    defer clanka.engine.Link.close(move link)
-    let who = link.companion(mut t, soul)?
-    let params = who.params(",\"snapshot\":${clanka.quoted(name)}")
-    let plan = link.ask<clanka.wire.RestorePlan>(mut t, "doctor.restore_plan", params)?
-    let done = link.ask<clanka.wire.Restored>(mut t, "doctor.restore", params)?
+pub fn restore(mut t: clanka.term.Term, soul: str, name: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.engine.Failed } {
+    let place = clanka.placed(soul)?
+    let c = clanka.open_at(place)?
+    let plan = try { c.restore_plan(name)? } catch {
+        e => {
+            clanka.core.Companion.close(move c)
+            fail clanka.engine.failed(e.message())
+        }
+    }
+    let done = clanka.done(try clanka.core.Companion.restore(move c, name, place.snapshots_kept))?
     t.success("Restored $soul to snapshot ${done.from.name}, taken ${clanka.when.date_time(done.from.taken_at)} UTC: ${plan.memories} memories, ${plan.turns} turns and ${plan.writes} writes since are gone. What it replaced is snapshot ${done.kept.name}. It stays frozen.")
     t.print("Restart anything that has it open, such as the Hermes gateway (`clanka hermes restart`): until then it answers nothing from it.")
 }

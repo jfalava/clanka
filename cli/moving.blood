@@ -23,31 +23,112 @@ pub fn embedding(mut t: clanka.term.Term) needs { clanka.term.Machine } fails { 
     t.print("The embedding model is ${got.model} in ${got.dir}.")
 }
 
+const SOUL: str = "soul.md"
+const MEMORY: str = "companion.db"
+
 pub fn export(mut t: clanka.term.Term, soul: str, dir: str) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
     let to = clanka.absolute(dir)?
-    let link = clanka.engine.open(soul)?
-    defer clanka.engine.Link.close(move link)
-    let who = link.companion(mut t, soul)?
-    let done = link.ask<clanka.wire.Exported>(mut t, "export", who.params(",\"dir\":${clanka.quoted(to)}"))?
-    t.success("Exported ${done.name} (${done.id}) to $dir.\nIts database is not encrypted: anyone who gets the directory can read every memory. Move it over a channel you trust, `clanka import` it there, then delete it.")
-    if !done.lore.is_empty() {
-        t.print("Its lore (${std.text.join(done.lore, ", ")}) is not in the export: copy ${done.lore_dir} too, or clone it if it is a git repository.")
+    if std.sys.Fs.exists(to) ?? true { fail clanka.engine.failed("$to already exists; export to a new directory") }
+    let text = clanka.read_file(soul)?
+    let traits = clanka.done(try clanka.core.soul.parse(text))?.traits
+    let lore = (try { clanka.config.load()? } catch { e => fail clanka.engine.failed(e.message) }).lore()
+    // Half an export is no use.
+    try { pack(text, std.path.join(clanka.config.data(), "${traits.id}.db"), to)? } catch {
+        e => {
+            let _ = try std.sys.Fs.remove_tree(to)
+            fail clanka.engine.failed("the export failed and $to was removed again: ${e.message()}")
+        }
+    }
+    t.success("Exported ${traits.name} (${traits.id}) to $dir.\nIts database is not encrypted: anyone who gets the directory can read every memory. Move it over a channel you trust, `clanka import` it there, then delete it.")
+    if !traits.lore.is_empty() {
+        t.print("Its lore (${std.text.join(traits.lore, ", ")}) is not in the export: copy ${lore.dir} too, or clone it if it is a git repository.")
     }
 }
 
-pub fn bring(mut t: clanka.term.Term, dir: str) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+/// Into a directory only you can enter.
+priv fn pack(soul: str, memory: str, to: str) needs { std.sys.Clock, std.sys.Fs } fails { clanka.core.Error } {
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(to) ?? "/")?
+        std.sys.Fs.create_dir_mode(to, 0o700)?
+    } catch { e => fail clanka.core.Error.Io { path: to.clone(), why: e.kind.message() } }
+    place_text(std.path.join(to, SOUL), soul, 0o600)?
+    clanka.core.snapshot.copy(memory, std.path.join(to, MEMORY))?
+}
+
+priv fn place_text(path: str, text: str, mode: u32) needs { std.sys.Fs } fails { clanka.core.Error } {
+    try {
+        let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, mode)?
+        defer std.sys.close_quiet(move file)
+        std.sys.Fs.write_all(file, std.bytes.of_str(text).view_of())?
+        std.sys.Fs.sync(file, .Stable)?
+    } catch { e => fail clanka.core.Error.Io { path: path.clone(), why: e.kind.message() } }
+}
+
+pub fn bring(mut t: clanka.term.Term, dir: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.engine.Failed } {
     let from = clanka.absolute(dir)?
-    let link = clanka.engine.open("")?
-    defer clanka.engine.Link.close(move link)
-    link.greet(mut t)?
-    let done = link.ask<clanka.wire.Imported>(mut t, "import", "{\"dir\":${clanka.quoted(from)}}")?
-    let note = match done.check.state {
-        "unchecked" => "\nNot opened to check it: ${done.check.why}."
-        "reembed" => "\nIts vectors come from another embedding model (${done.check.stored}): run `clanka doctor reembed ${done.soul}` before talking with it."
-        _ => ""
+    let text = try { clanka.read_file(std.path.join(from, SOUL))? } catch { e => fail clanka.engine.failed("${e.message}; is this a `clanka export` directory?") }
+    let traits = (try { clanka.core.soul.parse(text)? } catch { e => fail clanka.engine.failed("$from/$SOUL: ${e.message()}") }).traits
+    let source = std.path.join(from, MEMORY)
+    if !(std.sys.Fs.exists(source) ?? false) { fail clanka.engine.failed("no $MEMORY in $from; is this a `clanka export` directory?") }
+    let soul = std.path.join(clanka.config.dir(), "souls/${traits.id}.md")
+    let db = std.path.join(clanka.config.data(), "${traits.id}.db")
+    // The log counts: one a killed process left would be read into the
+    // imported database.
+    for path in [soul.clone(), db.clone(), "$db-wal", "$db-shm"] {
+        if std.sys.Fs.exists(path) ?? true {
+            fail clanka.engine.failed("${traits.name} (${traits.id}) is already here: $path exists. An import never overwrites. To replace the companion, stop everything that has it open (clanka chat, clanka mcp, the Hermes gateway), export it somewhere, then remove $soul, $db and any -wal and -shm file beside that database")
+        }
     }
-    t.success("Imported ${done.name} (${done.id}): ${done.soul}$note\nDelete $dir once it works: whoever can read it can read every memory.")
-    for missing in done.missing_lore {
-        t.print("Its $missing: copy the lore from the other machine into ${done.lore_dir}.")
+    let config = try { clanka.config.load()? } catch { e => fail clanka.engine.failed(e.message) }
+    let place = clanka.place(config, soul, traits.name, .None, .None)?
+    // Whatever goes wrong from here, nothing stays behind to block a retry.
+    try { unpack(source, db, text, soul)? } catch {
+        e => {
+            withdraw(soul, db)
+            fail clanka.engine.failed("the import failed and what it had placed was removed again; $from is untouched: ${e.message()}")
+        }
     }
+    let note = try {
+        clanka.core.Companion.close(place.open()?)
+        ""
+    } catch {
+        clanka.core.Error.EmbedderChanged { stored, .. } => "\nIts vectors come from another embedding model ($stored): run `clanka doctor reembed $soul` before talking with it."
+        // The model's trouble is not the import's.
+        clanka.core.Error.Embedder(why) => "\nNot opened to check it: embedder: $why."
+        e => {
+            withdraw(soul, db)
+            fail clanka.engine.failed("the imported companion does not open, so it was removed again; $from is untouched: ${e.message()}")
+        }
+    }
+    t.success("Imported ${traits.name} (${traits.id}): $soul$note\nDelete $dir once it works: whoever can read it can read every memory.")
+    let lore = config.lore()
+    // One that doesn't read names no entry.
+    let known = try { lore.ids()? } catch { _ => [] }
+    for grant in traits.lore {
+        if !known.any({ id => clanka.core.lore.grants(grant, id) }) {
+            t.print("Its lore grants ${clanka.quoted(grant)}, which names no entry here: copy the lore from the other machine into ${lore.dir}.")
+        }
+    }
+}
+
+/// The soul goes last: until it is there, nothing lists the companion.
+priv fn unpack(source: str, db: str, text: str, soul: str) needs { std.sys.Fs } fails { clanka.core.Error } {
+    let part = "$db.part"
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(db) ?? ".")?
+        std.sys.Fs.make_dir_all(std.path.parent(soul) ?? ".")?
+        let _ = std.sys.Fs.copy_file_with(source, part, std.sys.CopyOptions {})?
+        // Its mode may have opened up on the way here.
+        let file = std.sys.Fs.open(part, .ReadWrite)?
+        defer std.sys.close_quiet(move file)
+        std.sys.set_file_mode(file, 0o600)?
+        std.sys.Fs.rename(part, db)?
+    } catch { e => fail clanka.core.Error.Io { path: source.clone(), why: e.kind.message() } }
+    place_text(soul, text, 0o644)?
+}
+
+priv fn withdraw(soul: str, db: str) needs { std.sys.Fs } {
+    clanka.db.remove(db)
+    clanka.db.remove("$db.part")
+    let _ = try std.sys.Fs.remove(soul)
 }

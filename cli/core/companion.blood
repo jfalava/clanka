@@ -74,10 +74,15 @@ pub const DUPLICATE_SIMILARITY: f64 = 0.92
 pub const SESSION_TOKENS: u64 = 64_000
 pub const MEMORY_TOKENS: u64 = 16_000
 
-pub fn open(data: str, soul: clanka.core.soul.Soul) -> Companion needs { Embedder, Now, std.sys.Fs, std.sys.Clock } fails { Error } {
+pub fn open(data: str, soul: clanka.core.soul.Soul) -> Companion needs { Embedder, Now, std.sys.Fs, std.sys.Clock } fails { Error } { open_with(data, soul, true)? }
+
+/// Opens it whatever model its vectors came from, to rebuild them.
+fn open_any(data: str, soul: clanka.core.soul.Soul) -> Companion needs { Embedder, Now, std.sys.Fs, std.sys.Clock } fails { Error } { open_with(data, soul, false)? }
+
+priv fn open_with(data: str, soul: clanka.core.soul.Soul, searchable: bool) -> Companion needs { Embedder, Now, std.sys.Fs, std.sys.Clock } fails { Error } {
     let path = std.path.join(data, "${soul.traits.id}.db")
     let db = try { clanka.store.open(path)? } catch { e => fail Error.Store(e) }
-    let persona = try { settle(db, soul)? } catch {
+    let persona = try { settle(db, soul, searchable)? } catch {
         e => {
             clanka.db.Db.close(move db)
             fail e
@@ -129,13 +134,13 @@ pub fn Companion.close(move c: Companion) needs { std.sys.Fs } {
 
 /// Checks whose database it is and which model its vectors came from, and
 /// takes up the persona if it is the first.
-priv fn settle(db: clanka.db.Db, soul: clanka.core.soul.Soul) -> Persona needs { Embedder, Now, std.sys.Fs } fails { Error } {
+priv fn settle(db: clanka.db.Db, soul: clanka.core.soul.Soul, searchable: bool) -> Persona needs { Embedder, Now, std.sys.Fs } fails { Error } {
     match meta(db, "companion_id")? {
         .None => set_meta(db, "companion_id", soul.traits.id)?
         .Some(stored) => if stored != soul.traits.id { fail Error.CompanionMismatch { stored, soul: soul.traits.id.clone() } }
     }
-    ensure_embedder(db)?
-    if meta(db, "embedder_model")? is .None { set_meta(db, "embedder_model", Embedder.model())? }
+    if searchable { ensure_embedder(db)? }
+    if searchable && meta(db, "embedder_model")? is .None { set_meta(db, "embedder_model", Embedder.model())? }
     // One transaction: an accepted hash is never stored without its log line.
     begin(db)?
     defer db.settle()
@@ -277,6 +282,10 @@ pub fn ensure_embedder(db: clanka.db.Db) needs { Embedder, std.sys.Fs } fails { 
 /// similarity is undefined, and one such row makes every recall fail.
 pub fn vector(db: clanka.db.Db, text: str) -> clanka.db.Value needs { Embedder, std.sys.Fs } fails { Error } {
     ensure_embedder(db)?
+    embedded(text)?
+}
+
+fn embedded(text: str) -> clanka.db.Value needs { Embedder } fails { Error } {
     let values = Embedder.embed(text)?
     if values.len() != Embedder.dimensions() {
         fail Error.Embedder("expected a vector of ${Embedder.dimensions()} dimensions, got ${values.len()}")
