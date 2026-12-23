@@ -37,6 +37,11 @@ pub linear struct Companion {
     /// The cosine similarity from which a new memory counts as a copy of one
     /// of its type. It depends on the embedding model.
     pub duplicate_similarity: f64
+    pub ranking: Ranking
+    /// Its soul.md, read again by `refresh`; none when it was opened from text.
+    pub soul_path: Option<str>
+    /// Which file the database is, to notice when another took its place.
+    priv file: Option<std.sys.FileId>
 }
 
 /// MiniLM's scores run high; tune it on real data.
@@ -51,7 +56,43 @@ pub fn open(data: str, soul: clanka.core.soul.Soul, key: str) -> Companion needs
             fail e
         }
     }
-    Companion { db, soul: soul.clone(), path, persona, duplicate_similarity: DUPLICATE_SIMILARITY }
+    Companion { db, soul: soul.clone(), path, persona, duplicate_similarity: DUPLICATE_SIMILARITY, ranking: Ranking {}, soul_path: .None, file: .None }
+}
+
+/// The companion of the soul.md at `soul_path`, for a handle that stays open.
+pub fn open_file(data: str, soul_path: str, key: str) -> Companion needs { Embedder, Now, clanka.db.Native, std.sys.Clock, std.sys.Fs } fails { Error } {
+    let c = open(data, clanka.core.soul.load(soul_path)?, key)?
+    c.soul_path = .Some(soul_path.clone())
+    c.file = file_at(c.path)
+    c
+}
+
+priv fn file_at(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat(path)) is .Ok(found) { found.file_id() } else { .None }
+}
+
+/// What a handle that stays open does before each piece of work.
+///
+/// It refuses to go on when the database file is gone or another took its
+/// place: SQLite keeps writing to a file nobody will ever read again. And it
+/// takes up the soul.md on disk once the database has accepted its persona, as
+/// `clanka soul continue` from another process does. Any other edit is left for
+/// the persona check to refuse.
+pub fn Companion.refresh(mut c: Companion) needs { clanka.db.Native, std.sys.Fs } fails { Error } {
+    let .Some(path) = c.soul_path.clone() else { return }
+    if file_at(c.path) != c.file { fail Error.DatabaseGone(c.path.clone()) }
+    let accepted = meta(c.db, "persona_hash")? ?? ""
+    let same = accepted == c.soul.hash
+    if same && c.persona is .Changed { .. } { c.persona = Persona.Unchanged }
+    let read = try clanka.core.soul.load(path)
+    if read is .Ok(soul) {
+        if soul.traits.id == c.soul.traits.id && soul.hash == accepted {
+            c.soul = soul.clone()
+            c.persona = Persona.Unchanged
+        }
+    }
+    // A file caught mid-edit matters only when this handle needs what it says.
+    if read is .Err(e) { if !same { fail e } }
 }
 
 pub fn Companion.close(move c: Companion) needs { clanka.db.Native } {

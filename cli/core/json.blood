@@ -1,0 +1,48 @@
+namespace clanka.core.json
+
+// JSON as the engine writes it: an object's keys in order, so the same facts
+// are the same text however a model ordered them.
+
+/// An object's fields by key, the last of a repeated one; none for anything else.
+pub fn fields(v: std.json.Value) -> Vec<(str, std.json.Value)> {
+    let out: Vec<(str, std.json.Value)> = []
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let again = false
+            for later in i + 1..keys.len() { if keys[later] == keys[i] { again = true } }
+            if !again { out.push((keys[i].clone(), values[i].clone())) }
+        }
+    }
+    out.sort_by({ a, b => a.0.cmp(b.0) })
+    out
+}
+
+/// A list's items; none for anything else.
+pub fn items(v: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if v is .List { items } { for i in 0..items.len() { out.push(items[i].clone()) } }
+    out
+}
+
+pub fn object(fields: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let out = std.json.object()
+    for (key, value) in fields { out.push(key, value) }
+    std.json.ObjectBuilder.finish(move out)
+}
+
+pub fn encode(v: std.json.Value) -> str {
+    match v {
+        .Object { .. } => "{${std.text.join(["${std.json.encode(key)}:${encode(value)}" for (key, value) in fields(v)], ",")}}"
+        .List { .. } => "[${std.text.join([encode(item) for item in items(v)], ",")}]"
+        .Number(n) => number(n.text)
+        _ => v.encode()
+    }
+}
+
+/// A number with a point or an exponent keeps one: `3.0` isn't `3`.
+priv fn number(text: str) -> str {
+    let whole = !text.contains(".") && !text.contains("e") && !text.contains("E") && text != "-0"
+    if whole { return text.clone() }
+    let shortest = "${std.num.parse_f64(text) ?? 0.0}"
+    if shortest.contains(".") || shortest.contains("e") { shortest } else { "$shortest.0" }
+}

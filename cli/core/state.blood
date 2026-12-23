@@ -20,7 +20,7 @@ pub struct Mood {
 
 pub fn Companion.set_mood(c: Companion, actor: clanka.core.words.Actor, m: Mood) needs { Now, clanka.db.Native } fails { Error } {
     for (axis, value) in [("valence", m.valence), ("energy", m.energy), ("warmth", m.warmth)] {
-        if !within(value, -1.0, 1.0) { fail invalid("$axis = $value is outside −1–1") }
+        if !within(value, -1.0, 1.0) { fail invalid("$axis = ${clanka.core.text.number(value)} is outside −1–1") }
     }
     if clanka.core.text.is_blank(m.cause) { fail invalid("a mood needs a cause") }
     let now = Now.ms()
@@ -58,6 +58,31 @@ pub fn Companion.last_turn_note(c: Companion) -> Option<(i64, str)> needs { clan
         .None => .None
         .Some(r) => .Some((int(r, 0)?, text(r, 1)?))
     }
+}
+
+/// How much of the pushback window a companion as contrary as can be may fill.
+const PUSHBACK_SHARE: f64 = 0.25
+
+/// Records that the companion pushed back on the user in `turn`. A clash with
+/// a core value is kept but never counts against the limit.
+pub fn Companion.record_pushback(c: Companion, actor: clanka.core.words.Actor, turn: i64, core_value: bool, about: str) needs { Now, clanka.db.Native } fails { Error } {
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    ensure_writable(c.db, c.soul.hash, .Writer)?
+    if row(c.db, "SELECT 1 FROM turns WHERE id = ?", [.Int(turn)])? is .None { fail invalid("turn $turn does not exist") }
+    let id = insert(c.db, "INSERT INTO pushbacks (turn_id, core_value, about, created_at) VALUES (?, ?, ?, ?)", [.Int(turn), .Int(if core_value { 1 } else { 0 }), clanka.db.text(about), .Int(now)])?
+    log(c.db, actor.text(), "pushback", "pushback", .Some(id), "{\"core_value\":$core_value}", now)?
+    commit(c.db)?
+}
+
+/// The pushbacks that count over the soul's last `pushback_window` turns, and
+/// the limit its `contrariness` allows. At the limit it lets the next one go.
+pub fn Companion.pushback_pressure(c: Companion) -> (i64, i64) needs { clanka.db.Native } fails { Error } {
+    // Nothing pushes back in a dream, so its turns aren't counted.
+    let found = row(c.db, "SELECT count(*) FROM pushbacks WHERE core_value = 0 AND turn_id >= (SELECT coalesce(min(id), 0) FROM (SELECT t.id FROM kept_turns t JOIN sessions s ON s.id = t.session_id WHERE s.dream = 0 ORDER BY t.id DESC LIMIT ?))", [.Int(c.soul.traits.pushback_window)])?
+    let limit = std.f64.round(c.soul.traits.contrariness * c.soul.traits.pushback_window.to_f64() * PUSHBACK_SHARE).to_i64()
+    (if found is .Some(r) { int(r, 0)? } else { 0 }, limit)
 }
 
 /// A new version of a section; the earlier ones stay.

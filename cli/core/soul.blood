@@ -132,7 +132,7 @@ priv fn share(front: toml.Value, name: str) -> f64 fails { clanka.core.Error } {
         .Some(_) => fail bad("frontmatter: `$name` must be a number")
     }
     // Written so that NaN is outside too.
-    if !(value >= 0.0 && value <= 1.0) { fail bad("$name = $value is outside 0–1") }
+    if !(value >= 0.0 && value <= 1.0) { fail bad("$name = ${clanka.core.text.number(value)} is outside 0–1") }
     value
 }
 

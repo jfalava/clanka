@@ -28,3 +28,9 @@ pub fn is_lower(c: std.text.Char) -> bool { std.text.is_alphabetic(c) && std.tex
 pub fn before_blanks(s: str) -> u64 { s.rskip_bytes(s.len(), { b => b == ' ' || b == '\t' }) }
 /// Where the spaces and tabs that `s` starts with end.
 pub fn after_blanks(s: str) -> u64 { s.skip_bytes(0, { b => b == ' ' || b == '\t' }) }
+
+/// `x` as people write it: 3, where Blood prints 3.0.
+pub fn number(x: f64) -> str {
+    let s = "$x"
+    if s.ends_with(".0") { s[..s.len() - 2].clone() } else { s }
+}

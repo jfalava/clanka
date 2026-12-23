@@ -34,13 +34,13 @@ pub struct Ranking {
 /// Refuses what would make recall fail or rank nonsense.
 pub fn Ranking.check(r: Ranking) fails { Error } {
     for (name, value) in [("min_relevance", r.min_relevance), ("min_score", r.min_score)] {
-        if !value.is_finite() { fail invalid("recall $name is $value") }
+        if !value.is_finite() { fail invalid("recall $name is ${clanka.core.text.number(value)}") }
     }
     for (name, value) in [("fts_weight", r.fts_weight), ("mood_weight", r.mood_weight), ("thread_boost", r.thread_boost), ("vivid_floor", r.vivid_floor), ("level_weights[0]", r.level_weights[0]), ("level_weights[1]", r.level_weights[1]), ("level_weights[2]", r.level_weights[2]), ("level_weights[3]", r.level_weights[3])] {
-        if !value.is_finite() || value < 0.0 { fail invalid("recall $name is $value; it must be 0 or more") }
+        if !value.is_finite() || value < 0.0 { fail invalid("recall $name is ${clanka.core.text.number(value)}; it must be 0 or more") }
     }
     for (name, value) in [("faint_half_life", r.faint_half_life), ("normal_half_life", r.normal_half_life)] {
-        if !value.is_finite() || value <= 0.0 { fail invalid("recall $name is $value; it must be above 0") }
+        if !value.is_finite() || value <= 0.0 { fail invalid("recall $name is ${clanka.core.text.number(value)}; it must be above 0") }
     }
 }
 

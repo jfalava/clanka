@@ -302,6 +302,18 @@ pub fn Companion.memory(c: Companion, id: i64) -> Memory needs { clanka.db.Nativ
     m
 }
 
+/// What the turns a memory cites say, a line each. With `ears`, only what the
+/// companion heard, for a model that must not learn the rest; a fact check
+/// reads it all, since an echo can reveal what was said out of earshot.
+pub fn Companion.source_text(c: Companion, id: i64, ears: bool) -> str needs { clanka.db.Native } fails { Error } {
+    let lines: Vec<str> = []
+    for r in rows(c.db, "SELECT t.role, t.content FROM memory_sources s JOIN turns t ON t.id = s.turn_id WHERE s.memory_id = ? ORDER BY t.id", [.Int(id)])? {
+        let said = text(r, 1)?
+        lines.push("(${if text(r, 0)? == "user" { "user" } else { "you" }}) ${if ears { heard(said) } else { said }}")
+    }
+    std.text.join(lines, "\n")
+}
+
 /// Every memory, the past included, oldest first.
 pub fn Companion.memories(c: Companion) -> Vec<Memory> needs { clanka.db.Native } fails { Error } {
     let all: Vec<Memory> = []

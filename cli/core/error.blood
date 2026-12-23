@@ -5,6 +5,8 @@ pub enum Error {
     Store(clanka.store.Error)
     Sqlite(clanka.db.Error)
     Io { path: str, why: str }
+    /// The file at this path is gone, or is another than was opened.
+    DatabaseGone(str)
     Soul(str)
     CompanionMismatch { stored: str, soul: str }
     EmbedderChanged { stored: str, current: str }
@@ -32,6 +34,7 @@ pub fn Error.message(e: Error) -> str {
         .Store(why) => why.message()
         .Sqlite(why) => "database error: ${why.message}"
         .Io { path, why } => "cannot read $path: $why"
+        .DatabaseGone(path) => "$path was replaced or deleted while this companion was open; restart whatever has the companion open to take up the file there now, such as a restored snapshot. If it was deleted, put it back first: a restart without it starts an empty memory"
         .Soul(why) => "invalid soul: $why"
         .CompanionMismatch { stored, soul } => "database belongs to companion $stored, but the soul says $soul"
         .EmbedderChanged { stored, current } => "vectors were built with $stored, but the embedder is $current; run the doctor to re-embed"

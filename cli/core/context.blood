@@ -1,0 +1,35 @@
+namespace clanka.core
+
+// What the companion knows of the user going into a turn, and when.
+
+/// Most of what the user told about themselves shown on a turn.
+const TOLD_LIMIT: i64 = 12
+
+/// Now, for a soul with a sense of time: it also knows how long ago it kept
+/// something.
+pub fn Companion.today(c: Companion) -> Option<i64> needs { Now } { if c.soul.traits.time_sense { .Some(Now.ms()) } else { .None } }
+
+/// What the user told the companion about themselves, on every turn because
+/// recall would bury it: who they are rarely matches what is being said. The
+/// most important first, as this companion leveled them, then the most
+/// recalled.
+pub fn Companion.told(c: Companion) -> Vec<Memory> needs { clanka.db.Native } fails { Error } {
+    c.all_of("SELECT id FROM memories WHERE type IN ('user_fact', 'preference') AND status = 'active' AND dreamt = 0 ORDER BY CASE level WHEN 'seared' THEN 3 WHEN 'vivid' THEN 2 WHEN 'normal' THEN 1 ELSE 0 END DESC, recall_count DESC, id LIMIT ?", [.Int(TOLD_LIMIT)])?
+}
+
+/// The memories whose IDs `sql` answers with, in its order.
+pub fn Companion.all_of(c: Companion, sql: str, args: Vec<clanka.db.Value>) -> Vec<Memory> needs { clanka.db.Native } fails { Error } {
+    let out: Vec<Memory> = []
+    for r in rows(c.db, sql, args)? { out.push(c.memory(int(r, 0)?)?) }
+    out
+}
+
+/// How long ago, as a person would say it. Nothing for the last day: what was
+/// kept tonight needs no date.
+pub fn age(now: i64, then: i64) -> Option<str> {
+    let days = (now - then) / 86_400_000
+    if days < 1 { return .None }
+    if days == 1 { return .Some("yesterday") }
+    let (n, unit) = if days < 14 { (days, "day") } else if days < 61 { (days / 7, "week") } else if days < 730 { (days * 12 / 365, "month") } else { (days / 365, "year") }
+    .Some("$n $unit${if n == 1 { "" } else { "s" }} ago")
+}
