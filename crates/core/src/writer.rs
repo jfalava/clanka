@@ -1199,7 +1199,7 @@ pub(crate) fn tool_specs() -> Vec<ToolSpec> {
         ),
         tool(
             "supersede",
-            "Replace a memory that is no longer true or no longer how you see it. The old one stays as the past.",
+            "Replace a memory that is no longer true or no longer how you see it. The old one stays as the past. A seared memory can't be replaced: remember what changed instead.",
             memory(
                 json!({ "memory_id": id, "strength": { "type": "number", "minimum": 0, "maximum": 1 } }),
                 &["memory_id", "interpretation"],

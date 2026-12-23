@@ -349,7 +349,8 @@ impl Companion {
 
     /// Replaces an active memory with a new one of the same type. The old one
     /// keeps its exact text and becomes the past. This is the only way facts
-    /// change, and it works on seared memories too, since nothing in them is edited.
+    /// change. A seared memory is never replaced: the model is who calls this, and
+    /// what replaced it would be recalled in its place.
     pub fn supersede(&mut self, actor: Actor, old: i64, draft: &MemoryDraft) -> Result<i64> {
         validate(draft)?;
         let embedding = self.embed(&draft.interpretation)?;
@@ -359,11 +360,11 @@ impl Companion {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         ensure_writable_by(&tx, &self.soul.hash, actor)?;
         ensure_embedder(&tx, self.deps.embedder.model_id())?;
-        let (kind, status): (MemoryType, Status) = tx
+        let (kind, status, level): (MemoryType, Status, Level) = tx
             .query_row(
-                "SELECT type, status FROM memories WHERE id = ?1",
+                "SELECT type, status, level FROM memories WHERE id = ?1",
                 [old],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?
             .ok_or(Error::NotFound(old))?;
@@ -371,6 +372,9 @@ impl Companion {
             return Err(Error::Invalid(format!(
                 "memory {old} is already superseded"
             )));
+        }
+        if level == Level::Seared {
+            return Err(Error::Seared(old));
         }
         if kind != draft.kind {
             return Err(Error::Invalid(format!(

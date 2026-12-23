@@ -82,18 +82,18 @@ fn supersede_keeps_the_past_word_for_word() {
     );
     assert!(matches!(retyped, Err(Error::Invalid(_))), "{retyped:?}");
 
-    // A seared memory can become the past too, unchanged.
+    // A seared memory never becomes the past, awake or asleep, whatever the new level.
     let mut night = draft(MemoryType::Episode, "The night Sam told me about Sam's dad");
     night.level = Level::Seared;
     let seared = c.write(Actor::Writer, &night).unwrap();
-    c.supersede(
-        Actor::Writer,
-        seared,
-        &draft(MemoryType::Episode, "We finally talked it through"),
-    )
-    .unwrap();
+    for (actor, level) in [(Actor::Writer, Level::Faint), (Actor::Sleep, Level::Seared)] {
+        let mut later = draft(MemoryType::Episode, "We finally talked it through");
+        later.level = level;
+        let r = c.supersede(actor, seared, &later);
+        assert!(matches!(r, Err(Error::Seared(id)) if id == seared), "{r:?}");
+    }
     let s = c.memory(seared).unwrap();
-    assert_eq!((s.status, s.level), (Status::Superseded, Level::Seared));
+    assert_eq!((s.status, s.level), (Status::Active, Level::Seared));
     assert_eq!(s.interpretation, "The night Sam told me about Sam's dad");
 }
 

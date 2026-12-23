@@ -660,7 +660,7 @@ pub(crate) fn tool_specs() -> Vec<ToolSpec> {
         ),
         tool(
             "supersede",
-            "Something they told you about themselves changed tonight: replace that memory with how it is now.",
+            "Something they told you about themselves changed tonight: replace that memory with how it is now. A seared one can't be replaced.",
             json!({ "type": "object", "properties": {
                 "memory_id": { "type": "integer" },
                 "interpretation": { "type": "string", "maxLength": 300 },
