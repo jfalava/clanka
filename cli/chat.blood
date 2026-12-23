@@ -1,0 +1,538 @@
+namespace clanka.chat
+
+// `clanka chat`: talk with a companion in the terminal. One model does both
+// jobs: it writes each reply, then reflects on the exchange behind the chat.
+// Lines in, replies out as they are written; `/sleep` ends the conversation,
+// and so does a `zz` goodnight, after the companion's reply.
+//
+// A message starting with `~~` is a dream; sent mid-conversation, it ends the
+// conversation first, which is slept on behind the dream. A dream's replies may
+// call `wake_up`, so they arrive whole instead of as they are written; when the
+// companion wakes, the chat goes on awake while what stays of the dream is
+// decided. Leaving mid-dream drops it.
+//
+// Not here yet: lore, for which cli/main.blood hands the chat to the engine,
+// and the diagnostics log.
+
+/// Replies are in character, not bookkeeping, so warmer than the writer's 0.2.
+const TEMPERATURE: f64 = 0.8
+/// Rounds of tool calls one reply may make before it must answer.
+const TOOL_ROUNDS: u64 = 3
+/// Said after a reply failed. Not "say it again": that would record it twice.
+const KEPT: str = "Your message was kept; go on and the next reply answers it too."
+
+/// The companion's model, talking.
+pub service Voice {
+    /// Hands on each piece of the text as it arrives.
+    fn say(request: clanka.core.Request, on_text: str -> ()) -> clanka.core.Response fails { clanka.core.Error }
+}
+
+pub layer Voice.Endpoint(client: clanka.llm.Client): Voice needs { clanka.llm.Retries, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    fn say(request: clanka.core.Request, on_text: str -> ()) -> clanka.core.Response fails { clanka.core.Error } { client.stream(request, on_text)? }
+}
+
+/// The terminal, which the chat and the memory writing behind it share.
+/// Replies go to stdout; the prompt and clanka's own notes go to stderr.
+pub shareable service Screen {
+    /// Asks for the next line; false when nobody is there to read it.
+    fn ask() -> bool
+    /// A line of its own.
+    fn say(text: str)
+    /// Who the text after this is by.
+    fn speaker(name: str)
+    fn write(text: str)
+    /// The step the chat is on, shown until something is written.
+    fn phase(label: str)
+    fn rest(state: str, label: str, why: str)
+    /// What is remembered behind the chat; with no state, nothing is.
+    fn behind(state: str, what: str)
+    fn tick()
+    fn close(state: str, message: str)
+}
+
+priv struct Shown { term: clanka.term.Term, asking: bool }
+
+priv fn shown_by(term: clanka.term.Term) -> std.sync.Mutex<Shown> { std.sync.Mutex.new(Shown { term: term.clone(), asking: false }) }
+
+const PROMPT: str = "you> "
+
+pub layer Screen.Terminal(term: clanka.term.Term): Screen needs { std.sys.Clock, std.sys.Stdio } {
+    let shown: std.sync.Mutex<Shown> = shown_by(term)
+    fn ask() -> bool {
+        shown.with({ mut s =>
+            s.asking = true
+            s.term.prompt(PROMPT)
+        })
+    }
+    fn say(text: str) {
+        shown.with({ mut s =>
+            // A note from behind the chat goes above the prompt, not into it.
+            let over = s.asking && s.term.err.marks
+            if over { let _ = s.term.prompt("\r\x1b[2K") }
+            if text.starts_with("clanka:") { s.term.note(text) } else { s.term.log(text) }
+            if over { let _ = s.term.prompt(PROMPT) }
+        })
+    }
+    fn speaker(name: str) {
+        shown.with({ mut s =>
+            // The row would be drawn over the reply as it comes.
+            s.term.quiet()
+            s.term.put("${s.term.out.with("1;36", "$name>")} ")
+        })
+    }
+    fn write(text: str) { shown.with({ mut s => s.term.put(text) }) }
+    fn phase(label: str) {
+        shown.with({ mut s =>
+            s.asking = false
+            s.term.working(label, 0, 0, false)
+        })
+    }
+    fn rest(state: str, label: str, why: str) { shown.with({ mut s => s.term.rest(state, label, why) }) }
+    fn behind(state: str, what: str) { shown.with({ mut s => s.term.beside("reflect", state, "Reflection", what) }) }
+    fn tick() { shown.with({ mut s => s.term.draw(s.term.glyphs ?? .Unicode) }) }
+    fn close(state: str, message: str) {
+        shown.with({ mut s =>
+            // Whoever left with Ctrl-D or Ctrl-C left the prompt's line open.
+            if s.asking && s.term.err.marks { let _ = s.term.prompt("\n") }
+            s.asking = false
+            s.term.close(state, message)
+        })
+    }
+}
+
+/// A word about each wait, where the person waiting for the reply sees it.
+layer Retries.Told: clanka.llm.Retries needs { Screen } {
+    fn waiting(why: Option<str>) { if why is .Some(w) { Screen.say("clanka: $w") } }
+}
+/// The same for a wait nobody sits through.
+layer Retries.Behind: clanka.llm.Retries needs { Screen } {
+    fn waiting(why: Option<str>) { Screen.behind("working", why ?? "Trying again") }
+}
+
+/// Whose chat it is, and what config.toml and the command line say of it.
+pub struct Place {
+    pub data: str
+    pub soul: str
+    pub name: str
+    pub duplicate_similarity: f64
+    pub ranking: clanka.core.Ranking
+    pub session_tokens: u64
+    pub memory_tokens: u64
+}
+
+/// One handle to the companion. The chat has one and the writing behind it
+/// another, so a slow reflection never holds up a turn.
+fn Place.open(p: Place) -> clanka.core.Companion needs { clanka.core.Embedder, clanka.core.Now, std.sys.Fs, std.sys.Clock } fails { clanka.core.Error } {
+    let c = clanka.core.open_file(p.data, p.soul)?
+    c.duplicate_similarity = p.duplicate_similarity
+    c.ranking = p.ranking.clone()
+    c.session_tokens = p.session_tokens
+    c.memory_tokens = p.memory_tokens
+    c
+}
+
+/// How a chat ended.
+pub enum Ended {
+    /// The person left, or froze memory.
+    Left
+    /// The companion slept: what that left.
+    Slept(str)
+    /// It couldn't, for this reason, and will try again.
+    Unsettled(str)
+    /// There is no talking with it as things are.
+    Refused(str)
+}
+
+/// What the chat leaves to be done behind it, in order.
+enum Job {
+    Reflect { user: i64, companion: i64 }
+    /// Sleep on the nights and wake from the dreams that ended.
+    Settle
+    /// The same, with the chat over and the person waiting for it.
+    Sleep
+}
+
+/// Talks until the person leaves, the companion sleeps or something fails, and
+/// waits for what is still being written.
+pub fn converse(place: Place) -> Ended needs { Voice, Screen, clanka.core.Llm, clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { clanka.core.Error } {
+    let c = place.open()?
+    defer clanka.core.Companion.close(move c)
+    if c.persona is .Changed { .. } { fail clanka.core.Error.PersonaUnresolved }
+    if c.is_frozen()? { return .Refused(FROZEN) }
+    Screen.rest("idle", "Chatting with ${place.name}", "")
+    let jobs = std.sync.Channel.unbounded<Job>()
+    defer std.sync.Channel.release(move jobs)
+    scope {
+        let writer = fork { write(jobs, place) }
+        let left = try talk(mut c, jobs, place.name)
+        if left is .Ok(.Slept(_)) {
+            Screen.phase("${place.name} is falling asleep")
+            let _ = jobs.send(.Sleep)
+        }
+        jobs.close()
+        let settled = std.tasks.Task.join_ok(move writer)
+        // A dream that didn't end by waking is dropped.
+        if c.drop_dream()? is .Some(_) { Screen.say("clanka: the dream ended before ${place.name} woke; nothing of it was kept.") }
+        match left { .Ok(.Slept(_)) => settled, .Ok(other) => other.clone(), .Err(e) => .Refused(e.message()) }
+    }
+}
+
+const FROZEN: str = "memory is frozen by the doctor; unfreeze it before chatting"
+
+/// The turns. `Slept` is for the writer to do: nothing is said of it yet.
+priv fn talk(mut c: clanka.core.Companion, jobs: std.sync.Channel<Job>, name: str) -> Ended needs { Voice, Screen, clanka.core.Embedder, clanka.core.Now, std.sys.Fs, std.sys.Stdio } fails { clanka.core.Error } {
+    let input = Input {}
+    loop {
+        // The terminal or pipe is gone: the conversation is over.
+        if !Screen.ask() { return .Left }
+        let heard = try { input.line()? } catch { e => return .Refused(e.message) }
+        let .Some(line) = heard else { return .Left }
+        let message = clanka.core.text.trim(line)
+        if message.is_empty() { continue }
+        // What clanka is asked is never a turn and never recorded.
+        if message == "/triage" {
+            Screen.say(triage(c)?)
+            continue
+        }
+        if message == "/lore" || message.starts_with("/lore ") {
+            Screen.say("$name knows of no lore. Grant entries with `lore = [...]` in its soul.md, then start the chat again.")
+            continue
+        }
+        if message == "/sleep" {
+            let _ = c.drop_lost_dream()?
+            // In a dream, sleep is waking up.
+            let night = c.dreaming()?
+            if night is .None { night = c.session_in_progress()? }
+            if night is .Some(session) { c.close_night(session)? }
+            return .Slept("")
+        }
+        match c.begin_turn(message)? {
+            .Doctor => {
+                Screen.say("Memory frozen for the doctor. Nothing was recorded.")
+                return .Left
+            }
+            .Frozen => return .Refused(FROZEN)
+            .OutOfCharacter => return .Refused("memory is frozen while a Hermes chat is out of character; `/ooc resume` there, or `clanka doctor unfreeze`")
+            .Open(t) => {
+                let answered = try answer(c, mut t, name)
+                let reply = match answered {
+                    .Ok(text) => text
+                    // The message is recorded already: the next reply answers
+                    // both, and the reflection on that exchange reads both.
+                    .Err(.Llm(why)) => {
+                        Screen.say("clanka: no reply: $why\nclanka: $KEPT")
+                        Screen.rest("error", "No reply from $name", why)
+                        continue
+                    }
+                    .Err(e) => fail e
+                }
+                if reply.is_empty() {
+                    let why = "the model sent an empty reply"
+                    Screen.say("clanka: $why. $KEPT")
+                    Screen.rest("error", "No reply from $name", why)
+                    continue
+                }
+                let user = t.user_turn
+                let companion = c.end_turn(t, reply)?
+                Screen.rest("done", "$name replied", "")
+                // Sleep reads the whole conversation, this exchange included.
+                if t.sleep { return .Slept("") }
+                if t.consolidates() { let _ = jobs.send(.Settle) }
+                // Nothing of a dream is kept as it happens.
+                if !t.dream { let _ = jobs.send(.Reflect { user, companion }) }
+            }
+        }
+    }
+}
+
+/// The companion's reply: its text on every side of the tools it called, which
+/// are answered before it goes on. What it wrote before `wake_up` is still the
+/// dream, and what it writes after the answer is the moment it wakes, or more
+/// of the dream.
+priv fn answer(c: clanka.core.Companion, mut t: clanka.core.OpenTurn, name: str) -> str needs { Voice, Screen, std.sys.Fs } fails { clanka.core.Error } {
+    let request = asked(t)
+    let said: Vec<str> = []
+    let round: u64 = 0
+    loop {
+        Screen.phase("$name is replying")
+        let got = speak(request, name)?
+        let text = clanka.core.text.trim(got.text)
+        if !text.is_empty() { said.push(text) }
+        if got.calls.is_empty() || round == TOOL_ROUNDS { return std.text.join(said, "\n\n") }
+        round += 1
+        let woke: Option<str> = .None
+        if clanka.core.turn.wake_call(got.calls) is .Some(because) { woke = .Some(c.wake_in_turn(mut t, because)?) }
+        request.messages.push(clanka.core.Message { role: .Assistant, content: got.text.clone(), calls: got.calls.clone() })
+        for call in got.calls {
+            let answer = if call.name == "wake_up" { (woke ?? "").clone() } else { "error: there is no tool ${call.name}" }
+            request.messages.push(clanka.core.Message { role: .Tool, content: answer, answers: .Some(call.id.clone()) })
+        }
+        // Waking is asked once a reply, and the last round is followed by text.
+        if woke is .Some(_) || round == TOOL_ROUNDS { request.tools = [] }
+    }
+}
+
+priv fn asked(t: clanka.core.OpenTurn) -> clanka.core.Request {
+    let system = t.context.render()
+    for hint in t.hints() { system.push("\n\n$hint") }
+    let messages: Vec<clanka.core.Message> = []
+    for turn in t.context.turns { add(mut messages, if turn.speaker == .User { .User } else { .Assistant }, turn.content) }
+    add(mut messages, .User, t.message)
+    let tools: Vec<clanka.core.Tool> = []
+    if t.dream { tools.push(clanka.core.dream.wake_up_tool()) }
+    clanka.core.Request { system, messages, tools, temperature: TEMPERATURE }
+}
+
+/// A message whose reply failed is on record with no reply after it. It goes
+/// out joined to the next: many providers refuse two user messages in a row.
+priv fn add(mut messages: Vec<clanka.core.Message>, role: clanka.core.Role, content: str) {
+    let last = messages.len()
+    if role == .User && last > 0 && messages[last - 1].role == .User {
+        messages[last - 1].content.push("\n\n$content")
+        return
+    }
+    messages.push(clanka.core.Message { role, content: content.clone() })
+}
+
+/// Sends `request` and shows the reply as the model writes it, without its em
+/// dashes: what is shown is what `end_turn` records.
+priv fn speak(request: clanka.core.Request, name: str) -> clanka.core.Response needs { Voice, Screen } fails { clanka.core.Error } {
+    let started = false
+    let dashless = clanka.core.tics.dashless()
+    let got = try Voice.say(request, { piece =>
+        let clean = dashless.push(piece)
+        let shown = if started { clean } else { clanka.core.text.trim_start(clean) }
+        if !shown.is_empty() {
+            if !started { Screen.speaker(name) }
+            started = true
+            Screen.write(shown)
+        }
+    })
+    if started { Screen.write("${dashless.finish().trim_end()}\n") }
+    match got { .Ok(response) => response, .Err(e) => fail e }
+}
+
+/// Does what the chat leaves behind it, one job at a time, until the chat is
+/// over. Returns how the last sleep went, if it ended the chat.
+priv fn write(jobs: std.sync.Channel<Job>, place: Place) -> Ended needs { Screen, clanka.core.Llm, clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Clock } {
+    // Reads the embedding model while the first message is typed.
+    let _ = try clanka.core.Embedder.embed(place.name)
+    let ended = Ended.Left
+    let opened = try place.open()
+    match move opened {
+        .Ok(c) => {
+            defer clanka.core.Companion.close(move c)
+            loop {
+                let job = try { jobs.recv()? } catch { std.sync.ChannelClosed {} => return ended }
+                match job {
+                    .Reflect { user, companion } => {
+                        let turns = "turns $user\u{2013}$companion"
+                        Screen.behind("working", "${place.name} is reflecting on $turns")
+                        let kept = try c.reflect(user, companion)
+                        if kept is .Err(e) {
+                            let why = "reflection on $turns failed: ${e.message()}"
+                            Screen.say("clanka: $why")
+                            Screen.behind("error", why)
+                        } else {
+                            rest(jobs)
+                        }
+                    }
+                    .Settle => {
+                        Screen.behind("working", "${place.name} is settling the night")
+                        if settle(mut c, place.name) is .Unsettled(why) { Screen.behind("error", why) } else { rest(jobs) }
+                    }
+                    .Sleep => ended = settle(mut c, place.name)
+                }
+            }
+        }
+        .Err(e) => {
+            Screen.say("clanka: nothing of this chat is turned into memory: ${e.message()}")
+            .Unsettled(e.message())
+        }
+    }
+}
+
+/// Says that nothing goes on behind the chat, unless more waits.
+priv fn rest(jobs: std.sync.Channel<Job>) needs { Screen } { if jobs.len() == 0 { Screen.behind("", "") } }
+
+/// Sleeps on every night and wakes from every dream that ended, and says what
+/// each left.
+priv fn settle(mut c: clanka.core.Companion, name: str) -> Ended needs { Screen, clanka.core.Llm, clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Fs } {
+    let done = try { c.consolidate()? } catch {
+        e => {
+            let why = "$name couldn't settle the night: ${e.message()}. It is tried again next time."
+            Screen.say("clanka: $why")
+            return .Unsettled(why)
+        }
+    }
+    let said = [left_by(name, one) for one in done]
+    for line in said { Screen.say(line) }
+    .Slept(std.text.join(said, " "))
+}
+
+priv fn left_by(name: str, one: clanka.core.Consolidated) -> str {
+    match one {
+        .Slept(r) => {
+            let cooled = if r.cooled.is_empty() { "" } else { ", ${r.cooled.len()} left alone weigh less" }
+            "$name is asleep: ${r.drifted.len()} memories shifted, ${r.escalated.len()} unresolved things weigh more$cooled."
+        }
+        .Woke(r) => {
+            let seared = if r.seared is .Some(_) { "; one thing an echo showed stays, burned in" } else { "" }
+            "$name wakes: ${r.fragments.len()} fragments linger, ${r.drifted.len()} memories shifted$seared."
+        }
+    }
+}
+
+/// `/triage`: what the companion is at now. Only yes or no and numbers, never
+/// anything said or remembered: it is meant to be pasted where anyone reads it.
+priv fn triage(c: clanka.core.Companion) -> str needs { std.sys.Fs } fails { clanka.core.Error } {
+    let ooc = clanka.core.row(c.db, "SELECT doctor_frozen FROM ooc_sessions WHERE ended_at IS NULL LIMIT 1", [])?
+    let state = if ooc is .Some(r) {
+        if clanka.core.int(r, 0)? == 1 { "out of character (/ooc), and frozen by the doctor" } else { "out of character (/ooc), memory frozen meanwhile" }
+    } else if c.is_frozen()? {
+        "frozen by the doctor"
+    } else if c.dreaming()? is .Some(_) {
+        "in a dream"
+    } else if c.session_in_progress()? is .Some(_) {
+        "awake, in a conversation"
+    } else {
+        "no conversation open"
+    }
+    let waiting = match c.unconsolidated()?.len() { 0 => "", 1 => "; 1 night waits to be slept on", n => "; $n nights wait to be slept on" }
+    "clanka ${clanka.VERSION} triage for ${c.soul.traits.name}\nNow: $state$waiting.\nThis chat writes no diagnostics log, so there are no events."
+}
+
+/// What a chat needs of the machine beyond what every command does.
+pub bundle Online = { std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.ProcSys }
+
+/// `clanka chat <soul>`. False when the companion couldn't sleep at the end.
+/// `budget` and `session_tokens` win over config.toml's.
+pub fn run(mut t: clanka.term.Term, soul: str, budget: Option<u64>, session_tokens: Option<u64>) -> bool needs { clanka.term.Machine, Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
+    let config = try { clanka.config.load()? } catch { e => fail clanka.engine.failed(e.message) }
+    let who = core(try clanka.core.soul.load(soul))?
+    if !who.traits.lore.is_empty() {
+        clanka.engine.become(std.os.args())?
+        return false
+    }
+    let file = std.path.join(clanka.config.dir(), "config.toml")
+    let model = config.model_for(who.traits.id) ?? fail clanka.engine.failed("no companion model configured; add a [model] section to $file")
+    let client = try { clanka.llm.client(model)? } catch { e => fail clanka.engine.failed(e.message()) }
+    let place = place(config, file, soul, who.traits.name, budget, session_tokens)?
+    let models = std.path.join(place.data, "models")
+    if !(std.sys.Fs.exists(std.path.join(std.path.join(models, config.embedding.id()), "model.onnx")) ?? false) {
+        fail clanka.engine.failed("the embedding model is not here yet; run `clanka embedding` to download it")
+    }
+    // Asked for now, since the live row is drawn where nothing can look.
+    if t.err.marks { let _ = t.set() }
+    provide { Screen.Terminal(t), clanka.core.Embedder.Local(models, config.embedding) } {
+        let over = std.sync.WaitFlag.new()
+        defer over.close()
+        let ended: Result<Ended, clanka.core.Error> = scope {
+            let chat = fork {
+                let ended = try online(client, place)
+                over.notify_all()
+                ended
+            }
+            tick(over)
+            std.tasks.Task.join_ok(move chat)
+        }
+        match ended {
+            .Ok(.Left) => Screen.close("idle", "")
+            .Ok(.Slept(said)) => Screen.close("done", said)
+            .Ok(.Unsettled(why)) => {
+                Screen.close("error", why)
+                return false
+            }
+            .Ok(.Refused(why)) => {
+                Screen.close("error", why)
+                fail clanka.engine.failed(why)
+            }
+            .Err(e) => {
+                Screen.close("error", e.message())
+                fail clanka.engine.failed(e.message())
+            }
+        }
+    }
+    true
+}
+
+priv fn core<T: std.Clone>(got: Result<T, clanka.core.Error>) -> T fails { clanka.engine.Failed } {
+    match got { .Ok(v) => v.clone(), .Err(e) => fail clanka.engine.failed(e.message()) }
+}
+
+/// `converse` with the model at the other end of the wire.
+priv fn online(client: clanka.llm.Client, place: Place) -> Ended needs { Screen, clanka.core.Embedder, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { clanka.core.Error } {
+    provide { clanka.core.Now.Live, clanka.core.Seeds.Live, http.DnsLookup, http.tls.Live, Retries.Behind } {
+        provide { clanka.core.Llm.Endpoint(client) } {
+            provide { Retries.Told } { provide { Voice.Endpoint(client) } { converse(place)? } }
+        }
+    }
+}
+
+/// config.toml's settings and the command line's, checked: a companion opened
+/// with a bad one would recall nothing or never sleep.
+priv fn place(config: clanka.config.Config, file: str, soul: str, name: str, budget: Option<u64>, session_tokens: Option<u64>) -> Place needs { std.sys.Env } fails { clanka.engine.Failed } {
+    try { config.ranking.check()? } catch { e => fail clanka.engine.failed("$file: ${e.message()}") }
+    let similar = config.duplicate_similarity
+    if !(similar > 0.0 && similar <= 1.0) { fail clanka.engine.failed("$file: duplicate_similarity is ${clanka.core.text.number(similar)}; it must be above 0 and at most 1") }
+    if (session_tokens ?? config.session_tokens) == 0 {
+        fail clanka.engine.failed("${if session_tokens is .Some(_) { "--session-tokens" } else { file }}: session tokens is 0; a conversation needs some room")
+    }
+    if (budget ?? config.memory_tokens) == 0 {
+        fail clanka.engine.failed("${if budget is .Some(_) { "--budget" } else { file }}: memory tokens is 0; a turn needs room for its memory")
+    }
+    Place {
+        data: clanka.config.data()
+        soul: soul.clone()
+        name: name.clone()
+        duplicate_similarity: similar
+        ranking: config.ranking.clone()
+        session_tokens: session_tokens ?? config.session_tokens
+        memory_tokens: budget ?? config.memory_tokens
+    }
+}
+
+/// 128 and SIGINT, what a shell reports for a command Ctrl-C ended.
+const INTERRUPTED: i32 = 130
+/// Between two looks of the live row, in nanoseconds.
+const TICK: u64 = 100_000_000
+
+/// Keeps the live row moving until the chat is `over`, and ends clanka on
+/// Ctrl-C: SQLite undoes a write that was cut short, as on any crash, and a
+/// dream left open is dropped by whoever opens the companion next.
+priv fn tick(over: std.sync.WaitFlag) needs { Screen, std.sys.ProcSys, std.sys.Signals } {
+    let opened = try std.sys.Signals.open([.Int])
+    match move opened {
+        .Ok(signals) => {
+            defer std.sys.Signals.close(move signals) ?? ()
+            while !over.wait_timeout(TICK) {
+                Screen.tick()
+                let stop = try { std.sys.Signals.try_recv(signals)? } catch { _ => .None }
+                if stop is .Some(_) {
+                    Screen.close("idle", "")
+                    std.sys.ProcSys._exit(INTERRUPTED)
+                }
+            }
+        }
+        // Ctrl-C ends clanka anyway, only without a last word to the terminal.
+        .Err(_) => while !over.wait_timeout(TICK) { Screen.tick() }
+    }
+}
+
+/// Standard input, a line at a time.
+struct Input { heard: std.bytes.Bytes = std.bytes.Bytes.new(), over: bool = false }
+
+fn Input.line(mut i: Input) -> Option<str> needs { std.sys.Stdio } fails { clanka.engine.Failed } {
+    loop {
+        let found = i.heard.view_of().find_byte_opt('\n')
+        if found is .Some(_) || i.over {
+            let end = found ?? i.heard.len()
+            if i.over && end == 0 && found is .None { return .None }
+            let line = i.heard.to_str_range(0, end) ?? fail clanka.engine.failed("a line that is not valid UTF-8 can't be a message")
+            i.heard.consume(std.num.min(end + 1, i.heard.len()))
+            return .Some(line)
+        }
+        let got = try { std.sys.Stdio.read_in(mut i.heard)? } catch { e => fail clanka.engine.failed("reading the next message: ${e.kind.message()}") }
+        if got == 0 { i.over = true }
+    }
+}

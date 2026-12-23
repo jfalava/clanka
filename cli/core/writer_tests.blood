@@ -4,7 +4,7 @@ namespace clanka.core
 enum Trouble { Nothing, Down, Once, Broken }
 
 /// What the test hands the model to say, and what the engine asked it.
-service Desk {
+shareable service Desk {
     fn put(rounds: Vec<Response>)
     fn next() -> Option<Response>
     fn saw(request: Request)

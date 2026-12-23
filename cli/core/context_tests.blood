@@ -3,7 +3,7 @@ namespace clanka.core
 const ASKED: str = "What about Laura?"
 
 /// The time of day a test sets, for what depends on how long ago it was.
-service Hands {
+shareable service Hands {
     fn now() -> i64
     fn pass(ms: i64)
 }

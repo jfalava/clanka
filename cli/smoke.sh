@@ -40,6 +40,9 @@ fails 1 "invalid soul" memories "$CLANKA_HOME/config/souls/bad.md"
 fails 1 "exists already; edit it with" lore new moonrot
 fails 2 "<ID>" doctor delete "$CLANKA_HOME/config/souls/bad.md"
 fails 2 "unrecognized subcommand" nope
+fails 1 "invalid soul" chat "$CLANKA_HOME/config/souls/bad.md"
+fails 2 "--budget" chat --budget lots "$CLANKA_HOME/config/souls/bad.md"
+says "Talk with a companion in the terminal" help chat
 # One the engine runs in clanka's place, and what the runs above left in the log.
 says "delete-all" help doctor delete-all
 says "lore new 2" diagnostics

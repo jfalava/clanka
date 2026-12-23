@@ -203,9 +203,10 @@ pub fn header(step: Step, paint: Paint) -> str {
     s
 }
 
-/// One OSC 7501 report about the run as a whole.
-pub fn record(state: str, title: str, message: str, percent: Option<u64>) -> str {
-    let s = "\x1b]7501;state=$state:app=clanka:title=${std.enc.base64_str(title, .Standard)}"
+/// One OSC 7501 report about the run as a whole or, named by `id`, about work
+/// that goes on beside it.
+pub fn record(state: str, id: str, title: str, message: str, percent: Option<u64>) -> str {
+    let s = "\x1b]7501;state=$state${if id.is_empty() { "" } else { ":id=$id" }}:app=clanka:title=${std.enc.base64_str(title, .Standard)}"
     if !message.is_empty() { s.push(":msg=${std.enc.base64_str(message, .Standard)}") }
     if percent is .Some(p) { s.push(":progress=$p") }
     s.push("\x1b\\")
@@ -223,7 +224,7 @@ pub fn Term.working(mut t: Term, label: str, done: u64, total: u64, bytes: bool)
     if t.reports {
         let title = "clanka: ${step.label}"
         if percent(step) is .Some(p) { title.push(" $p%") }
-        let report = "\x1b]2;$title\x1b\\${record("working", title, step.label, percent(step))}"
+        let report = "\x1b]2;$title\x1b\\${record("working", "", title, step.label, percent(step))}"
         if report != t.reported { write_err(report) }
         t.reported = report
     }
@@ -235,8 +236,12 @@ const ASCII_SPINNER: [str; 4] = ["|", "/", "-", "\\"]
 
 /// Draws the live row again: called about ten times a second while a step runs.
 pub fn Term.tick(mut t: Term) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    if t.err.marks { t.draw(t.set()) }
+}
+
+/// `tick`, with the glyphs known.
+pub fn Term.draw(mut t: Term, set: Glyphs) needs { std.sys.Clock, std.sys.Stdio } {
     if !t.err.marks { return }
-    let set = t.set()
     let row = ""
     if t.step is .Some(step) {
         let ms = (std.sys.Clock.now() - step.began) / 1_000_000
@@ -252,6 +257,36 @@ pub fn Term.tick(mut t: Term) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, st
     if row.is_empty() { return }
     write_err(row)
     t.drawn = true
+}
+
+/// Says what a run that takes turns with a person is at between its steps:
+/// `idle`, `done` or `error`, with a line on why if there is one.
+pub fn Term.rest(mut t: Term, state: str, label: str, why: str) needs { std.sys.Stdio } {
+    t.quiet()
+    if !t.reports { return }
+    let title = "clanka: ${plain(label, 180)}"
+    let report = "\x1b]2;$title\x1b\\${record(state, "", title, plain(if why.is_empty() { label } else { why }, 2048), .None)}"
+    if report != t.reported { write_err(report) }
+    t.reported = report
+}
+
+/// Says what the work `id` beside the run is at; with no state, that it is over.
+pub fn Term.beside(t: Term, id: str, state: str, title: str, message: str) needs { std.sys.Stdio } {
+    if !t.reports { return }
+    write_err(if state.is_empty() { "\x1b]7501;state=clear:id=$id\x1b\\" } else { record(state, id, title, plain(message, 2048), .None) })
+}
+
+/// Text as it is on stdout, with no line end.
+pub fn Term.put(mut t: Term, text: str) needs { std.sys.Stdio } {
+    t.erase()
+    write_out(text)
+}
+
+/// A prompt on stderr, over what was on its line in a terminal. Whether anyone
+/// is there to read it.
+pub fn Term.prompt(mut t: Term, text: str) -> bool needs { std.sys.Stdio } {
+    t.erase()
+    (try std.sys.Stdio.write_err_bytes(t.err.with(BOLD, text))) is .Ok(_)
 }
 
 /// The step is over: its row leaves the screen.
@@ -271,5 +306,5 @@ pub fn Term.close(mut t: Term, state: str, message: str) needs { std.sys.Stdio }
         _ => "Stopped"
     }
     let said = plain(message, 2048)
-    write_err("${record(state, "clanka: $label", if said.is_empty() { label } else { said }, .None)}\x1b]2;\x1b\\")
+    write_err("${record(state, "", "clanka: $label", if said.is_empty() { label } else { said }, .None)}\x1b]2;\x1b\\")
 }

@@ -94,8 +94,17 @@ now (in a conversation, dreaming, frozen or none open) and its last 15
 whether a `zz` ended a dream and how each pass over memory went. It holds only
 counts and fixed words, never what was said or remembered, so it is safe in a
 group chat and in a bug report. Hermes answers it without a turn: the
-companion never reads it, and nothing is recorded. See
-[`/triage`](/cli/chat/#triage) for an example.
+companion never reads it, and nothing is recorded. Here the `zz` ended the dream
+(`dream goodnight spent`) and the wake pass ran:
+
+```text
+clanka 0.15.0 triage for Nova
+Now: no conversation open.
+Last 3 events, oldest first (UTC):
+21:03:25 turn_begin context_tokens=499 dream goodnight host=hermes message_chars=10 ms=41 outcome=open spent
+21:03:31 turn_end host=hermes ms=3 reply_chars=212
+21:03:58 memory_pass.wake host=hermes ms=26810 ok=2 rounds=2
+```
 
 ## Lore
 

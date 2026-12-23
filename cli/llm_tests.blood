@@ -59,15 +59,13 @@ priv fn ask(replies: Vec<Vec<str>>, streamed: bool, backoff_ms: u64, limit_ms: u
     defer std.sys.Net.close(move listener) ?? ()
     let port = std.sys.Net.local_port(listener)?
     let model = clanka.config.Model { base_url: "http://127.0.0.1:$port/v1/", model: "m", api_key_env: "KEY", effort: .None }
-    let client = Client { model, backoff_ms, limit_ms }
+    let client = Client { model, key: "secret", backoff_ms, limit_ms }
     let pieces: Vec<str> = []
     scope {
         let served = fork { serve(listener, replies)? }
-        let text = provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("KEY", "secret")]) ?? std.sys.EnvMap.empty()) } {
-            try {
-                if streamed { client.stream(hello(), { piece => pieces.push(piece.clone()) })?.text } else { client.complete(hello())?.text }
-            } catch { e => e.message() }
-        }
+        let text = try {
+            if streamed { client.stream(hello(), { piece => pieces.push(piece.clone()) })?.text } else { client.complete(hello())?.text }
+        } catch { e => e.message() }
         let told: Result<(), std.sys.IoError> = try { std.sys.Net.close(std.sys.Net.connect(std.sys.SocketAddr.v4(loopback, port), .None)?)? }
         let requests = match std.tasks.Task.join(move served) { .Ok(all) => all, .Err(e) => fail e }
         told?
@@ -95,6 +93,17 @@ test "a request the provider rejects, or answers much later, fails at once" {
         // The first wait would pass the limit.
         assert ask([[reply("500 Internal Server Error", "", "down")]], false, 30_000, 30_000)?.text.ends_with(": HTTP 500: down")
         assert Waits.heard().is_empty()
+    }
+}
+
+test "a model that takes no temperature is asked again without one" {
+    provide { Wire } {
+        let refusal: Vec<str> = [reply("400 Bad Request", "", r#"{"error":{"message":"`temperature` is deprecated for this model."}}"#)]
+        // No wait, so the backoff would show; a second refusal is final.
+        let a = ask([refusal.clone(), [reply("200 OK", "", OK)]], false, 30_000, 180_000)?
+        assert a.text == "hello" && a.requests[0].contains("temperature") && !a.requests[1].contains("temperature") && Waits.heard().is_empty()
+        let b = ask([refusal.clone(), refusal.clone()], false, 1, 180_000)?
+        assert b.text.contains("HTTP 400") && b.requests.len() == 2
     }
 }
 
@@ -157,7 +166,7 @@ test "a tool call goes out and comes back in the endpoint's shape" {
         tools: [clanka.core.Tool { name: "set_mood", description: "d", parameters: r#"{"type":"object"}"# }]
         temperature: 0.2
     }
-    let sent = body(clanka.config.Model { base_url: "", model: "m", api_key_env: "", effort: .Some("xhigh") }, request, false)?
+    let sent = body(clanka.config.Model { base_url: "", model: "m", api_key_env: "", effort: .Some("xhigh") }, request, false, true)?
     assert sent.contains(r#"{"content":null,"role":"assistant","tool_calls":[{"function":{"arguments":"{\"valence\":0.2}","name":"set_mood"},"id":"c1","type":"function"}]}"#)
     assert sent.contains(r#"{"content":"ok","role":"tool","tool_call_id":"c1"}"#) && sent.contains(r#""reasoning_effort":"xhigh""#)
     assert sent.contains(r#""tools":[{"function":{"description":"d","name":"set_mood","parameters":{"type":"object"}},"type":"function"}]"#)

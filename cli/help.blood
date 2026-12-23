@@ -8,6 +8,7 @@ pub fn of(command: str) -> Option<str> {
     match command {
         "" => .Some(ROOT)
         "init" => .Some(INIT)
+        "chat" => .Some(CHAT)
         "soul" => .Some(SOUL)
         "soul lint" => .Some(SOUL_LINT)
         "soul guide" => .Some(SOUL_GUIDE)
@@ -596,6 +597,35 @@ Example:
   clanka doctor freeze ~/.config/clanka/souls/<id>.md
   clanka doctor restore ~/.config/clanka/souls/<id>.md 1796420000000-manual.db
   clanka doctor unfreeze ~/.config/clanka/souls/<id>.md"##
+
+const CHAT: str = r##"Talk with a companion in the terminal, on its [model].
+
+Needs a [model] section in ~/.config/clanka/config.toml (base_url, model and api_key_env, which names the environment variable holding the key). A [companions.<id>] section there puts one companion on a model, an effort or an endpoint of its own. Type a message and press Enter; each reply is remembered in the background. Send /sleep to end the conversation and turn it into memories, or send the soul's doctor_token to freeze the memory and quit without recording anything. Send /triage to see the companion's state, without any conversation text, and /lore to list or read the lore it may read (`/lore <id>`, `/lore strike <id> <line>`). Refuses to start if the persona changed since its memories were written, or if the lore it reads has an error `clanka lore lint` reports.
+
+Markers at the start of a message: `zz` says goodnight: the companion answers it and falls asleep, as on /sleep. `>>N` asks for a reply of about N paragraphs. `~~` starts a dream, ending the conversation first if one is going on: what you write is what happens to the companion, as "you", and it lives it without knowing it dreams. In a dream, `<<` shows it an echo of the past. It wakes when it chooses to, when the dream fills the session, or on /sleep or `zz`; only fragments and its mood stay, and at most one thing an echo showed that you had also written while it was awake. Leaving mid-dream keeps nothing of it. `>>`, `~~` and `<<` work with a space after them or without. Anywhere in a waking message, text between || and || is said out of the companion's earshot: it plays along without hearing it, and never keeps it.
+
+Usage: clanka chat [OPTIONS] <SOUL>
+
+Arguments:
+  <SOUL>
+          The companion's soul.md, as printed by `clanka init`
+
+Options:
+      --budget <BUDGET>
+          Estimated tokens the memory context may use per turn, for this companion; wins over [memory] tokens in config.toml (default 16000)
+
+      --session-tokens <SESSION_TOKENS>
+          Estimated tokens of conversation before the companion tires, for this companion; wins over [session] tokens in config.toml (default 64000)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Example:
+  clanka chat ~/.config/clanka/souls/<id>.md
+
+A dream:
+  you> ~~ You're standing in your mother's kitchen. It is too quiet.
+  you> << >>3 Years ago, in this room, the judge reads the sentence aloud."##
 
 const MEMORIES: str = r##"Print what a companion remembers: mood, sections, open threads and every memory.
 

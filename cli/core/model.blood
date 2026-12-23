@@ -4,7 +4,7 @@ namespace clanka.core
 
 /// The companion's own model, the one it chats with: reflection, sleep and the
 /// doctor are separate calls to it, made in the companion's voice.
-pub service Llm {
+pub shareable service Llm {
     fn complete(request: Request) -> Response fails { Error }
     /// Whether it takes `tools` and answers with `calls`. One that only
     /// returns text is asked for the same calls as JSON (see actions.blood).

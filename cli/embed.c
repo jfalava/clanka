@@ -34,7 +34,7 @@ uint64_t clanka_embed_open(const char *path, char *err, size_t cap) {
   Model *m = calloc(1, sizeof *m);
   size_t inputs = 0;
   if (!m) { snprintf(err, cap, "out of memory"); return 0; }
-  int bad = failed(o->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "clanka", &made), err, cap);
+  int bad = failed(o->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "clanka", &made), err, cap);
   if (!bad) env = made;
   bad = bad || failed(o->CreateSessionOptions(&options), err, cap)
       || failed(o->SetSessionGraphOptimizationLevel(options, ORT_ENABLE_LAYOUT), err, cap)

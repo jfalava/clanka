@@ -12,6 +12,11 @@ pub enum Clanka {
         @cli.Command(positional: true) name: str
         @cli.Command(value_name: "FILE") from: Option<str>
     }
+    Chat {
+        @cli.Command(positional: true) soul: str
+        budget: Option<u64>
+        session_tokens: Option<u64>
+    }
     Soul { command: Soul }
     Doctor { command: Doctor }
     Memories { @cli.Command(positional: true) soul: str }
@@ -138,13 +143,13 @@ pub enum Lore {
     }
 }
 
-/// Whether the engine runs this command itself: it talks with a model turn by
-/// turn, serves a host, or replaces the files it runs from.
+/// Whether the engine runs this command itself: it serves a host or replaces
+/// the files it runs from.
 pub fn engine_runs(words: Vec<str>) -> bool {
     if words.is_empty() { return false }
     let second = if words.len() > 1 { words[1].clone() } else { "" }
     match words[0] {
-        "chat" | "mcp" | "rpc" | "upgrade" | "diagnostics" | "debug" => true
+        "mcp" | "rpc" | "upgrade" | "diagnostics" | "debug" => true
         "doctor" => second == "delete-all"
         "hermes" => second == "profile" || second == "refresh"
         "soul" => second == "draft" && has(words, "--writer")
@@ -195,9 +200,10 @@ priv fn help_text(words: Vec<str>) -> Option<str> {
 
 /// Runs a command. False is one that worked and found something wrong: its
 /// report is printed and the exit status says the rest.
-priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.term.Machine, clanka.chat.Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
     match command {
         .Init { name, from } => clanka.moving.init(mut t, name, from)?
+        .Chat { soul, budget, session_tokens } => return clanka.chat.run(mut t, soul, budget, session_tokens)?
         .Memories(soul) => clanka.memory.memories(mut t, soul)?
         .Tics { replies, json } => clanka.memory.tics(mut t, replies, json)?
         .List => clanka.memory.list(mut t)?
@@ -284,7 +290,7 @@ const USAGE: u8 = 2
 /// 128 and SIGINT, what a shell reports for a command Ctrl-C ended.
 const INTERRUPTED: u8 = 130
 
-pub fn main() -> u8 needs { clanka.term.Machine, std.sys.ProcSys } {
+pub fn main() -> u8 needs { clanka.term.Machine, clanka.chat.Online } {
     let args = std.os.args()
     let t = clanka.term.Term.open("auto")
     let asked = help_asked(args)
@@ -312,7 +318,7 @@ pub fn main() -> u8 needs { clanka.term.Machine, std.sys.ProcSys } {
     }
     t.setting = clanka.config.glyphs()
     try {
-        let well = run(mut t, command)?
+        let well = provide { std.tasks.PoolTasks } { run(mut t, command)? }
         let summary = t.summary.clone()
         t.close(if well { "done" } else { "error" }, summary)
         if well { 0 } else { 1 }
