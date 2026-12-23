@@ -7,6 +7,7 @@ import { SearchDialog } from "@jfalava/ui-astro/ui/search";
 // IBM Plex Sans's latin file, so it downloads with the page instead of after the CSS. It is one
 // variable file for every weight.
 import plex from "@jfalava/ui-brand/fonts/ibm-plex-sans-latin-wght-normal-e2291e842c.woff2?url";
+import tokens from "@jfalava/ui-brand/tokens.json" with { type: "json" };
 import { config } from "virtual:nimbus/config";
 
 import AgentDirective from "@/components/AgentDirective.astro";
@@ -44,6 +45,9 @@ const llmsIndexPath = collection ? await getCollectionLlmsUrl(collection) : "/ll
 const llmsUrl = Astro.site
   ? new URL(withBase(llmsIndexPath), Astro.site).href
   : withBase(llmsIndexPath);
+// The brand's page colours, inline so they paint before the CSS arrives (nav hard-loads).
+const { light, dark } = tokens.color;
+const pageBackground = `html{background-color:${light.background.css}}html[data-mode="dark"]{background-color:${dark.background.css}}`;
 ---
 
 <!doctype html>
@@ -80,8 +84,6 @@ const llmsUrl = Astro.site
             root.removeAttribute("data-mode");
           }
           root.style.colorScheme = mode;
-          // Bridge the gap before CSS tokens paint (nav hard-loads).
-          root.style.backgroundColor = mode === "dark" ? "oklch(0.15 0 0)" : "oklch(1 0 0)";
           document.querySelectorAll("[data-nb-theme-toggle]").forEach((b) => {
             b.setAttribute("data-nb-state", mode);
           });
@@ -102,6 +104,7 @@ const llmsUrl = Astro.site
         window.__nbApplyTheme = applyTheme;
       })();
     </script>
+    <style is:inline set:html={pageBackground}></style>
     {/*
       Every navigation is a full page load and the @font-face rules use
       font-display: swap, so without a preload the first paint uses the
