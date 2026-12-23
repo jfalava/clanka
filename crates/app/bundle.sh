@@ -35,7 +35,7 @@ cat >"$app/Contents/Info.plist" <<EOF
 	<key>CFBundleVersion</key>
 	<string>$version</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>13.0</string>
+	<string>13.4</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

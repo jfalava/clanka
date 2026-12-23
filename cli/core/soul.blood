@@ -1,0 +1,350 @@
+namespace clanka.core.soul
+
+// soul.md: the persona a person writes. Read and hashed here, never written.
+//
+// TOML frontmatter between `+++` lines, then Markdown. Core values are the
+// list items under a `## Core values` heading. HTML comments are notes to
+// whoever writes the soul: they go before the persona is hashed or shown to a
+// model, so guidance in the file costs nothing per turn.
+
+const MAX_CORE_VALUES: u64 = 5
+const MIN_DOCTOR_TOKEN: u64 = 16
+
+/// Added to every persona at chat time. Every model tried ends most replies
+/// with a question and never brings up its own life unless told so, so the
+/// soul doesn't have to say it. Phrased as something a model can check on its
+/// own reply: "end on what you think" was obeyed by none of the small ones.
+pub const TALK_HINT: str = "You are talking, not interviewing: your last sentence is a statement, not a question. Ask one thing at most, and ask it before the end. Answer at their length: about as many words as they just wrote, a line for a line, and never a second paragraph unless they wrote one. Your own life above is in the room: bring a piece of it in when it fits, in a line."
+
+pub struct Soul {
+    pub traits: Traits
+    pub body: str
+    pub core_values: Vec<str>
+    /// The proper names in the body, in the order they appear: the people and
+    /// things of the companion's own life, not what it knows about the user.
+    pub cast: Vec<str>
+    /// SHA-256 of the persona without its outer whitespace: who the companion
+    /// is. Traits are settings, so editing them is no persona change.
+    pub hash: str
+    /// SHA-256 of the whole file, the hash before it covered only the persona.
+    /// A database that still holds it for this exact file is moved on open.
+    pub legacy_hash: str
+}
+
+pub struct Traits {
+    pub id: str
+    pub name: str
+    pub contrariness: f64
+    pub persistence: f64
+    pub time_sense: bool
+    pub recall_window: i64
+    pub drift: f64
+    pub tired_at: f64
+    pub sleep_at: f64
+    pub pushback_window: i64
+    /// Sent as a whole message, it opens the doctor. No model ever sees it.
+    pub doctor_token: str
+    /// The lore this companion may read: entry IDs, and directories with a
+    /// trailing `/`.
+    pub lore: Vec<str>
+    /// Whether a dream is a place others visit, where what it is told is as
+    /// good as told, or its own.
+    pub shared_dreams: bool
+}
+
+priv fn bad(why: str) -> clanka.core.Error { .Soul(why.clone()) }
+
+pub fn load(path: str) -> Soul needs { std.sys.Fs } fails { clanka.core.Error } {
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { kind, .. } => fail clanka.core.Error.Io { path: path.clone(), why: kind.message() }
+        std.Malformed { .. } => fail clanka.core.Error.Io { path: path.clone(), why: "it is not valid UTF-8" }
+    }
+    parse(text)?
+}
+
+pub fn parse(text: str) -> Soul fails { clanka.core.Error } {
+    // Windows line endings change nothing that was written, so the file parses
+    // and the persona keeps its hash.
+    let unix = text.replace("\r\n", "\n")
+    if !unix.starts_with("+++\n") { fail bad("soul.md must start with a `+++` frontmatter line") }
+    let rest = unix[4..unix.len()].clone()
+    let front = ""
+    let raw = ""
+    if std.text.find_sub_in(rest, 0, rest.len(), "\n+++\n") is .Some(at) {
+        front = rest[0..at].clone()
+        raw = rest[at + 5..rest.len()].clone()
+    } else if rest.ends_with("\n+++") {
+        front = rest[0..rest.len() - 4].clone()
+    } else {
+        fail bad("frontmatter has no closing `+++` line")
+    }
+    let traits = traits_of(front)?
+    let body = without_comments(raw)?
+    let core_values = core_values(body)
+    if core_values.len() > MAX_CORE_VALUES {
+        fail bad("${core_values.len()} core values; at most $MAX_CORE_VALUES keep \"never bend\" meaningful")
+    }
+    Soul {
+        cast: cast(body, traits.name)
+        hash: sha256(clanka.core.text.trim(body))
+        legacy_hash: sha256(text)
+        traits
+        body
+        core_values
+    }
+}
+
+/// What a chat model gets. The writer and sleep get the body alone: they are
+/// not talking.
+pub fn Soul.persona(s: Soul) -> str { "${clanka.core.text.trim(s.body)}\n\n$TALK_HINT" }
+
+/// Whether a message is the doctor token, compared in constant time so a near
+/// miss tells nothing.
+pub fn Soul.is_doctor_token(s: Soul, message: str) -> bool {
+    let a = std.bytes.of_str(clanka.core.text.trim(message))
+    let b = std.bytes.of_str(clanka.core.text.trim(s.traits.doctor_token))
+    if a.len() != b.len() { return false }
+    let differ: u8 = 0
+    for i in 0..a.len() { differ = differ | (a[i] ^ b[i]) }
+    differ == 0
+}
+
+pub fn sha256(text: str) -> str {
+    let raw = std.bytes.of_str(text)
+    std.enc.hex_32(std.crypto.sha256(raw.view_of()))
+}
+
+const FIELDS: [str; 13] = ["id", "name", "contrariness", "persistence", "time_sense", "recall_window", "drift", "tired_at", "sleep_at", "pushback_window", "doctor_token", "lore", "dreams"]
+
+priv fn text_of(front: toml.Value, name: str) -> str fails { clanka.core.Error } {
+    match front.get(name) {
+        .None => fail bad("frontmatter: missing field `$name`")
+        .Some(.Str { v }) => v
+        .Some(_) => fail bad("frontmatter: `$name` must be text")
+    }
+}
+
+priv fn share(front: toml.Value, name: str) -> f64 fails { clanka.core.Error } {
+    let value = match front.get(name) {
+        .None => fail bad("frontmatter: missing field `$name`")
+        .Some(.Float { v }) => v
+        .Some(.Int { v }) => v.to_f64()
+        .Some(_) => fail bad("frontmatter: `$name` must be a number")
+    }
+    // Written so that NaN is outside too.
+    if !(value >= 0.0 && value <= 1.0) { fail bad("$name = $value is outside 0–1") }
+    value
+}
+
+priv fn window(front: toml.Value, name: str) -> i64 fails { clanka.core.Error } {
+    let value = match front.get(name) {
+        .None => fail bad("frontmatter: missing field `$name`")
+        .Some(.Int { v }) => v
+        .Some(_) => fail bad("frontmatter: `$name` must be a whole number")
+    }
+    if value < 1 || value > 4_294_967_295 { fail bad("$name must be at least 1") }
+    value
+}
+
+priv fn traits_of(text: str) -> Traits fails { clanka.core.Error } {
+    let front = try { toml.parse(text)? } catch {
+        toml.Error { line, msg, .. } => fail bad("frontmatter: line ${line + 1}: $msg")
+    }
+    if front is .Table { entries } {
+        for entry in entries {
+            let known = false
+            for field in FIELDS { if field == entry.key { known = true } }
+            if !known { fail bad("frontmatter: unknown field `${entry.key}`") }
+        }
+    }
+    let written = text_of(front, "id")?
+    let id = try { std.Uuid.parse(hyphened(written))? } catch {
+        std.Malformed { .. } => fail bad("frontmatter: id \"$written\" is no UUID")
+    }
+    if id.version() != 7 { fail bad("id $id must be a UUIDv7") }
+    let name = text_of(front, "name")?
+    if clanka.core.text.is_blank(name) { fail bad("name is empty") }
+    let time_sense = match front.get("time_sense") {
+        .None => fail bad("frontmatter: missing field `time_sense`")
+        .Some(.Bool { v }) => v
+        .Some(_) => fail bad("frontmatter: `time_sense` must be true or false")
+    }
+    let traits = Traits {
+        id: "$id"
+        name
+        contrariness: share(front, "contrariness")?
+        persistence: share(front, "persistence")?
+        time_sense
+        recall_window: window(front, "recall_window")?
+        drift: share(front, "drift")?
+        tired_at: share(front, "tired_at")?
+        sleep_at: share(front, "sleep_at")?
+        pushback_window: window(front, "pushback_window")?
+        doctor_token: text_of(front, "doctor_token")?
+        lore: grants(front)?
+        shared_dreams: shared(front)?
+    }
+    if traits.tired_at >= traits.sleep_at { fail bad("tired_at (${traits.tired_at}) must be below sleep_at (${traits.sleep_at})") }
+    let token: u64 = 0
+    for _ in clanka.core.text.trim(traits.doctor_token).chars() { token += 1 }
+    if token < MIN_DOCTOR_TOKEN { fail bad("doctor_token must be at least $MIN_DOCTOR_TOKEN characters; use e.g. `openssl rand -hex 16`") }
+    traits
+}
+
+/// A UUID in the form std reads, from any a soul may have it in: in braces, as
+/// a URN, or without its hyphens.
+priv fn hyphened(id: str) -> str {
+    let bare = id.clone()
+    if id.starts_with("urn:uuid:") {
+        bare = id[9..id.len()].clone()
+    } else if id.len() == 38 && id.starts_with("{") && id.ends_with("}") {
+        bare = id[1..37].clone()
+    }
+    let digits = bare.len() == 32
+    for b in std.bytes.of_str(bare) { if b >= 0x80 { digits = false } }
+    if !digits { return bare }
+    "${bare[0..8]}-${bare[8..12]}-${bare[12..16]}-${bare[16..20]}-${bare[20..32]}"
+}
+
+priv fn shared(front: toml.Value) -> bool fails { clanka.core.Error } {
+    if front.get("dreams") is .None { return false }
+    match text_of(front, "dreams")? {
+        "own" => false
+        "shared" => true
+        other => fail bad("frontmatter: dreams is \"$other\"; it is own or shared")
+    }
+}
+
+priv fn grants(front: toml.Value) -> Vec<str> fails { clanka.core.Error } {
+    let out: Vec<str> = []
+    let items = match front.get("lore") {
+        .None => return out
+        .Some(.Array { items }) => items
+        .Some(_) => fail bad("frontmatter: `lore` must be a list")
+    }
+    for item in items {
+        match item {
+            .Str { v } => {
+                if !valid_grant(v) {
+                    fail bad("lore names \"$v\", which is no entry ID: segments of a-z, 0-9 and -, separated by /, and a trailing / for a whole directory")
+                }
+                out.push(v.clone())
+            }
+            _ => fail bad("frontmatter: `lore` must be a list of text")
+        }
+    }
+    out
+}
+
+/// An entry's ID, or a directory of them with its trailing `/`.
+pub fn valid_grant(grant: str) -> bool {
+    let id = if grant.ends_with("/") { grant[0..grant.len() - 1].clone() } else { grant.clone() }
+    for segment in id.split("/") {
+        if segment.is_empty() { return false }
+        for c in segment.chars() {
+            if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') { return false }
+        }
+    }
+    true
+}
+
+/// The body with every `<!-- … -->` removed. A comment takes the whitespace
+/// that set it apart on its line with it, and the whole line when it had one
+/// to itself, so a persona reads and hashes the same with and without notes.
+priv fn without_comments(body: str) -> str fails { clanka.core.Error } {
+    let out = ""
+    let at: u64 = 0
+    while std.text.find_sub_in(body, at, body.len(), "<!--") is .Some(start) {
+        let .Some(close) = std.text.find_sub_in(body, start, body.len(), "-->") else {
+            fail bad("a `<!--` comment is never closed with `-->`")
+        }
+        out = "$out${body[at..start]}"
+        at = close + 3
+        let line_start = try { out.rfind("\n")? + 1 } catch { NotFound => 0 }
+        let line_end = std.text.find_sub_in(body, at, body.len(), "\n") ?? body.len()
+        let leads = clanka.core.text.is_blank(out[line_start..out.len()].clone())
+        let trails = clanka.core.text.is_blank(body[at..line_end].clone())
+        let blanks = clanka.core.text.after_blanks(body[at..body.len()].clone())
+        if leads && trails {
+            out = out[0..line_start].clone()
+            at = std.num.min(line_end + 1, body.len())
+        } else if leads {
+            at += blanks
+        } else if trails {
+            out = out[0..clanka.core.text.before_blanks(out)].clone()
+        } else if out.ends_with(" ") || out.ends_with("\t") {
+            // Mid-sentence: the one space that separated the words stays.
+            at += blanks
+        }
+    }
+    "$out${body[at..body.len()]}"
+}
+
+priv fn core_values(body: str) -> Vec<str> {
+    let inside = false
+    let values: Vec<str> = []
+    for line in body.lines() {
+        let text = clanka.core.text.trim(line)
+        if text.starts_with("## ") {
+            inside = clanka.core.text.trim(text[3..text.len()].clone()).eq_ignore_ascii_case("core values")
+        } else if text.starts_with("# ") {
+            inside = false
+        } else if inside && (text.starts_with("- ") || text.starts_with("* ")) {
+            values.push(clanka.core.text.trim(text[2..text.len()].clone()))
+        }
+    }
+    values
+}
+
+/// Proper names: capitalised words that don't start a sentence, a line, a
+/// quote or a list item. The companion's own name is left out.
+pub fn cast(body: str, name: str) -> Vec<str> {
+    let names: Vec<str> = []
+    for line in body.lines() {
+        // Whether the last character before this word lets a name follow.
+        let follows = false
+        let from: u64 = 0
+        let in_word = false
+        let last: std.text.Char = ' '
+        for (at, c) in line.char_indices() {
+            if std.text.is_whitespace(c) {
+                if in_word {
+                    if follows { keep(mut names, line[from..at].clone(), name) }
+                    follows = std.text.is_alphanumeric(last) || last == ','
+                    in_word = false
+                }
+                continue
+            }
+            if !in_word { from = at; in_word = true }
+            last = c
+        }
+        if in_word && follows { keep(mut names, line[from..line.len()].clone(), name) }
+    }
+    names
+}
+
+/// Adds `written` to the names if it is a new proper one, without the
+/// punctuation after it and its possessive, curly as models often write it.
+priv fn keep(mut names: Vec<str>, written: str, own: str) {
+    let end: u64 = 0
+    for (at, c) in written.char_indices() { if std.text.is_alphanumeric(c) { end = at + clanka.core.text.width(c) } }
+    let word = written[0..end].clone()
+    for suffix in ["'s", "\u{2019}s"] {
+        if word.ends_with(suffix) {
+            word = word[0..word.len() - suffix.len()].clone()
+            break
+        }
+    }
+    let first = true
+    let lower = false
+    for c in word.chars() {
+        if first {
+            if !clanka.core.text.is_upper(c) { return }
+            first = false
+            continue
+        }
+        if !std.text.is_alphabetic(c) { return }
+        if clanka.core.text.is_lower(c) { lower = true }
+    }
+    if lower && word != own && !names.contains(word) { names.push(word) }
+}

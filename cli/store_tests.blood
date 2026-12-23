@@ -1,0 +1,71 @@
+namespace clanka.store
+
+/// Why the database at `path` doesn't open with `key`, or nothing.
+priv fn refusal(path: str, key: str) -> str needs { clanka.db.Native, std.sys.Clock } {
+    try { clanka.db.Db.close(open(path, key)?); "" } catch { e => e.message() }
+}
+
+test "a database keeps its rows under its key, and is noise without it" {
+    provide { std.sys.Host, clanka.db.Native } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let path = std.path.join(dir, "a.db")
+            {
+                let db = open(path, "right")?
+                defer clanka.db.Db.close(move db)
+                assert version(db)? == 9
+                let _ = db.run("INSERT INTO meta (key, value) VALUES (?, ?)", [clanka.db.text("Zoë"), clanka.db.text("")])?
+            }
+            let raw = std.sys.Fs.read(path)?
+            assert raw.len() > 4096 && !raw.view_of().starts_with(b"SQLite format 3")
+            assert refusal(path, "wrong") == "wrong key, or $path is not a companion database"
+
+            let db = open(path, "right")?
+            defer clanka.db.Db.close(move db)
+            let rows = db.rows("SELECT key, value FROM meta", [])?
+            assert rows.len() == 1 && rows[0].text(0)? == "Zoë" && rows[0].text(1)? == ""
+        }?
+    }
+}
+
+test "a database from a newer clanka is refused" {
+    provide { std.sys.Host, clanka.db.Native } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let path = std.path.join(dir, "a.db")
+            {
+                let db = open(path, "k")?
+                defer clanka.db.Db.close(move db)
+                db.exec("PRAGMA user_version = 10")?
+            }
+            assert refusal(path, "k") == "database $path has schema version 10, newer than this build supports (9)"
+        }?
+    }
+}
+
+test "what was not committed is rolled back" {
+    provide { std.sys.Host, clanka.db.Native } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let db = open(std.path.join(dir, "a.db"), "k")?
+            defer clanka.db.Db.close(move db)
+            db.begin()?
+            let _ = db.run("INSERT INTO meta (key, value) VALUES ('a', '1')", [])?
+            db.settle()
+            assert db.count("SELECT count(*) FROM meta", [])? == 0
+            db.begin()?
+            let _ = db.run("INSERT INTO meta (key, value) VALUES ('a', '1')", [])?
+            db.commit()?
+            db.settle()
+            assert db.count("SELECT count(*) FROM meta", [])? == 1
+        }?
+    }
+}
+
+// Until crates/core goes, which has the same schema in files.
+test "the schema is the one the Rust engine makes" {
+    provide { std.sys.Host } {
+        let names = ["0001_init", "0002_memory_valence", "0003_pushbacks", "0004_reflections", "0005_reflection_refunds", "0006_dreams", "0007_consolidation", "0008_lore", "0009_ooc"]
+        assert names.len() == clanka.migrations.ALL.len()
+        for i in 0..names.len() {
+            assert std.sys.Fs.read_text("../crates/core/src/migrations/${names[i]}.sql")? == "${clanka.migrations.ALL[i]}\n"
+        }
+    }
+}

@@ -1,0 +1,85 @@
+namespace clanka.core
+
+// The small state every turn carries: mood, the note the companion leaves
+// itself, and the soul's sections it may edit. Each change is a new row, so
+// the history stays and the doctor can roll back.
+
+/// Longest a section may be, in characters: they go into every turn.
+const SECTION_MAX_CHARS: u64 = 2000
+
+pub struct Mood {
+    /// Bad or good, −1 to 1.
+    pub valence: f64
+    /// Tired or lively, −1 to 1.
+    pub energy: f64
+    /// How it feels about the user now, −1 to 1.
+    pub warmth: f64
+    /// One line on why.
+    pub cause: str
+}
+
+pub fn Companion.set_mood(c: Companion, actor: clanka.core.words.Actor, m: Mood) needs { Now, clanka.db.Native } fails { Error } {
+    for (axis, value) in [("valence", m.valence), ("energy", m.energy), ("warmth", m.warmth)] {
+        if !within(value, -1.0, 1.0) { fail invalid("$axis = $value is outside −1–1") }
+    }
+    if clanka.core.text.is_blank(m.cause) { fail invalid("a mood needs a cause") }
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    ensure_writable(c.db, c.soul.hash, .Writer)?
+    let id = insert(c.db, "INSERT INTO mood_states (session_id, valence, energy, warmth, cause, created_at) VALUES ((SELECT id FROM sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1), ?, ?, ?, ?, ?)", [.Real(m.valence), .Real(m.energy), .Real(m.warmth), clanka.db.text(m.cause), .Int(now)])?
+    log(c.db, actor.text(), "set_mood", "mood", .Some(id), "{}", now)?
+    commit(c.db)?
+}
+
+pub fn Companion.mood(c: Companion) -> Option<Mood> needs { clanka.db.Native } fails { Error } {
+    match row(c.db, "SELECT valence, energy, warmth, cause FROM mood_states ORDER BY id DESC LIMIT 1", [])? {
+        .None => .None
+        .Some(r) => .Some(Mood { valence: real(r, 0)?, energy: real(r, 1)?, warmth: real(r, 2)?, cause: text(r, 3)? })
+    }
+}
+
+/// The note the writer leaves after a turn, read into the next one's context.
+pub fn Companion.write_turn_note(c: Companion, actor: clanka.core.words.Actor, turn: i64, note: str) needs { Now, clanka.db.Native } fails { Error } {
+    if clanka.core.text.is_blank(note) { fail invalid("turn note is empty") }
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    ensure_writable(c.db, c.soul.hash, .Writer)?
+    if row(c.db, "SELECT 1 FROM turns WHERE id = ?", [.Int(turn)])? is .None { fail invalid("turn $turn does not exist") }
+    let id = insert(c.db, "INSERT INTO turn_notes (turn_id, note, created_at) VALUES (?, ?, ?)", [.Int(turn), clanka.db.text(note), .Int(now)])?
+    log(c.db, actor.text(), "write_turn_note", "turn_note", .Some(id), "{\"turn\":$turn}", now)?
+    commit(c.db)?
+}
+
+/// The latest note and the turn it follows.
+pub fn Companion.last_turn_note(c: Companion) -> Option<(i64, str)> needs { clanka.db.Native } fails { Error } {
+    match row(c.db, "SELECT turn_id, note FROM turn_notes ORDER BY id DESC LIMIT 1", [])? {
+        .None => .None
+        .Some(r) => .Some((int(r, 0)?, text(r, 1)?))
+    }
+}
+
+/// A new version of a section; the earlier ones stay.
+pub fn Companion.write_section(c: Companion, actor: clanka.core.words.Actor, section: clanka.core.words.Section, content: str) needs { Now, clanka.db.Native } fails { Error } {
+    let chars: u64 = 0
+    for _ in content.chars() { chars += 1 }
+    if chars > SECTION_MAX_CHARS {
+        fail Error.Rule { name: "section_too_long", why: "section ${section.text()} is $chars characters; the limit is $SECTION_MAX_CHARS" }
+    }
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    ensure_writable(c.db, c.soul.hash, actor)?
+    let id = insert(c.db, "INSERT INTO soul_section_versions (name, content, persona_hash, created_at) VALUES (?, ?, ?, ?)", [clanka.db.text(section.text()), clanka.db.text(content), clanka.db.text(c.soul.hash), .Int(now)])?
+    log(c.db, actor.text(), "write_section", "soul_section", .Some(id), "{\"chars\":$chars,\"section\":\"${section.text()}\"}", now)?
+    commit(c.db)?
+}
+
+/// A section as it reads now, or none if it was never written.
+pub fn Companion.section(c: Companion, section: clanka.core.words.Section) -> Option<str> needs { clanka.db.Native } fails { Error } {
+    match row(c.db, "SELECT content FROM soul_section_versions WHERE name = ? ORDER BY id DESC LIMIT 1", [clanka.db.text(section.text())])? {
+        .None => .None
+        .Some(r) => .Some(text(r, 0)?)
+    }
+}

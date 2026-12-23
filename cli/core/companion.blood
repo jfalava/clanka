@@ -1,0 +1,225 @@
+namespace clanka.core
+
+// One companion: its soul.md and its database `<data dir>/<id>.db`. Several
+// processes may have the same one open, so what they must agree on (the
+// doctor's freeze, the accepted persona) is read from the database each time.
+
+/// Text to vectors, by a model whose files are on disk already.
+pub service Embedder {
+    /// Stored with the vectors: those of two models can't be compared.
+    fn model() -> str
+    fn dimensions() -> u64
+    fn embed(text: str) -> Vec<f32> fails { Error }
+}
+
+/// The time of day. Only timestamps and time away use it: what fades does so
+/// by how much came after, never by the clock.
+pub service Now default Now.Live { fn ms() -> i64 }
+
+pub layer Now.Live: Now needs { std.sys.Clock } {
+    fn ms() -> i64 { std.sys.Clock.wall().ns / 1_000_000 }
+}
+
+/// How the soul.md on disk stands to the one its memories were written under.
+pub enum Persona {
+    /// First open: this persona is the accepted one now.
+    New
+    Unchanged
+    /// Nothing talks to the companion until the user continues, updates or forks.
+    Changed { accepted: str }
+}
+
+pub linear struct Companion {
+    pub db: clanka.db.Db
+    pub soul: clanka.core.soul.Soul
+    pub path: str
+    pub persona: Persona
+    /// The cosine similarity from which a new memory counts as a copy of one
+    /// of its type. It depends on the embedding model.
+    pub duplicate_similarity: f64
+}
+
+/// MiniLM's scores run high; tune it on real data.
+pub const DUPLICATE_SIMILARITY: f64 = 0.92
+
+pub fn open(data: str, soul: clanka.core.soul.Soul, key: str) -> Companion needs { Embedder, Now, clanka.db.Native, std.sys.Clock } fails { Error } {
+    let path = std.path.join(data, "${soul.traits.id}.db")
+    let db = try { clanka.store.open(path, key)? } catch { e => fail Error.Store(e) }
+    let persona = try { settle(db, soul)? } catch {
+        e => {
+            clanka.db.Db.close(move db)
+            fail e
+        }
+    }
+    Companion { db, soul: soul.clone(), path, persona, duplicate_similarity: DUPLICATE_SIMILARITY }
+}
+
+pub fn Companion.close(move c: Companion) needs { clanka.db.Native } {
+    let Companion { db, .. } = move c
+    clanka.db.Db.close(move db)
+}
+
+/// Checks whose database it is and which model its vectors came from, and
+/// takes up the persona if it is the first.
+priv fn settle(db: clanka.db.Db, soul: clanka.core.soul.Soul) -> Persona needs { Embedder, Now, clanka.db.Native } fails { Error } {
+    match meta(db, "companion_id")? {
+        .None => set_meta(db, "companion_id", soul.traits.id)?
+        .Some(stored) => if stored != soul.traits.id { fail Error.CompanionMismatch { stored, soul: soul.traits.id.clone() } }
+    }
+    ensure_vectors(db)?
+    // One transaction: an accepted hash is never stored without its log line.
+    begin(db)?
+    defer db.settle()
+    let persona = match meta(db, "persona_hash")? {
+        .None => {
+            accept(db, soul.hash, "persona_accepted")?
+            Persona.New
+        }
+        .Some(hash) => {
+            if hash == soul.hash {
+                Persona.Unchanged
+            } else if hash == soul.legacy_hash {
+                // The same file under the old whole-file hash: nothing changed.
+                accept(db, soul.hash, "persona_rehashed")?
+                Persona.Unchanged
+            } else {
+                Persona.Changed { accepted: hash }
+            }
+        }
+    }
+    commit(db)?
+    persona
+}
+
+priv fn accept(db: clanka.db.Db, hash: str, action: str) needs { Now, clanka.db.Native } fails { Error } {
+    set_meta(db, "persona_hash", hash)?
+    log(db, "cli", action, "persona", .None, "{\"hash\":${std.json.encode(hash)}}", Now.ms())?
+}
+
+/// "Continue" after a persona change: old memories stay as they were felt and
+/// new ones are written under the new persona.
+pub fn Companion.continue_with_persona(mut c: Companion) needs { Now, clanka.db.Native } fails { Error } {
+    begin(c.db)?
+    defer c.db.settle()
+    accept(c.db, c.soul.hash, "persona_continued")?
+    commit(c.db)?
+    c.persona = Persona.Unchanged
+}
+
+pub fn Companion.is_frozen(c: Companion) -> bool needs { clanka.db.Native } fails { Error } { flag(c.db, "frozen")? }
+
+/// The doctor's freeze. Freezing while out of character keeps memory frozen
+/// when that ends; unfreezing ends it.
+pub fn Companion.set_frozen(c: Companion, frozen: bool) needs { Now, clanka.db.Native } fails { Error } {
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    set_meta(c.db, "frozen", if frozen { "1" } else { "0" })?
+    if frozen {
+        let _ = run(c.db, "UPDATE ooc_sessions SET doctor_frozen = 1 WHERE ended_at IS NULL", [])?
+    } else {
+        let _ = run(c.db, "UPDATE ooc_sessions SET ended_at = ?, ended_by = 'unfreeze' WHERE ended_at IS NULL", [.Int(now)])?
+    }
+    log(c.db, "doctor", if frozen { "freeze" } else { "unfreeze" }, "companion", .None, "{}", now)?
+    commit(c.db)?
+}
+
+// What every module of the engine asks of the database.
+
+pub fn begin(db: clanka.db.Db) needs { clanka.db.Native } fails { Error } { try { db.begin()? } catch { e => fail Error.Sqlite(e) } }
+pub fn commit(db: clanka.db.Db) needs { clanka.db.Native } fails { Error } { try { db.commit()? } catch { e => fail Error.Sqlite(e) } }
+pub fn run(db: clanka.db.Db, sql: str, args: Vec<clanka.db.Value>) -> i64 needs { clanka.db.Native } fails { Error } {
+    try { db.run(sql, args)? } catch { e => fail Error.Sqlite(e) }
+}
+pub fn insert(db: clanka.db.Db, sql: str, args: Vec<clanka.db.Value>) -> i64 needs { clanka.db.Native } fails { Error } {
+    try { db.insert(sql, args)? } catch { e => fail Error.Sqlite(e) }
+}
+pub fn rows(db: clanka.db.Db, sql: str, args: Vec<clanka.db.Value>) -> Vec<clanka.db.Row> needs { clanka.db.Native } fails { Error } {
+    try { db.rows(sql, args)? } catch { e => fail Error.Sqlite(e) }
+}
+pub fn row(db: clanka.db.Db, sql: str, args: Vec<clanka.db.Value>) -> Option<clanka.db.Row> needs { clanka.db.Native } fails { Error } {
+    try { db.row(sql, args)? } catch { e => fail Error.Sqlite(e) }
+}
+
+// A column, by its place in the row.
+
+pub fn int(r: clanka.db.Row, i: u64) -> i64 fails { Error } { try { r.int(i)? } catch { e => fail Error.Sqlite(e) } }
+pub fn real(r: clanka.db.Row, i: u64) -> f64 fails { Error } { try { r.real(i)? } catch { e => fail Error.Sqlite(e) } }
+pub fn text(r: clanka.db.Row, i: u64) -> str fails { Error } { try { r.text(i)? } catch { e => fail Error.Sqlite(e) } }
+pub fn opt_int(r: clanka.db.Row, i: u64) -> Option<i64> fails { Error } { try { r.opt_int(i)? } catch { e => fail Error.Sqlite(e) } }
+pub fn opt_real(r: clanka.db.Row, i: u64) -> Option<f64> fails { Error } { try { r.opt_real(i)? } catch { e => fail Error.Sqlite(e) } }
+pub fn opt_text(r: clanka.db.Row, i: u64) -> Option<str> fails { Error } { try { r.opt_text(i)? } catch { e => fail Error.Sqlite(e) } }
+
+pub fn meta(db: clanka.db.Db, key: str) -> Option<str> needs { clanka.db.Native } fails { Error } {
+    let found = row(db, "SELECT value FROM meta WHERE key = ?", [clanka.db.text(key)])?
+    if found is .Some(r) { .Some(text(r, 0)?) } else { .None }
+}
+
+pub fn set_meta(db: clanka.db.Db, key: str, value: str) needs { clanka.db.Native } fails { Error } {
+    let _ = run(db, "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", [clanka.db.text(key), clanka.db.text(value)])?
+}
+
+priv fn flag(db: clanka.db.Db, key: str) -> bool needs { clanka.db.Native } fails { Error } { meta(db, key)? is .Some(v) && v == "1" }
+
+/// One line of the write log. `payload` is JSON, and never holds what was
+/// written, only how much and where.
+pub fn log(db: clanka.db.Db, actor: str, action: str, target: str, id: Option<i64>, payload: str, now: i64) needs { clanka.db.Native } fails { Error } {
+    let _ = run(db, "INSERT INTO write_log (actor, action, target, target_id, payload, created_at) VALUES (?, ?, ?, ?, ?, ?)", [clanka.db.text(actor), clanka.db.text(action), clanka.db.text(target), clanka.db.int_or_null(id), clanka.db.text(payload), .Int(now)])?
+}
+
+/// Every write checks this inside its own transaction: the freeze and the
+/// persona choice may come from another process at any moment.
+pub fn ensure_writable(db: clanka.db.Db, hash: str, actor: clanka.core.words.Actor) needs { clanka.db.Native } fails { Error } {
+    if flag(db, "archived")? { fail Error.Archived }
+    let frozen = flag(db, "frozen")?
+    if actor == .Ooc {
+        // What the user applies out of character writes only then, while
+        // everything else is frozen.
+        let talking = row(db, "SELECT 1 FROM ooc_sessions WHERE ended_at IS NULL LIMIT 1", [])? is .Some(_)
+        if !frozen || !talking { fail Error.NotOutOfCharacter }
+    } else if frozen {
+        fail Error.Frozen
+    }
+    let accepted = meta(db, "persona_hash")? ?? ""
+    if accepted != hash { fail Error.PersonaUnresolved }
+}
+
+/// The doctor writes only while everything else is frozen.
+pub fn ensure_doctor(db: clanka.db.Db) needs { clanka.db.Native } fails { Error } {
+    if flag(db, "archived")? { fail Error.Archived }
+    if !flag(db, "frozen")? { fail Error.NotFrozen }
+}
+
+/// Checked in every transaction that writes a vector as well: the doctor may
+/// have re-embedded from another process since this text was embedded.
+pub fn ensure_embedder(db: clanka.db.Db) needs { Embedder, clanka.db.Native } fails { Error } {
+    if meta(db, "embedder_model")? is .Some(stored) {
+        if stored != Embedder.model() { fail Error.EmbedderChanged { stored, current: Embedder.model() } }
+    }
+}
+
+priv fn ensure_vectors(db: clanka.db.Db) needs { Embedder, clanka.db.Native } fails { Error } {
+    ensure_embedder(db)?
+    if meta(db, "embedder_model")? is .Some(_) { return }
+    let _ = run(db, "CREATE VIRTUAL TABLE IF NOT EXISTS memory_vectors USING vec0(memory_id INTEGER PRIMARY KEY, embedding float[${Embedder.dimensions()}] distance_metric=cosine)", [])?
+    set_meta(db, "embedder_model", Embedder.model())?
+}
+
+/// A text's vector as sqlite-vec keeps it, little-endian f32s. One of the
+/// wrong size is refused, and one that is all zeros or no number: its cosine
+/// similarity is undefined, and one such row makes every recall fail.
+pub fn vector(db: clanka.db.Db, text: str) -> clanka.db.Value needs { Embedder, clanka.db.Native } fails { Error } {
+    ensure_embedder(db)?
+    let values = Embedder.embed(text)?
+    if values.len() != Embedder.dimensions() {
+        fail Error.Embedder("expected a vector of ${Embedder.dimensions()} dimensions, got ${values.len()}")
+    }
+    let norm: f32 = 0.0
+    let raw = std.bytes.Bytes.with_capacity(values.len() * 4)
+    for x in values {
+        norm += x * x
+        raw.push_u32_le(x.to_bits())
+    }
+    if !norm.is_finite() || norm == 0.0 { fail Error.Embedder("the model returned a vector that is all zeros or not a number") }
+    .Blob(raw)
+}

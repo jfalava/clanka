@@ -1,0 +1,127 @@
+namespace clanka.core.embed
+
+// Text to vectors with a model on disk: BERT's tokenizer, then ONNX Runtime
+// (cli/embed.c). A text must come out as it did for the vectors already
+// stored, so every step here copies what made those.
+
+pub shareable extern service Onnx {
+    priv fn open(path: std.ffi.CStr, mut err: [u8]) -> u64 = "clanka_embed_open"
+    priv fn mean(model: u64, ids: [i64], mut out: [f32], mut err: [u8]) -> i64 = "clanka_embed_mean"
+}
+
+/// The models config.toml's `[embedding]` can name.
+@derive(Copy, Eq)
+pub enum Choice { English, Multilingual, Nomic }
+
+pub fn choice(setting: str) -> Option<Choice> {
+    match setting { "english" => .Some(.English), "multilingual" => .Some(.Multilingual), "nomic" => .Some(.Nomic), _ => .None }
+}
+
+/// Stored with the vectors, and the name of the model's directory.
+pub fn Choice.id(c: Choice) -> str {
+    match c { .English => "all-MiniLM-L6-v2-q", .Multilingual => "paraphrase-multilingual-MiniLM-L12-v2-q", .Nomic => "nomic-embed-text-v1.5" }
+}
+pub fn Choice.dimensions(c: Choice) -> u64 { if c == .Nomic { 768 } else { 384 } }
+
+priv enum Tokenizer { Pieces(clanka.core.wordpiece.Vocabulary), Unigram(clanka.core.unigram.Vocabulary) }
+
+/// A model whose files are read, ready to run.
+pub struct Model { priv tokens: Tokenizer, priv session: u64, priv dimensions: u64 }
+
+/// Loads `c` from its directory under `models`.
+pub fn load(models: str, c: Choice) -> Model needs { Onnx, std.sys.Fs } fails { clanka.core.Error } {
+    let dir = std.path.join(models, c.id())
+    let tokens = try {
+        let json = std.sys.Fs.read(std.path.join(dir, "tokenizer.json"))?
+        if c == .Multilingual { Tokenizer.Unigram(clanka.core.unigram.read(json.view_of())?) } else { Tokenizer.Pieces(clanka.core.wordpiece.read(json.view_of())?) }
+    } catch {
+        std.json.Bad { .. } => fail clanka.core.Error.Embedder("$dir/tokenizer.json is no tokenizer")
+        std.sys.IoError { .. } => fail clanka.core.Error.Embedder("cannot read $dir/tokenizer.json; run `clanka init` to download the model")
+    }
+    let why = std.bytes.Bytes.zeroed(1024)
+    let session = provide { std.mem.Arena } {
+        let path = try { std.ffi.CStr.from_str(std.path.join(dir, "model.onnx"))? } catch {
+            std.Malformed { .. } => fail clanka.core.Error.Embedder("the path $dir holds a NUL")
+        }
+        Onnx.open(path, mut why.slice_mut(0, 1024))
+    }
+    if session == 0 { fail clanka.core.Error.Embedder(reason(why)) }
+    Model { tokens, session, dimensions: c.dimensions() }
+}
+
+priv fn reason(why: std.bytes.Bytes) -> str {
+    let text = why.view_of()
+    let end: u64 = 0
+    while end < text.len() && text[end] != 0 { end += 1 }
+    why.to_str_range(0, end) ?? "ONNX Runtime failed"
+}
+
+/// The numbers of `text`'s tokens, between the model's marks for start and end.
+/// Those beyond the 512 it reads are dropped.
+pub fn Model.ids(m: Model, text: str) -> Vec<i64> {
+    let (markers, start, end) = match m.tokens {
+        .Pieces(_) => (clanka.core.wordpiece.MARKERS, clanka.core.wordpiece.START, clanka.core.wordpiece.END)
+        .Unigram(_) => (clanka.core.unigram.MARKERS, clanka.core.unigram.START, clanka.core.unigram.END)
+    }
+    let out: Vec<i64> = [start]
+    let from: u64 = 0
+    for at in 0..text.len() + 1 {
+        // A marker written out in the text, such as `[SEP]`, is the marker: it
+        // was for the vectors stored so far.
+        if at < from { continue }
+        let marker: Option<(i64, u64)> = if at < text.len() { marker_at(markers, text, at) } else { .Some((0, 0)) }
+        if marker is .Some((id, len)) {
+            match m.tokens {
+                .Pieces(v) => v.push(text[from..at], mut out)
+                .Unigram(v) => v.push(text[from..at], mut out)
+            }
+            if len > 0 { out.push(id) }
+            from = at + len
+        }
+    }
+    out.truncate(511)
+    out.push(end)
+    out
+}
+
+priv fn marker_at(markers: [(str, i64); 5], text: str, at: u64) -> Option<(i64, u64)> {
+    let first = text.byte(at)
+    if first != '[' && first != '<' { return .None }
+    for (marker, id) in markers { if text[at..].starts_with(marker) { return .Some((id, marker.len())) } }
+    .None
+}
+
+/// `text` as a vector of length 1.
+pub fn Model.embed(m: Model, text: str) -> Vec<f32> needs { Onnx } fails { clanka.core.Error } {
+    let ids = m.ids(text)
+    let why = std.bytes.Bytes.zeroed(1024)
+    let out: Vec<f32> = []
+    for _ in 0..m.dimensions { out.push(0.0) }
+    let got = Onnx.mean(m.session, ids, mut out, mut why.slice_mut(0, 1024))
+    if got < 0 { fail clanka.core.Error.Embedder(reason(why)) }
+    if got.to_u64() != m.dimensions { fail clanka.core.Error.Embedder("the model answers with $got numbers, not ${m.dimensions}") }
+    let squares: f32 = 0.0
+    for x in out { squares += x * x }
+    let length = squares.sqrt() + 0.000000000001
+    for x in mut out { x = x / length }
+    out
+}
+
+namespace clanka.core
+
+/// The model `choice` names, from its directory under `models`. It is read at
+/// the first text: what needs no vector doesn't wait for it.
+pub layer Embedder.Local(move models: str, choice: clanka.core.embed.Choice): Embedder needs { clanka.core.embed.Onnx, std.sys.Fs } {
+    let loaded: std.sync.Mutex<Option<clanka.core.embed.Model>> = std.sync.Mutex.new<Option<clanka.core.embed.Model>>(.None)
+    fn model() -> str { choice.id() }
+    fn dimensions() -> u64 { choice.dimensions() }
+    fn embed(text: str) -> Vec<f32> fails { Error } {
+        let answer: Result<Vec<f32>, Error> = loaded.with({ mut slot => try through(mut slot, models, choice, text) })
+        match answer { .Ok(v) => v, .Err(e) => fail e }
+    }
+}
+
+priv fn through(mut slot: Option<clanka.core.embed.Model>, models: str, choice: clanka.core.embed.Choice, text: str) -> Vec<f32> needs { clanka.core.embed.Onnx, std.sys.Fs } fails { Error } {
+    if slot is .None { slot = .Some(clanka.core.embed.load(models, choice)?) }
+    if slot is .Some(m) { m.embed(text)? } else { [] }
+}

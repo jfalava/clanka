@@ -1,0 +1,66 @@
+namespace clanka.core.soul
+
+// The hashes are the Rust engine's own: a companion whose persona hashes to
+// something else than its database holds is refused as changed.
+
+const ID: str = "01a2a373-c7cc-777e-9839-af5727d68623"
+
+priv fn soul(id: str, more: str, body: str) -> Soul fails { clanka.core.Error } {
+    parse("""
+        +++
+        id = "$id"
+        name = "Nova"
+        contrariness = 0.6
+        persistence = 1
+        time_sense = true
+        recall_window = 2
+        drift = 0.4
+        tired_at = 0.7
+        sleep_at = 0.9
+        pushback_window = 20
+        doctor_token = "5f1c0e2a9b7d4c3e8a6f"$more
+        +++
+        $body
+        """)?
+}
+
+priv fn refusal(id: str, more: str, body: str) -> str {
+    try { let _ = soul(id, more, body)?; "" } catch { e => e.message() }
+}
+
+test "a persona keeps the hash the Rust engine gave it" {
+    assert soul(ID, "", "# Nova\n\n## Core values\n\n- Honesty over comfort\n* Kindness \n\n## Voice\n\n- not a value\n")?.hash == "d1a84f0b7af5904e7d3384008b6358b3c375a0cd7ffdd4cac877d75a95c0cefd"
+    // Whitespace around it is Unicode's, not only ASCII's.
+    assert soul(ID, "", "\u{00a0}\u{2003} hello\u{00a0}there \u{3000}\u{00a0}\n")?.hash == sha256("hello\u{00a0}there")
+    assert soul(ID, "", "\u{feff}hello\u{200b}\n")?.hash == "335cfb3749d0dc3b431fc4a5963bade13a98b631f4602ccc8c2fde53ff75b2c3"
+}
+
+test "notes in comments change nothing, and Windows line endings neither" {
+    let bare = soul(ID, "", "a b\nnext\ntext\n")?
+    let noted = soul(ID, "", "a <!-- x --> b\n  <!-- alone -->  \nnext <!-- end -->\n<!-- lead -->   text\n<!-- tail\nlines -->")?
+    assert noted.hash == bare.hash
+    let unix = "+++\nid = \"$ID\"\nname = \"N\"\ncontrariness = 0\npersistence = 0\ntime_sense = false\nrecall_window = 1\ndrift = 0\ntired_at = 0.1\nsleep_at = 0.2\npushback_window = 1\ndoctor_token = \"0123456789abcdef\"\n+++\nx\ny\n"
+    assert parse(unix.replace("\n", "\r\n"))?.hash == parse(unix)?.hash
+    assert refusal(ID, "", "a <!-- b") == "invalid soul: a `<!--` comment is never closed with `-->`"
+}
+
+test "core values and the cast are read out of the persona" {
+    let s = soul(ID, "", "I met Laura and Tom's dog. Then \u{c9}lodie; IBM, McDonald and \u{c5}ngstr\u{f6}m\u{2019}s cat. Nova likes Nova.\n## CORE Values\n- One, for Kim\n### sub\n* Two\n# Top\n- none\n")?
+    assert std.text.join(s.core_values, "|") == "One, for Kim|Two"
+    assert std.text.join(s.cast, "|") == "Laura|Tom|\u{c9}lodie|McDonald|\u{c5}ngstr\u{f6}m|Values|Kim"
+}
+
+test "an ID reads in any form a UUID is written in" {
+    for id in ["01A2A373-C7CC-777E-9839-AF5727D68623", "01a2a373c7cc777e9839af5727d68623", "{$ID}", "urn:uuid:$ID"] {
+        assert soul(id, "", "x")?.traits.id == ID
+    }
+}
+
+test "settings that can't be are refused" {
+    assert refusal("01a2a373-c7cc-477e-9839-af5727d68623", "", "x").ends_with("must be a UUIDv7")
+    assert refusal(ID, "\nextra = 1", "x") == "invalid soul: frontmatter: unknown field `extra`"
+    assert refusal(ID, "\ndreams = \"Own\"", "x").contains("it is own or shared")
+    assert soul(ID, "\nlore = [\"a/b\", \"c/\"]\ndreams = \"shared\"", "x")?.traits.shared_dreams
+    for grant in ["A", "a//", "/", ""] { assert refusal(ID, "\nlore = [\"$grant\"]", "x").contains("which is no entry ID") }
+    assert refusal(ID, "", "## Core values\n- 1\n- 2\n- 3\n- 4\n- 5\n- 6").contains("6 core values")
+}
