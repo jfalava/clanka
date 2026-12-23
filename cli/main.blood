@@ -200,7 +200,7 @@ priv fn help_text(words: Vec<str>) -> Option<str> {
 
 /// Runs a command. False is one that worked and found something wrong: its
 /// report is printed and the exit status says the rest.
-priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.term.Machine, clanka.chat.Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
+priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.chat.Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
     match command {
         .Init { name, from } => clanka.moving.init(mut t, name, from)?
         .Chat { soul, budget, session_tokens } => return clanka.chat.run(mut t, soul, budget, session_tokens)?
@@ -210,7 +210,7 @@ priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.ter
         .Export { soul, dir } => clanka.moving.export(mut t, soul, dir)?
         .Import(dir) => clanka.moving.bring(mut t, dir)?
         .Recall { soul, query } => clanka.memory.recall(mut t, soul, query)?
-        .Eval { soul, cases } => return clanka.memory.eval(mut t, soul, cases)?
+        .Eval { soul, cases } => return clanka.eval.run(mut t, soul, cases)?
         .Embedding => clanka.moving.embedding(mut t)?
         .Hermes(.Restart) => clanka.doctor.hermes_restart(mut t)?
         .Tidy { soul, apply, sleep, strike_repeats, .. } => return clanka.tidy.run(mut t, soul, apply, sleep, strike_repeats)?
@@ -241,7 +241,7 @@ priv fn all(first: i64, more: Vec<i64>) -> Vec<i64> {
     ids
 }
 
-priv fn run_doctor(mut t: clanka.term.Term, command: Doctor) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+priv fn run_doctor(mut t: clanka.term.Term, command: Doctor) needs { clanka.term.Machine, clanka.Memory } fails { clanka.engine.Failed } {
     match command {
         .Freeze(soul) => clanka.doctor.freeze(mut t, soul)?
         .Unfreeze(soul) => clanka.doctor.unfreeze(mut t, soul)?
@@ -318,7 +318,7 @@ pub fn main() -> u8 needs { clanka.term.Machine, clanka.chat.Online } {
     }
     t.setting = clanka.config.glyphs()
     try {
-        let well = provide { std.tasks.PoolTasks } { run(mut t, command)? }
+        let well = provide { std.tasks.PoolTasks, clanka.core.Now.Live, clanka.core.Embedder.Local(clanka.config.models(), clanka.config.embedding()) } { run(mut t, command)? }
         let summary = t.summary.clone()
         t.close(if well { "done" } else { "error" }, summary)
         if well { 0 } else { 1 }

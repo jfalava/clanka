@@ -45,6 +45,8 @@ const MODELS: [str; 3] = ["english", "multilingual", "nomic"]
 /// Where config.toml and the souls are.
 pub fn dir() -> str needs { std.sys.Env } { place("config", "XDG_CONFIG_HOME", ".config") }
 
+pub fn file() -> str needs { std.sys.Env } { std.path.join(dir(), "config.toml") }
+
 /// Where the databases and the embedding models are.
 pub fn data() -> str needs { std.sys.Env } { place("data", "XDG_DATA_HOME", ".local/share") }
 
@@ -60,7 +62,7 @@ priv fn place(part: str, xdg: str, usual: str) -> str needs { std.sys.Env } {
 /// `[ui] glyphs`, or `auto`. A config.toml that doesn't load is for whoever
 /// needs the rest of it to report.
 pub fn glyphs() -> str needs { std.sys.Env, std.sys.Fs } {
-    let text = std.sys.Fs.read_text(std.path.join(dir(), "config.toml")) ?? ""
+    let text = std.sys.Fs.read_text(file()) ?? ""
     let parsed = try { Option.Some(toml.parse(text)?) } catch { toml.Error { .. } => .None }
     if parsed is .Some(config) {
         if config.get_table("ui") is .Some(ui) { return ui.get_str("glyphs") ?? "auto" }
@@ -68,9 +70,19 @@ pub fn glyphs() -> str needs { std.sys.Env, std.sys.Fs } {
     "auto"
 }
 
+/// Where the embedding models are.
+pub fn models() -> str needs { std.sys.Env } { std.path.join(data(), "models") }
+
+/// The embedding model of `[embedding]`. A config.toml that doesn't load names
+/// the usual one: whatever opens a companion reports it.
+pub fn embedding() -> clanka.core.embed.Choice needs { std.sys.Env, std.sys.Fs } {
+    let config = try load()
+    if config is .Ok(c) { c.embedding } else { .English }
+}
+
 /// The settings in config.toml, or the usual ones when there is no such file.
 pub fn load() -> Config needs { std.sys.Env, std.sys.Fs } fails { Error } {
-    let path = std.path.join(dir(), "config.toml")
+    let path = file()
     let text = try { std.sys.Fs.read_text(path)? } catch {
         std.sys.IoError { kind, .. } => if kind is .NotFound { "" } else { fail Error { message: "reading $path: ${kind.message()}" } }
         std.Malformed { .. } => fail Error { message: "reading $path: it is not valid UTF-8" }
@@ -210,16 +222,16 @@ priv fn weights(recall: Part) -> Option<[f64; 4]> fails { Error } {
 
 /// A table of the file, or none when the file leaves it out: then everything
 /// in it is left out too.
-priv struct Part { name: str, table: Option<toml.Value> }
+struct Part { name: str, table: Option<toml.Value> }
 
-priv fn Part.value(p: Part, key: str) -> Option<toml.Value> { if p.table is .Some(t) { t.get(key) } else { .None } }
+fn Part.value(p: Part, key: str) -> Option<toml.Value> { if p.table is .Some(t) { t.get(key) } else { .None } }
 
 priv fn Part.path(p: Part, key: str) -> str { if p.name.is_empty() { key.clone() } else { "${p.name}.$key" } }
 
-priv fn Part.wrong(p: Part, key: str, what: str) -> Error { Error { message: "${p.path(key)} must be $what" } }
+fn Part.wrong(p: Part, key: str, what: str) -> Error { Error { message: "${p.path(key)} must be $what" } }
 
 /// A misspelt setting is an error, not silently ignored.
-priv fn Part.only(p: Part, known: Vec<str>) fails { Error } {
+fn Part.only(p: Part, known: Vec<str>) fails { Error } {
     if p.table is .Some(.Table { entries }) {
         for entry in entries {
             if !known.contains(entry.key) { fail Error { message: "unknown setting ${p.path(entry.key)}; there are ${std.text.join(known, ", ")}" } }
@@ -235,11 +247,11 @@ priv fn Part.part(p: Part, key: str, known: Vec<str>) -> Part fails { Error } {
     part
 }
 
-priv fn Part.text(p: Part, key: str) -> Option<str> fails { Error } {
+fn Part.text(p: Part, key: str) -> Option<str> fails { Error } {
     match p.value(key) { .None => .None, .Some(.Str { v }) => .Some(v), .Some(_) => fail p.wrong(key, "text") }
 }
 
-priv fn Part.needed(p: Part, key: str) -> str fails { Error } { p.text(key)? ?? fail Error { message: "[${p.name}] needs $key" } }
+fn Part.needed(p: Part, key: str) -> str fails { Error } { p.text(key)? ?? fail Error { message: "[${p.name}] needs $key" } }
 
 priv fn Part.word(p: Part, key: str, words: [str]) -> Option<str> fails { Error } {
     let .Some(given) = p.text(key)? else { return .None }

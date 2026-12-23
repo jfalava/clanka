@@ -1,0 +1,74 @@
+namespace clanka
+
+// Opening a companion for a command.
+
+/// What opening one takes besides the machine.
+pub bundle Memory = { clanka.core.Embedder, clanka.core.Now }
+
+/// Whose companion it is, where, and what config.toml says of it.
+pub struct Place {
+    pub data: str
+    /// Its soul.md, as it was typed.
+    pub soul: str
+    pub name: str
+    pub duplicate_similarity: f64
+    pub ranking: clanka.core.Ranking
+    pub session_tokens: u64
+    pub memory_tokens: u64
+    pub lore: clanka.core.lore.Lore
+}
+
+/// The companion of the soul.md `soul`. Nothing is opened yet.
+pub fn placed(soul: str) -> Place needs { std.sys.Env, std.sys.Fs } fails { clanka.engine.Failed } {
+    let config = try { clanka.config.load()? } catch { e => fail clanka.engine.failed(e.message) }
+    place(config, soul, done(try clanka.core.soul.load(soul))?.traits.name, .None, .None)?
+}
+
+/// config.toml's settings and the command line's, checked: a companion opened
+/// with a bad one would recall nothing or never sleep.
+pub fn place(config: clanka.config.Config, soul: str, name: str, budget: Option<u64>, session_tokens: Option<u64>) -> Place needs { std.sys.Env } fails { clanka.engine.Failed } {
+    let file = clanka.config.file()
+    try { config.ranking.check()? } catch { e => fail clanka.engine.failed("$file: ${e.message()}") }
+    let similar = config.duplicate_similarity
+    if !(similar > 0.0 && similar <= 1.0) { fail clanka.engine.failed("$file: duplicate_similarity is ${clanka.core.text.number(similar)}; it must be above 0 and at most 1") }
+    if (session_tokens ?? config.session_tokens) == 0 {
+        fail clanka.engine.failed("${if session_tokens is .Some(_) { "--session-tokens" } else { file }}: session tokens is 0; a conversation needs some room")
+    }
+    if (budget ?? config.memory_tokens) == 0 {
+        fail clanka.engine.failed("${if budget is .Some(_) { "--budget" } else { file }}: memory tokens is 0; a turn needs room for its memory")
+    }
+    let lore = config.lore()
+    if lore.tokens == 0 { fail clanka.engine.failed("$file: [lore] tokens is 0; lore needs some room") }
+    Place {
+        lore
+        data: clanka.config.data()
+        soul: soul.clone()
+        name: name.clone()
+        duplicate_similarity: similar
+        ranking: config.ranking.clone()
+        session_tokens: session_tokens ?? config.session_tokens
+        memory_tokens: budget ?? config.memory_tokens
+    }
+}
+
+/// One handle to the companion, which whoever opened it closes.
+pub fn Place.open(p: Place) -> clanka.core.Companion needs { clanka.core.Embedder, clanka.core.Now, std.sys.Fs, std.sys.Clock } fails { clanka.core.Error } {
+    let c = clanka.core.open_file(p.data, p.soul)?
+    c.duplicate_similarity = p.duplicate_similarity
+    c.ranking = p.ranking.clone()
+    c.session_tokens = p.session_tokens
+    c.memory_tokens = p.memory_tokens
+    c.lore = .Some(p.lore.clone())
+    c
+}
+
+/// The companion of the soul.md `soul`, open for a command.
+pub fn opened(soul: str) -> clanka.core.Companion needs { Memory, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { clanka.engine.Failed } {
+    let place = placed(soul)?
+    try { place.open()? } catch { e => fail clanka.engine.failed(e.message()) }
+}
+
+/// What the memory engine answered, its failure as a command's.
+pub fn done<T: std.Clone>(got: Result<T, clanka.core.Error>) -> T fails { clanka.engine.Failed } {
+    match got { .Ok(v) => v.clone(), .Err(e) => fail clanka.engine.failed(e.message()) }
+}

@@ -193,6 +193,12 @@ pub fn Companion.set_frozen(c: Companion, frozen: bool) needs { Now, std.sys.Fs 
     commit(c.db)?
 }
 
+/// Whether a Hermes chat is out of character (`/ooc`), memory frozen meanwhile.
+pub fn Companion.is_out_of_character(c: Companion) -> bool needs { std.sys.Fs } fails { Error } { out_of_character(c.db)? }
+priv fn out_of_character(db: clanka.db.Db) -> bool needs { std.sys.Fs } fails { Error } {
+    row(db, "SELECT 1 FROM ooc_sessions WHERE ended_at IS NULL LIMIT 1", [])? is .Some(_)
+}
+
 // What every module of the engine asks of the database.
 
 pub fn begin(db: clanka.db.Db) needs { std.sys.Fs } fails { Error } { try { db.begin()? } catch { e => fail Error.Sqlite(e) } }
@@ -244,8 +250,7 @@ pub fn ensure_writable(db: clanka.db.Db, hash: str, actor: clanka.core.words.Act
     if actor == .Ooc {
         // What the user applies out of character writes only then, while
         // everything else is frozen.
-        let talking = row(db, "SELECT 1 FROM ooc_sessions WHERE ended_at IS NULL LIMIT 1", [])? is .Some(_)
-        if !frozen || !talking { fail Error.NotOutOfCharacter }
+        if !frozen || !out_of_character(db)? { fail Error.NotOutOfCharacter }
     } else if frozen {
         fail Error.Frozen
     }

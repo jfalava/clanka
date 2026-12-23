@@ -38,67 +38,6 @@ pub struct Listed {
 }
 
 @derive(std.Json)
-pub struct Mood { pub valence: f64, pub energy: f64, pub warmth: f64, pub cause: str }
-
-@derive(std.Json)
-pub struct SectionVersion { pub content: str }
-
-@derive(std.Json)
-pub struct SectionHistory { pub name: str, pub versions: Vec<SectionVersion> }
-
-@derive(std.Json)
-pub struct Overview {
-    pub ooc: bool
-    pub mood: Option<Mood> = .None
-    pub note: Option<str> = .None
-    pub sections: Vec<SectionHistory>
-}
-
-@derive(std.Json)
-pub struct Memory {
-    pub id: i64
-    pub kind: str
-    pub level: str
-    @std.Json(raw: true)
-    pub facts: str
-    pub interpretation: str
-    pub status: str
-    pub urgency: Option<str> = .None
-    pub resolved_at: Option<i64> = .None
-    pub valence: Option<f64> = .None
-    pub dreamt: bool
-    pub created_at: i64
-}
-
-@derive(std.Json)
-pub struct Recalled { pub memory: Memory, pub relevance: f64, pub score: f64 }
-
-@derive(std.Json)
-pub struct Found {
-    pub found: Vec<Recalled>
-    pub limit: u64
-    pub min_relevance: f64
-    pub min_score: f64
-}
-
-@derive(std.Json)
-pub struct WriteEntry {
-    pub actor: str
-    pub action: str
-    pub target: str
-    pub target_id: Option<i64> = .None
-    @std.Json(raw: true)
-    pub payload: str
-    pub created_at: i64
-}
-
-@derive(std.Json)
-pub struct FactIssue { pub memory: i64, pub fact: Option<Vec<str>> = .None }
-
-@derive(std.Json)
-pub struct Deletion { pub turns: Vec<i64>, pub restored: Vec<i64>, pub snapshots: Vec<str> }
-
-@derive(std.Json)
 pub struct Snapshot { pub name: str, pub taken_at: i64, pub reason: str, pub bytes: u64 }
 
 @derive(std.Json)
@@ -106,21 +45,6 @@ pub struct RestorePlan { pub memories: u64, pub turns: u64, pub writes: u64 }
 
 @derive(std.Json)
 pub struct Restored { pub from: Snapshot, pub kept: Snapshot }
-
-@derive(std.Json)
-pub struct Rollback {
-    pub removed: Vec<i64>
-    pub restored: Vec<i64>
-    pub reopened: Vec<i64>
-    pub kept_seared: Vec<i64>
-    pub state_rows: u64
-}
-
-@derive(std.Json)
-pub struct RollbackPlan { pub seen: i64 }
-
-@derive(std.Json)
-pub struct Ended { pub ended: str }
 
 @derive(std.Json)
 pub struct Reread { pub rewritten: u64, pub model_calls: u64, pub refused: Vec<str> }
@@ -211,26 +135,6 @@ pub struct TidySection { pub head: TidyHead, pub chores: Vec<Chore> }
 
 @derive(std.Json)
 pub struct TidyReport { pub sections: Vec<TidySection>, pub left: u64 }
-
-@derive(std.Json)
-pub struct EvalText { pub text: str, pub rank: Option<u64> = .None }
-
-@derive(std.Json)
-pub struct EvalCase {
-    pub query: str
-    pub recalled: u64
-    pub expected: Vec<EvalText>
-    pub unwanted: Vec<EvalText>
-}
-
-@derive(std.Json)
-pub struct EvalReport {
-    pub cases: Vec<EvalCase>
-    pub found: u64
-    pub expected: u64
-    pub mean_rank: f64
-    pub unwanted: u64
-}
 
 @derive(std.Json)
 pub struct Tic { pub kind: str, pub quote: str }

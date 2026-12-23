@@ -1,0 +1,124 @@
+namespace clanka.eval
+
+// `clanka eval`: recall measured over a file of queries and what each should
+// bring up.
+
+pub struct Case {
+    /// What the user would say.
+    pub query: str
+    /// Texts that should come up: each must be, in any letter case, in a
+    /// recalled memory's interpretation or the value of one of its facts.
+    pub expect: Vec<str>
+    /// Texts that should not come up at all.
+    pub reject: Vec<str>
+}
+
+/// A cases file, refused when it would pass whatever recall does: no case, a
+/// case that expects and rejects nothing, or an empty text, which every memory
+/// holds.
+pub fn cases(file: str) -> Vec<Case> fails { clanka.config.Error } {
+    let read = try { toml.parse(file)? } catch {
+        toml.Error { line, msg, .. } => fail clanka.config.Error { message: "line ${line + 1}: $msg" }
+    }
+    let top = clanka.config.Part { name: "", table: .Some(read) }
+    top.only(["case"])?
+    let .Some(listed) = top.value("case") else { fail clanka.config.Error { message: "no cases" } }
+    let toml.Value.Array { items } = listed else { fail top.wrong("case", "a list of tables: write each as [[case]]") }
+    if items.is_empty() { fail clanka.config.Error { message: "no cases" } }
+    let out: Vec<Case> = []
+    for item in items {
+        if !(item is .Table { .. }) { fail top.wrong("case", "a list of tables: write each as [[case]]") }
+        let part = clanka.config.Part { name: "case", table: .Some(item.clone()) }
+        part.only(["query", "expect", "reject"])?
+        let one = Case { query: part.needed("query")?, expect: texts(part, "expect")?, reject: texts(part, "reject")? }
+        let which = "the case ${clanka.quoted(one.query)}"
+        if one.expect.is_empty() && one.reject.is_empty() { fail clanka.config.Error { message: "$which has neither `expect` nor `reject`" } }
+        if one.expect.any({ text => clanka.core.text.is_blank(text) }) || one.reject.any({ text => clanka.core.text.is_blank(text) }) {
+            fail clanka.config.Error { message: "$which has an empty text in `expect` or `reject`" }
+        }
+        out.push(one)
+    }
+    out
+}
+
+priv fn texts(part: clanka.config.Part, key: str) -> Vec<str> fails { clanka.config.Error } {
+    let .Some(listed) = part.value(key) else { return [] }
+    let toml.Value.Array { items } = listed else { fail part.wrong(key, "a list of texts") }
+    let out: Vec<str> = []
+    for item in items { if item is .Str { v } { out.push(v.clone()) } else { fail part.wrong(key, "a list of texts") } }
+    out
+}
+
+/// How recall did over the cases so far.
+pub struct Score {
+    pub found: u64 = 0
+    pub expected: u64 = 0
+    /// The sum of 1/rank over the texts found.
+    pub reciprocal: f64 = 0.0
+    pub unwanted: u64 = 0
+}
+
+/// What marks a text that came up, one that didn't and one that shouldn't have.
+pub const PLAIN: (str, str, str) = ("ok   ", "MISS ", "NOISE")
+
+/// Scores a case over what its query recalled, best first, and says so.
+pub fn Score.add(mut s: Score, case: Case, recalled: Vec<clanka.core.Memory>, marks: (str, str, str)) -> Vec<str> {
+    // A fact's value only: as JSON, a brace or its name would match too.
+    let texts = [lower("${m.interpretation}\n${std.text.join([value.clone() for (_, value) in m.known()], "\n")}") for m in recalled]
+    let lines: Vec<str> = ["${clanka.quoted(case.query)}: ${recalled.len()} recalled"]
+    for text in case.expect {
+        s.expected += 1
+        let at = rank(texts, text)
+        if at == 0 {
+            lines.push("  ${marks.1} ${clanka.quoted(text)}")
+            continue
+        }
+        s.found += 1
+        s.reciprocal += 1.0 / at.to_f64()
+        lines.push("  ${marks.0} ${clanka.quoted(text)} at $at")
+    }
+    for text in case.reject {
+        let at = rank(texts, text)
+        if at == 0 { continue }
+        s.unwanted += 1
+        lines.push("  ${marks.2} ${clanka.quoted(text)} at $at")
+    }
+    lines
+}
+
+/// İ is the one letter that is two in lower case, which `std.text` makes one.
+priv fn lower(s: str) -> str { std.text.lower(s.replace("\u{130}", "i\u{307}")) }
+
+/// Where `text` first is in `texts`, from 1; 0 when it is nowhere.
+priv fn rank(texts: Vec<str>, text: str) -> u64 {
+    let lower = lower(text)
+    for i in 0..texts.len() { if texts[i].contains(lower) { return i + 1 } }
+    0
+}
+
+pub fn Score.summary(s: Score) -> str {
+    let mean = if s.expected == 0 { 0.0 } else { s.reciprocal / s.expected.to_f64() }
+    "\n${s.found} of ${s.expected} expected memories came up (mean reciprocal rank ${clanka.fixed(mean, 2)}); ${s.unwanted} unwanted."
+}
+
+/// False on a miss or on noise, which the exit status passes on.
+pub fn run(mut t: clanka.term.Term, soul: str, file: str) -> bool needs { clanka.term.Machine, clanka.Memory } fails { clanka.engine.Failed } {
+    let cases = try { cases(clanka.read_file(file)?)? } catch {
+        clanka.config.Error { message } => fail clanka.engine.failed("$file: $message")
+        clanka.engine.Failed { message, .. } => fail clanka.engine.failed(message)
+    }
+    let marks = PLAIN
+    if t.out.marks {
+        let g = t.set()
+        marks = (t.out.with("32", g.success()), t.out.with("31", g.error()), t.out.with("33", g.warning()))
+    }
+    let c = clanka.opened(soul)?
+    defer clanka.core.Companion.close(move c)
+    let score = Score {}
+    for case in cases {
+        let found = clanka.done(try c.search(case.query, c.ranking))?
+        for line in score.add(case, [r.memory.clone() for r in found], marks) { t.print(line) }
+    }
+    t.print(score.summary())
+    score.found == score.expected && score.unwanted == 0
+}

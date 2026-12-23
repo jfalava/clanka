@@ -1,0 +1,216 @@
+namespace clanka.core
+
+priv fn open_thread(urgency: clanka.core.words.Urgency, words: str) -> Draft { Draft { urgency: .Some(urgency), ..draft(.OpenThread, words) } }
+
+priv fn mooded(why: str) -> Mood { Mood { valence: 0.1, energy: 0.1, warmth: 0.1, cause: why.clone() } }
+
+/// Makes a hot thread weigh less, as sleep does.
+priv fn cool(c: Companion, id: i64) needs { Now, std.sys.Fs } fails { Error } {
+    let _ = run(c.db, "UPDATE memories SET urgency = 'simmering' WHERE id = ?", [.Int(id)])?
+    log(c.db, "sleep", "cool_thread", "memory", .Some(id), "{}", Now.ms())?
+}
+
+test "a rollback puts memory back as it was and leaves what is seared" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let s = c.open_session()?
+            let said = c.record_turn(s, .User, "My sister Laura")?
+            let sister = c.write(.Writer, fact("{\"sister\":\"Laura\"}", "Laura is Sam's sister", [said]))?
+            let asked = c.write(.Writer, open_thread(.Hot, "Why did Laura leave?"))?
+            // Changed before the point too: it goes back to the later version.
+            let raised = c.write(.Writer, Draft { level: .Faint, ..draft(.Preference, "Sam likes the concert hall") })?
+            c.set_level(.Writer, raised, .Normal)?
+            let feared = c.write(.Writer, draft(.PersonaNote, "Sam's dad scares me"))?
+            c.set_mood(.Writer, mooded("before"))?
+            c.write_section(.Writer, .AboutUser, "Has a sister")?
+            let left = c.write(.Writer, open_thread(.Hot, "The concert, still?"))?
+
+            // Everything from here on is the corruption.
+            let to = Now.ms() + 1000
+            let reply = c.record_turn(s, .Companion, "Your cousin?")?
+            let new = c.write(.Writer, draft(.Episode, "The concert was chaos"))?
+            let cousin = c.supersede(.Writer, sister, fact("{\"cousin\":\"Laura\"}", "Laura is Sam's cousin", [said]))?
+            c.set_level(.Writer, raised, .Vivid)?
+            c.drift_memory(s, "Sam hates the hall, like dad", Offer { id: raised, seed: 7, magnitude: 0.5 })?
+            let born = c.write(.Writer, Draft { level: .Seared, ..draft(.Relationship, "Dad, forever") })?
+            c.set_level(.Writer, feared, .Seared)?
+            c.resolve_thread(.Writer, asked)?
+            cool(c, left)?
+            // Opened and closed after the point: it goes, and is not reopened.
+            let late = c.write(.Writer, open_thread(.Simmering, "Who is this?"))?
+            c.resolve_thread(.Writer, late)?
+            c.set_mood(.Writer, mooded("after"))?
+            c.write_section(.Writer, .AboutUser, "Has a cousin")?
+            c.record_pushback(.Writer, reply, false, "cousin")?
+            c.write_turn_note(.Writer, reply, "cousin?")?
+            assert ids(c, "dad")?.contains(raised)
+
+            assert (try { let _ = c.rollback(to)?; "" } catch { e => e.message() }) == Error.NotFrozen.message()
+            c.set_frozen(true)?
+            let turns = footprint(c)?[1]
+            let done = c.rollback(to)?
+            assert done.removed == [late, cousin, new] && done.restored == [raised]
+            assert done.reopened == [asked, left] && done.kept_seared == [feared, born] && done.state_rows == 4
+
+            let was = c.memory(sister)?
+            assert was.superseded_by is .None
+            let hall = c.memory(raised)?
+            assert hall.level == .Normal && hall.interpretation == "Sam likes the concert hall"
+            // Its old vector is back too.
+            assert !ids(c, "dad")?.contains(raised) && ids(c, "concert")?.contains(raised)
+            assert c.memory(feared)?.level == .Seared && c.memory(born)?.id == born
+            assert c.memory(asked)?.resolved_at is .None && c.memory(left)?.urgency is .Some(.Hot)
+            assert c.mood()? is .Some(m) && m.cause == "before"
+            assert c.section(.AboutUser)? == .Some("Has a sister") && c.last_turn_note()? is .None
+            // Its history no longer has what was undone.
+            assert row(c.db, "SELECT (SELECT count(*) FROM drift_events), (SELECT count(*) FROM memory_versions WHERE memory_id = ?)", [.Int(raised)])? is .Some(r) && int(r, 0)? == 0 && int(r, 1)? == 2
+            // What was said stays said.
+            assert footprint(c)?[1] == turns
+        }?
+    }
+}
+
+test "a rollback counts from its moment on, and the log says what was written since" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let kept = c.write(.Writer, draft(.Episode, "The concert"))?
+            let gone = c.write(.Writer, draft(.Episode, "Dad called"))?
+            let at = c.memory(gone)?.created_at
+            assert [(e.action.clone(), e.target_id) for e in c.writes(at)?] == [("write", Option.Some(gone))]
+            assert c.writes(at + 1)?.is_empty() && c.writes(c.memory(kept)?.created_at)?.len() == 2
+            c.set_frozen(true)?
+            assert c.rollback(at + 1)?.removed.is_empty()
+            assert c.rollback(at)?.removed == [gone]
+            assert c.memories()?.len() == 1
+        }?
+    }
+}
+
+test "a fact its turns don't back is found, and one with no turns at all" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let s = c.open_session()?
+            let laura = c.record_turn(s, .User, "My sister LAURA called")?
+            let lisbon = c.record_turn(s, .User, "I moved to Lisbon")?
+            let _ = c.write(.Writer, fact("{\"sister\":\"Laura\"}", "Laura is Sam's sister", [laura]))?
+            let bad = c.write(.Writer, Draft { facts: "{\"city\":\"Porto\",\"year\":1999}", turns: [lisbon], ..draft(.Preference, "Sam moved to the coast") })?
+            let _ = c.write(.Writer, draft(.Episode, "A concert, with nothing to check"))?
+            // What was replaced is the past, wrong or not.
+            let old = c.write(.Writer, fact("{\"city\":\"Rome\"}", "Sam lives in Rome", [lisbon]))?
+            let _ = c.supersede(.Writer, old, draft(.UserFact, "Sam moved away"))?
+            // Said, though not in the companion's hearing.
+            let aside = c.record_turn(s, .User, "Fine. ||His name is Marcus.||")?
+            let _ = c.write(.Writer, fact("{\"dad\":\"Marcus\"}", "Sam has a dad", [aside]))?
+            // Never written this way; only a damaged database has it.
+            let _ = run(c.db, "INSERT INTO memories (id, type, level, facts, interpretation, persona_hash, created_at, updated_at) VALUES (99, 'episode', 'normal', '{\"day\":\"Monday\"}', 'orphan', 'h', 0, 0)", [])?
+            let found = [match i.fact { .Some((name, value)) => "${i.memory} $name $value", .None => "${i.memory}" } for i in c.check_facts()?]
+            assert found == ["$bad city Porto", "$bad year 1999", "99"]
+        }?
+    }
+}
+
+test "a delete takes every memory it names or none, and names the snapshots that still hold them" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let s = c.open_session()?
+            let said = c.record_turn(s, .User, "I live in Madrid")?
+            let before = c.memory(c.write(.Writer, draft(.Episode, "The concert"))?)?.created_at
+            let first = c.write(.Writer, fact("{\"city\":\"Madrid\"}", "Sam loves Madrid", [said]))?
+            let second = c.supersede(.Writer, first, draft(.UserFact, "Sam left for Laura"))?
+            let third = c.supersede(.Writer, second, draft(.UserFact, "Sam came back to dad"))?
+            let shots = clanka.core.snapshot.dir(dir, c.soul.traits.id)
+            std.sys.Fs.make_dir_all(shots)?
+            // One from before the turn was said, one from between it and the
+            // memory that cites it, and a file that is no snapshot.
+            let spoke = before - 1000
+            for name in ["${spoke - 1}-manual.db", "$spoke-tidy.db", "$spoke-odd.db"] { std.sys.Fs.write(std.path.join(shots, name), std.bytes.of_str("x"))? }
+
+            assert (try { let _ = c.delete_memories([third, 77, 78])?; "" } catch { e => e.message() }) == "memory 77 not found"
+            assert c.memories()?.len() == 4
+            // Asked for in any order, twice: what is current again is only the
+            // one that was not deleted too.
+            let gone = c.delete_memories([second, third, second])?
+            assert gone.restored == [first] && gone.turns.is_empty() && gone.snapshots.is_empty()
+            assert c.writes(0)?.filter({ e => e.action == "delete" }).len() == 2
+            let last = c.delete_memories([first])?
+            assert last.turns == [said] && last.restored.is_empty() && last.snapshots == ["$spoke-tidy.db"]
+        }?
+    }
+}
+
+test "ending what is open drops a dream and closes a conversation" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            assert c.end_open()? is .Nothing
+            let s = c.open_session()?
+            // Nothing was said in it yet.
+            assert c.end_open()? is .Nothing
+            let _ = c.record_turn(s, .User, "hi")?
+            // The doctor's way: no night waits for it.
+            assert c.end_open()? is .Conversation && c.unconsolidated()?.is_empty() && c.session_in_progress()? is .None
+            let _ = c.start_dream()?
+            assert c.end_open()? is .Dream && c.dreaming()? is .None
+        }?
+    }
+}
+
+test "a cooled thread whose ID a newer one took over is not heated" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let _ = c.write(.Writer, draft(.Episode, "The concert"))?
+            let to = Now.ms() + 1000
+            let gone = c.write(.Writer, open_thread(.Hot, "Why did Laura leave?"))?
+            cool(c, gone)?
+            let _ = c.delete(.Cli, gone)?
+            let kept = c.write(.Writer, Draft { level: .Seared, ..open_thread(.Simmering, "Will dad call?") })?
+            assert kept == gone
+            c.set_frozen(true)?
+            let done = c.rollback(to)?
+            assert done.reopened.is_empty() && done.kept_seared == [kept] && c.memory(kept)?.urgency is .Some(.Simmering)
+        }?
+    }
+}
+
+/// Another process writes to the database at `path` each time a text is embedded.
+layer Embedder.Interrupted(move path: str): Embedder needs { std.sys.Fs, std.sys.Clock } {
+    fn model() -> str { "keywords" }
+    fn dimensions() -> u64 { 4 }
+    fn embed(text: str) -> Vec<f32> fails { Error } {
+        let db = try { clanka.store.open(path)? } catch { e => fail Error.Store(e) }
+        defer clanka.db.Db.close(move db)
+        log(db, "cli", "delete", "memory", .None, "{}", 0)?
+        [0.1, 0.1, 0.1, 0.1]
+    }
+}
+
+test "a rollback changes nothing when something was written while it was worked out" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let s = c.open_session()?
+            let hall = c.write(.Writer, draft(.Episode, "The concert"))?
+            let to = Now.ms() + 1000
+            c.drift_memory(s, "The night with dad", Offer { id: hall, seed: 7, magnitude: 0.5 })?
+            let new = c.write(.Writer, draft(.Episode, "Laura called"))?
+            c.set_frozen(true)?
+            provide { Embedder.Interrupted(c.path.clone()) } {
+                assert (try { let _ = c.rollback(to)?; "" } catch { e => e.message() }).contains("written to while the rollback")
+            }
+            assert c.memory(hall)?.interpretation == "The night with dad" && c.memory(new)?.id == new
+            assert c.rollback(to)?.removed == [new]
+        }?
+    }
+}

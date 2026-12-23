@@ -349,9 +349,7 @@ pub fn Companion.drift_memory(c: Companion, session: i64, interpretation: str, o
     let event = insert(c.db, "INSERT INTO drift_events (session_id, memory_id, seed, magnitude, created_at) VALUES (?, ?, ?, ?, ?)", [.Int(session), .Int(id), clanka.db.text("${offer.seed}"), .Real(offer.magnitude), .Int(now)])?
     let _ = run(c.db, "UPDATE memories SET interpretation = ?, persona_hash = ?, updated_at = ? WHERE id = ?", [clanka.db.text(interpretation), clanka.db.text(c.soul.hash), .Int(now), .Int(id)])?
     version(c, id, "drift", .Some(event), now)?
-    // vec0 rows are replaced, not updated in place.
-    let _ = run(c.db, "DELETE FROM memory_vectors WHERE memory_id = ?", [.Int(id)])?
-    let _ = run(c.db, "INSERT INTO memory_vectors (memory_id, embedding) VALUES (?, ?)", [.Int(id), embedding])?
+    set_vector(c.db, id, embedding)?
     log(c.db, "sleep", "drift", "memory", .Some(id), "{\"drift_event\":$event,\"magnitude\":${offer.magnitude}}", now)?
     commit(c.db)?
 }
@@ -365,21 +363,55 @@ pub fn Companion.delete(c: Companion, actor: clanka.core.words.Actor, id: i64) -
     defer c.db.settle()
     if actor == .Ooc { ensure_writable(c.db, c.soul.hash, actor)? }
     if row(c.db, "SELECT 1 FROM memories WHERE id = ?", [.Int(id)])? is .None { fail Error.NotFound(id) }
+    let (gone, _) = erase(c.db, actor, id, now)?
+    commit(c.db)?
+    gone
+}
+
+/// `delete`'s work, inside a transaction. Also says when the first of the
+/// turns that went was said.
+fn erase(db: clanka.db.Db, actor: clanka.core.words.Actor, id: i64, now: i64) -> (Deleted, Option<i64>) needs { std.sys.Fs } fails { Error } {
     let turns: Vec<i64> = []
-    for r in rows(c.db, "SELECT s.turn_id FROM memory_sources s WHERE s.memory_id = ?1 AND NOT EXISTS (SELECT 1 FROM memory_sources o WHERE o.turn_id = s.turn_id AND o.memory_id != ?1) ORDER BY s.turn_id", [.Int(id)])? { turns.push(int(r, 0)?) }
-    let restored: Option<i64> = match row(c.db, "SELECT id FROM memories WHERE superseded_by = ?", [.Int(id)])? {
+    let first: Option<i64> = .None
+    for r in rows(db, "SELECT s.turn_id FROM memory_sources s WHERE s.memory_id = ?1 AND NOT EXISTS (SELECT 1 FROM memory_sources o WHERE o.turn_id = s.turn_id AND o.memory_id != ?1) ORDER BY s.turn_id", [.Int(id)])? { turns.push(int(r, 0)?) }
+    let restored = remove(db, id, now)?
+    for t in turns {
+        if row(db, "SELECT created_at FROM turns WHERE id = ?", [.Int(t)])? is .Some(r) {
+            let said = int(r, 0)?
+            first = .Some(std.num.min(first ?? said, said))
+        }
+        let _ = run(db, "DELETE FROM turns WHERE id = ?", [.Int(t)])?
+    }
+    // The log keeps that a delete happened, never what went.
+    log(db, actor.text(), "delete", "memory", .Some(id), "{\"restored\":${std.json.encode(restored)},\"turns_deleted\":${turns.len()}}", now)?
+    (Deleted { turns, restored }, first)
+}
+
+/// Removes a memory with its vector, versions, sources and drift events, not
+/// its turns. What it had replaced is current again, and is the answer.
+fn remove(db: clanka.db.Db, id: i64, now: i64) -> Option<i64> needs { std.sys.Fs } fails { Error } {
+    let restored: Option<i64> = match row(db, "SELECT id FROM memories WHERE superseded_by = ?", [.Int(id)])? {
         .Some(r) => .Some(int(r, 0)?)
         .None => .None
     }
     if restored is .Some(old) {
-        let _ = run(c.db, "UPDATE memories SET status = 'active', superseded_by = NULL, updated_at = ? WHERE id = ?", [.Int(now), .Int(old)])?
+        let _ = run(db, "UPDATE memories SET status = 'active', superseded_by = NULL, updated_at = ? WHERE id = ?", [.Int(now), .Int(old)])?
     }
-    let _ = run(c.db, "DELETE FROM memories WHERE id = ?", [.Int(id)])?
-    for t in turns { let _ = run(c.db, "DELETE FROM turns WHERE id = ?", [.Int(t)])? }
-    // The log keeps that a delete happened, never what went.
-    log(c.db, actor.text(), "delete", "memory", .Some(id), "{\"restored\":${std.json.encode(restored)},\"turns_deleted\":${turns.len()}}", now)?
-    commit(c.db)?
-    Deleted { turns, restored }
+    let _ = run(db, "DELETE FROM memories WHERE id = ?", [.Int(id)])?
+    restored
+}
+
+/// Stores a memory's vector in place of the one it had.
+fn set_vector(db: clanka.db.Db, id: i64, embedding: clanka.db.Value) needs { std.sys.Fs } fails { Error } {
+    let _ = run(db, "DELETE FROM memory_vectors WHERE memory_id = ?", [.Int(id)])?
+    let _ = run(db, "INSERT INTO memory_vectors (memory_id, embedding) VALUES (?, ?)", [.Int(id), embedding.clone()])?
+}
+
+/// Its facts by name, each value as the text a person said or would.
+pub fn Memory.known(m: Memory) -> Vec<(str, str)> {
+    let facts = std.json.Value.parse(m.facts) ?? std.json.Value.Null
+    let all = clanka.core.json.fields(facts)
+    [(key.clone(), value.as_str() ?? clanka.core.json.encode(value)) for (key, value) in all]
 }
 
 pub fn level_of(s: str) -> clanka.core.words.Level fails { Error } {

@@ -38,6 +38,19 @@ says "does not load: invalid soul" list
 fails 1 "does not load: invalid soul" tidy "$CLANKA_HOME/config/souls/bad.md"
 fails 1 "invalid soul" memories "$CLANKA_HOME/config/souls/bad.md"
 fails 1 "exists already; edit it with" lore new moonrot
+nova=$CLANKA_HOME/config/souls/nova.md
+printf '+++\nid = "01a2a373-c7cc-777e-9839-af5727d68623"\nname = "Nova"\ncontrariness = 0.6\npersistence = 0.7\ntime_sense = true\nrecall_window = 2\ndrift = 0.4\ntired_at = 0.7\nsleep_at = 0.9\npushback_window = 20\ndoctor_token = "5f1c0e2a9b7d4c3e8a6f"\n+++\nHonest.\n' >"$nova"
+says "af5727d68623, never opened" list
+says "Memories (0):" memories "$nova"
+says "MB of memory" list
+fails 1 "freeze first" doctor rollback "$nova" --to 1h
+says "Frozen" doctor freeze "$nova"
+says "0 memories removed" doctor rollback "$nova" --to 1h
+says "doctor  rollback  companion" doctor log "$nova"
+fails 1 "memory 3 not found" doctor delete "$nova" 3
+says "has no conversation open" doctor end-session "$nova"
+says "Every fact was said" doctor check-facts "$nova"
+says "Unfrozen" doctor unfreeze "$nova"
 fails 2 "<ID>" doctor delete "$CLANKA_HOME/config/souls/bad.md"
 fails 2 "unrecognized subcommand" nope
 fails 1 "invalid soul" chat "$CLANKA_HOME/config/souls/bad.md"

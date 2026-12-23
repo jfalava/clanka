@@ -48,7 +48,8 @@ Visual C++ runtime.
 ## Build
 
 The `clanka` command is written in [Blood](https://github.com/anomalyco/blood)
-(`cli/`) and runs the memory engine, in Rust, as `clanka-engine` beside it.
+(`cli/`), with a memory engine of its own, and runs the Rust one as
+`clanka-engine`, beside it, for what has not moved yet.
 Needs Rust 1.99, Clang 16 or newer and
 Python 3.11 or newer (for `crates/py`); `cli/blood.sh` installs the Blood it
 needs under `~/.blood`.

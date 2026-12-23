@@ -107,30 +107,6 @@ layer Retries.Behind: clanka.llm.Retries needs { Screen } {
     fn waiting(why: Option<str>) { Screen.behind("working", why ?? "Trying again") }
 }
 
-/// Whose chat it is, and what config.toml and the command line say of it.
-pub struct Place {
-    pub data: str
-    pub soul: str
-    pub name: str
-    pub duplicate_similarity: f64
-    pub ranking: clanka.core.Ranking
-    pub session_tokens: u64
-    pub memory_tokens: u64
-    pub lore: clanka.core.lore.Lore
-}
-
-/// One handle to the companion. The chat has one and the writing behind it
-/// another, so a slow reflection never holds up a turn.
-fn Place.open(p: Place) -> clanka.core.Companion needs { clanka.core.Embedder, clanka.core.Now, std.sys.Fs, std.sys.Clock } fails { clanka.core.Error } {
-    let c = clanka.core.open_file(p.data, p.soul)?
-    c.duplicate_similarity = p.duplicate_similarity
-    c.ranking = p.ranking.clone()
-    c.session_tokens = p.session_tokens
-    c.memory_tokens = p.memory_tokens
-    c.lore = .Some(p.lore.clone())
-    c
-}
-
 /// How a chat ended.
 pub enum Ended {
     /// The person left, or froze memory.
@@ -154,7 +130,7 @@ enum Job {
 
 /// Talks until the person leaves, the companion sleeps or something fails, and
 /// waits for what is still being written.
-pub fn converse(place: Place) -> Ended needs { Voice, Screen, clanka.core.Llm, clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { clanka.core.Error } {
+pub fn converse(place: clanka.Place) -> Ended needs { Voice, Screen, clanka.core.Llm, clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { clanka.core.Error } {
     let c = place.open()?
     defer clanka.core.Companion.close(move c)
     if c.persona is .Changed { .. } { fail clanka.core.Error.PersonaUnresolved }
@@ -346,7 +322,7 @@ priv fn speak(request: clanka.core.Request, name: str) -> clanka.core.Response n
 
 /// Does what the chat leaves behind it, one job at a time, until the chat is
 /// over. Returns how the last sleep went, if it ended the chat.
-priv fn write(jobs: std.sync.Channel<Job>, place: Place) -> Ended needs { Screen, clanka.core.Llm, clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+priv fn write(jobs: std.sync.Channel<Job>, place: clanka.Place) -> Ended needs { Screen, clanka.core.Llm, clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     // Reads the embedding model while the first message is typed.
     let _ = try clanka.core.Embedder.embed(place.name)
     let ended = Ended.Left
@@ -439,20 +415,18 @@ pub bundle Online = { std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, st
 
 /// `clanka chat <soul>`. False when the companion couldn't sleep at the end.
 /// `budget` and `session_tokens` win over config.toml's.
-pub fn run(mut t: clanka.term.Term, soul: str, budget: Option<u64>, session_tokens: Option<u64>) -> bool needs { clanka.term.Machine, Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
+pub fn run(mut t: clanka.term.Term, soul: str, budget: Option<u64>, session_tokens: Option<u64>) -> bool needs { clanka.term.Machine, clanka.Memory, Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
     let config = try { clanka.config.load()? } catch { e => fail clanka.engine.failed(e.message) }
-    let who = core(try clanka.core.soul.load(soul))?
-    let file = std.path.join(clanka.config.dir(), "config.toml")
-    let model = config.model_for(who.traits.id) ?? fail clanka.engine.failed("no companion model configured; add a [model] section to $file")
+    let who = clanka.done(try clanka.core.soul.load(soul))?
+    let model = config.model_for(who.traits.id) ?? fail clanka.engine.failed("no companion model configured; add a [model] section to ${clanka.config.file()}")
     let client = try { clanka.llm.client(model)? } catch { e => fail clanka.engine.failed(e.message()) }
-    let place = place(config, file, soul, who.traits.name, budget, session_tokens)?
-    let models = std.path.join(place.data, "models")
-    if !(std.sys.Fs.exists(std.path.join(std.path.join(models, config.embedding.id()), "model.onnx")) ?? false) {
+    let place = clanka.place(config, soul, who.traits.name, budget, session_tokens)?
+    if !(std.sys.Fs.exists(std.path.join(std.path.join(clanka.config.models(), config.embedding.id()), "model.onnx")) ?? false) {
         fail clanka.engine.failed("the embedding model is not here yet; run `clanka embedding` to download it")
     }
     // Asked for now, since the live row is drawn where nothing can look.
     if t.err.marks { let _ = t.set() }
-    provide { Screen.Terminal(t), clanka.core.Embedder.Local(models, config.embedding) } {
+    provide { Screen.Terminal(t) } {
         let over = std.sync.WaitFlag.new()
         defer over.close()
         let ended: Result<Ended, clanka.core.Error> = scope {
@@ -484,42 +458,12 @@ pub fn run(mut t: clanka.term.Term, soul: str, budget: Option<u64>, session_toke
     true
 }
 
-priv fn core<T: std.Clone>(got: Result<T, clanka.core.Error>) -> T fails { clanka.engine.Failed } {
-    match got { .Ok(v) => v.clone(), .Err(e) => fail clanka.engine.failed(e.message()) }
-}
-
 /// `converse` with the model at the other end of the wire.
-priv fn online(client: clanka.llm.Client, place: Place) -> Ended needs { Screen, clanka.core.Embedder, std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { clanka.core.Error } {
-    provide { clanka.core.Now.Live, clanka.core.Seeds.Live, http.DnsLookup, http.tls.Live, Retries.Behind } {
+priv fn online(client: clanka.llm.Client, place: clanka.Place) -> Ended needs { Screen, clanka.Memory, std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { clanka.core.Error } {
+    provide { clanka.core.Seeds.Live, http.DnsLookup, http.tls.Live, Retries.Behind } {
         provide { clanka.core.Llm.Endpoint(client) } {
             provide { Retries.Told } { provide { Voice.Endpoint(client) } { converse(place)? } }
         }
-    }
-}
-
-/// config.toml's settings and the command line's, checked: a companion opened
-/// with a bad one would recall nothing or never sleep.
-priv fn place(config: clanka.config.Config, file: str, soul: str, name: str, budget: Option<u64>, session_tokens: Option<u64>) -> Place needs { std.sys.Env } fails { clanka.engine.Failed } {
-    try { config.ranking.check()? } catch { e => fail clanka.engine.failed("$file: ${e.message()}") }
-    let similar = config.duplicate_similarity
-    if !(similar > 0.0 && similar <= 1.0) { fail clanka.engine.failed("$file: duplicate_similarity is ${clanka.core.text.number(similar)}; it must be above 0 and at most 1") }
-    if (session_tokens ?? config.session_tokens) == 0 {
-        fail clanka.engine.failed("${if session_tokens is .Some(_) { "--session-tokens" } else { file }}: session tokens is 0; a conversation needs some room")
-    }
-    if (budget ?? config.memory_tokens) == 0 {
-        fail clanka.engine.failed("${if budget is .Some(_) { "--budget" } else { file }}: memory tokens is 0; a turn needs room for its memory")
-    }
-    let lore = config.lore()
-    if lore.tokens == 0 { fail clanka.engine.failed("$file: [lore] tokens is 0; lore needs some room") }
-    Place {
-        lore
-        data: clanka.config.data()
-        soul: soul.clone()
-        name: name.clone()
-        duplicate_similarity: similar
-        ranking: config.ranking.clone()
-        session_tokens: session_tokens ?? config.session_tokens
-        memory_tokens: budget ?? config.memory_tokens
     }
 }
 

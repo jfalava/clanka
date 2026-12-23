@@ -1,113 +1,90 @@
 namespace clanka.memory
 
+/// Every soul.md in the config directory, by path.
+pub fn souls() -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { clanka.engine.Failed } {
+    let dir = std.path.join(clanka.config.dir(), "souls")
+    let files = try { std.sys.Fs.list(dir)? } catch {
+        e => if e.kind is .NotFound { [] } else { fail clanka.engine.failed("reading $dir: ${e.kind.message()}") }
+    }
+    let out = [std.path.join(dir, file.name) for file in files if file.name.ends_with(".md") && file.name != ".md"]
+    out.sort()
+    out
+}
+
+/// Opens no database.
 pub fn list(mut t: clanka.term.Term) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
-    let link = clanka.engine.open("")?
-    defer clanka.engine.Link.close(move link)
-    link.greet(mut t)?
-    let souls = link.ask<Vec<clanka.wire.Listed>>(mut t, "list", "{}")?
+    let souls = souls()?
     if souls.is_empty() {
         t.print("No companions in ${clanka.config.dir()}/souls. Make one with `clanka init <name>`.")
     }
-    for listed in souls {
-        if listed.error is .Some(why) {
-            t.print("?  ${listed.soul}\n   does not load: $why")
-            continue
+    for path in souls {
+        let loaded = try clanka.core.soul.load(path)
+        match loaded {
+            .Err(e) => t.print("?  $path\n   does not load: ${e.message()}")
+            .Ok(soul) => {
+                let db = try std.sys.Fs.stat(std.path.join(clanka.config.data(), "${soul.traits.id}.db"))
+                let memory = if db is .Ok(file) { "${clanka.mb(file.len)} MB of memory" } else { "never opened" }
+                t.print("${soul.traits.name}  $path\n   ${soul.traits.id}, $memory")
+            }
         }
-        let memory = if listed.db_bytes is .Some(bytes) { "${clanka.mb(bytes)} MB of memory" } else { "never opened" }
-        t.print("${listed.name ?? ""}  ${listed.soul}\n   ${listed.id ?? ""}, $memory")
     }
 }
 
-pub fn memories(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
-    let link = clanka.engine.open(soul)?
-    defer clanka.engine.Link.close(move link)
-    let who = link.companion(mut t, soul)?
-    let overview = link.ask<clanka.wire.Overview>(mut t, "overview", who.params(""))?
-    let all = link.ask<Vec<clanka.wire.Memory>>(mut t, "memories", who.params(""))?
-    if overview.ooc {
-        t.print("Out of character in a Hermes chat (/ooc): memory is frozen until `/ooc resume`, `sleep` or `discard` there.")
+pub fn memories(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.engine.Failed } {
+    let c = clanka.opened(soul)?
+    defer clanka.core.Companion.close(move c)
+    let said = clanka.done(try shown(c))?
+    for line in said { t.print(line) }
+}
+
+/// The companion's state and what it remembers, as `clanka memories` prints it.
+pub fn shown(c: clanka.core.Companion) -> Vec<str> needs { std.sys.Fs } fails { clanka.core.Error } {
+    let out: Vec<str> = []
+    if c.is_out_of_character()? {
+        out.push("Out of character in a Hermes chat (/ooc): memory is frozen until `/ooc resume`, `sleep` or `discard` there.")
     }
-    if overview.mood is .Some(m) {
-        t.print("Mood: valence ${clanka.signed(m.valence)}, energy ${clanka.signed(m.energy)}, warmth ${clanka.signed(m.warmth)}. Why: ${m.cause}")
+    if c.mood()? is .Some(m) {
+        out.push("Mood: valence ${clanka.signed(m.valence)}, energy ${clanka.signed(m.energy)}, warmth ${clanka.signed(m.warmth)}. Why: ${m.cause}")
     } else {
-        t.print("Mood: not set yet.")
+        out.push("Mood: not set yet.")
     }
-    if overview.note is .Some(note) { t.print("Note for the next reply: $note") }
-    for section in overview.sections {
-        let content = ""
-        for version in section.versions { content = version.content.clone() }
-        if content.trim().is_empty() { content = "(empty)" }
-        t.print("\n${section.name}:\n$content")
+    if c.last_turn_note()? is .Some((_, note)) { out.push("Note for the next reply: $note") }
+    for section in [clanka.core.words.Section.AboutUser, clanka.core.words.Section.Relationship] {
+        let content = c.section(section)? ?? ""
+        if clanka.core.text.is_blank(content) { content = "(empty)" }
+        out.push("\n${section.text()}:\n$content")
     }
     let threads: Vec<str> = []
     let memories: Vec<str> = []
-    for m in all {
-        if m.status != "active" { continue }
+    for m in c.memories()? {
+        if m.superseded_by is .Some(_) { continue }
         let day = clanka.when.date(m.created_at)
-        if m.kind == "open_thread" && m.resolved_at is .None {
-            threads.push("#${m.id} [${m.urgency ?? "?"}, ${m.level}, $day] ${m.interpretation}")
+        if m.kind == .OpenThread && m.resolved_at is .None {
+            threads.push("#${m.id} [${if m.urgency is .Some(u) { u.text() } else { "?" }}, ${m.level.text()}, $day] ${m.interpretation}")
             continue
         }
         let valence = if m.valence is .Some(v) { ", ${clanka.signed(v)}" } else { "" }
         let facts = if m.facts == "{}" { "" } else { " facts ${m.facts}" }
         let closed = if m.resolved_at is .Some(_) { ", closed" } else { "" }
         let dreamt = if m.dreamt { ", dreamt" } else { "" }
-        memories.push("#${m.id} [${m.kind}$closed$dreamt, ${m.level}$valence, $day] ${m.interpretation}$facts")
+        memories.push("#${m.id} [${m.kind.text()}$closed$dreamt, ${m.level.text()}$valence, $day] ${m.interpretation}$facts")
     }
-    t.print("\nOpen threads (${threads.len()}):")
-    for line in threads { t.print(line) }
-    t.print("\nMemories (${memories.len()}):")
-    for line in memories { t.print(line) }
+    out.push("\nOpen threads (${threads.len()}):")
+    for line in threads { out.push(line.clone()) }
+    out.push("\nMemories (${memories.len()}):")
+    for line in memories { out.push(line.clone()) }
+    out
 }
 
-pub fn recall(mut t: clanka.term.Term, soul: str, query: str) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
-    let link = clanka.engine.open(soul)?
-    defer clanka.engine.Link.close(move link)
-    let who = link.companion(mut t, soul)?
-    let found = link.ask<clanka.wire.Found>(mut t, "recall", who.params(",\"query\":${clanka.quoted(query)}"))?
-    for r in found.found {
-        t.print("${clanka.fixed(r.relevance, 2)} relevance, ${clanka.fixed(r.score, 2)} score  #${r.memory.id} [${r.memory.kind}, ${r.memory.level}] ${r.memory.interpretation}")
+/// What a query brings up. Nothing is marked as recalled.
+pub fn recall(mut t: clanka.term.Term, soul: str, query: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.engine.Failed } {
+    let c = clanka.opened(soul)?
+    defer clanka.core.Companion.close(move c)
+    let found = clanka.done(try c.search(query, c.ranking))?
+    for r in found {
+        t.print("${clanka.fixed(r.relevance, 2)} relevance, ${clanka.fixed(r.score, 2)} score  #${r.memory.id} [${r.memory.kind.text()}, ${r.memory.level.text()}] ${r.memory.interpretation}")
     }
-    t.print("${found.found.len()} of at most ${found.limit} memories (min_relevance ${clanka.shortest(found.min_relevance)}, min_score ${clanka.shortest(found.min_score)}).")
-}
-
-/// The report's lines, with status marks where `marks` has them and `ok`,
-/// `MISS` and `NOISE` where it is `None`.
-pub fn eval_lines(report: clanka.wire.EvalReport, marks: Option<(str, str, str)>) -> Vec<str> {
-    let lines: Vec<str> = []
-    for case in report.cases {
-        lines.push("${clanka.quoted(case.query)}: ${case.recalled} recalled")
-        for hit in case.expected {
-            let text = clanka.quoted(hit.text)
-            if hit.rank is .Some(rank) {
-                lines.push(if marks is .Some(m) { "  ${m.0} $text at $rank" } else { "  ok    $text at $rank" })
-            } else {
-                lines.push(if marks is .Some(m) { "  ${m.1} $text" } else { "  MISS  $text" })
-            }
-        }
-        for hit in case.unwanted {
-            let line = "${clanka.quoted(hit.text)} at ${hit.rank ?? 0}"
-            lines.push(if marks is .Some(m) { "  ${m.2} $line" } else { "  NOISE $line" })
-        }
-    }
-    lines.push("\n${report.found} of ${report.expected} expected memories came up (mean reciprocal rank ${clanka.fixed(report.mean_rank, 2)}); ${report.unwanted} unwanted.")
-    lines
-}
-
-/// False on a miss or on noise, which the exit status passes on.
-pub fn eval(mut t: clanka.term.Term, soul: str, cases: str) -> bool needs { clanka.term.Machine } fails { clanka.engine.Failed } {
-    let text = clanka.read_file(cases)?
-    let link = clanka.engine.open(soul)?
-    defer clanka.engine.Link.close(move link)
-    let who = link.companion(mut t, soul)?
-    let report = link.ask<clanka.wire.EvalReport>(mut t, "eval", who.params(",\"cases\":${clanka.quoted(text)}"))?
-    let marks: Option<(str, str, str)> = .None
-    if t.out.marks {
-        let g = t.set()
-        marks = .Some((t.out.with("32", g.success()), t.out.with("31", g.error()), t.out.with("33", g.warning())))
-    }
-    for line in eval_lines(report, marks) { t.print(line) }
-    link.found(report.found == report.expected && report.unwanted == 0)
+    t.print("${found.len()} of at most ${c.ranking.limit} memories (min_relevance ${clanka.shortest(c.ranking.min_relevance)}, min_score ${clanka.shortest(c.ranking.min_score)}).")
 }
 
 priv fn tic_name(kind: str) -> str {

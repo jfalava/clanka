@@ -1,0 +1,54 @@
+namespace clanka.core.snapshot
+
+// Whole copies of one companion's database, to go back to. They are in
+// `<data dir>/snapshots/<id>/`, one file each, named `<ms>-<reason>.db`.
+
+/// Why a snapshot was taken.
+@derive(Copy, Eq)
+pub enum Reason {
+    /// By hand, from the doctor: kept until deleted.
+    Manual
+    /// Before a chore that changes much, such as rebuilding the vectors.
+    Tidy
+    /// By a restore, of what it replaced.
+    Restore
+    /// An export's database, kept when the export was deleted.
+    Export
+}
+
+pub fn Reason.text(r: Reason) -> str {
+    match r { .Manual => "manual", .Tidy => "tidy", .Restore => "restore", .Export => "export" }
+}
+priv fn reason(s: str) -> Option<Reason> {
+    match s { "manual" => .Some(.Manual), "tidy" => .Some(.Tidy), "restore" => .Some(.Restore), "export" => .Some(.Export), _ => .None }
+}
+
+pub struct Snapshot { pub name: str, pub path: str, pub taken_at: i64, pub reason: Reason, pub bytes: u64 }
+
+pub fn dir(data: str, id: str) -> str { std.path.join(std.path.join(data, "snapshots"), id) }
+
+/// When and why, as a snapshot's name says; none for any other file.
+pub fn named(name: str) -> Option<(i64, Reason)> {
+    let stem = name.strip_suffix(".db") ?? return .None
+    let dash = stem.find("-") ?? return .None
+    let at = std.num.parse_i64(stem[..dash]) ?? return .None
+    let why = reason(stem[dash + 1..]) ?? return .None
+    .Some((at, why))
+}
+
+/// The companion's snapshots, newest first.
+pub fn list(data: str, id: str) -> Vec<Snapshot> needs { std.sys.Fs } fails { clanka.core.Error } {
+    let dir = dir(data, id)
+    let files = try { std.sys.Fs.list(dir)? } catch {
+        e => if e.kind is .NotFound { [] } else { fail clanka.core.Error.Io { path: dir, why: e.kind.message() } }
+    }
+    let out: Vec<Snapshot> = []
+    for file in files {
+        let .Some((taken_at, reason)) = named(file.name) else { continue }
+        let path = std.path.join(dir, file.name)
+        let bytes = try { std.sys.Fs.stat(path)?.len } catch { e => fail clanka.core.Error.Io { path, why: e.kind.message() } }
+        out.push(Snapshot { name: file.name.clone(), path, taken_at, reason, bytes })
+    }
+    out.sort_by({ a, b => if a.taken_at == b.taken_at { b.name.cmp(a.name) } else { b.taken_at.cmp(a.taken_at) } })
+    out
+}
