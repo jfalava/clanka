@@ -419,7 +419,7 @@ pub bundle Online = { std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, st
 pub fn model_of(config: clanka.config.Config, who: clanka.core.soul.Soul) -> clanka.llm.Client needs { std.sys.Env, std.sys.Fs } fails { clanka.engine.Failed } {
     let model = config.model_for(who.traits.id) ?? fail clanka.engine.failed("no companion model configured; add a [model] section to ${clanka.config.file()}")
     let client = try { clanka.llm.client(model)? } catch { e => fail clanka.engine.failed(e.message()) }
-    if !(std.sys.Fs.exists(std.path.join(std.path.join(clanka.config.models(), config.embedding.id()), "model.onnx")) ?? false) {
+    if !clanka.config.embedded(config.embedding) {
         fail clanka.engine.failed("the embedding model is not here yet; run `clanka embedding` to download it")
     }
     client
@@ -506,13 +506,17 @@ priv fn tick(over: std.sync.WaitFlag) needs { Screen, std.sys.ProcSys, std.sys.S
     match move opened {
         .Ok(signals) => {
             defer std.sys.Signals.close(move signals) ?? ()
-            while !over.wait_timeout(TICK) {
-                Screen.tick()
+            loop {
+                // Looked at once more when the work is over: a command it ran
+                // may have died of the same Ctrl-C.
+                let ended = over.wait_timeout(TICK)
                 let stop = try { std.sys.Signals.try_recv(signals)? } catch { _ => .None }
                 if stop is .Some(_) {
                     Screen.close("idle", "")
                     std.sys.ProcSys._exit(INTERRUPTED)
                 }
+                if ended { break }
+                Screen.tick()
             }
         }
         // Ctrl-C ends clanka anyway, only without a last word to the terminal.

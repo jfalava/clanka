@@ -1,0 +1,174 @@
+namespace clanka.lint
+
+// `clanka soul lint`: what a soul.md's persona does that a small model will
+// copy or trip on.
+
+/// Lines of a persona still holding a `TODO` from the template. The persona is
+/// read without its comments, so a note about TODOs is not one.
+pub fn todos(body: str) -> Vec<str> { [line.clone() for line in trimmed(body) if line.contains("TODO")] }
+
+priv fn trimmed(body: str) -> Vec<str> { [clanka.core.text.trim(line) for line in body.lines()] }
+
+/// The span of a line that quotes the companion's voice, in straight or curly
+/// quote marks.
+priv fn quote(line: str) -> Option<str> {
+    let open: Option<u64> = .None
+    let close: u64 = 0
+    for (at, c) in line.char_indices() {
+        if open is .None && (c == '"' || c == 0x201c) { open = .Some(at + clanka.core.text.width(c)) }
+        if c == '"' || c == 0x201d { close = at }
+    }
+    if open is .Some(from) { if close >= from { return .Some(line[from..close].clone()) } }
+    .None
+}
+
+/// Lines of the body that quote the companion's voice (a quoted span of four
+/// words or more), and how many of those quotes end on a question. A small
+/// model says its examples back word for word, so they decide how it ends.
+priv fn voice_lines(body: str) -> (u64, u64) {
+    let quoted: u64 = 0
+    let questions: u64 = 0
+    for line in body.lines() {
+        let .Some(said) = quote(line) else { continue }
+        if clanka.core.text.words(said).len() < 4 { continue }
+        quoted += 1
+        if clanka.core.text.trim(said).ends_with("?") { questions += 1 }
+    }
+    (quoted, questions)
+}
+
+/// The prose tics in a body, as warnings and notes: a model talks the way its
+/// persona is written, so a shape the persona repeats comes back in replies.
+/// The shapes are guessed from a few words, so one sentence of a shape is a
+/// note and only a shape that comes back is a warning. Maxims are looked for at
+/// the end of a voice line, which a model recites.
+pub fn tics(body: str) -> (Vec<str>, Vec<str>) {
+    let found = clanka.core.tics.in_prose(body)
+    for line in body.lines() {
+        if quote(line) is .Some(said) { if clanka.core.tics.closing_maxim(said) is .Some(tic) { found.push(tic) } }
+    }
+    let warnings: Vec<str> = []
+    let notes: Vec<str> = []
+    for kind in clanka.core.tics.KINDS {
+        let quotes = ["\"${tic.quote}\"" for tic in found if tic.kind == kind]
+        if quotes.len() == 1 {
+            notes.push("${kind.name()}, once: ${quotes[0]}. Fine once; a shape the persona repeats is one its companion copies")
+        } else if quotes.len() > 1 {
+            warnings.push("${kind.name()}, ${quotes.len()} times: ${std.text.join(quotes, ", ")}. ${kind.instead()}")
+        }
+    }
+    (warnings, notes)
+}
+
+/// Notes on em dashes: clanka takes them out of every reply, so a rule against
+/// them is a line the persona pays for on every turn and does not need, and a
+/// persona written with them shows the model a mark its replies will not keep.
+pub fn dashes(body: str) -> Vec<str> {
+    let notes: Vec<str> = []
+    for line in trimmed(body) {
+        let low = std.text.lower(line)
+        if low.contains("em dash") || low.contains("em-dash") || low.contains("emdash") {
+            notes.push("clanka takes the em dashes out of every reply, so this line can go: \"$line\"")
+        }
+    }
+    let written: u64 = 0
+    for c in body.chars() { if c == 0x2014 { written += 1 } }
+    if written > 0 {
+        notes.push("the persona has $written em dash${if written == 1 { "" } else { "es" }}; each one in a reply becomes a comma, so write the persona with commas and full stops")
+    }
+    notes
+}
+
+priv fn any(list: str, word: str) -> bool { !word.is_empty() && " $list ".contains(" $word ") }
+
+/// Rules of the body that ask for a tic outright: "You speak in images", "You
+/// close on the one sentence that will stay". A rule about manner is followed
+/// in every reply, which is what makes a turn of phrase a tic.
+pub fn asked_tics(body: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in body.lines() {
+        if line.starts_with("#") || quote(line) is .Some(_) { continue }
+        let text = clanka.core.text.trim(line)
+        while text.starts_with("- ") { text = text[2..].clone() }
+        for sentence in clanka.core.tics.sentences(text) {
+            if asks_for_tic(sentence) {
+                out.push("asks for a tic: \"$sentence\". A rule about manner is followed in every reply; say who the person is and let the manner follow")
+            }
+        }
+    }
+    out
+}
+
+priv fn asks_for_tic(sentence: str) -> bool {
+    let w = [std.text.lower(clanka.core.text.trim_where(word, { c => !std.text.is_alphanumeric(c) })) for word in clanka.core.text.words(sentence)]
+    // "You never speak in riddles" forbids it; "you speak in images, never in
+    // explanations" asks.
+    let forbidden = false
+    for i in 0..w.len() {
+        if !forbidden && (speaks_in(w, i) || closes_on(w, i)) { return true }
+        if any("never not no without", w[i]) || w[i].ends_with("n't") { forbidden = true }
+    }
+    false
+}
+
+/// "You speak only in images"; "you trained in images" is a fact.
+priv fn speaks_in(w: Vec<str>, i: u64) -> bool {
+    if w[i] != "in" || i + 1 >= w.len() || !any("images metaphor metaphors riddles proverbs aphorisms maxims fragments parables", w[i + 1]) { return false }
+    for j in (if i > 3 { i - 3 } else { 0 })..i {
+        if any("speak speaks talk talks write writes answer answers reply replies think thinks", w[j]) { return true }
+    }
+    false
+}
+
+/// "You close on the one sentence that will stay"; "whatever line comes" is no
+/// rule about the line.
+priv fn closes_on(w: Vec<str>, i: u64) -> bool {
+    if !any("close closes end ends finish finishes", w[i]) || i + 1 >= w.len() || !any("on with", w[i + 1]) { return false }
+    for j in i + 2..std.num.min(i + 5, w.len()) {
+        if j + 1 < w.len() && any("a an the one", w[j]) && any("sentence line image truth thought", w[j + 1]) { return true }
+    }
+    false
+}
+
+/// Above this the persona, sent every turn and again for every memory write,
+/// starts to cost more than it adds.
+const LONG_PERSONA_TOKENS: u64 = 1000
+
+/// `lint`, and a warning for each lore grant that names no entry here, which may
+/// be on another machine. Lore that can't be read adds none.
+pub fn on_this_machine(soul: clanka.core.soul.Soul) -> clanka.wire.Lint needs { std.sys.Env, std.sys.Fs } {
+    let report = lint(soul)
+    let config = try clanka.config.load()
+    if config is .Ok(c) {
+        let ids = try c.lore().ids()
+        if ids is .Ok(known) {
+            for grant in clanka.lore.missing(soul, known) {
+                report.warnings.push("lore grants ${clanka.quoted(grant)}, which names no entry here")
+            }
+        }
+    }
+    report
+}
+
+/// What `clanka soul lint` has to say about a soul: the report as text for a
+/// person, and as JSON for a script or a model rewriting the persona.
+pub fn lint(soul: clanka.core.soul.Soul) -> clanka.wire.Lint {
+    let warnings = ["still to fill in: \"$line\"" for line in todos(soul.body)]
+    if soul.core_values.is_empty() { warnings.push("no core values: nothing is defended against the user") }
+    for value in soul.core_values {
+        if clanka.core.text.words(value).len() < 3 { warnings.push("core value \"$value\" may be too vague to defend") }
+    }
+    let (quoted, questions) = voice_lines(soul.body)
+    if quoted >= 2 && questions * 2 >= quoted {
+        warnings.push("$questions of $quoted lines in the voice end on a question; a small model recites its examples, so an evening of these is an interview. End most of them on a statement")
+    }
+    let (repeated, notes) = tics(soul.body)
+    for note in dashes(soul.body) { notes.push(note.clone()) }
+    for one in repeated { warnings.push(one.clone()) }
+    for one in asked_tics(soul.body) { warnings.push(one.clone()) }
+    let chat_tokens = clanka.core.tokens(soul.persona())
+    if chat_tokens > LONG_PERSONA_TOKENS {
+        warnings.push("the persona is about $chat_tokens tokens; it is sent every turn and again for every memory write, so keep it short")
+    }
+    clanka.wire.Lint { valid: true, core_values: soul.core_values.len(), chat_tokens, memory_tokens: clanka.core.tokens(clanka.core.reflecting(soul)), warnings, notes }
+}

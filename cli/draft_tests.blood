@@ -1,0 +1,64 @@
+namespace clanka.draft
+
+const CLEAN: str = "# Mara\n\nYou are Mara, a night-shift radiographer.\n\n## Core values\n\n- You say what the film shows, plainly."
+
+shareable service Sent { fn next(request: clanka.core.Request) -> clanka.core.Response; fn all() -> Vec<clanka.core.Request> }
+
+priv struct Mail { replies: Vec<str>, asked: Vec<clanka.core.Request> }
+priv fn mail(replies: Vec<str>) -> std.sync.Mutex<Mail> { std.sync.Mutex.new(Mail { replies: replies.clone(), asked: [] }) }
+
+/// The last reply is given to every request after it.
+priv fn answer(mut m: Mail, request: clanka.core.Request) -> clanka.core.Response {
+    m.asked.push(request.clone())
+    clanka.core.Response { text: m.replies[std.num.min(m.asked.len(), m.replies.len()) - 1].clone() }
+}
+
+layer Sent.Set(replies: Vec<str>): Sent {
+    let box: std.sync.Mutex<Mail> = mail(replies)
+    fn next(request: clanka.core.Request) -> clanka.core.Response { box.with({ mut m => answer(mut m, request) }) }
+    fn all() -> Vec<clanka.core.Request> { box.with({ mut m => m.asked.clone() }) }
+}
+
+layer Llm.Set: clanka.core.Llm needs { Sent } {
+    fn tool_calls() -> bool { true }
+    fn complete(request: clanka.core.Request) -> clanka.core.Response { Sent.next(request) }
+}
+
+test "a draft hears its warnings back until it is clean" {
+    provide { Sent.Set(["$CLEAN\n- TODO", "```markdown\n$CLEAN\n```"]) } {
+        provide { Llm.Set } {
+            let heard: Vec<str> = []
+            assert write("Mara", "dry, kind", 2, { round => heard.push(round.said("Mara")) })? == CLEAN
+            // The clean second round ends it before the third.
+            assert heard == ["Writing Mara, round 1 of at most 3", "Round 1: 21 words, 2 warnings", "Writing Mara, round 2 of at most 3", "Round 2: 19 words, 0 warnings"]
+            let second = Sent.all()[1].clone()
+            assert second.messages.len() == 3 && second.messages[0].content == "The brief: dry, kind"
+            assert second.messages[1].role == .Assistant && second.messages[1].content.ends_with("- TODO")
+            assert second.messages[2].content.contains("- still to fill in: \"- TODO\"\n- ")
+        }
+    }
+}
+
+test "the last round is kept whatever the lint says of it" {
+    provide { Sent.Set(["$CLEAN\n- TODO"]) } {
+        provide { Llm.Set } {
+            assert write("Mara", "b", 1, { _ => {} })?.ends_with("- TODO") && Sent.all().len() == 2
+            assert write("Mara", "b", 0, { _ => {} })?.ends_with("- TODO") && Sent.all().len() == 3
+        }
+    }
+}
+
+priv fn through_shell(command: str) -> str needs { std.sys.Process } {
+    let request = clanka.core.Request { system: "pear\napple", messages: [clanka.core.Message { role: .User, content: "mango" }, clanka.core.Message { role: .Assistant, content: "fig" }], tools: [], temperature: 0.0 }
+    try { through(command, request)? } catch { e => e.message() }
+}
+
+test "a writer command gets the whole request on stdin and prints the reply" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        assert through_shell("cat") == "pear\napple\n\nmango\n\nYour previous draft:\n\nfig"
+        // One that reads none of it is as good.
+        assert through_shell("exec <&-; echo Mara") == "Mara\n"
+        assert through_shell("cat; exit 3").ends_with("the writer command \"cat; exit 3\" failed (exit status 3)")
+        assert through_shell("cat >/dev/null; echo").ends_with("printed nothing")
+    }
+}

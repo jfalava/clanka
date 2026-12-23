@@ -37,7 +37,7 @@ pub struct Listed {
     pub error: Option<str> = .None
 }
 
-/// `soul lint --json` prints it as it is, so its fields keep their order.
+/// What `clanka soul lint` says, and as JSON with `--json`.
 @derive(std.Json)
 pub struct Lint {
     pub valid: bool
@@ -50,26 +50,6 @@ pub struct Lint {
 
 @derive(std.Json)
 pub struct FileText { pub path: str, pub text: str, pub hash: str }
-
-@derive(std.Json)
-pub struct Settled { pub changed: bool }
-
-@derive(std.Json)
-pub struct Updated {
-    pub changed: bool
-    pub rewritten: u64
-    pub model_calls: u64
-    pub frozen: bool
-}
-
-@derive(std.Json)
-pub struct Forked { pub archived: str, pub id: str }
-
-@derive(std.Json)
-pub struct Drafted { pub soul: str, pub id: str, pub lint: Lint }
-
-@derive(std.Json)
-pub struct Created { pub soul: str, pub id: str }
 
 @derive(std.Json)
 pub struct TidyHead { pub kind: str, pub name: str = "", pub soul: str = "", pub dir: str = "" }
@@ -101,12 +81,6 @@ pub struct TidySection { pub head: TidyHead, pub chores: Vec<Chore> }
 
 @derive(std.Json)
 pub struct TidyReport { pub sections: Vec<TidySection>, pub left: u64 }
-
-@derive(std.Json)
-pub struct Tic { pub kind: str, pub quote: str }
-
-@derive(std.Json)
-pub struct ReplyTics { pub tics: Vec<Tic> }
 
 @derive(std.Json)
 pub struct ModelFetched { pub model: str, pub dir: str }

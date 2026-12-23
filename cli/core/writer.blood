@@ -547,6 +547,10 @@ priv fn plain(s: str) -> str {
     std.text.trim_end(out)
 }
 
+/// Everything a request to write memory starts with, for a count of what it
+/// costs: the persona, the instructions and the tools described in words.
+pub fn reflecting(soul: clanka.core.soul.Soul) -> str { "${clanka.core.text.trim(soul.body)}\n\n${instructions(soul.traits.name)}\n\n${clanka.core.actions.protocol(tools())}" }
+
 priv fn instructions(name: str) -> str {
     """
     You are $name. The conversation has paused after the exchange below. Nobody sees this: you are deciding, privately and in your own voice, what to keep from it.

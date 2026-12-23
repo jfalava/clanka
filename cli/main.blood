@@ -152,7 +152,6 @@ pub fn engine_runs(words: Vec<str>) -> bool {
     match words[0] {
         "mcp" | "rpc" | "upgrade" | "diagnostics" | "debug" => true
         "hermes" => second == "profile" || second == "refresh"
-        "soul" => second == "draft" && has(words, "--writer")
         // With an option it can't go with, it is ours to refuse.
         "tidy" => has(words, "--unattended") && !has(words, "--apply") && !has(words, "--sleep") && !has(words, "--strike-repeats")
         _ => false
@@ -200,9 +199,9 @@ priv fn help_text(words: Vec<str>) -> Option<str> {
 
 /// Runs a command. False is one that worked and found something wrong: its
 /// report is printed and the exit status says the rest.
-priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.chat.Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
+priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
     match command {
-        .Init { name, from } => clanka.moving.init(mut t, name, from)?
+        .Init { name, from } => clanka.soul.init(mut t, name, from)?
         .Chat { soul, budget, session_tokens } => return clanka.chat.run(mut t, soul, budget, session_tokens)?
         .Memories(soul) => clanka.memory.memories(mut t, soul)?
         .Tics { replies, json } => clanka.memory.tics(mut t, replies, json)?
@@ -221,11 +220,11 @@ priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.ter
     true
 }
 
-priv fn run_soul(mut t: clanka.term.Term, command: Soul) -> bool needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+priv fn run_soul(mut t: clanka.term.Term, command: Soul) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
     match command {
         .Lint { soul, json, strict } => return clanka.soul.lint(mut t, soul, json, strict)?
-        .Guide => clanka.soul.guide(mut t)?
-        .Draft { name, brief, rounds, .. } => clanka.soul.draft(mut t, name, brief, rounds)?
+        .Guide => t.print(clanka.core.text.trim(clanka.guide.TEXT))
+        .Draft { name, brief, rounds, writer } => clanka.soul.draft(mut t, name, brief, rounds, writer)?
         .Persona(soul) => clanka.soul.persona(mut t, soul)?
         .Continue(soul) => clanka.soul.keep(mut t, soul)?
         .Update(soul) => clanka.soul.update(mut t, soul)?
@@ -319,7 +318,7 @@ pub fn main() -> u8 needs { clanka.term.Machine, clanka.chat.Online } {
     }
     t.setting = clanka.config.glyphs()
     try {
-        let well = provide { std.tasks.PoolTasks, clanka.core.Now.Live, clanka.core.Embedder.Local(clanka.config.models(), clanka.config.embedding()) } { run(mut t, command)? }
+        let well = provide { std.tasks.PoolTasks, clanka.core.Now.Live, clanka.core.Seeds.Live, clanka.core.Embedder.Local(clanka.config.models(), clanka.config.embedding()) } { run(mut t, command)? }
         let summary = t.summary.clone()
         t.close(if well { "done" } else { "error" }, summary)
         if well { 0 } else { 1 }

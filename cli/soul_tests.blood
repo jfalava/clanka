@@ -1,0 +1,65 @@
+namespace clanka.soul
+
+const OLD: str = "01a2a373-c7cc-777e-9839-af5727d68623"
+const NEW: str = "01a2a373-c7cc-777e-9839-af5727d68624"
+
+priv fn whole(name: str, body: str) -> str { file_text(OLD, name, "a".repeat(32), body) }
+
+test "the template is a valid soul whose notes never reach the model" {
+    let soul = clanka.core.soul.parse(whole("Nova", template("Nova")))?
+    assert soul.traits.name == "Nova" && soul.traits.drift == 0.3 && soul.core_values.len() == 3
+    assert !soul.body.contains("<!--") && !soul.body.contains("lint")
+    // Every blank an author must fill is one the lint points at, and nothing
+    // else about a new companion is.
+    assert clanka.lint.todos(soul.body).len() == 5
+    let (warnings, notes) = clanka.lint.tics(soul.body)
+    assert warnings.is_empty() && notes.is_empty() && clanka.lint.asked_tics(soul.body).is_empty()
+    // A name can't write a line of the frontmatter.
+    let odd = "Nova \"the\\quiet\"\ndrift = 1"
+    let named = clanka.core.soul.parse(whole(odd, template(odd)))?
+    assert named.traits.name == odd && named.traits.drift == 0.3
+}
+
+test "a fork changes only the ID in the frontmatter" {
+    let text = "${whole("Nova", "Honest.")}\nNova was born as $OLD.\n"
+    let forked = with_id(text, OLD, NEW)?
+    assert forked == "${text[..12]}${forked[12..]}".replace("id = \"$OLD\"", "id = \"$NEW\"") && forked.contains("born as $OLD")
+    assert clanka.core.soul.parse(forked)?.hash == clanka.core.soul.parse(text)?.hash
+    // Which of two is the ID can't be told.
+    assert (try with_id(text.replace("name =", "# was $OLD\nname ="), OLD, NEW)) is .Err(_)
+    // Not this soul's ID.
+    assert (try with_id(text, NEW, OLD)) is .Err(_)
+}
+
+test "a replaced file keeps its permissions, and a link to it stays one" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let file = std.path.join(dir, "real.md")
+            let link = std.path.join(dir, "link.md")
+            std.sys.write_text(file, "old and longer")?
+            {
+                let fd = std.sys.Fs.open(file, .ReadWrite)?
+                defer std.sys.close_quiet(move fd)
+                std.sys.set_file_mode(fd, 0o600)?
+            }
+            std.sys.Fs.symlink(file, link)?
+            replace(link, "new")?
+            assert std.sys.Fs.read_text(file)? == "new" && std.sys.Fs.stat(file)?.mode.to_u32() & 0o777 == 0o600
+            assert std.sys.Fs.lstat(link)?.kind is .Symlink
+            assert std.sys.Fs.list(dir)?.len() == 2
+        }?
+    }
+}
+
+test "a reply without its code fence" {
+    for (said, kept) in [("```markdown\n# Mara\n\nHi.\n```", "# Mara\n\nHi."), (" plain ", "plain"), ("```\nopen", "open"), ("```", ""), ("```\n```", "")] { assert unfenced(said) == kept }
+}
+
+test "the guide is the skill without its frontmatter or the interview" {
+    provide { std.sys.SystemFs } {
+        let skill = std.sys.Fs.read_text("../skills/clanka-soul-writer/SKILL.md")?
+        let from = skill.find("\n---\n")? + 5
+        let to = skill.find("\n## Making a companion with a person\n")?
+        assert clanka.core.text.trim(clanka.guide.TEXT) == clanka.core.text.trim(skill[from..to].clone())
+    }
+}

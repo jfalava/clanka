@@ -264,6 +264,33 @@ pub fn Companion.reinterpret(c: Companion, ids: Vec<i64>, told: (u64, u64) -> ()
     whole
 }
 
+/// "Update" after a persona change: the new persona is accepted and the
+/// companion re-reads every memory it can under it. Writes are frozen
+/// meanwhile and until it worked, so a failed update stays frozen for someone
+/// to look; a freeze that was on before stays on.
+pub fn Companion.update_persona(mut c: Companion, told: (u64, u64) -> ()) -> Reflection needs { Llm, Embedder, Now, std.sys.Fs } fails { Error } {
+    let was_frozen = c.is_frozen()?
+    if !was_frozen { c.set_frozen(true)? }
+    c.continue_with_persona()?
+    let ids: Vec<i64> = []
+    for r in rows(c.db, "SELECT id FROM memories m WHERE status = 'active' AND level != 'seared' AND EXISTS (SELECT 1 FROM memory_sources s WHERE s.memory_id = m.id) ORDER BY id", [])? { ids.push(int(r, 0)?) }
+    let read = c.reinterpret(ids, told)?
+    if !was_frozen { c.set_frozen(false)? }
+    read
+}
+
+pub fn Companion.is_archived(c: Companion) -> bool needs { std.sys.Fs } fails { Error } { flag(c.db, "archived")? }
+
+/// The first half of a fork: this companion is read-only for good. Once its
+/// soul.md has a new ID, the next open starts another; nothing here is deleted.
+pub fn Companion.archive(c: Companion) needs { Now, std.sys.Fs } fails { Error } {
+    begin(c.db)?
+    defer c.db.settle()
+    set_meta(c.db, "archived", "1")?
+    log(c.db, "cli", "archive", "companion", .None, "{}", Now.ms())?
+    commit(c.db)?
+}
+
 /// Runs one call of a re-reading, of the memories `some`, and notes in `done`
 /// which one it rewrote.
 priv fn Companion.reread(c: Companion, call: Call, some: Vec<i64>, mut done: Vec<i64>) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {

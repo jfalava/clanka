@@ -59,6 +59,18 @@ says "Deleted snapshot" doctor delete-snapshot "$nova" "$snapshot"
 says "Deleted 0 memories, 0 turns" doctor delete-all "$nova"
 says "0 snapshots of" doctor snapshots "$nova"
 says "Unfrozen" doctor unfreeze "$nova"
+says "nova.md: ok (0 core values, 1 warnings)" soul lint "$nova"
+fails 1 '"valid": true' soul lint --json --strict "$nova"
+says "Honest." soul persona "$nova"
+says "# Writing a clanka soul" soul guide
+says "has not changed" soul continue "$nova"
+says "has not changed" soul update "$nova"
+echo "Kind." >>"$nova"
+fails 1 "no companion model configured" soul update "$nova"
+says "Continued" soul continue "$nova"
+fails 1 "no model configured to write the soul" soul draft Mara --brief dry
+printf 'Few words. Hard ones. No speeches.' >"$CLANKA_HOME/reply.txt"
+says "clipped fragments: \"Few words. Hard ones. No speeches.\"" tics "$CLANKA_HOME/reply.txt"
 fails 1 "freeze first" doctor delete-all "$nova"
 says "Exported Nova" export "$nova" "$CLANKA_HOME/out"
 fails 1 "already exists" export "$nova" "$CLANKA_HOME/out"
@@ -67,6 +79,8 @@ rm "$nova" "$CLANKA_HOME"/data/*.db*
 says "Imported Nova" import "$CLANKA_HOME/out"
 nova=$CLANKA_HOME/config/souls/01a2a373-c7cc-777e-9839-af5727d68623.md
 says "doctor  unfreeze  companion" doctor log "$nova"
+says "is archived and read-only, and the soul.md now starts" soul fork "$nova"
+says "Memories (0):" memories "$nova"
 fails 2 "<ID>" doctor delete "$CLANKA_HOME/config/souls/bad.md"
 fails 2 "unrecognized subcommand" nope
 fails 1 "invalid soul" chat "$CLANKA_HOME/config/souls/bad.md"

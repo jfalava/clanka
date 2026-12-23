@@ -1,15 +1,12 @@
 //! Making a soul.md: from a persona body, or drafted by a model.
 
-use crate::actions::{self, Round};
 use anyhow::{Context, Result, bail};
 use clanka::lint::lint;
 use clanka::setup::{self, Paths};
-use clanka::status;
-use clanka::ui;
 use clanka_core::soul::Soul;
 use clanka_protocol::RpcError;
 use clanka_protocol::model::Lint;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// The soul.md text with its frontmatter `id` changed, and nothing else.
 pub(crate) fn with_id(text: &str, old: uuid::Uuid, new: uuid::Uuid) -> Result<String> {
@@ -67,63 +64,6 @@ pub fn guide() -> &'static str {
         .trim()
 }
 
-/// `clanka soul draft`: the model or the `--writer` command writes the body,
-/// and the companion it becomes is created.
-pub fn draft(
-    paths: &Paths,
-    name: &str,
-    brief: &str,
-    rounds: usize,
-    writer: Option<&str>,
-) -> Result<()> {
-    let mut model = || crate::download_model(paths).map(drop);
-    let mut started = false;
-    let drafted = actions::draft(
-        paths,
-        name,
-        brief,
-        rounds,
-        writer,
-        &mut model,
-        &mut |round| {
-            if !std::mem::replace(&mut started, true) {
-                status::phase(&format!("Drafting {name}"));
-                if writer.is_some() {
-                    // The writer command has the terminal: what it shows is its own.
-                    status::quiet();
-                }
-            }
-            match round {
-                Round::Writing { round, of } => {
-                    status::detail(&format!("round {round} of at most {of}"));
-                }
-                Round::Written {
-                    round,
-                    words,
-                    warnings,
-                } => clanka::ui::note(&format!(
-                    "round {round}: {words} words, {warnings} warnings"
-                )),
-            }
-            Ok(())
-        },
-    )?;
-    status::quiet();
-    let soul = PathBuf::from(&drafted.soul);
-    clanka::ui::success(&format!("Created {name} ({}).", drafted.id));
-    status::summary(&format!("Created {name}"));
-    clanka::ui::print_lines(&lint_text(
-        &drafted.lint,
-        &soul,
-        clanka::ui::lines(clanka::ui::look().out),
-    ));
-    clanka::ui::print(&format!(
-        "Read it before anyone talks to it: {}",
-        soul.display()
-    ));
-    Ok(())
-}
-
 /// Lints a drafted body as the soul it would become. The placeholder id must
 /// pass the same checks as a real one, or every round reports a warning the
 /// writer can't fix.
@@ -140,64 +80,6 @@ pub(crate) fn lint_draft(name: &str, body: &str) -> Lint {
             notes: Vec::new(),
         },
     }
-}
-
-/// A command line the user wrote, run through their shell as written: `sh -c`
-/// on Unix, `cmd /S /C` on Windows, which takes the line between the outer
-/// quotes as it is.
-pub(crate) fn shell(line: &str) -> std::process::Command {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let mut command = std::process::Command::new("cmd");
-        command.raw_arg("/S /C").raw_arg(format!("\"{line}\""));
-        command
-    }
-    #[cfg(not(windows))]
-    {
-        let mut command = std::process::Command::new("sh");
-        command.arg("-c").arg(line);
-        command
-    }
-}
-
-/// Runs a `--writer` command with the whole request as one prompt on stdin: the
-/// system prompt, then each message, a later round's draft marked as such. What
-/// it prints is the reply.
-pub(crate) fn write_through(
-    command: &str,
-    request: &clanka_core::deps::LlmRequest,
-) -> Result<String> {
-    use clanka_core::deps::Role;
-    use std::io::Write;
-    use std::process::Stdio;
-    let mut prompt = request.system.clone();
-    for m in &request.messages {
-        prompt.push_str("\n\n");
-        if m.role == Role::Assistant {
-            prompt.push_str("Your previous draft:\n\n");
-        }
-        prompt.push_str(&m.content);
-    }
-    let mut child = shell(command)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .with_context(|| format!("starting the writer command {command:?}"))?;
-    child
-        .stdin
-        .take()
-        .expect("stdin is piped")
-        .write_all(prompt.as_bytes())?;
-    let out = child.wait_with_output()?;
-    if !out.status.success() {
-        bail!("the writer command {command:?} failed ({})", out.status);
-    }
-    let text = String::from_utf8(out.stdout).context("the writer command printed invalid UTF-8")?;
-    if text.trim().is_empty() {
-        bail!("the writer command {command:?} printed nothing");
-    }
-    Ok(text)
 }
 
 /// A model's reply without a Markdown code fence around it, if it added one.
@@ -291,71 +173,8 @@ defended against the user, so keep them few; everything else is personality. -->
     )
 }
 
-/// The report for `path`, in `lines` on a terminal ([`ui::lines`]) and as
-/// plain `warning:` and `note:` lines where it is `None`.
-pub fn lint_text(report: &Lint, path: &Path, lines: Option<ui::Ui>) -> String {
-    let mut out = String::new();
-    let summary = format!(
-        "{}: {} ({} core values, {} warnings)",
-        path.display(),
-        if report.valid { "ok" } else { "invalid" },
-        report.core_values,
-        report.warnings.len()
-    );
-    match lines {
-        None => {
-            for w in &report.warnings {
-                out += &format!("warning: {w}\n");
-            }
-            for n in &report.notes {
-                out += &format!("note: {n}\n");
-            }
-            out += &format!("{summary}\n");
-        }
-        Some(ui) => {
-            for w in &report.warnings {
-                out += &format!("{}\n", ui.warning(w));
-            }
-            for n in &report.notes {
-                out += &format!("{}\n", ui.note(n));
-            }
-            let summary = match report.valid {
-                true => ui.success(&summary),
-                false => ui.error(&summary),
-            };
-            out += &format!("{summary}\n");
-        }
-    }
-    out += &format!(
-        "The persona is about {} tokens on every chat turn; writing memory after the turn \
-         sends about {} (persona, instructions and actions). Estimates, before the \
-         conversation and the memories recalled for it.\n",
-        report.chat_tokens, report.memory_tokens
-    );
-    out
-}
-
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_writer_command_runs_through_the_shell_with_the_prompt_on_stdin() {
-        use clanka_core::deps::{LlmMessage, LlmRequest, Role};
-        let request = LlmRequest {
-            system: "pear\napple".into(),
-            messages: vec![LlmMessage {
-                role: Role::User,
-                content: "mango".into(),
-                tool_calls: Vec::new(),
-                tool_call_id: None,
-            }],
-            tools: Vec::new(),
-            temperature: 0.0,
-        };
-        let reply = super::write_through("sort", &request).unwrap();
-        let lines: Vec<_> = reply.lines().filter(|l| !l.is_empty()).collect();
-        assert_eq!(lines, ["apple", "mango", "pear"]);
-    }
-
     #[test]
     fn a_fork_changes_only_the_frontmatter_id() {
         let (old, new) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
@@ -461,25 +280,6 @@ mod tests {
         assert!(
             !once.warnings.iter().any(|w| w.contains("negation")),
             "{once:?}"
-        );
-        assert!(
-            super::lint_text(&once, std::path::Path::new("x.md"), None)
-                .contains("note: negation-first")
-        );
-        let marks = clanka::ui::Ui::new(
-            jfalava_ui_clap::glyphs::GlyphSet::Unicode,
-            clanka::ui::Paint {
-                marks: true,
-                color: false,
-            },
-        );
-        let marked = super::lint_text(&once, std::path::Path::new("x.md"), Some(marks));
-        // Warnings, then notes, then the summary with its mark.
-        assert!(marked.starts_with("  ⚠ no core values"), "{marked}");
-        assert!(marked.contains("\n  › negation-first"), "{marked}");
-        assert!(
-            marked.contains("\n✓ x.md: ok (0 core values, 1 warnings)\n"),
-            "{marked}"
         );
 
         // The tool takes em dashes out of replies, so the soul needn't.

@@ -1,5 +1,10 @@
 namespace clanka.lore
 
+/// The grants of a soul that cover none of the entries `ids`.
+pub fn missing(soul: clanka.core.soul.Soul, ids: Vec<str>) -> Vec<str> {
+    [grant.clone() for grant in soul.traits.lore if !ids.any({ id => clanka.core.lore.grants(grant, id) })]
+}
+
 priv fn entry(id: str, more: str) -> str { "{\"entry\":${clanka.quoted(id)}$more}" }
 
 pub fn start(mut t: clanka.term.Term, id: str, title: Option<str>) needs { clanka.term.Machine } fails { clanka.engine.Failed } {

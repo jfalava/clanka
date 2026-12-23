@@ -1,25 +1,15 @@
 namespace clanka.moving
 
-pub fn init(mut t: clanka.term.Term, name: str, from: Option<str>) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
-    let body = "null"
-    if from is .Some(file) {
-        body = clanka.quoted(if file == "-" { clanka.read_stdin()? } else { clanka.read_file(file)? })
-    }
+/// The embedding model config.toml names, downloaded where it isn't here.
+pub fn fetched(mut t: clanka.term.Term) -> clanka.wire.ModelFetched needs { clanka.term.Machine } fails { clanka.engine.Failed } {
     let link = clanka.engine.open("")?
     defer clanka.engine.Link.close(move link)
     link.greet(mut t)?
-    let made = link.ask<clanka.wire.Created>(mut t, "init", "{\"name\":${clanka.quoted(name)},\"body\":$body}")?
-    t.summary = "Created $name"
-    t.success("Created $name (${made.id}).")
-    t.print("Edit the persona: ${made.soul}")
-    t.print("Then try it: clanka chat ${made.soul}")
+    link.ask<clanka.wire.ModelFetched>(mut t, "embedding.download", "{}")?
 }
 
 pub fn embedding(mut t: clanka.term.Term) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
-    let link = clanka.engine.open("")?
-    defer clanka.engine.Link.close(move link)
-    link.greet(mut t)?
-    let got = link.ask<clanka.wire.ModelFetched>(mut t, "embedding.download", "{}")?
+    let got = fetched(mut t)?
     t.print("The embedding model is ${got.model} in ${got.dir}.")
 }
 
@@ -55,7 +45,8 @@ priv fn pack(soul: str, memory: str, to: str) needs { std.sys.Clock, std.sys.Fs 
     clanka.core.snapshot.copy(memory, std.path.join(to, MEMORY))?
 }
 
-priv fn place_text(path: str, text: str, mode: u32) needs { std.sys.Fs } fails { clanka.core.Error } {
+/// A new file, never one that is there already.
+pub fn place_text(path: str, text: str, mode: u32) needs { std.sys.Fs } fails { clanka.core.Error } {
     try {
         let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, mode)?
         defer std.sys.close_quiet(move file)
@@ -67,7 +58,8 @@ priv fn place_text(path: str, text: str, mode: u32) needs { std.sys.Fs } fails {
 pub fn bring(mut t: clanka.term.Term, dir: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.engine.Failed } {
     let from = clanka.absolute(dir)?
     let text = try { clanka.read_file(std.path.join(from, SOUL))? } catch { e => fail clanka.engine.failed("${e.message}; is this a `clanka export` directory?") }
-    let traits = (try { clanka.core.soul.parse(text)? } catch { e => fail clanka.engine.failed("$from/$SOUL: ${e.message()}") }).traits
+    let parsed = try { clanka.core.soul.parse(text)? } catch { e => fail clanka.engine.failed("$from/$SOUL: ${e.message()}") }
+    let traits = parsed.traits.clone()
     let source = std.path.join(from, MEMORY)
     if !(std.sys.Fs.exists(source) ?? false) { fail clanka.engine.failed("no $MEMORY in $from; is this a `clanka export` directory?") }
     let soul = std.path.join(clanka.config.dir(), "souls/${traits.id}.md")
@@ -104,10 +96,8 @@ pub fn bring(mut t: clanka.term.Term, dir: str) needs { clanka.term.Machine, cla
     let lore = config.lore()
     // One that doesn't read names no entry.
     let known = try { lore.ids()? } catch { _ => [] }
-    for grant in traits.lore {
-        if !known.any({ id => clanka.core.lore.grants(grant, id) }) {
-            t.print("Its lore grants ${clanka.quoted(grant)}, which names no entry here: copy the lore from the other machine into ${lore.dir}.")
-        }
+    for grant in clanka.lore.missing(parsed, known) {
+        t.print("Its lore grants ${clanka.quoted(grant)}, which names no entry here: copy the lore from the other machine into ${lore.dir}.")
     }
 }
 

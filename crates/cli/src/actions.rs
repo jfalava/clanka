@@ -383,40 +383,29 @@ pub enum Round {
     },
 }
 
-/// `clanka soul draft`: the configured model, or the `writer` command, writes
-/// a body from the brief (see [`draft_body`]), and the result becomes a
-/// companion.
+/// `soul.draft`: the configured model writes a body from the brief (see
+/// [`draft_body`]), and the result becomes a companion.
 pub fn draft(
     paths: &Paths,
     name: &str,
     brief: &str,
     rounds: usize,
-    writer: Option<&str>,
     model: &mut dyn FnMut() -> Result<()>,
     progress: &mut dyn FnMut(Round) -> Result<()>,
 ) -> Result<Drafted> {
     use clanka_core::deps::Llm;
-    let llm = match writer {
-        Some(_) => None,
-        None => match Config::load(paths)?.model {
-            Some(model) => Some(clanka::llm::OpenAiModel::new(model)),
-            None => {
-                return Err(refused(format!(
-                    "no model configured to write the soul; add a [model] section to {}, pass \
-                     --writer with a command that runs one, or write the body with any model \
-                     from `clanka soul guide` and pass it to `clanka init --from`",
-                    paths.config_file().display()
-                )));
-            }
-        },
+    let Some(writer) = Config::load(paths)?.model else {
+        return Err(refused(format!(
+            "no model configured to write the soul; add a [model] section to {}, pass \
+             --writer with a command that runs one, or write the body with any model \
+             from `clanka soul guide` and pass it to `clanka init --from`",
+            paths.config_file().display()
+        )));
     };
-    let mut write = |request: &LlmRequest| match (writer, &llm) {
-        (Some(command), _) => crate::soul::write_through(command, request),
-        (None, Some(llm)) => Ok(llm.complete(request)?.text),
-        (None, None) => unreachable!("a writer or a model was chosen above"),
-    };
+    let llm = clanka::llm::OpenAiModel::new(writer);
     // Before the first round: a paid draft is never lost to a failed download.
     model()?;
+    let mut write = |request: &LlmRequest| Ok(llm.complete(request)?.text);
     let (body, lint, used) = draft_body(&mut write, name, brief, rounds, progress)?;
     let (id, text) = crate::soul::new_soul(name, &body)?;
     let soul = crate::soul::create(paths, id, &text)?;
@@ -1438,13 +1427,17 @@ mod tests {
             data: at.clone(),
             models: at,
         };
+        std::fs::write(
+            paths.config_file(),
+            "[model]\nbase_url = \"http://127.0.0.1:1/v1\"\nmodel = \"m\"\napi_key_env = \"K\"\n",
+        )
+        .unwrap();
         let mut rounds = 0;
         let error = draft(
             &paths,
             "Mara",
             "dry, kind",
             2,
-            Some("exit 1"),
             &mut || anyhow::bail!("offline"),
             &mut |_| {
                 rounds += 1;
@@ -1454,6 +1447,10 @@ mod tests {
         .unwrap_err();
         assert_eq!(error.to_string(), "offline");
         assert_eq!(rounds, 0, "no round was paid for");
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        assert_eq!(
+            std::fs::read_dir(dir.path()).unwrap().count(),
+            1,
+            "only config.toml"
+        );
     }
 }

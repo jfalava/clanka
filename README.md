@@ -60,8 +60,7 @@ cli/blood.sh build --release -o ../target/release/clanka
 ```
 
 On Windows there is only `clanka-engine.exe`, with the commands it runs itself:
-`mcp`, `rpc`, `upgrade`, `diagnostics`, `soul draft`, `hermes profile` and a few
-more. The rest need the Blood `clanka`.
+`mcp`, `rpc`, `upgrade`, `diagnostics`, `hermes profile` and a few more. The rest need the Blood `clanka`.
 
 ## Try it
 

@@ -82,6 +82,12 @@ pub fn embedding() -> clanka.core.embed.Choice needs { std.sys.Env, std.sys.Fs }
     if config is .Ok(c) { c.embedding } else { .English }
 }
 
+/// Whether the files `clanka.core.embed.load` reads are here.
+pub fn embedded(c: clanka.core.embed.Choice) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let dir = std.path.join(models(), c.id())
+    ["model.onnx", "tokenizer.json"].all({ name => std.sys.Fs.exists(std.path.join(dir, name)) ?? false })
+}
+
 /// The settings in config.toml, or the usual ones when there is no such file.
 pub fn load() -> Config needs { std.sys.Env, std.sys.Fs } fails { Error } {
     let path = file()

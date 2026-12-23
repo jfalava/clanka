@@ -632,7 +632,6 @@ impl Machine {
                         &p.name,
                         &p.brief,
                         p.rounds,
-                        None,
                         &mut || self.download(r).map(drop),
                         &mut |round| {
                             // Nothing is made until the last round is in.

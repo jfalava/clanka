@@ -297,6 +297,68 @@ test "many memories are re-read 20 at a time, each request about its own" {
     }
 }
 
+/// Why an update failed, or nothing.
+priv fn not_updated(mut c: Companion) -> str needs { Llm, Embedder, Now, std.sys.Fs } {
+    try { let _ = c.update_persona({ _, _ => {} })?; "" } catch { e => e.message() }
+}
+
+test "an update re-reads what it can under the new persona and ends only its own freeze" {
+    provide { Bench, Desk.Kept, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let kept: Vec<i64> = []
+            let old: i64 = 0
+            {
+                let c = begun(dir)?
+                defer Companion.close(move c)
+                c.duplicate_similarity = 2.0
+                let said = c.record_turn(c.open_session()?, .User, "Laura called")?
+                old = c.write(.Writer, fact("{}", "Laura rang", [said]))?
+                kept.push(c.supersede(.Writer, old, fact("{}", "Laura called", [said]))?)
+                let _ = c.write(.Writer, draft(.Episode, "A quiet evening"))?
+                let _ = c.write(.Writer, Draft { level: .Seared, turns: [said], ..draft(.Relationship, "Laura, forever") })?
+                kept.push(c.write(.Writer, fact("{}", "It was dad's phone", [said]))?)
+            }
+            let c = open(dir, nova("Kind.")?)?
+            defer Companion.close(move c)
+            Desk.put([round([retold(kept[0], "Laura called, like dad"), retold(kept[1], "Dad's phone rang")])])
+            let steps: Vec<(u64, u64)> = []
+            let r = c.update_persona({ at, total => steps.push((at, total)) })?
+            // Not the replaced one, the seared one or the one that cites nothing.
+            assert steps == [(0, 2), (2, 2)] && [o.ok for o in r.calls] == [true, true]
+            let asked = Desk.asked()
+            assert asked.len() == 1 && asked[0].system.starts_with("Kind.\n\nYou are Nova.")
+            assert c.memory(kept[1])?.interpretation == "Dad's phone rang" && c.memory(old)?.interpretation == "Laura rang"
+            assert c.persona is .Unchanged && !c.is_frozen()? && refused(c, draft(.Episode, "The concert")) == ""
+
+            // It fails half way: frozen until another one worked.
+            Desk.set_trouble(.Down)
+            assert not_updated(mut c).contains("the provider is down") && c.is_frozen()?
+            // A freeze from before stays, whoever set it.
+            Desk.set_trouble(.Nothing)
+            assert not_updated(mut c) == "" && c.is_frozen()?
+        }?
+    }
+}
+
+test "an archived companion can be read and learns nothing more" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let kept = c.write(.Writer, draft(.Episode, "The concert"))?
+            assert !c.is_archived()?
+            c.archive()?
+            assert c.is_archived()? && c.memory(kept)?.interpretation == "The concert"
+            assert refused(c, draft(.Episode, "x")) == Error.Archived.message()
+            // Nor by the doctor. Deleting stays the user's right.
+            c.set_frozen(true)?
+            assert (try { let _ = c.rollback(0)?; "" } catch { e => e.message() }) == Error.Archived.message()
+            let _ = c.delete_memories([kept])?
+            assert c.memories()?.is_empty()
+        }?
+    }
+}
+
 test "delete-all leaves nothing of what was lived, in the tables or in the file" {
     provide { Bench } {
         std.test.with_temp_dir("clanka") { dir =>

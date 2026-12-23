@@ -24,71 +24,127 @@ pub fn print_lint(mut t: clanka.term.Term, report: clanka.wire.Lint, soul: str) 
 
 /// False with `strict` while there are warnings.
 pub fn lint(mut t: clanka.term.Term, soul: str, json: bool, strict: bool) -> bool needs { clanka.term.Machine } fails { clanka.engine.Failed } {
-    let link = clanka.engine.open(soul)?
-    defer clanka.engine.Link.close(move link)
-    let who = link.companion(mut t, soul)?
-    let report = link.ask<clanka.wire.Lint>(mut t, "soul.lint", who.params(""))?
+    let report = clanka.lint.on_this_machine(clanka.done(try clanka.core.soul.load(soul))?)
     if json { t.print(clanka.pretty(std.json.encode(report))) } else { print_lint(mut t, report, soul) }
-    link.found(!strict || report.warnings.is_empty())
-}
-
-pub fn guide(mut t: clanka.term.Term) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
-    let link = clanka.engine.open("")?
-    defer clanka.engine.Link.close(move link)
-    link.greet(mut t)?
-    t.print(link.ask<str>(mut t, "soul.guide", "{}")?)
+    !strict || report.warnings.is_empty()
 }
 
 pub fn persona(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
-    let link = clanka.engine.open(soul)?
-    defer clanka.engine.Link.close(move link)
-    let who = link.companion(mut t, soul)?
-    t.print(link.ask<str>(mut t, "soul.persona", who.params(""))?)
+    t.print(clanka.done(try clanka.core.soul.load(soul))?.persona())
 }
 
-pub fn draft(mut t: clanka.term.Term, name: str, brief: str, rounds: u64) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
-    let link = clanka.engine.open("")?
-    defer clanka.engine.Link.close(move link)
-    link.greet(mut t)?
-    let made = link.ask<clanka.wire.Drafted>(mut t, "soul.draft", "{\"name\":${clanka.quoted(name)},\"brief\":${clanka.quoted(brief)},\"rounds\":$rounds}")?
-    t.summary = "Created $name"
-    t.success("Created $name (${made.id}).")
-    print_lint(mut t, made.lint, made.soul)
-    t.print("Read it before anyone talks to it: ${made.soul}")
+/// A choice about its persona is no use to an archived companion.
+priv fn refuse_archived(c: clanka.core.Companion, soul: str) needs { std.sys.Fs } fails { clanka.engine.Failed } {
+    if clanka.done(try c.is_archived())? { fail clanka.engine.failed("$soul points at an archived companion; fork it again to finish forking it") }
 }
 
-pub fn keep(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
-    let link = clanka.engine.open(soul)?
-    defer clanka.engine.Link.close(move link)
-    let who = link.companion(mut t, soul)?
-    let done = link.ask<clanka.wire.Settled>(mut t, "soul.continue", who.params(""))?
-    if !done.changed {
-        t.print("$soul: the persona has not changed; nothing to do.")
-        return
-    }
+const SAME: str = "the persona has not changed; nothing to do."
+
+pub fn keep(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.engine.Failed } {
+    let c = clanka.opened(soul)?
+    defer clanka.core.Companion.close(move c)
+    refuse_archived(c, soul)?
+    if !(c.persona is .Changed { .. }) { return t.print("$soul: $SAME") }
+    clanka.done(try c.continue_with_persona())?
     t.success("Continued $soul under its new persona; its memories stay as they were felt. Anything that has it open takes up the new persona on its next turn.")
 }
 
-pub fn update(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
-    let link = clanka.engine.open(soul)?
-    defer clanka.engine.Link.close(move link)
-    let who = link.companion(mut t, soul)?
-    let done = link.ask<clanka.wire.Updated>(mut t, "soul.update", who.params(""))?
-    if !done.changed {
-        t.print("$soul: the persona has not changed; nothing to do.")
-        return
-    }
-    t.summary = "${done.rewritten} memories re-read under the new persona"
-    t.success("Updated $soul: ${done.rewritten} memories re-read under the new persona in ${done.model_calls} model calls. Anything that has it open takes up the new persona on its next turn.")
-    if done.frozen {
-        t.print("It is still frozen, as it was before; run `clanka doctor unfreeze $soul` when ready.")
+priv fn rereading(client: clanka.llm.Client) -> str { "${client.model.model} is re-reading its memories" }
+
+priv fn reread(client: clanka.llm.Client, mut c: clanka.core.Companion) -> clanka.core.Reflection needs { clanka.chat.Screen, clanka.Memory, clanka.chat.Online, std.sys.Clock, std.sys.Fs, std.sys.Signals, std.tasks.Tasks } fails { clanka.engine.Failed } {
+    provide { clanka.chat.Retries.Told, clanka.core.Llm.Endpoint(client) } {
+        clanka.chat.watched({ => try c.update_persona({ at, total => clanka.chat.Screen.phase(rereading(client), at, total) }) })?
     }
 }
 
-pub fn fork(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
-    let link = clanka.engine.open(soul)?
-    defer clanka.engine.Link.close(move link)
-    let who = link.companion(mut t, soul)?
-    let done = link.ask<clanka.wire.Forked>(mut t, "soul.fork", who.params(""))?
-    t.success("Forked $soul: ${done.archived} is archived and read-only, and the soul.md now starts ${done.id} with no memories. Restart anything that has it open.")
+/// An update that failed left the persona accepted and writes frozen: the one
+/// way to need another with the persona unchanged.
+pub fn update(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine, clanka.Memory, clanka.chat.Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
+    let c = clanka.opened(soul)?
+    defer clanka.core.Companion.close(move c)
+    refuse_archived(c, soul)?
+    if !(c.persona is .Changed { .. }) && !clanka.done(try c.is_frozen())? { return t.print("$soul: $SAME") }
+    let config = try { clanka.config.load()? } catch { e => fail clanka.engine.failed(e.message) }
+    let client = clanka.chat.model_of(config, c.soul)?
+    if t.err.marks { let _ = t.set() }
+    t.working(rereading(client), 0, 0, false)
+    let read = provide { clanka.chat.Screen.Terminal(t) } { reread(client, mut c)? }
+    let done = read.calls.filter({ o => o.ok }).len()
+    t.summary = "$done memories re-read under the new persona"
+    t.success("Updated $soul: $done memories re-read under the new persona in ${read.rounds} model calls. Anything that has it open takes up the new persona on its next turn.")
+    if clanka.done(try c.is_frozen())? { t.print("It is still frozen, as it was before; run `clanka doctor unfreeze $soul` when ready.") }
+}
+
+/// Archives the companion and gives its soul.md a new ID. The file goes last,
+/// so stopping anywhere leaves the old companion, or an archived one that
+/// another fork finishes.
+pub fn fork(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds } fails { clanka.engine.Failed } {
+    let text = clanka.read_file(soul)?
+    let old = clanka.done(try clanka.core.soul.parse(text))?.traits.id
+    let c = clanka.opened(soul)?
+    defer clanka.core.Companion.close(move c)
+    let new = clanka.done(try new_id())?
+    let forked = clanka.done(try with_id(text, old, new))?
+    clanka.done(try c.archive())?
+    clanka.done(try replace(soul, forked))?
+    t.success("Forked $soul: $old is archived and read-only, and the soul.md now starts $new with no memories. Restart anything that has it open.")
+}
+
+/// Makes sure of the embedding model, which a new companion can't do without.
+priv fn embedder(mut t: clanka.term.Term) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+    if !clanka.config.embedded(clanka.config.embedding()) { let _ = clanka.moving.fetched(mut t)? }
+}
+
+pub fn init(mut t: clanka.term.Term, name: str, from: Option<str>) needs { clanka.term.Machine, clanka.core.Now, clanka.core.Seeds } fails { clanka.engine.Failed } {
+    let body = if from is .Some(file) { if file == "-" { clanka.read_stdin()? } else { clanka.read_file(file)? } } else { template(name) }
+    // Refused before anything is downloaded for it.
+    let new = clanka.done(try made(name, body))?
+    embedder(mut t)?
+    let soul = clanka.done(try create(new))?
+    t.summary = "Created $name"
+    t.success("Created $name (${new.id}).")
+    t.print("Edit the persona: $soul")
+    t.print("Then try it: clanka chat $soul")
+}
+
+pub fn draft(mut t: clanka.term.Term, name: str, brief: str, rounds: u64, writer: Option<str>) needs { clanka.term.Machine, clanka.core.Now, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
+    let config = try { clanka.config.load()? } catch { e => fail clanka.engine.failed(e.message) }
+    let model = config.model_for("")
+    if writer is .None && model is .None {
+        fail clanka.engine.failed("no model configured to write the soul; add a [model] section to ${clanka.config.file()}, pass --writer with a command that runs one, or write the body with any model from `clanka soul guide` and pass it to `clanka init --from`")
+    }
+    // Before the first round: a draft that was paid for is never lost to a
+    // failed download.
+    embedder(mut t)?
+    if t.err.marks { let _ = t.set() }
+    t.working("Drafting $name", 0, 0, false)
+    let shown = t.clone()
+    // The writer command has the terminal: no live row is drawn over it.
+    if writer is .Some(_) { shown.err.marks = false }
+    let body = provide { clanka.chat.Screen.Terminal(shown) } {
+        if writer is .Some(command) {
+            provide { clanka.draft.Llm.Command(command) } { clanka.chat.watched({ => try drafted(name, brief, rounds) })? }
+        } else if model is .Some(m) {
+            let client = try { clanka.llm.client(m)? } catch { e => fail clanka.engine.failed(e.message()) }
+            asked(client, name, brief, rounds)?
+        } else {
+            ""
+        }
+    }
+    let new = clanka.done(try made(name, body))?
+    let soul = clanka.done(try create(new))?
+    t.summary = "Created $name"
+    t.success("Created $name (${new.id}).")
+    print_lint(mut t, clanka.draft.lint(name, body), soul)
+    t.print("Read it before anyone talks to it: $soul")
+}
+
+priv fn asked(client: clanka.llm.Client, name: str, brief: str, rounds: u64) -> str needs { clanka.chat.Screen, clanka.chat.Online, std.sys.Clock, std.sys.Fs, std.sys.Signals, std.tasks.Tasks } fails { clanka.engine.Failed } {
+    provide { clanka.chat.Retries.Told, clanka.core.Llm.Endpoint(client) } { clanka.chat.watched({ => try drafted(name, brief, rounds) })? }
+}
+
+priv fn drafted(name: str, brief: str, rounds: u64) -> str needs { clanka.chat.Screen, clanka.core.Llm } fails { clanka.core.Error } {
+    clanka.draft.write(name, brief, rounds, { round =>
+        if round is .Writing { .. } { clanka.chat.Screen.phase(round.said(name), 0, 0) } else { clanka.chat.Screen.say(round.said(name)) }
+    })?
 }

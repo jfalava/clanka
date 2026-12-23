@@ -5,7 +5,6 @@ use clanka::diagnostics::{Host, Log, Report, Upload, error_code};
 use clanka::setup::{self, Config, Keys, Paths, SharedEmbedder};
 use clanka::status::{self, Outcome};
 use clanka_core::diagnostics::{Event, Recorder, ms_since};
-use clanka_protocol::model::ModelFetched;
 use clap::builder::styling::Styles;
 use clap::{Parser, Subcommand};
 use std::ffi::OsString;
@@ -22,8 +21,6 @@ mod soul;
 mod tidy;
 mod upgrade;
 mod when;
-
-use soul::draft;
 
 /// Help in the colors the rest of clanka's output uses. clap leaves them out
 /// when the help is piped or `NO_COLOR` is set.
@@ -66,11 +63,6 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Have a model write a soul. The other soul commands are the Blood `clanka`'s.
-    Soul {
-        #[command(subcommand)]
-        command: SoulCommand,
-    },
     /// Serve a companion to an MCP host over stdio, for trying it out.
     ///
     /// The host does the talking and calls the tools: begin_turn before each reply, end_turn
@@ -307,9 +299,6 @@ impl Command {
     /// The command as diagnostics name it.
     fn name(&self) -> &'static str {
         match self {
-            Self::Soul { command } => match command {
-                SoulCommand::Draft { .. } => "soul draft",
-            },
             Self::Mcp { .. } => "mcp",
             Self::Rpc { .. } => "rpc",
             Self::Hermes { command } => match command {
@@ -403,26 +392,6 @@ enum HermesCommand {
         /// Leave the gateway running the build it loaded.
         #[arg(long)]
         no_restart: bool,
-    },
-}
-
-#[derive(Subcommand)]
-enum SoulCommand {
-    /// `clanka help soul draft` is cli/help.blood's; with `--writer` it runs here, since the
-    /// writer has the terminal.
-    Draft {
-        /// The companion's display name.
-        name: String,
-        /// Who the companion is, in a sentence or a paragraph; `clanka soul guide` says what to put in.
-        #[arg(long)]
-        brief: String,
-        /// Most times the warnings go back to the model for a rewrite.
-        #[arg(long, default_value_t = 2)]
-        rounds: usize,
-        /// A shell command that writes the body instead of the [model]: it reads the whole
-        /// prompt on stdin and prints the body. Any model with a command line will do.
-        #[arg(long, value_name = "COMMAND")]
-        writer: Option<String>,
     },
 }
 
@@ -537,15 +506,6 @@ fn stop_on_interrupt(session: status::Session) {
 fn run(command: Command) -> Result<bool> {
     let paths = Paths::get()?;
     match command {
-        Command::Soul {
-            command:
-                SoulCommand::Draft {
-                    name,
-                    brief,
-                    rounds,
-                    writer,
-                },
-        } => draft(&paths, &name, &brief, rounds, writer.as_deref()),
         Command::Tidy { soul, .. } => {
             return tidy::run(&paths, soul);
         }
@@ -794,18 +754,6 @@ fn send_quietly(paths: &Paths, config: &Config) {
     }
 }
 
-/// Makes sure of the embedding model config.toml names, with the download
-/// in the terminal.
-fn download_model(paths: &Paths) -> Result<ModelFetched> {
-    let fetched = actions::embedding_download(paths, &announced, &mut |_, read, size| {
-        status::bytes(read, size);
-        true
-    })?;
-    // What the caller prints next is not this step's.
-    status::quiet();
-    Ok(fetched)
-}
-
 /// Downloads `url` to `path` and keeps it only if its SHA-256 is `sha256`.
 fn download(url: &str, path: &Path, sha256: &str) -> Result<()> {
     announced(url, path, sha256, &mut |read, size| {
@@ -835,7 +783,7 @@ mod tests {
     /// The commands the app runs too, each as the `clanka rpc` method that does
     /// what it does. Those of the Blood `clanka` are not here: it has no way to
     /// do anything but over such a method.
-    const IN_THE_APP: &[(&str, &str)] = &[("soul draft", "soul.draft"), ("tidy", "tidy")];
+    const IN_THE_APP: &[(&str, &str)] = &[("tidy", "tidy")];
 
     /// The commands that stay in the terminal, with everything under them.
     const CLI_ONLY: &[&str] = &["mcp", "debug", "diagnostics", "rpc"];
@@ -905,13 +853,12 @@ mod tests {
             "clanka rpc help",
             "clanka upgrade help",
             "clanka diagnostics help",
-            "clanka soul help",
-            "clanka help soul help",
+            "clanka hermes help",
+            "clanka help hermes help",
         ] {
             let err = parse(line).expect_err(line);
             assert_eq!(err.kind(), ErrorKind::DisplayHelp, "{line}");
         }
-        assert!(parse("clanka soul draft Mara --brief dry").is_ok());
         assert!(parse("clanka tidy --unattended").is_ok());
         assert!(
             parse("clanka tidy").is_err(),

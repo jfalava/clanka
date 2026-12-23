@@ -20,6 +20,12 @@ pub fn trim_start(s: str) -> str {
     ""
 }
 
+pub fn trim_end(s: str) -> str {
+    let to: u64 = 0
+    for (at, c) in s.char_indices() { if !std.text.is_whitespace(c) { to = at + width(c) } }
+    s[..to].clone()
+}
+
 pub fn is_blank(s: str) -> bool { trim(s).is_empty() }
 
 /// The bytes `c` takes in UTF-8.
@@ -50,6 +56,18 @@ pub fn split(s: str, cut: std.text.Char -> bool) -> Vec<str> {
     }
     if from < s.len() { out.push(s[from..].clone()) }
     out
+}
+
+/// `s` without the characters at its ends that are a `cut`.
+pub fn trim_where(s: str, cut: std.text.Char -> bool) -> str {
+    let from = s.len()
+    let to: u64 = 0
+    for (at, c) in s.char_indices() {
+        if cut(c) { continue }
+        from = std.num.min(from, at)
+        to = at + width(c)
+    }
+    if from < to { s[from..to].clone() } else { "" }
 }
 
 /// What stands between the `+++` line that `text` starts with and the next one,

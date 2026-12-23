@@ -87,53 +87,26 @@ pub fn recall(mut t: clanka.term.Term, soul: str, query: str) needs { clanka.ter
     t.print("${found.len()} of at most ${c.ranking.limit} memories (min_relevance ${clanka.shortest(c.ranking.min_relevance)}, min_score ${clanka.shortest(c.ranking.min_score)}).")
 }
 
-priv fn tic_name(kind: str) -> str {
-    match kind {
-        "negation" => "negation-first reveal"
-        "label" => "significance label"
-        "fragments" => "clipped fragments"
-        "maxim" => "closing maxim"
-        _ => kind.clone()
-    }
-}
-
 pub fn tics(mut t: clanka.term.Term, files: Vec<str>, json: bool) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
-    let names: Vec<str> = []
-    let texts: Vec<str> = []
-    if files.is_empty() {
-        names.push("-")
-        texts.push(clanka.read_stdin()?)
-    }
-    for file in files {
-        texts.push(clanka.read_file(file)?)
-        names.push(file.clone())
-    }
-    let link = clanka.engine.open("")?
-    defer clanka.engine.Link.close(move link)
-    link.greet(mut t)?
-    let found = link.ask<Vec<clanka.wire.ReplyTics>>(mut t, "tics", "{\"replies\":${std.json.encode(texts)}}")?
-    if json {
-        let all = "["
-        for i in 0..names.len() {
-            if i > 0 { all.push(",") }
-            all.push("{\"reply\":${clanka.quoted(names[i])},\"tics\":[")
-            for j in 0..found[i].tics.len() {
-                let tic = found[i].tics[j].clone()
-                if j > 0 { all.push(",") }
-                all.push("{\"kind\":${clanka.quoted(tic_name(tic.kind))},\"quote\":${clanka.quoted(tic.quote)}}")
-            }
-            all.push("]}")
-        }
-        all.push("]")
-        t.print(clanka.pretty(all))
-        return
-    }
+    let replies: Vec<ReplyTics> = []
+    if files.is_empty() { replies.push(tics_of("-", clanka.read_stdin()?)) }
+    for file in files { replies.push(tics_of(file, clanka.read_file(file)?)) }
+    if json { return t.print(clanka.pretty(std.json.encode(replies))) }
     let total: u64 = 0
     let with: u64 = 0
-    for i in 0..names.len() {
-        for tic in found[i].tics { t.print("${names[i]}: ${tic_name(tic.kind)}: \"${tic.quote}\"") }
-        total += found[i].tics.len()
-        if !found[i].tics.is_empty() { with += 1 }
+    for r in replies {
+        for tic in r.tics { t.print("${r.reply}: ${tic.kind}: \"${tic.quote}\"") }
+        total += r.tics.len()
+        if !r.tics.is_empty() { with += 1 }
     }
-    t.print("$total tics in $with of ${names.len()} replies")
+    t.print("$total tics in $with of ${replies.len()} replies")
+}
+
+@derive(std.Json)
+priv struct NamedTic { kind: str, quote: str }
+@derive(std.Json)
+priv struct ReplyTics { reply: str, tics: Vec<NamedTic> }
+
+priv fn tics_of(reply: str, text: str) -> ReplyTics {
+    ReplyTics { reply: reply.clone(), tics: [NamedTic { kind: tic.kind.name(), quote: tic.quote.clone() } for tic in clanka.core.tics.in_prose(text)] }
 }
