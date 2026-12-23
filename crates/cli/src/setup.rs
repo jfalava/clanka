@@ -1,6 +1,6 @@
-//! Where things live and how a companion handle is put together: the key from
-//! the Secret Service or a key file, the local embedding model, the
-//! companion's model and config.toml's tuning.
+//! Where things live and how a companion handle is put together: the local
+//! embedding model, the companion's model and config.toml's tuning. Also where
+//! the diagnostics upload token is kept.
 
 use crate::diagnostics::Log;
 use crate::llm::{NoModel, OpenAiModel};
@@ -15,9 +15,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
 
-/// Secret Service entries are `clanka` / `<companion id>`, and `clanka` /
-/// [`UPLOAD_TOKEN_ENTRY`] for the diagnostics upload token; in Windows
-/// Credential Manager they are `<companion id>.clanka` and
+/// The diagnostics upload token's Secret Service entry is `clanka` /
+/// [`UPLOAD_TOKEN_ENTRY`]; in Windows Credential Manager it is
 /// `diagnostics-upload-token.clanka`.
 const KEYRING_SERVICE: &str = "clanka";
 const UPLOAD_TOKEN_ENTRY: &str = "diagnostics-upload-token";
@@ -515,9 +514,9 @@ pub enum KeyStore {
     #[default]
     SecretService,
     /// A file only you can read, `keys/diagnostics.token` beside config.toml,
-    /// for a machine with no Secret Service. One others can read is refused: on Unix one looser than mode 0600, on
-    /// Windows one that anyone but you, administrators and the system can
-    /// read, or that someone else owns.
+    /// for a machine with no Secret Service. One others can read is refused: on
+    /// Unix one looser than mode 0600, on Windows one that anyone but you,
+    /// administrators and the system can read, or that someone else owns.
     File,
 }
 
