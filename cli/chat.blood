@@ -154,7 +154,7 @@ enum Job {
 
 /// Talks until the person leaves, the companion sleeps or something fails, and
 /// waits for what is still being written.
-pub fn converse(place: Place) -> Ended needs { Voice, Screen, clanka.core.Llm, clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { clanka.core.Error } {
+pub fn converse(place: Place) -> Ended needs { Voice, Screen, clanka.core.Llm, clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { clanka.core.Error } {
     let c = place.open()?
     defer clanka.core.Companion.close(move c)
     if c.persona is .Changed { .. } { fail clanka.core.Error.PersonaUnresolved }
@@ -314,7 +314,7 @@ priv fn speak(request: clanka.core.Request, name: str) -> clanka.core.Response n
 
 /// Does what the chat leaves behind it, one job at a time, until the chat is
 /// over. Returns how the last sleep went, if it ended the chat.
-priv fn write(jobs: std.sync.Channel<Job>, place: Place) -> Ended needs { Screen, clanka.core.Llm, clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Clock } {
+priv fn write(jobs: std.sync.Channel<Job>, place: Place) -> Ended needs { Screen, clanka.core.Llm, clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     // Reads the embedding model while the first message is typed.
     let _ = try clanka.core.Embedder.embed(place.name)
     let ended = Ended.Left
@@ -357,7 +357,7 @@ priv fn rest(jobs: std.sync.Channel<Job>) needs { Screen } { if jobs.len() == 0 
 
 /// Sleeps on every night and wakes from every dream that ended, and says what
 /// each left.
-priv fn settle(mut c: clanka.core.Companion, name: str) -> Ended needs { Screen, clanka.core.Llm, clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Fs } {
+priv fn settle(mut c: clanka.core.Companion, name: str) -> Ended needs { Screen, clanka.core.Llm, clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process } {
     let done = try { c.consolidate()? } catch {
         e => {
             let why = "$name couldn't settle the night: ${e.message()}. It is tried again next time."
@@ -461,7 +461,7 @@ priv fn core<T: std.Clone>(got: Result<T, clanka.core.Error>) -> T fails { clank
 }
 
 /// `converse` with the model at the other end of the wire.
-priv fn online(client: clanka.llm.Client, place: Place) -> Ended needs { Screen, clanka.core.Embedder, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { clanka.core.Error } {
+priv fn online(client: clanka.llm.Client, place: Place) -> Ended needs { Screen, clanka.core.Embedder, std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { clanka.core.Error } {
     provide { clanka.core.Now.Live, clanka.core.Seeds.Live, http.DnsLookup, http.tls.Live, Retries.Behind } {
         provide { clanka.core.Llm.Endpoint(client) } {
             provide { Retries.Told } { provide { Voice.Endpoint(client) } { converse(place)? } }

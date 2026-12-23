@@ -8,7 +8,7 @@ namespace clanka.core
 // persona: there is no tool for those. A failed call's error goes back to the
 // model, which may correct itself in the next round.
 //
-// Not here yet: lore, and what crates/core notes in the diagnostics log.
+// Not here yet: what crates/core notes in the diagnostics log.
 
 /// Model calls per reflection.
 pub const MAX_ROUNDS: u64 = 4
@@ -54,7 +54,7 @@ pub struct Outcome {
 /// handle is on it, does nothing. Up to CATCH_UP earlier ones that failed are
 /// made up for first. A dream's never are: what stays of a dream is decided
 /// when the companion wakes.
-pub fn Companion.reflect(mut c: Companion, user: i64, companion: i64) -> Reflection needs { Llm, Embedder, Now, std.sys.Fs } fails { Error } {
+pub fn Companion.reflect(mut c: Companion, user: i64, companion: i64) -> Reflection needs { Llm, Embedder, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
     c.refresh()?
     ensure_writable(c.db, c.soul.hash, .Writer)?
     if row(c.db, "SELECT 1 FROM turns t JOIN sessions s ON s.id = t.session_id WHERE t.id = ? AND s.dream = 1", [.Int(companion)])? is .Some(_) { return Reflection {} }
@@ -74,12 +74,13 @@ pub fn Companion.reflect(mut c: Companion, user: i64, companion: i64) -> Reflect
     reflection
 }
 
-priv fn Companion.reflect_once(c: Companion, user: i64, companion: i64) -> Reflection needs { Llm, Embedder, Now, std.sys.Fs } fails { Error } {
+priv fn Companion.reflect_once(c: Companion, user: i64, companion: i64) -> Reflection needs { Llm, Embedder, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
     let (exchange, said) = c.said_before(user, companion)?
     let replied = c.turn_text(companion, .Companion)?
     let .Some(claimed) = c.claim_reflection(user, companion)? else { return Reflection {} }
+    let session = if row(c.db, "SELECT session_id FROM turns WHERE id = ?", [.Int(companion)])? is .Some(r) { int(r, 0)? } else { 0 }
     exchange.push(companion)
-    let result = try c.reflection(exchange, said, replied)
+    let result = try c.reflection(session, exchange, said, replied)
     // An outage or a freeze is not the exchange's failure, so the try doesn't
     // count: an outage lasts several exchanges, and would use up each one's.
     let refund = result is .Err(e) && e is .Frozen | .Llm(_)
@@ -90,11 +91,54 @@ priv fn Companion.reflect_once(c: Companion, user: i64, companion: i64) -> Refle
     match result { .Ok(r) => r, .Err(e) => fail e }
 }
 
-priv fn Companion.reflection(c: Companion, exchange: Vec<i64>, said: str, replied: str) -> Reflection needs { Llm, Embedder, Now, std.sys.Fs } fails { Error } {
+priv fn Companion.reflection(c: Companion, session: i64, exchange: Vec<i64>, said: str, replied: str) -> Reflection needs { Llm, Embedder, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
     let prompt = c.reflection_prompt(exchange, said, replied)?
     let system = "${clanka.core.text.trim(c.soul.body)}\n\n${instructions(c.soul.traits.name)}"
     let spoken = "$said\n$replied"
-    tool_loop(system, prompt, tools(), MAX_CALLS, [], { call => try c.run_tool(call, exchange, spoken) })?
+    let tools = tools()
+    // Memory calls stay capped; lore calls have no limit.
+    let most = MAX_CALLS
+    if c.lore_tools(session, false)? is .Some((lore, listed)) {
+        for t in lore { tools.push(t.clone()) }
+        prompt = "$listed\n\n$prompt"
+        most = std.u64.MAX
+    }
+    let heard = Heard { session, user: said.clone(), reply: replied.clone() }
+    let kept: u64 = 0
+    tool_loop(system, prompt, tools, most, [], { call => try c.reflection_call(call, exchange, spoken, heard, mut kept) })?
+}
+
+priv fn Companion.reflection_call(c: Companion, call: Call, exchange: Vec<i64>, spoken: str, heard: Heard, mut kept: u64) -> str needs { Embedder, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
+    if is_lore_tool(call.name) { return c.run_lore_tool(call, heard)? }
+    if kept >= MAX_CALLS { fail too_many(MAX_CALLS, "memory") }
+    let done = c.run_tool(call, exchange, spoken)?
+    kept += 1
+    done
+}
+
+/// A pass whose lore calls have no limit caps its other calls itself.
+priv fn too_many(most: u64, kind: str) -> Error { .Rule { name: "too_many_calls", why: "not run; $most $kind calls is the most one pass makes" } }
+
+/// The goodnight exchange of a night that had lore open gets a reflection with
+/// the lore tools alone, before the night is slept on: what was done or learned
+/// in it is the world's, and sleep does no lore work. Once a night, whether it
+/// worked or not; no model call when no entry was open.
+pub fn Companion.reflect_goodnight(c: Companion, session: i64) needs { Llm, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
+    let .Some((tools, listed)) = c.lore_tools(session, false)? else { return }
+    let .Some(r) = row(c.db, "SELECT (SELECT max(id) FROM kept_turns WHERE session_id = ?1 AND role = 'user'), (SELECT max(id) FROM kept_turns WHERE session_id = ?1 AND role = 'companion')", [.Int(session)])? else { return }
+    let (user, companion) = (opt_int(r, 0)? ?? return, opt_int(r, 1)? ?? return)
+    if user > companion { return }
+    let .Some(claimed) = c.claim_reflection(user, companion)? else { return }
+    let said = heard(c.turn_text(user, .User)?)
+    let replied = c.turn_text(companion, .Companion)?
+    let from = Heard { session, user: said.clone(), reply: replied.clone() }
+    let prompt = "$listed\n\nThe last exchange of the evening.\n\nWhat they said:\n$said\n\nWhat you replied, your words:\n$replied\n\nAdd to the lore everything this exchange did or showed about the world."
+    let system = "${clanka.core.text.trim(c.soul.body)}\n\nYou are ${c.soul.traits.name}. The evening is over; nobody sees this. Put what the last exchange added to the world into its lore. Make every call in this one reply."
+    let result = try tool_loop(system, prompt, tools, std.u64.MAX, [], { call => try c.run_lore_tool(call, from) })
+    // Done either way: a full reflection made up for it later would keep
+    // memories sleep keeps already.
+    let _ = run(c.db, "UPDATE reflections SET state = 'done', updated_at = ? WHERE companion_turn_id = ? AND updated_at = ?", [.Int(Now.ms()), .Int(companion), .Int(claimed)])?
+    if result is .Err(e) { fail e }
 }
 
 /// What the user said that `companion` replied to: `user`, and before it any
@@ -363,6 +407,35 @@ priv fn Arguments.get(a: Arguments, key: str) -> Option<std.json.Value> { if a.o
 pub fn Arguments.text(a: Arguments, key: str, otherwise: Option<str>) -> str fails { Error } {
     let .Some(v) = a.get(key) else { return otherwise.clone() ?? fail a.wrong("missing field `$key`") }
     v.as_str() ?? fail a.wrong("`$key` is not a string")
+}
+
+/// The text at `key`, if there is any.
+pub fn Arguments.text_if_any(a: Arguments, key: str) -> Option<str> fails { Error } {
+    let .Some(v) = a.get(key) else { return .None }
+    if v.is_null() { .None } else { .Some(a.text(key, .None)?) }
+}
+
+/// The list at `key`; nothing when it is missing.
+priv fn Arguments.list(a: Arguments, key: str) -> Vec<std.json.Value> fails { Error } {
+    let .Some(v) = a.get(key) else { return [] }
+    if !v.is_array() { fail a.wrong("`$key` is not a list") }
+    clanka.core.json.items(v)
+}
+
+pub fn Arguments.texts(a: Arguments, key: str) -> Vec<str> fails { Error } {
+    let out: Vec<str> = []
+    for v in a.list(key)? { out.push(v.as_str() ?? fail a.wrong("`$key` is not a list of strings")) }
+    out
+}
+
+/// The objects in the list at `key`, each read as arguments are.
+pub fn Arguments.parts(a: Arguments, key: str) -> Vec<Arguments> fails { Error } {
+    let out: Vec<Arguments> = []
+    for v in a.list(key)? {
+        if !v.is_object() { fail a.wrong("`$key` is not a list of objects") }
+        out.push(Arguments { tool: a.tool.clone(), object: v.clone() })
+    }
+    out
 }
 
 /// The number at `key`, if there is one.

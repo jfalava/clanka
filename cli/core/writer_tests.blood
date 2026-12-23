@@ -75,7 +75,7 @@ priv fn exchange(c: Companion, said: str, replied: str) -> (i64, i64) needs { No
 }
 
 /// Why a reflection failed, or nothing.
-priv fn failure(mut c: Companion, turns: (i64, i64)) -> str needs { Llm, Embedder, Now, std.sys.Fs } {
+priv fn failure(mut c: Companion, turns: (i64, i64)) -> str needs { Llm, Embedder, Now, Seeds, std.sys.Fs, std.sys.Process } {
     try { let _ = c.reflect(turns.0, turns.1)?; "" } catch { e => e.message() }
 }
 
@@ -93,7 +93,7 @@ priv fn about() -> str needs { Desk } {
 }
 
 test "one reflection reaches every kind of state" {
-    provide { Bench, Desk.Kept, Llm.Read(true) } {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)
@@ -130,7 +130,7 @@ test "one reflection reaches every kind of state" {
 }
 
 test "a failed call goes back so the model can correct it" {
-    provide { Bench, Desk.Kept, Llm.Read(true) } {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)
@@ -154,7 +154,7 @@ test "a failed call goes back so the model can correct it" {
 }
 
 test "there is no way around the guardrails" {
-    provide { Bench, Desk.Kept, Llm.Read(true) } {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)
@@ -196,7 +196,7 @@ test "there is no way around the guardrails" {
 }
 
 test "a model that never stops failing is cut off" {
-    provide { Bench, Desk.Kept, Llm.Read(true) } {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)
@@ -208,7 +208,7 @@ test "a model that never stops failing is cut off" {
 }
 
 test "a freeze stops the writer before a reflection and during one" {
-    provide { Bench, Desk.Kept, Llm.Read(true) } {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)
@@ -233,7 +233,7 @@ test "a freeze stops the writer before a reflection and during one" {
 }
 
 test "a text-only model writes through the same guards" {
-    provide { Bench, Desk.Kept, Llm.Read(false) } {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(false) } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)
@@ -264,7 +264,7 @@ test "a text-only model writes through the same guards" {
 }
 
 test "a text-only reply with nothing to do, or all of it done, is the end" {
-    provide { Bench, Desk.Kept, Llm.Read(false) } {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(false) } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)
@@ -281,7 +281,7 @@ test "a text-only reply with nothing to do, or all of it done, is the end" {
 }
 
 test "a supersede keeps the facts it carries over from the old memory" {
-    provide { Bench, Desk.Kept, Llm.Read(true) } {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)
@@ -306,7 +306,7 @@ test "a supersede keeps the facts it carries over from the old memory" {
 }
 
 test "a fact that was not said is left out and a requoted one is kept" {
-    provide { Bench, Desk.Kept, Llm.Read(true) } {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)
@@ -326,7 +326,7 @@ test "a fact that was not said is left out and a requoted one is kept" {
 }
 
 test "calls past the cap are not run and end the reflection" {
-    provide { Bench, Desk.Kept, Llm.Read(true) } {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)
@@ -341,7 +341,7 @@ test "calls past the cap are not run and end the reflection" {
 }
 
 test "the prompt names the user and shows what is closed and what still nags" {
-    provide { Bench, Desk.Kept, Llm.Read(true) } {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)
@@ -364,7 +364,7 @@ test "the prompt names the user and shows what is closed and what still nags" {
 }
 
 test "a message that got no reply is reflected on with the next one" {
-    provide { Bench, Desk.Kept, Llm.Read(true) } {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)
@@ -382,7 +382,7 @@ test "a message that got no reply is reflected on with the next one" {
 }
 
 test "a reflection that failed or never ran is caught up on with the next" {
-    provide { Bench, Desk.Kept, Llm.Read(true) } {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)
@@ -404,7 +404,7 @@ test "a reflection that failed or never ran is caught up on with the next" {
 }
 
 test "an exchange that keeps failing is given up on, the rest wait for a later session" {
-    provide { Bench, Desk.Kept, Llm.Read(true) } {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)
@@ -425,7 +425,7 @@ test "an exchange that keeps failing is given up on, the rest wait for a later s
 }
 
 test "an outage uses up an exchange's tries only once it has lasted too long" {
-    provide { Bench, Desk.Kept, Llm.Read(true) } {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)

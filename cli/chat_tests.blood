@@ -63,7 +63,7 @@ priv fn wakes(text: str, because: str) -> clanka.core.Response {
     clanka.core.Response { text: text.clone(), calls: [clanka.core.Call { id: "w", name: "wake_up", arguments: "{\"because\":${std.json.encode(because)}}" }] }
 }
 
-priv bundle Bench = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, std.tasks.PoolTasks, clanka.core.Embedder.Keywords, clanka.core.Now.Ticks, clanka.core.Seeds.Live }
+priv bundle Bench = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, std.tasks.PoolTasks, clanka.core.Embedder.Keywords, clanka.core.Now.Ticks, clanka.core.Seeds.Live }
 
 priv fn nova(dir: str) -> Place needs { std.sys.Fs } fails { std.sys.IoError } {
     let soul = std.path.join(dir, "soul.md")

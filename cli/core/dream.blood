@@ -14,7 +14,7 @@ namespace clanka.core
 //
 // A dream that doesn't end by waking is dropped, with nothing written.
 //
-// Not here yet: lore, and what crates/core notes in the diagnostics log.
+// Not here yet: what crates/core notes in the diagnostics log.
 
 pub struct WakeReport {
     pub fragments: Vec<i64>
@@ -114,7 +114,7 @@ pub fn Companion.drop_lost_dream(mut c: Companion) -> Option<i64> needs { Now, s
 /// Wakes from the dream and decides, in one pass, what stays of it. Slow, since
 /// it calls the model. Any handle may wake a dream. A pass that settles no mood
 /// is no waking, and waits for another.
-pub fn Companion.wake(mut c: Companion, session: i64) -> WakeReport needs { Llm, Embedder, Now, Seeds, std.sys.Fs } fails { Error } {
+pub fn Companion.wake(mut c: Companion, session: i64) -> WakeReport needs { Llm, Embedder, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
     let woken = try c.wake_from(session)
     match woken {
         .Ok(report) => report
@@ -125,7 +125,7 @@ pub fn Companion.wake(mut c: Companion, session: i64) -> WakeReport needs { Llm,
     }
 }
 
-priv fn Companion.wake_from(mut c: Companion, session: i64) -> WakeReport needs { Llm, Embedder, Now, Seeds, std.sys.Fs } fails { Error } {
+priv fn Companion.wake_from(mut c: Companion, session: i64) -> WakeReport needs { Llm, Embedder, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
     c.refresh()?
     ensure_writable(c.db, c.soul.hash, .Sleep)?
     let open = to_consolidate(c.db, session)?
@@ -139,16 +139,28 @@ priv fn Companion.wake_from(mut c: Companion, session: i64) -> WakeReport needs 
     WakeReport { fragments: waking.fragments, seared: waking.seared, faded: waking.faded, thread: waking.thread, drifted: waking.drifted, rounds }
 }
 
-priv fn Companion.waking_pass(c: Companion, session: i64, offers: Vec<Offer>, mut waking: Waking) -> u64 needs { Llm, Embedder, Now, std.sys.Fs } fails { Error } {
+priv fn Companion.waking_pass(c: Companion, session: i64, offers: Vec<Offer>, mut waking: Waking) -> u64 needs { Llm, Embedder, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
     let system = "${clanka.core.text.trim(c.soul.body)}\n\n${clanka.core.dream.instructions(c.soul.traits.name)}"
-    // Its calls are capped here, not by the loop, which would stop at the cap:
-    // lore's, once they are here, have none.
-    tool_loop(system, c.wake_prompt(session, offers)?, clanka.core.dream.tools(), std.u64.MAX, [], { call => try c.capped_wake_tool(call, session, offers, mut waking) })?.rounds
+    let prompt = c.wake_prompt(session, offers)?
+    let tools = clanka.core.dream.tools()
+    // What someone told it in the dream may reach the lore; deeds don't.
+    if c.lore_tools(session, true)? is .Some((lore, listed)) {
+        for t in lore { tools.push(t.clone()) }
+        prompt.push("\n\n$listed\nKeep with lore_note each thing you learned in the dream about any of them, one line a call, as many as it showed you; whatever it was, it stays marked as dreamt unless it was told to you there.")
+    }
+    // All the user wrote in it, in either voice.
+    let said: Vec<str> = []
+    for r in rows(c.db, "SELECT content FROM kept_turns WHERE session_id = ? AND role = 'user' ORDER BY id", [.Int(session)])? { said.push(text(r, 0)?) }
+    let heard = Heard { session, user: std.text.join(said, "\n"), reply: "", dream: true }
+    // Its own calls are capped here, not by the loop, which would stop at the
+    // cap: lore's have none.
+    tool_loop(system, prompt, tools, std.u64.MAX, [], { call => try c.waking_call(call, session, offers, heard, mut waking) })?.rounds
 }
 
-priv fn Companion.capped_wake_tool(c: Companion, call: Call, session: i64, offers: Vec<Offer>, mut waking: Waking) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
+priv fn Companion.waking_call(c: Companion, call: Call, session: i64, offers: Vec<Offer>, heard: Heard, mut waking: Waking) -> str needs { Embedder, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
+    if is_lore_tool(call.name) { return c.run_lore_tool(call, heard)? }
     let most = clanka.core.sleep.MAX_ACTIONS
-    if waking.calls >= most { fail Error.Rule { name: "too_many_calls", why: "not run; $most waking calls is the most one pass makes" } }
+    if waking.calls >= most { fail too_many(most, "waking") }
     let done = c.run_wake_tool(call, session, offers, mut waking)?
     waking.calls += 1
     done

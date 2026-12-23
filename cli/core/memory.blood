@@ -134,10 +134,22 @@ pub enum Consolidated { Slept(SleepReport), Woke(WakeReport) }
 /// Sleeps on every night, and wakes from every dream, that waits for it,
 /// oldest first. Slow, since it calls the model. It stops at the first that
 /// fails, which waits for the next call, a few times at most.
-pub fn Companion.consolidate(mut c: Companion) -> Vec<Consolidated> needs { Llm, Embedder, Now, Seeds, std.sys.Fs } fails { Error } {
+///
+/// Lore rides behind it, and none of it can fail the night: lines a lock kept
+/// back are appended, a night with an entry open gets its goodnight exchange
+/// reflected on for lore first, and the keeper folds each entry the night added
+/// to once it has grown.
+pub fn Companion.consolidate(mut c: Companion) -> Vec<Consolidated> needs { Llm, Embedder, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
+    let _ = try c.flush_lore()
     let done: Vec<Consolidated> = []
     for session in c.unconsolidated()? {
-        done.push(if is_dream(c.db, session)? { Consolidated.Woke(c.wake(session)?) } else { Consolidated.Slept(c.sleep(session)?) })
+        if is_dream(c.db, session)? {
+            done.push(Consolidated.Woke(c.wake(session)?))
+        } else {
+            let _ = try c.reflect_goodnight(session)
+            done.push(Consolidated.Slept(c.sleep(session)?))
+        }
+        let _ = try c.keep_lore(session)
     }
     done
 }

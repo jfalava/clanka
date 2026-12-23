@@ -1,0 +1,265 @@
+namespace clanka.core
+
+const MOON: (str, str, str, str) = ("moonrot", "The moonrot", "aliases = [\"rot\"]", "The moonrot is a wasting sickness of the river towns. It is thought incurable.")
+const MINE: str = "lore = [\"moonrot\"]"
+
+/// One exchange as a turn has it: the entries the user names open first.
+priv fn over(c: Companion, said: str, replied: str) -> (i64, i64) needs { Now, std.sys.Fs } fails { Error } {
+    let _ = c.lore_context(c.open_session()?, said)?
+    exchange(c, said, replied)?
+}
+
+priv fn note(entry: str, text: str, release: bool) -> (str, str) { ("lore_note", "{\"entry\":${std.json.encode(entry)},\"text\":${std.json.encode(text)},\"release\":$release}") }
+priv fn deed(entry: str, text: str, quote: str) -> (str, str) { ("lore_deed", "{\"entry\":${std.json.encode(entry)},\"text\":${std.json.encode(text)},\"quote\":${std.json.encode(quote)}}") }
+/// The keeper's answer: `text` for the lines `cites` names, saying that `quote`
+/// is no longer so because of `because`.
+priv fn folded(text: str, cites: Vec<str>, because: str, quote: str) -> Response {
+    let listed = [std.json.encode(c) for c in cites]
+    round([("digest", "{\"text\":${std.json.encode(text)},\"cites\":[${std.text.join(listed, ",")}],\"anchors\":[{\"line\":\"$because\",\"quote\":${std.json.encode(quote)}}]}")])
+}
+priv fn stub(title: str, near: str) -> (str, str) { ("lore_stub", "{\"title\":${std.json.encode(title)},\"near\":${std.json.encode(near)}}") }
+
+/// What a reflection's calls were told, each cut to whether it went well or the
+/// part of `whys` its refusal holds.
+priv fn went(r: Reflection, whys: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for call in r.calls { out.push(if call.ok { "ok" } else { whys.find({ w => call.result.contains(w) }) ?? call.result.clone() }) }
+    out
+}
+
+/// The lines that stand on an entry: what they are, whose words, and the text.
+priv fn on(c: Companion, id: str) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    let .Some(lore) = c.lore else { return [] }
+    let .Some(entry) = lore.entry(id)? else { return [] }
+    ["${l.kind.text()}, ${l.weight().label()}: ${l.text}" for l in entry.view().lines]
+}
+
+test "what a line is worth comes from whose words it is" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = in_world(dir, MINE, [MOON])?
+            defer Companion.close(move c)
+            let first = over(c, "Nova boils silver into the Ashford wells, and the moonrot recedes.", "I pour the last of it in.")?
+            Desk.put([round([
+                deed("moonrot", "Nova boiled silver into the wells.", "boils silver into the Ashford wells")
+                note("moonrot", "Silver from Ashford makes the moonrot recede.", true)
+            ])])
+            assert went(c.reflect(first.0, first.1)?, []) == ["ok", "ok"]
+            let then = over(c, "And then?", "By morning the water runs clear.")?
+            Desk.put([round([
+                deed("moonrot", "Nova says the river is clean again.", "the water runs clear")
+                note("moonrot", "Corvin poisoned everyone before that.", true)
+                note("moonrot", "The moonrot sings lullabies whenever somebody listens.", true)
+            ])])
+            assert went(c.reflect(then.0, then.1)?, []) == ["ok", "ok", "ok"]
+            // Only the companion said the second deed, nobody named Corvin, and
+            // a known name in a guess doesn't make it told.
+            assert on(c, "moonrot")? == ["deed, seen: Nova boiled silver into the wells.", "note, told: Silver from Ashford makes the moonrot recede.", "deed, claimed: Nova says the river is clean again.", "note, worked out: The moonrot sings lullabies whenever somebody listens.", "note, worked out: Corvin poisoned everyone before that."]
+        }?
+    }
+}
+
+test "lore calls have no limit, and leave the memory calls theirs" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = in_world(dir, MINE, [MOON])?
+            defer Companion.close(move c)
+            let turns = over(c, "The moonrot reached the Ferry Steps, but not the Tanners' Row.", "Then we start there.")?
+            let calls: Vec<(str, str)> = [stub("Ferry Steps", "moonrot"), stub("Tanners' Row", "moonrot")]
+            for words in ["Barges carry it upstream.", "Silver slows sickness.", "Children recover quickest.", "Lanterns attract moths.", "Bakers closed their doors.", "Winter froze everything."] { calls.push(note("moonrot", words, true)) }
+            for i in 0..MAX_CALLS + 1 { calls.push(("remember", "{\"type\":\"persona_note\",\"level\":\"normal\",\"interpretation\":\"${["Laura", "a concert", "dad", "Laura's concert", "Laura and dad", "dad's concert", "nothing", "Laura, dad and a concert", "more"][i]} number $i\"}")) }
+            Desk.put([round(calls)])
+            let done = went(c.reflect(turns.0, turns.1)?, ["is the most one pass makes"])
+            assert done.len() == 8 + MAX_CALLS + 1 && done.filter({ d => d == "ok" }).len() == 8 + MAX_CALLS && done[done.len() - 1] == "is the most one pass makes"
+            assert on(c, "moonrot")?.len() == 6
+            let lore = c.lore ?? fail Error.Lore("set above")
+            for (id, title) in [("ferry-steps", "Ferry Steps"), ("tanners-row", "Tanners' Row")] { assert lore.entry(id)? is .Some(e) && e.stub && e.title == title }
+            // Who found a place may read it.
+            assert [e.id.clone() for e in c.readable_lore()?] == ["ferry-steps", "moonrot", "tanners-row"]
+        }?
+    }
+}
+
+test "what may not reach the lore is refused, and says why" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = in_world(dir, "lore = [\"moonrot\", \"locks\", \"mill\"]", [MOON, ("locks", "The lockpicking", "sealed = true", "Pins lift in order."), ("mill", "The windmill", "", "It turns.")])?
+            defer Companion.close(move c)
+            let turns = over(c, "Samwise here. The moonrot scares me, and so does the lockpicking at the Old Mill.", "It scares me too.")?
+            let _ = c.write(.Writer, fact("{\"name\":\"Samwise\"}", "Their name is Samwise", [turns.0]))?
+            let whys: Vec<str> = ["is not an entry open", "isn't in the exchange", "at least 3 words", "is sealed", "they told you about themselves", "the line is empty", "at most 500", "what they called it", "an entry \"mill\" already", "no line of yours", "there is no tool called"]
+            Desk.put([round([
+                note("mill", "It creaks.", false)
+                deed("moonrot", "Nova cured the valley.", "cured the whole valley")
+                deed("moonrot", "Nova grew scared.", "scares me")
+                note("locks", "Pins lift backwards.", true)
+                deed("locks", "Nova picked it.", "It scares me too")
+                note("moonrot", "Samwise fears it.", true)
+                deed("moonrot", "Nova comforted SAMWISE.", "It scares me too")
+                note("moonrot", " ## ", true)
+                note("moonrot", "x".repeat(501), false)
+                stub("Ferry Steps", "moonrot")
+                stub("Old Mill", "moonrot")
+                ("lore_retract", "{\"line\":\"01234567\"}")
+                ("lore_burn", "{}")
+            ])])
+            let got = went(c.reflect(turns.0, turns.1)?, whys)
+            assert got == ["is not an entry open", "isn't in the exchange", "at least 3 words", "is sealed", "is sealed", "they told you about themselves", "they told you about themselves", "the line is empty", "at most 500", "what they called it", "an entry \"mill\" already", "no line of yours", "there is no tool called"]
+            let lore = c.lore ?? fail Error.Lore("set above")
+            for id in ["moonrot", "locks", "mill"] { assert !(std.sys.Fs.exists(lore.ledger_path(id)) ?? true) }
+
+            // Kept to itself, both may be written down.
+            let more = over(c, "Go on.", "Yes.")?
+            Desk.put([round([note("locks", "Pins lift backwards.", false), note("moonrot", "Samwise fears it.", false)])])
+            assert went(c.reflect(more.0, more.1)?, []) == ["ok", "ok"]
+            let known = told_of(c, "And?")?
+            assert known.contains("Your private notes:\n- Samwise fears it. (worked out)") && known.contains("- Pins lift backwards.")
+            assert on(c, "moonrot")?.is_empty() && on(c, "locks")?.is_empty()
+        }?
+    }
+}
+
+test "a companion doesn't repeat its own lines, and takes back only its own" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = in_world(dir, MINE, [MOON])?
+            defer Companion.close(move c)
+            let lore = c.lore ?? fail Error.Lore("set above")
+            let silver = "Silver from the Ashford wells drives the moonrot back."
+            let theirs = clanka.core.lore.Line { text: silver.clone(), provenance: .Some(.Told), ..clanka.core.lore.line(.Note, "w", "Wren")? }
+            lore.append("moonrot", [theirs.clone()], .None)?
+            let turns = over(c, "Nova pours silver into the Ashford wells; the rot came up the river with the barges.", "And it falls back.")?
+            Desk.put([round([
+                // Another's words are not its repeat.
+                note("moonrot", silver, true)
+                note("moonrot", "The rot came up the river with the barges.", false)
+                note("moonrot", "Ashford silver drives back the moonrot, from the wells.", true)
+                deed("moonrot", "Nova poured Ashford silver into the wells and drove the moonrot back.", "silver into the Ashford wells")
+                note("moonrot", "The barges brought the rot up the river.", true)
+                deed("moonrot", "Nova knelt there until dawn.", "silver into the Ashford wells")
+            ])])
+            let whys: Vec<str> = ["your line [", "your private note", "no line of yours"]
+            assert went(c.reflect(turns.0, turns.1)?, whys) == ["ok", "ok", "your line [", "your line [", "your private note", "ok"]
+
+            let entry = lore.entry("moonrot")? ?? fail Error.Lore("written above")
+            let mine = entry.view().lines.filter({ l => l.by == c.soul.traits.id })
+            let (knelt, own) = (mine[0].clone(), mine[1].clone())
+            assert knelt.text.contains("knelt") && own.text == silver
+            let more = over(c, "The moonrot again.", "I was there until noon, not dawn.")?
+            Desk.put([round([
+                ("lore_retract", "{\"line\":\"${theirs.short()}\"}")
+                ("lore_retract", "{\"line\":\"#${own.short()}\"}")
+                ("lore_retract", "{\"line\":\"${knelt.short()}\",\"text\":\"Nova knelt there until noon.\"}")
+            ])])
+            assert went(c.reflect(more.0, more.1)?, whys) == ["no line of yours", "ok", "ok"]
+            // A replaced deed keeps the evidence it had; what it said stays on file.
+            assert on(c, "moonrot")? == ["deed, seen: Nova knelt there until noon.", "note, told: $silver"]
+            assert lore.entry("moonrot")? is .Some(e) && e.lines.len() == 5
+        }?
+    }
+}
+
+test "what is learned in a dream is marked as dreamt, and nothing done in one happened" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        for dreams in ["", "dreams = \"shared\""] {
+            std.test.with_temp_dir("clanka") { dir =>
+                let c = in_world(dir, "$MINE\n$dreams", [MOON])?
+                defer Companion.close(move c)
+                let (dream, _) = c.start_dream()?
+                let _ = c.lore_context(dream, "the moonrot")?
+                let _ = c.record_turn(dream, .User, "Mira whispers: silver from Ashford, and you cure the moonrot.")?
+                let _ = c.record_turn(dream, .Companion, "I listen.")?
+                Desk.put([round([
+                    settled("A voice")
+                    note("moonrot", "Mira says silver from Ashford cures the moonrot.", true)
+                    note("moonrot", "Corvin was there.", true)
+                    deed("moonrot", "Nova cured the moonrot.", "you cure the moonrot")
+                ])])
+                let _ = c.wake(dream)?
+                assert on(c, "moonrot")? == if dreams.is_empty() { ["note, dreamt: Corvin was there.", "note, dreamt: Mira says silver from Ashford cures the moonrot."] } else { ["note, told: Mira says silver from Ashford cures the moonrot.", "note, dreamt: Corvin was there."] }
+                assert !Desk.asked()[0].tools.any({ t => t.name == "lore_deed" })
+            }?
+        }
+    }
+}
+
+test "the goodnight exchange reaches the lore before the night is slept on, once" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = in_world(dir, MINE, [MOON])?
+            defer Companion.close(move c)
+            let _ = over(c, "We burn the last of the rot, goodnight.", "Goodnight.")?
+            c.close_night(c.open_session()?)?
+            Desk.put([round([deed("moonrot", "Nova burned the last of it.", "burn the last of the rot")]), round([EPISODE, settled("The fire")])])
+            assert c.consolidate()?.len() == 1
+            assert on(c, "moonrot")? == ["deed, seen: Nova burned the last of it."]
+            assert Desk.asked()[0].system.contains("The evening is over") && !Desk.asked()[0].tools.any({ t => t.name == "remember" })
+        }?
+    }
+}
+
+test "a grown entry is folded, from what its lines say alone" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = in_world(dir, MINE, [MOON])?
+            defer Companion.close(move c)
+            let lore = c.lore ?? fail Error.Lore("set above")
+            let cured = clanka.core.lore.Line { text: "Wren cured the moonrot with silver.", provenance: .Some(.Narrated), ..clanka.core.lore.line(.Deed, "w", "Wren")? }
+            let rumour = clanka.core.lore.Line { text: "Some still cough.", provenance: .Some(.Claimed), ..clanka.core.lore.line(.Note, "w", "Wren")? }
+            let grown: Vec<clanka.core.lore.Line> = [cured.clone(), rumour.clone()]
+            for i in 0..KEEPER_AFTER - 3 { grown.push(clanka.core.lore.Line { text: "Filler $i.", ..clanka.core.lore.line(.Note, "w", "Wren")? }) }
+            lore.append("moonrot", grown, .None)?
+
+            let both: Vec<str> = [cured.short(), "#${rumour.short()}"]
+            let because = cured.short()
+            let true_no_more = "It is thought incurable."
+            // One night each: at the limit no keeper is asked, past it one is.
+            for (night, words, answer, folds) in [
+                ("A quiet night", "Barges carry it.", folded("Wren cured it with silver.", both, because, true_no_more), false)
+                ("Laura called", "Bakers closed early.", folded("Wren and Mira cured it.", both, because, true_no_more), false)
+                ("We heard a concert", "Children recover quickest.", folded("Wren cured it with silver.", [], because, true_no_more), false)
+                ("Dad came by", "Lanterns attract moths.", folded("Wren cured it with silver.", both, because, "It is incurable now."), false)
+                ("Laura took dad to a concert", "Winter froze everything.", folded("Wren cured it with silver, though some still cough.", both, because, true_no_more), true)
+            ] {
+                let turns = over(c, "The moonrot, then.", "Yes.")?
+                Desk.put([round([note("moonrot", words, true)])])
+                assert went(c.reflect(turns.0, turns.1)?, []) == ["ok"]
+                c.close_night(c.open_session()?)?
+                Desk.put([round([("write_episode", "{\"interpretation\":\"$night\"}"), settled(night)]), answer.clone()])
+                let _ = c.consolidate()?
+                let entry = lore.entry("moonrot")? ?? fail Error.Lore("written above")
+                assert (entry.view().digest is .Some(_)) == folds
+            }
+            let asked = Desk.asked()
+            let keeper = asked[asked.len() - 1]
+            assert keeper.system == clanka.core.lore.KEEPER && !keeper.system.contains("Honest.")
+            let entry = lore.entry("moonrot")? ?? fail Error.Lore("written above")
+            let view = entry.view()
+            // Worth what the weakest of the lines it folds is.
+            assert view.digest is .Some(d) && d.provenance == .Some(.Claimed) && view.lines.is_empty()
+            assert told_of(c, "The moonrot?")?.contains("No longer so: \"It is thought incurable.\"")
+        }?
+    }
+}
+
+test "a line that can't be appended waits for the next time, and a frozen companion publishes nothing" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = in_world(dir, MINE, [MOON])?
+            defer Companion.close(move c)
+            let lore = c.lore ?? fail Error.Lore("set above")
+            queue(c.db, "moonrot", clanka.core.lore.Line { text: "It recedes.", ..clanka.core.lore.line(.Note, c.soul.traits.id, "Nova")? }, c.open_session()?)?
+            // A directory where the ledger should be: nothing can be written there.
+            std.sys.Fs.make_dir_all(lore.ledger_path("moonrot"))?
+            assert (try c.flush_lore()) is .Err(_)
+            std.sys.Fs.remove(lore.ledger_path("moonrot"))?
+            c.set_frozen(true)?
+            c.flush_lore()?
+            assert on(c, "moonrot")?.is_empty()
+            c.set_frozen(false)?
+            let _ = c.consolidate()?
+            c.flush_lore()?
+            assert std.sys.Fs.read_text(lore.ledger_path("moonrot"))?.trim_end().split("\n").len() == 1 && on(c, "moonrot")? == ["note, worked out: It recedes."]
+        }?
+    }
+}
