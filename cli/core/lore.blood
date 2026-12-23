@@ -180,28 +180,28 @@ pub fn grants(grant: str, id: str) -> bool { if grant.ends_with("/") { id.starts
 
 priv fn wrong(why: str) -> clanka.core.Error { .Lore(why.clone()) }
 
-priv fn parse(id: str, path: str, file: str) -> Entry fails { clanka.core.Error } {
+priv fn parse(id: str, file: str) -> Entry fails { clanka.core.Error } {
     let unix = file.replace("\r\n", "\n")
-    if !unix.starts_with("+++\n") { fail wrong("$path: an entry must start with a `+++` frontmatter line") }
-    let (front, body) = clanka.core.text.frontmatter(unix) ?? fail wrong("$path: the frontmatter has no closing `+++` line")
+    if !unix.starts_with("+++\n") { fail wrong("an entry must start with a `+++` frontmatter line") }
+    let (front, body) = clanka.core.text.frontmatter(unix) ?? fail wrong("the frontmatter has no closing `+++` line")
     let table = try { toml.parse(front)? } catch {
-        toml.Error { line, msg, .. } => fail wrong("$path: frontmatter: line ${line + 1}: $msg")
+        toml.Error { line, msg, .. } => fail wrong("frontmatter: line ${line + 1}: $msg")
     }
     let entry = Entry { id: id.clone(), title: "", text: clanka.core.text.trim(body) }
     if table is .Table { entries } {
         for field in entries {
             match field.key {
-                "title" => entry.title = if field.value is .Str { v } { v.clone() } else { fail wrong("$path: frontmatter: `title` must be text") }
-                "aliases" => entry.aliases = texts(field.value) ?? fail wrong("$path: frontmatter: `aliases` must be a list of text")
-                "opens" => entry.opens = texts(field.value) ?? fail wrong("$path: frontmatter: `opens` must be a list of text")
-                "sealed" => entry.sealed = if field.value is .Bool { v } { v } else { fail wrong("$path: frontmatter: `sealed` must be true or false") }
-                _ => fail wrong("$path: frontmatter: unknown field `${field.key}`")
+                "title" => entry.title = if field.value is .Str { v } { v.clone() } else { fail wrong("frontmatter: `title` must be text") }
+                "aliases" => entry.aliases = texts(field.value) ?? fail wrong("frontmatter: `aliases` must be a list of text")
+                "opens" => entry.opens = texts(field.value) ?? fail wrong("frontmatter: `opens` must be a list of text")
+                "sealed" => entry.sealed = if field.value is .Bool { v } { v } else { fail wrong("frontmatter: `sealed` must be true or false") }
+                _ => fail wrong("frontmatter: unknown field `${field.key}`")
             }
         }
     }
-    if clanka.core.text.is_blank(entry.title) { fail wrong("$path: the frontmatter has no title") }
+    if clanka.core.text.is_blank(entry.title) { fail wrong("the frontmatter has no title") }
     for other in entry.opens {
-        if !valid_id(other) { fail wrong("$path: opens names ${std.json.encode(other)}, which is not an entry ID (segments of a-z, 0-9 and -)") }
+        if !valid_id(other) { fail wrong("opens names ${std.json.encode(other)}, which is not an entry ID (segments of a-z, 0-9 and -)") }
     }
     entry
 }
@@ -262,13 +262,51 @@ priv fn read(path: str) -> Option<str> needs { std.sys.Fs } fails { clanka.core.
     }
 }
 
+priv fn check_id(id: str) fails { clanka.core.Error } {
+    if !valid_id(id) { fail wrong("${std.json.encode(id)} is not an entry ID: segments of a-z, 0-9 and -, separated by /") }
+}
+
+/// An entry's file as it is, whether or not it parses: what an edit starts from.
+pub fn Lore.file(l: Lore, id: str) -> Option<str> needs { std.sys.Fs } fails { clanka.core.Error } {
+    check_id(id)?
+    read(l.entry_path(id))?
+}
+
+/// Writes an entry's file whole, for the user, once it parses.
+pub fn Lore.write(l: Lore, id: str, text: str) needs { std.sys.Fs, std.sys.Process } fails { clanka.core.Error } {
+    check_id(id)?
+    let _ = parse(id, text)?
+    let path = l.entry_path(id)
+    try { std.sys.Fs.make_dir_all(std.path.parent(path) ?? l.dir)? } catch {
+        e => fail clanka.core.Error.Io { path, why: e.kind.message() }
+    }
+    clanka.core.file.replace(path, text)?
+    l.commit("$id.md", "$id: text", .None)
+}
+
+/// Starts an entry: its file with the frontmatter, for the user to fill in. A
+/// stub a companion made keeps its title. Makes the directory a repository when
+/// git is here and it isn't one, and says whether it is one now.
+pub fn Lore.start(l: Lore, id: str, title: Option<str>) -> bool needs { std.sys.Fs, std.sys.Process } fails { clanka.core.Error } {
+    if l.file(id)? is .Some(_) { fail wrong("${l.entry_path(id)} exists already; edit it with `clanka lore edit $id`") }
+    let stub = l.entry(id)?
+    let named = title ?? if stub is .Some(e) { e.title.clone() } else { id[directory(id).len()..].clone().replace("-", " ") }
+    try { std.sys.Fs.make_dir_all(l.dir)? } catch { e => fail clanka.core.Error.Io { path: l.dir.clone(), why: e.kind.message() } }
+    let kept = l.is_repository() || l.git([], ["init", "-q"])
+    l.write(id, "+++\ntitle = ${toml.format_toml_string(named)}\naliases = []\n+++\n\n")?
+    kept
+}
+
 /// An entry with its ledger, or none when there is neither file.
 pub fn Lore.entry(l: Lore, id: str) -> Option<Entry> needs { std.sys.Fs } fails { clanka.core.Error } {
     if !valid_id(id) { return .None }
     let (lines, bad_lines) = l.ledger(id)?
     let path = l.entry_path(id)
     let entry = if read(path)? is .Some(file) {
-        parse(id, path, file)?
+        try { parse(id, file)? } catch {
+            clanka.core.Error.Lore(why) => fail wrong("$path: $why")
+            e => fail e
+        }
     } else if lines.find({ line => line.kind == .Stub }) is .Some(stub) {
         Entry { id: id.clone(), title: stub.text.clone(), stub: true }
     } else {
@@ -299,7 +337,7 @@ priv fn Lore.ledger(l: Lore, id: str) -> (Vec<Line>, u64) needs { std.sys.Fs } f
 /// then commits the ledger when the directory is a git repository. `author` is
 /// a companion's name and ID; with none, it is whoever git says the user is.
 pub fn Lore.append(l: Lore, id: str, lines: Vec<Line>, author: Option<(str, str)>) needs { std.sys.Fs, std.sys.Process } fails { clanka.core.Error } {
-    if !valid_id(id) { fail wrong("${std.json.encode(id)} is not an entry ID") }
+    check_id(id)?
     if lines.is_empty() { return }
     let path = l.ledger_path(id)
     try { add(path, std.text.join(["${line.encode()}\n" for line in lines], ""))? } catch {
@@ -322,10 +360,15 @@ priv fn add(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError }
     std.sys.Fs.sync(file, .Stable)?
 }
 
+priv fn Lore.is_repository(l: Lore) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(std.path.join(l.dir, ".git")) ?? false }
+
+/// Whether changes are kept on record: it is a repository, and git is here.
+pub fn Lore.has_git(l: Lore) -> bool needs { std.sys.Fs, std.sys.Process } { l.is_repository() && l.git([], ["--version"]) }
+
 /// Commits `file` alone: never what else the user has staged or changed. When
 /// there is no git, or it refuses, nothing happens: the files are what counts.
 priv fn Lore.commit(l: Lore, file: str, message: str, author: Option<(str, str)>) needs { std.sys.Fs, std.sys.Process } {
-    if !(std.sys.Fs.exists(std.path.join(l.dir, ".git")) ?? false) { return }
+    if !l.is_repository() { return }
     let who: Vec<str> = []
     if author is .Some((name, id)) {
         for role in ["AUTHOR", "COMMITTER"] {
@@ -354,10 +397,39 @@ priv fn Lore.git(l: Lore, set: Vec<str>, args: Vec<str>) -> bool needs { std.sys
 pub fn Lore.strike(l: Lore, id: str, reference: str) -> Line needs { clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process } fails { clanka.core.Error } {
     let entry = l.entry(id)? ?? fail wrong("there is no entry ${std.json.encode(id)}")
     let target = entry.line(reference)?
+    l.append(id, [struck(target)?], .None)?
+    target
+}
+
+/// Strikes everything the companion `by` added at `since` or later, in every
+/// entry, and says how many lines that was. A line a digest folded goes too:
+/// it would be back once the digest is struck.
+pub fn Lore.strike_by(l: Lore, by: str, since: i64) -> u64 needs { clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process } fails { clanka.core.Error } {
+    let all: Vec<(str, Vec<Line>)> = []
+    // Every entry is read before anything is struck.
+    for id in l.ids()? {
+        let .Some(entry) = l.entry(id)? else { continue }
+        let strikes: Vec<Line> = []
+        for one in entry.standing() { if one.by == by && one.at >= since { strikes.push(struck(one)?) } }
+        all.push((id.clone(), strikes))
+    }
+    let done: u64 = 0
+    for (id, strikes) in all {
+        l.append(id, strikes, .None)?
+        done += strikes.len()
+    }
+    done
+}
+
+priv fn struck(target: Line) -> Line needs { clanka.core.Now, clanka.core.Seeds } fails { clanka.core.Error } {
     let strike = line(.Strike, USER, "")?
     strike.line = .Some(target.id.clone())
-    l.append(id, [strike], .None)?
-    target
+    strike
+}
+
+/// The files no entry can be read from: their name is no entry ID.
+pub fn Lore.unread(l: Lore) -> Vec<str> needs { std.sys.Fs } fails { clanka.core.Error } {
+    [std.path.join(l.dir, file) for file in l.files()? if !valid_id(id_of(file))]
 }
 
 /// What is wrong, and the entries it is about.
@@ -428,11 +500,9 @@ pub struct View {
     pub lines: Vec<Line>
 }
 
-/// What stands of the ledger: the user's strikes hide a line, a writer's
-/// retraction or replacement hides their own, the newest digest folds
-/// everything before it, and an anchored deed stands over the sentence it
-/// changed until the user rewrites that sentence.
-pub fn Entry.view(e: Entry) -> View {
+/// What was said and not taken back, folded or not: the user's strikes hide a
+/// line, and a writer's retraction or replacement hides their own.
+pub fn Entry.standing(e: Entry) -> Vec<Line> {
     let gone: Vec<str> = []
     for l in e.lines {
         let about = if l.kind == .Strike || l.kind == .Retract { l.line } else { l.replaces }
@@ -440,7 +510,14 @@ pub fn Entry.view(e: Entry) -> View {
         let own = e.lines.find({ other => other.id == target }) is .Some(old) && old.by == l.by
         if if l.kind == .Strike { l.by == USER } else { own } { gone.push(target.clone()) }
     }
-    let standing = e.lines.filter({ l => l.kind.says() && !gone.contains(l.id) })
+    e.lines.filter({ l => l.kind.says() && !gone.contains(l.id) })
+}
+
+/// What stands of the ledger as a reader sees it: the newest digest folds
+/// everything before it, and an anchored deed stands over the sentence it
+/// changed until the user rewrites that sentence.
+pub fn Entry.view(e: Entry) -> View {
+    let standing = e.standing()
     let anchored: Vec<(Line, str)> = []
     let digest: Option<Line> = .None
     let lines: Vec<Line> = []

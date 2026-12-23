@@ -31,26 +31,6 @@ test "a fork changes only the ID in the frontmatter" {
     assert (try with_id(text, NEW, OLD)) is .Err(_)
 }
 
-test "a replaced file keeps its permissions, and a link to it stays one" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv } {
-        std.test.with_temp_dir("clanka") { dir =>
-            let file = std.path.join(dir, "real.md")
-            let link = std.path.join(dir, "link.md")
-            std.sys.write_text(file, "old and longer")?
-            {
-                let fd = std.sys.Fs.open(file, .ReadWrite)?
-                defer std.sys.close_quiet(move fd)
-                std.sys.set_file_mode(fd, 0o600)?
-            }
-            std.sys.Fs.symlink(file, link)?
-            replace(link, "new")?
-            assert std.sys.Fs.read_text(file)? == "new" && std.sys.Fs.stat(file)?.mode.to_u32() & 0o777 == 0o600
-            assert std.sys.Fs.lstat(link)?.kind is .Symlink
-            assert std.sys.Fs.list(dir)?.len() == 2
-        }?
-    }
-}
-
 test "a reply without its code fence" {
     for (said, kept) in [("```markdown\n# Mara\n\nHi.\n```", "# Mara\n\nHi."), (" plain ", "plain"), ("```\nopen", "open"), ("```", ""), ("```\n```", "")] { assert unfenced(said) == kept }
 }

@@ -112,22 +112,6 @@ pub fn with_id(text: str, old: str, new: str) -> str fails { clanka.core.Error }
     changed
 }
 
-/// Replaces a file whole and keeps its permissions, so a reader never sees half
-/// of it. A link stays a link to the file it names.
-pub fn replace(path: str, text: str) needs { std.sys.Fs } fails { clanka.core.Error } {
-    try {
-        let real = std.path.resolve(path)?
-        let mode = std.sys.Fs.stat(real)?.mode
-        let file = std.sys.AtomicFile.create(real, mode.to_u32() & 0o7777)?
-        let wrote = try file.write_all(std.bytes.of_str(text).view_of())
-        if wrote is .Err(e) {
-            std.sys.AtomicFile.abort(move file)
-            fail e
-        }
-        std.sys.AtomicFile.commit(move file)?
-    } catch { e => fail clanka.core.Error.Io { path: path.clone(), why: e.kind.message() } }
-}
-
 /// A model's reply without a Markdown code fence around it, if it added one.
 pub fn unfenced(text: str) -> str {
     let s = clanka.core.text.trim(text)

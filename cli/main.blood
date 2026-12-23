@@ -259,7 +259,7 @@ priv fn run_doctor(mut t: clanka.term.Term, command: Doctor) needs { clanka.term
     }
 }
 
-priv fn run_lore(mut t: clanka.term.Term, command: Lore) -> bool needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+priv fn run_lore(mut t: clanka.term.Term, command: Lore) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
     match command {
         .New { id, title } => clanka.lore.start(mut t, id, title)?
         .Edit(id) => clanka.lore.edit(mut t, id)?

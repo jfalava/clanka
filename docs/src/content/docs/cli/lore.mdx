@@ -47,8 +47,9 @@ clanka lore edit <id>
 ```
 
 Opens the entry in `$VISUAL` or `$EDITOR`. It is written back only when its
-frontmatter parses; otherwise the entry is unchanged and your edit is kept in
-a temporary file, whose path is printed.
+frontmatter parses and nobody changed the entry meanwhile; otherwise the entry
+is unchanged and your edit is kept in a temporary file, whose path is printed.
+An entry whose frontmatter is broken opens too, to be mended.
 
 ## set
 
@@ -125,7 +126,8 @@ clanka lore strike --by <soul> --since <when>
 
 Hides a companion's line from every reader: one line, or with `--by`
 everything one companion added since a time (`45m`, `6h`, `2d` ago, or a UTC
-time). The line stays in the ledger, with your strike after it. `/lore
+time), the lines a digest has folded since included. The line stays in the
+ledger, with your strike after it. `/lore
 strike <id> <line>` does the same from `clanka chat` and Hermes.
 
 ## redigest
@@ -138,4 +140,5 @@ Folds an entry's lines into a new digest now, on a companion's
 [model](/configuration/#model). The keeper does this on its own after a
 night once an entry has more than 20 lines since its last digest. The digest
 is written in no companion's voice and checked like the keeper's: every name
-and number in it must be in the entry or a line it cites.
+and number in it must be in the entry or a line it cites. When none is
+written, it says why.

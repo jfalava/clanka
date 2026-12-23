@@ -248,7 +248,7 @@ test "a line that can't be appended waits for the next time, and a frozen compan
             let c = in_world(dir, MINE, [MOON])?
             defer Companion.close(move c)
             let lore = c.lore ?? fail Error.Lore("set above")
-            queue(c.db, "moonrot", clanka.core.lore.Line { text: "It recedes.", ..clanka.core.lore.line(.Note, c.soul.traits.id, "Nova")? }, c.open_session()?)?
+            queue(c.db, "moonrot", clanka.core.lore.Line { text: "It recedes.", ..clanka.core.lore.line(.Note, c.soul.traits.id, "Nova")? }, .Some(c.open_session()?))?
             // A directory where the ledger should be: nothing can be written there.
             std.sys.Fs.make_dir_all(lore.ledger_path("moonrot"))?
             assert (try c.flush_lore()) is .Err(_)
@@ -260,6 +260,53 @@ test "a line that can't be appended waits for the next time, and a frozen compan
             let _ = c.consolidate()?
             c.flush_lore()?
             assert std.sys.Fs.read_text(lore.ledger_path("moonrot"))?.trim_end().split("\n").len() == 1 && on(c, "moonrot")? == ["note, worked out: It recedes."]
+        }?
+    }
+}
+
+test "a note is forgotten once, and what it released stays" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = in_world(dir, "lore = [\"moonrot\", \"mill\"]", [MOON, ("mill", "The windmill", "", "It turns.")])?
+            defer Companion.close(move c)
+            let turns = over(c, "The moonrot reached the windmill.", "It did.")?
+            Desk.put([round([note("moonrot", "Barges carry it.", false), note("mill", "Its sails stopped.", true)])])
+            assert went(c.reflect(turns.0, turns.1)?, []) == ["ok", "ok"]
+            let notes = c.lore_notes(.None)?
+            assert [n.entry.clone() for n in notes] == ["mill", "moonrot"] && notes[0].released is .Some(_) && notes[1].released is .None
+            assert [n.text.clone() for n in c.lore_notes(.Some("moonrot"))?] == ["Barges carry it."] && c.lore_notes(.Some("nowhere"))?.is_empty()
+
+            c.set_frozen(true)?
+            assert (try c.forget_lore_note(notes[0].id)) is .Err(.Frozen)
+            c.set_frozen(false)?
+            assert c.forget_lore_note(notes[0].id)?.text == "Its sails stopped."
+            assert (try c.forget_lore_note(notes[0].id)) is .Err(_) && c.lore_notes(.None)?.len() == 1 && on(c, "mill")?.len() == 1
+        }?
+    }
+}
+
+test "a digest is written when asked for, however few the lines, or says why not" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = in_world(dir, MINE, [MOON, ("locks", "The lockpicking", "sealed = true", "Pins lift.")])?
+            defer Companion.close(move c)
+            let lore = c.lore ?? fail Error.Lore("set above")
+            let cured = clanka.core.lore.Line { text: "Wren cured the moonrot with silver.", provenance: .Some(.Narrated), ..clanka.core.lore.line(.Deed, "w", "Wren")? }
+            for (id, why) in [("moonrot", "no lines to fold"), ("locks", "is sealed")] { assert c.redigest(id)? is .Some(said) && said.contains(why) }
+            assert (try c.redigest("nowhere")) is .Err(_)
+            lore.append("moonrot", [cured.clone()], .None)?
+            c.set_frozen(true)?
+            assert (try c.redigest("moonrot")) is .Err(.Frozen)
+            c.set_frozen(false)?
+            // Nobody was asked for one that could not be kept.
+            assert Desk.asked().is_empty()
+
+            Desk.put([folded("Mira cured it.", [cured.short()], cured.short(), "It is thought incurable."), round([])])
+            assert c.redigest("moonrot")? is .Some(said) && said.contains("Mira appear in no cited line")
+            // No conversation is open, and none is started for it.
+            Desk.put([folded("Wren cured it.", [cured.short()], cured.short(), "It is thought incurable.")])
+            assert c.redigest("moonrot")? is .None && lore.entry("moonrot")? is .Some(e) && e.view().digest is .Some(d) && d.text == "Wren cured it."
+            assert c.session_in_progress()? is .None
         }?
     }
 }

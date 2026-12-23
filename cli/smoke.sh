@@ -32,6 +32,13 @@ says "Nothing left to do" tidy
 says "Write the entry: " lore new moonrot --title "The moonrot"
 says "moonrot: The moonrot (0 lines standing)" lore list
 says "# The moonrot (moonrot)" lore show moonrot
+says "1 entries, all well." lore lint
+printf '+++\ntitle = "The rot"\n+++\nIt spreads.\n' >"$CLANKA_HOME/rot.md"
+says "Wrote " lore set moonrot --file "$CLANKA_HOME/rot.md"
+export VISUAL="printf 'By river.' >>"
+says "Wrote " lore edit moonrot
+says "By river." lore show moonrot
+fails 1 "has no line" lore strike moonrot 01234567
 says "[lore]" help
 printf '+++\nbroken' >"$CLANKA_HOME/config/souls/bad.md"
 says "does not load: invalid soul" list
@@ -42,6 +49,10 @@ nova=$CLANKA_HOME/config/souls/nova.md
 printf '+++\nid = "01a2a373-c7cc-777e-9839-af5727d68623"\nname = "Nova"\ncontrariness = 0.6\npersistence = 0.7\ntime_sense = true\nrecall_window = 2\ndrift = 0.4\ntired_at = 0.7\nsleep_at = 0.9\npushback_window = 20\ndoctor_token = "5f1c0e2a9b7d4c3e8a6f"\n+++\nHonest.\n' >"$nova"
 says "af5727d68623, never opened" list
 says "Memories (0):" memories "$nova"
+says "keeps no notes on that" lore notes "$nova"
+fails 1 "has no note 1" lore forget "$nova" 1
+says "Struck 0 lines Nova added." lore strike --by "$nova" --since 1d
+fails 1 "no companion model configured" lore redigest "$nova" moonrot
 says "MB of memory" list
 fails 1 "freeze first" doctor rollback "$nova" --to 1h
 says "Frozen" doctor freeze "$nova"
@@ -86,6 +97,6 @@ fails 2 "unrecognized subcommand" nope
 fails 1 "invalid soul" chat "$CLANKA_HOME/config/souls/bad.md"
 fails 2 "--budget" chat --budget lots "$CLANKA_HOME/config/souls/bad.md"
 says "Talk with a companion in the terminal" help chat
-# What the runs above left in the log.
-says "lore new 2" diagnostics
+# The engine runs what is still its own.
+says "tidy" diagnostics
 echo "clanka and its engine work together"

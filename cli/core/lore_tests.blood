@@ -124,3 +124,39 @@ test "lines are appended after one cut short, and committed as the companion's w
         }?
     }
 }
+
+test "an entry is started once, under a stub's own name, and written only when it parses" {
+    provide { std.sys.Host, clanka.core.Now.Ticks, clanka.core.Seeds.Live } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let l = Lore { dir: std.path.join(dir, "new/lore"), tokens: TOKENS }
+            put(l, "city/gone.ledger.jsonl", Line { text: "The \"Gone\"", ..said(1, .Stub, "w", "") }.encode())?
+            assert !l.has_git() && l.start("city/gone", .None)? && l.start("city/old-mill", .None)? && l.start("mill", .Some("Mill"))? && l.has_git()
+            for (id, title) in [("city/gone", "The \"Gone\""), ("city/old-mill", "old mill"), ("mill", "Mill")] { assert l.entry(id)? is .Some(e) && e.title == title && !e.stub }
+            assert (try l.start("mill", .Some("Again"))) is .Err(e) && e.message().contains("lore edit mill")
+            assert (try l.start("Mill", .None)) is .Err(_) && (try l.write("../x", MOONROT)) is .Err(_) && (try l.file("../lore/mill")) is .Err(_)
+
+            l.write("mill", MOONROT)?
+            assert (try l.write("mill", "no frontmatter")) is .Err(_) && l.file("mill")? == .Some(MOONROT)
+            assert git(l.dir, ["log", "--format=%s", "--name-only", "-n", "1"])? == "mill: text\n\nmill.md\n"
+            // One that doesn't parse can still be read, to be mended.
+            put(l, "mill.md", "+++\nbroken")?
+            assert l.file("mill")? == .Some("+++\nbroken") && (try l.entry("mill")) is .Err(e) && e.message().contains("mill.md: ")
+        }?
+    }
+}
+
+test "everything one companion added since a time is struck, what a digest folded with it" {
+    provide { std.sys.Host, clanka.core.Now.Ticks, clanka.core.Seeds.Live } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let l = Lore { dir: dir.clone(), tokens: TOKENS }
+            put(l, "moonrot.md", MOONROT)?
+            put(l, "mill.md", MOONROT.replace("rot", "mill"))?
+            l.append("moonrot", [said(1, .Note, "w", "before"), said(2, .Deed, "w", "folded"), said(3, .Note, "n", "another's"), said(4, .Digest, "w", "all of it"), said(5, .Note, "w", "after")], .None)?
+            l.append("mill", [said(6, .Note, "w", "elsewhere")], .None)?
+            assert l.strike_by("w", 2)? == 4
+            assert l.entry("moonrot")? is .Some(e) && [s.text.clone() for s in e.view().lines] == ["another's", "before"] && e.view().digest is .None
+            assert l.entry("mill")? is .Some(m) && m.view().lines.is_empty()
+            assert l.strike_by("w", 2)? == 0
+        }?
+    }
+}

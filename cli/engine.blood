@@ -150,13 +150,3 @@ pub fn become(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, 
         std.os.Errno { code } => fail failed("starting $program: ${std.sys.io_of(code, program).kind.message()}")
     }
 }
-
-/// The companion of the soul.md the engine was opened for, which must load.
-pub fn Link.companion(mut link: Link, mut t: clanka.term.Term, soul: str) -> clanka.Who needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { Failed } {
-    link.greet(mut t)?
-    let listed = link.ask<Vec<clanka.wire.Listed>>(mut t, "list", "{}")?
-    if listed.is_empty() { fail failed("$soul is not a companion here") }
-    let first = listed[0].clone()
-    if first.error is .Some(why) { fail failed(why) }
-    clanka.Who { id: (first.id ?? "").clone(), name: (first.name ?? "").clone(), soul: soul.clone() }
-}

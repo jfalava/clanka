@@ -1,0 +1,21 @@
+namespace clanka.core.file
+
+/// Puts a file there whole, so a reader never sees half of it. One that is there
+/// keeps its permissions, and a link stays a link to the file it names.
+pub fn replace(path: str, text: str) needs { std.sys.Fs } fails { clanka.core.Error } {
+    try {
+        let real = path.clone()
+        let mode: u32 = 0o644
+        if std.sys.Fs.exists(path)? {
+            real = std.path.resolve(path)?
+            mode = std.sys.Fs.stat(real)?.mode.to_u32() & 0o7777
+        }
+        let file = std.sys.AtomicFile.create(real, mode)?
+        let wrote = try file.write_all(std.bytes.of_str(text).view_of())
+        if wrote is .Err(e) {
+            std.sys.AtomicFile.abort(move file)
+            fail e
+        }
+        std.sys.AtomicFile.commit(move file)?
+    } catch { e => fail clanka.core.Error.Io { path: path.clone(), why: e.kind.message() } }
+}

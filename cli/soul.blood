@@ -86,7 +86,7 @@ pub fn fork(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine, cla
     let new = clanka.done(try new_id())?
     let forked = clanka.done(try with_id(text, old, new))?
     clanka.done(try c.archive())?
-    clanka.done(try replace(soul, forked))?
+    clanka.done(try clanka.core.file.replace(soul, forked))?
     t.success("Forked $soul: $old is archived and read-only, and the soul.md now starts $new with no memories. Restart anything that has it open.")
 }
 

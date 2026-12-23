@@ -2,17 +2,6 @@ namespace clanka
 
 // What every command shares.
 
-/// The companion a command is about.
-pub struct Who {
-    pub id: str
-    pub name: str
-    /// Its soul.md, as it was typed.
-    pub soul: str
-}
-
-/// `{"companion":…}` with `more` after it: `,"ids":[3]` or nothing.
-pub fn Who.params(w: Who, more: str) -> str { "{\"companion\":${quoted(w.id)}$more}" }
-
 pub fn quoted(text: str) -> str { std.json.encode(text) }
 
 pub fn read_file(path: str) -> str needs { std.sys.Fs } fails { clanka.engine.Failed } {
@@ -65,8 +54,6 @@ pub fn numbered(ids: Vec<i64>) -> str {
     for id in ids { each.push("#$id") }
     std.text.join(each, ", ")
 }
-
-pub fn json_ids(ids: Vec<i64>) -> str { std.json.encode(ids) }
 
 /// JSON as a person reads it, two spaces a level.
 pub fn pretty(json: str) -> str { std.json.format_pretty(json) ?? json.clone() }

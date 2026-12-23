@@ -117,7 +117,7 @@ priv fn Companion.lore_note(c: Companion, id: str, words: str, release: bool, he
     defer c.db.settle()
     ensure_writable(c.db, c.soul.hash, .Writer)?
     let _ = run(c.db, "INSERT INTO lore_notes (entry, text, provenance, session_id, released_line, created_at) VALUES (?, ?, ?, ?, ?, ?)", [clanka.db.text(entry.id), clanka.db.text(said), clanka.db.text(from.text()), .Int(heard.session), if release { clanka.db.text(line.id) } else { clanka.db.Value.Null }, .Int(line.at)])?
-    if release { queue(c.db, entry.id, line, heard.session)? }
+    if release { queue(c.db, entry.id, line, .Some(heard.session))? }
     commit(c.db)?
     if !release { return "private note kept on ${entry.id}, ${from.label()}" }
     let _ = try c.flush_lore()
@@ -137,7 +137,7 @@ priv fn Companion.lore_deed(c: Companion, id: str, words: str, quote: str, heard
     }
     let line = c.own_line(.Deed, said)?
     line.provenance = .Some(from)
-    c.publish(entry.id, line, heard.session)?
+    c.publish(entry.id, line, .Some(heard.session))?
     "deed [${line.short()}] recorded on ${entry.id}, ${from.label()}"
 }
 
@@ -152,7 +152,7 @@ priv fn Companion.lore_retract(c: Companion, reference: str, words: str, heard: 
     if clanka.core.text.is_blank(words) {
         let line = c.own_line(.Retract, "")?
         line.line = .Some(old.id.clone())
-        c.publish(entry.id, line, heard.session)?
+        c.publish(entry.id, line, .Some(heard.session))?
         return "line [${old.short()}] withdrawn"
     }
     let said = clanka.core.lore.one_line(words, LINE_CHARS)?
@@ -161,7 +161,7 @@ priv fn Companion.lore_retract(c: Companion, reference: str, words: str, heard: 
     line.replaces = .Some(old.id.clone())
     // A replaced deed keeps the evidence it had; a note is checked again.
     line.provenance = if old.kind == .Deed { old.provenance } else if clanka.core.lore.is_told(said, c.soul.traits.name, [heard.user.clone(), entry.text.clone()]) { .Some(.Told) } else { .Some(.WorkedOut) }
-    c.publish(entry.id, line, heard.session)?
+    c.publish(entry.id, line, .Some(heard.session))?
     "line [${old.short()}] replaced by [${line.short()}]"
 }
 
@@ -183,12 +183,12 @@ priv fn Companion.lore_stub(c: Companion, title: str, near: str, heard: Heard) -
     let id = "$dir$slug"
     let line = c.own_line(.Stub, named)?
     let _ = run(c.db, "INSERT OR IGNORE INTO lore_earned (entry, via, earned_at) VALUES (?, 'stub', ?)", [clanka.db.text(id), .Int(line.at)])?
-    c.publish(id, line, heard.session)?
+    c.publish(id, line, .Some(heard.session))?
     "new entry $id: nobody has written it yet"
 }
 
 /// Queues a line for the entry's ledger and appends what is queued.
-priv fn Companion.publish(c: Companion, entry: str, line: clanka.core.lore.Line, session: i64) needs { Now, std.sys.Fs, std.sys.Process } fails { Error } {
+priv fn Companion.publish(c: Companion, entry: str, line: clanka.core.lore.Line, session: Option<i64>) needs { Now, std.sys.Fs, std.sys.Process } fails { Error } {
     begin(c.db)?
     defer c.db.settle()
     ensure_writable(c.db, c.soul.hash, .Writer)?
@@ -198,8 +198,8 @@ priv fn Companion.publish(c: Companion, entry: str, line: clanka.core.lore.Line,
     let _ = try c.flush_lore()
 }
 
-priv fn queue(db: clanka.db.Db, entry: str, line: clanka.core.lore.Line, session: i64) needs { std.sys.Fs } fails { Error } {
-    let _ = run(db, "INSERT INTO lore_outbox (entry, kind, line, session_id, created_at) VALUES (?, ?, ?, ?, ?)", [clanka.db.text(entry), clanka.db.text(line.kind.text()), clanka.db.text(line.encode()), .Int(session), .Int(line.at)])?
+priv fn queue(db: clanka.db.Db, entry: str, line: clanka.core.lore.Line, session: Option<i64>) needs { std.sys.Fs } fails { Error } {
+    let _ = run(db, "INSERT INTO lore_outbox (entry, kind, line, session_id, created_at) VALUES (?, ?, ?, ?, ?)", [clanka.db.text(entry), clanka.db.text(line.kind.text()), clanka.db.text(line.encode()), clanka.db.int_or_null(session), .Int(line.at)])?
 }
 
 /// Appends the lines the companion queued to their ledgers. A frozen companion
@@ -225,6 +225,40 @@ pub fn Companion.flush_lore(c: Companion) needs { Now, std.sys.Fs, std.sys.Proce
     }
 }
 
+/// Something a companion wrote down about an entry.
+pub struct LoreNote {
+    pub id: i64
+    pub entry: str
+    pub text: str
+    pub provenance: clanka.core.lore.Provenance
+    /// The ledger line that shares it; none for one it keeps to itself.
+    pub released: Option<str>
+}
+
+/// The companion's notes, newest first, on one entry or on all of them.
+pub fn Companion.lore_notes(c: Companion, entry: Option<str>) -> Vec<LoreNote> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<LoreNote> = []
+    for r in rows(c.db, "SELECT id, entry, text, provenance, released_line FROM lore_notes ORDER BY id DESC", [])? {
+        let about = text(r, 1)?
+        if entry is .Some(id) { if about != id { continue } }
+        out.push(LoreNote { id: int(r, 0)?, entry: about, text: text(r, 2)?, provenance: clanka.core.lore.provenance(text(r, 3)?) ?? .WorkedOut, released: opt_text(r, 4)? })
+    }
+    out
+}
+
+/// Deletes one note for the user, the only way one goes. What it released
+/// stays in the ledger, where they strike it.
+pub fn Companion.forget_lore_note(c: Companion, id: i64) -> LoreNote needs { Now, std.sys.Fs } fails { Error } {
+    begin(c.db)?
+    defer c.db.settle()
+    ensure_writable(c.db, c.soul.hash, .Cli)?
+    let note = c.lore_notes(.None)?.find({ n => n.id == id }) ?? fail Error.Lore("${c.soul.traits.name} has no note $id; `clanka lore notes` lists them")
+    let _ = run(c.db, "DELETE FROM lore_notes WHERE id = ?", [.Int(id)])?
+    log(c.db, "cli", "lore_forget", "lore_note", .Some(id), "{\"entry\":${std.json.encode(note.entry)}}", Now.ms())?
+    commit(c.db)?
+    note
+}
+
 /// The keeper: after a night is slept on, each entry the companion added to in
 /// it and that has more than KEEPER_AFTER lines since its last digest gets a new
 /// one, written without the persona. A refused digest changes nothing.
@@ -232,18 +266,37 @@ pub fn Companion.keep_lore(c: Companion, session: i64) needs { Llm, Now, Seeds, 
     let .Some(lore) = c.lore else { return }
     for r in rows(c.db, "SELECT DISTINCT entry FROM lore_outbox WHERE session_id = ? ORDER BY entry", [.Int(session)])? {
         let .Some(entry) = lore.entry(text(r, 0)?)? else { continue }
-        let view = entry.view()
-        if entry.sealed || view.lines.len() <= KEEPER_AFTER { continue }
-        let earlier = if view.digest is .Some(d) { "\n\nThe digest so far:\n${d.text}" } else { "" }
-        let listed = ["[${l.short()}] ${if l.kind == .Deed { "Deed" } else { "Note" }} by ${l.name} (${l.weight().label()}): ${l.text}" for l in view.lines]
-        let prompt = "The entry ${entry.title} (${entry.id}), as its author wrote it:\n${entry.text}$earlier\n\nLines added since:\n${std.text.join(listed, "\n")}"
-        let _ = tool_loop(clanka.core.lore.KEEPER, prompt, [clanka.core.lore.digest_tool()], 1, [], { call => try c.fold(call, entry, view, session) })?
+        if entry.sealed || entry.view().lines.len() <= KEEPER_AFTER { continue }
+        let _ = c.digest(entry, .Some(session))?
     }
+}
+
+/// Folds an entry's lines into a new digest now, however few they are. Answers
+/// why there is none when none was written.
+pub fn Companion.redigest(c: Companion, id: str) -> Option<str> needs { Llm, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
+    let lore = c.lore ?? fail Error.Lore("no lore is set up here")
+    let entry = lore.entry(id)? ?? fail Error.Lore("there is no entry ${std.json.encode(id)}")
+    if entry.sealed { return .Some("$id is sealed") }
+    if entry.view().lines.is_empty() { return .Some("$id has no lines to fold") }
+    // Before the model is asked for one that could not be kept.
+    ensure_writable(c.db, c.soul.hash, .Writer)?
+    let calls = c.digest(entry, .None)?.calls
+    if calls.any({ o => o.ok }) { return .None }
+    .Some(if calls.is_empty() { "the model wrote none" } else { "the model's was refused: ${calls[calls.len() - 1].result.strip_prefix("error: ") ?? ""}" })
+}
+
+/// Asks the keeper for a digest of the lines after the last one.
+priv fn Companion.digest(c: Companion, entry: clanka.core.lore.Entry, session: Option<i64>) -> Reflection needs { Llm, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
+    let view = entry.view()
+    let earlier = if view.digest is .Some(d) { "\n\nThe digest so far:\n${d.text}" } else { "" }
+    let listed = ["[${l.short()}] ${if l.kind == .Deed { "Deed" } else { "Note" }} by ${l.name} (${l.weight().label()}): ${l.text}" for l in view.lines]
+    let prompt = "The entry ${entry.title} (${entry.id}), as its author wrote it:\n${entry.text}$earlier\n\nLines added since:\n${std.text.join(listed, "\n")}"
+    tool_loop(clanka.core.lore.KEEPER, prompt, [clanka.core.lore.digest_tool()], 1, [], { call => try c.fold(call, entry, view, session) })?
 }
 
 /// Runs the keeper's `digest` call: the lines of `view` folded into one, which
 /// may name nothing that isn't in the entry or in a line it cites.
-priv fn Companion.fold(c: Companion, call: Call, entry: clanka.core.lore.Entry, view: clanka.core.lore.View, session: i64) -> str needs { Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
+priv fn Companion.fold(c: Companion, call: Call, entry: clanka.core.lore.Entry, view: clanka.core.lore.View, session: Option<i64>) -> str needs { Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
     if call.name != "digest" { fail invalid("there is no tool called ${std.json.encode(call.name)}") }
     let a = arguments(call)?
     let cites = a.texts("cites")?

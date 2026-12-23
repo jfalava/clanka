@@ -49,9 +49,6 @@ pub struct Lint {
 }
 
 @derive(std.Json)
-pub struct FileText { pub path: str, pub text: str, pub hash: str }
-
-@derive(std.Json)
 pub struct TidyHead { pub kind: str, pub name: str = "", pub soul: str = "", pub dir: str = "" }
 
 /// A chore of any kind: `chore` names it and says which of the rest it has.
@@ -87,72 +84,3 @@ pub struct ModelFetched { pub model: str, pub dir: str }
 
 @derive(std.Json)
 pub struct GatewayRestarted { pub restarted: Vec<str> }
-
-@derive(std.Json)
-pub struct LoreListed {
-    pub id: str
-    pub title: Option<str> = .None
-    pub standing: u64
-    pub stub: bool
-    pub sealed: bool
-    pub error: Option<str> = .None
-}
-
-@derive(std.Json)
-pub struct LoreIndex { pub dir: str, pub entries: Vec<LoreListed>, pub unread: Vec<str> }
-
-@derive(std.Json)
-pub struct LoreLine {
-    pub short: str
-    pub kind: str
-    pub name: str
-    pub provenance: Option<str> = .None
-    pub text: str
-}
-
-@derive(std.Json)
-pub struct Anchored { pub line: LoreLine, pub quote: str }
-
-@derive(std.Json)
-pub struct LoreEntry {
-    pub id: str
-    pub title: str
-    pub text: str
-    pub stub: bool
-    pub digest: Option<LoreLine> = .None
-    pub anchored: Vec<Anchored>
-    pub lines: Vec<LoreLine>
-    pub struck: u64
-    pub unreadable: u64
-    pub file: FileText
-}
-
-@derive(std.Json)
-pub struct LoreCreated { pub path: str, pub git: bool }
-
-@derive(std.Json)
-pub struct LoreWritten { pub hash: str }
-
-@derive(std.Json)
-pub struct LoreLint { pub errors: Vec<str>, pub warnings: Vec<str>, pub entries: u64 }
-
-@derive(std.Json)
-pub struct Struck { pub line: LoreLine }
-
-@derive(std.Json)
-pub struct StruckBy { pub struck: u64 }
-
-@derive(std.Json)
-pub struct LoreNote {
-    pub id: i64
-    pub entry: str
-    pub text: str
-    pub provenance: str
-    pub released: Option<str> = .None
-}
-
-@derive(std.Json)
-pub struct Redigested { pub digest: bool }
-
-@derive(std.Json)
-pub struct Done {}
