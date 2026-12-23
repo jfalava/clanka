@@ -193,7 +193,7 @@ priv fn traits_of(text: str) -> Traits fails { clanka.core.Error } {
 
 /// A UUID in the form std reads, from any a soul may have it in: in braces, as
 /// a URN, or without its hyphens.
-priv fn hyphened(id: str) -> str {
+pub fn hyphened(id: str) -> str {
     let bare = id.clone()
     if id.starts_with("urn:uuid:") {
         bare = id[9..id.len()].clone()

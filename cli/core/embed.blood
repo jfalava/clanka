@@ -23,6 +23,14 @@ pub fn Choice.id(c: Choice) -> str {
 }
 pub fn Choice.dimensions(c: Choice) -> u64 { if c == .Nomic { 768 } else { 384 } }
 
+// Each model spreads its similarities differently: nomic scores unrelated text
+// about as high as MiniLM scores related text.
+
+/// The relevance below which a memory never comes up, when config.toml names none.
+pub fn Choice.min_relevance(c: Choice) -> f64 { if c == .Nomic { 0.6 } else { clanka.core.Ranking {}.min_relevance } }
+/// The similarity from which a memory is a copy, when config.toml names none.
+pub fn Choice.duplicate_similarity(c: Choice) -> f64 { if c == .Nomic { 0.87 } else { clanka.core.DUPLICATE_SIMILARITY } }
+
 priv enum Tokenizer { Pieces(clanka.core.wordpiece.Vocabulary), Unigram(clanka.core.unigram.Vocabulary) }
 
 /// A model whose files are read, ready to run.
