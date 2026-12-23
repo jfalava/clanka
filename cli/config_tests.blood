@@ -65,3 +65,11 @@ test "a setting misspelt, of the wrong kind or out of its words is refused" {
     }
     assert refusal("[recall]\nlimits = 3\n").starts_with("unknown setting recall.limits")
 }
+
+test "the lore is beside the souls unless config.toml says where" {
+    provide { std.sys.SystemEnv } {
+        assert parse("")?.lore() == clanka.core.lore.Lore { dir: std.path.join(dir(), "lore"), tokens: 3_000 }
+        assert parse("[lore]\ndir = \"world\"\ntokens = 50\n")?.lore() == clanka.core.lore.Lore { dir: std.path.join(dir(), "world"), tokens: 50 }
+        assert parse("[lore]\ndir = \"/srv/lore\"\n")?.lore().dir == "/srv/lore"
+    }
+}

@@ -67,17 +67,7 @@ pub fn parse(text: str) -> Soul fails { clanka.core.Error } {
     // and the persona keeps its hash.
     let unix = text.replace("\r\n", "\n")
     if !unix.starts_with("+++\n") { fail bad("soul.md must start with a `+++` frontmatter line") }
-    let rest = unix[4..unix.len()].clone()
-    let front = ""
-    let raw = ""
-    if std.text.find_sub_in(rest, 0, rest.len(), "\n+++\n") is .Some(at) {
-        front = rest[0..at].clone()
-        raw = rest[at + 5..rest.len()].clone()
-    } else if rest.ends_with("\n+++") {
-        front = rest[0..rest.len() - 4].clone()
-    } else {
-        fail bad("frontmatter has no closing `+++` line")
-    }
+    let (front, raw) = clanka.core.text.frontmatter(unix) ?? fail bad("frontmatter has no closing `+++` line")
     let traits = traits_of(front)?
     let body = without_comments(raw)?
     let core_values = core_values(body)
@@ -185,9 +175,7 @@ priv fn traits_of(text: str) -> Traits fails { clanka.core.Error } {
         shared_dreams: shared(front)?
     }
     if traits.tired_at >= traits.sleep_at { fail bad("tired_at (${traits.tired_at}) must be below sleep_at (${traits.sleep_at})") }
-    let token: u64 = 0
-    for _ in clanka.core.text.trim(traits.doctor_token).chars() { token += 1 }
-    if token < MIN_DOCTOR_TOKEN { fail bad("doctor_token must be at least $MIN_DOCTOR_TOKEN characters; use e.g. `openssl rand -hex 16`") }
+    if clanka.core.text.length(clanka.core.text.trim(traits.doctor_token)) < MIN_DOCTOR_TOKEN { fail bad("doctor_token must be at least $MIN_DOCTOR_TOKEN characters; use e.g. `openssl rand -hex 16`") }
     traits
 }
 

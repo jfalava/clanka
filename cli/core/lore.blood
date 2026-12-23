@@ -1,0 +1,545 @@
+namespace clanka.core.lore
+
+// Lore: shared world reference that companions open while they talk.
+//
+// An entry is a file in the lore directory, `<id>.md`: TOML frontmatter
+// between `+++` lines (`title`, `aliases`, `opens`, `sealed`), then the user's
+// Markdown, which clanka never writes on its own. Beside it, `<id>.ledger.jsonl`
+// holds what companions added, one JSON line each: deeds, notes they released,
+// digests, and the user's strikes. A ledger with no `.md` is a stub a companion
+// made for a place the user named.
+//
+// The files are here. What a companion reads of them is in lore_reading.blood
+// and what it adds in lore_writing.blood.
+
+/// The lore's allotment per turn, in estimated tokens: apart from the memory
+/// budget and the conversation's allowance, so it never tires a companion.
+pub const TOKENS: u64 = 3_000
+/// Companions' lines shown under an open entry, strongest first.
+const SHOWN_LINES: u64 = 12
+/// Private notes shown under an open entry, newest first.
+const SHOWN_NOTES: u64 = 8
+
+/// Where the lore lives and how much of it a turn shows.
+@derive(Eq)
+pub struct Lore { pub dir: str, pub tokens: u64 }
+
+pub struct Entry {
+    pub id: str
+    pub title: str
+    pub aliases: Vec<str> = []
+    /// Entries a companion that read this one may go on to open.
+    pub opens: Vec<str> = []
+    /// No machine-written lines at all: companions keep private notes only.
+    pub sealed: bool = false
+    /// The user's text, without the frontmatter. Empty for a stub.
+    pub text: str = ""
+    /// A companion named it and nobody wrote it yet.
+    pub stub: bool = false
+    /// The ledger, oldest first, each line once.
+    pub lines: Vec<Line> = []
+    /// Ledger lines that aren't valid ones, skipped.
+    pub bad_lines: u64 = 0
+}
+
+@derive(Copy, Eq)
+pub enum Kind { Deed, Note, Digest, Strike, Retract, Stub }
+
+pub fn Kind.text(k: Kind) -> str {
+    match k { .Deed => "deed", .Note => "note", .Digest => "digest", .Strike => "strike", .Retract => "retract", .Stub => "stub" }
+}
+priv fn kind(s: str) -> Option<Kind> {
+    match s { "deed" => .Some(.Deed), "note" => .Some(.Note), "digest" => .Some(.Digest), "strike" => .Some(.Strike), "retract" => .Some(.Retract), "stub" => .Some(.Stub), _ => .None }
+}
+/// What companions say of the world, not what is said of their lines.
+pub fn Kind.says(k: Kind) -> bool { k == .Deed || k == .Note || k == .Digest }
+
+/// How a line's writer knows it, strongest first. Worked out here from the
+/// user's words, never taken from the model.
+@derive(Copy, Eq)
+pub enum Provenance {
+    /// A deed the user's own words narrated.
+    Narrated
+    /// Every name and number in it was the user's, or the entry's.
+    Told
+    /// A deed only the companion's reply says happened.
+    Claimed
+    /// Its own conclusion.
+    WorkedOut
+    Dreamt
+}
+
+pub fn Provenance.text(p: Provenance) -> str {
+    match p { .Narrated => "narrated", .Told => "told", .Claimed => "claimed", .WorkedOut => "worked_out", .Dreamt => "dreamt" }
+}
+pub fn provenance(s: str) -> Option<Provenance> {
+    match s { "narrated" => .Some(.Narrated), "told" => .Some(.Told), "claimed" => .Some(.Claimed), "worked_out" => .Some(.WorkedOut), "dreamt" => .Some(.Dreamt), _ => .None }
+}
+/// How it reads under an entry.
+pub fn Provenance.label(p: Provenance) -> str { match p { .Narrated => "seen", .WorkedOut => "worked out", _ => p.text() } }
+/// 0 is the strongest.
+pub fn Provenance.rank(p: Provenance) -> u64 { match p { .Narrated => 0, .Told => 1, .Claimed => 2, .WorkedOut => 3, .Dreamt => 4 } }
+
+/// A digest's claim that a deed makes a sentence of the user's text untrue.
+pub struct Anchor { pub line: str, pub quote: str }
+
+/// One line of a ledger. IDs are UUIDs as std writes them.
+pub struct Line {
+    pub id: str
+    pub kind: Kind
+    /// The companion's ID, or `user`.
+    pub by: str
+    /// The companion's name when it wrote the line.
+    pub name: str = ""
+    pub provenance: Option<Provenance> = Option.None
+    pub at: i64
+    pub text: str = ""
+    /// A line of the same writer's that this one replaces.
+    pub replaces: Option<str> = Option.None
+    /// The line a strike or a retraction is about.
+    pub line: Option<str> = Option.None
+    /// The lines a digest folds.
+    pub cites: Vec<str> = []
+    pub anchors: Vec<Anchor> = []
+}
+
+/// The user's way to say who wrote a strike.
+pub const USER: str = "user"
+
+pub fn line(kind: Kind, by: str, name: str) -> Line needs { clanka.core.Now, clanka.core.Seeds } fails { clanka.core.Error } {
+    let at = clanka.core.Now.ms()
+    let id = std.Uuid.v7_from(at.to_u64(), clanka.core.Seeds.next()? & 0xfff, clanka.core.Seeds.next()? & std.uuid.LOW_BITS)
+    Line { id: "$id", kind, by: by.clone(), name: name.clone(), at }
+}
+
+/// The short reference a model or a person names the line by: the last eight
+/// hex digits, the random part of its ID.
+pub fn Line.short(l: Line) -> str { l.id[l.id.len() - 8..].clone() }
+
+/// What it is worth to a reader. Only a line written by hand has none.
+pub fn Line.weight(l: Line) -> Provenance { l.provenance ?? .WorkedOut }
+
+pub fn Line.encode(l: Line) -> str {
+    let out = "{\"id\":\"${l.id}\",\"kind\":\"${l.kind.text()}\",\"by\":${std.json.encode(l.by)},\"name\":${std.json.encode(l.name)}"
+    if l.provenance is .Some(p) { out.push(",\"provenance\":\"${p.text()}\"") }
+    out.push(",\"at\":${l.at}")
+    if !l.text.is_empty() { out.push(",\"text\":${std.json.encode(l.text)}") }
+    if l.replaces is .Some(id) { out.push(",\"replaces\":\"$id\"") }
+    if l.line is .Some(id) { out.push(",\"line\":\"$id\"") }
+    if !l.cites.is_empty() { out.push(",\"cites\":${std.json.encode(l.cites)}") }
+    if !l.anchors.is_empty() {
+        out.push(",\"anchors\":[${std.text.join(["{\"line\":\"${a.line}\",\"quote\":${std.json.encode(a.quote)}}" for a in l.anchors], ",")}]")
+    }
+    out.push("}")
+    out
+}
+
+/// A line of a ledger file; none when it isn't one.
+pub fn decode(raw: str) -> Option<Line> {
+    let v = std.json.Value.parse(raw) ?? return .None
+    // What a line of its kind doesn't need may be missing, never of a wrong type.
+    let id = uuid_at(v, "id") ?? return .None
+    let kind = kind(text_at(v, "kind") ?? return .None) ?? return .None
+    let by = text_at(v, "by") ?? return .None
+    let at = (v.get("at") ?? return .None).as_i64() ?? return .None
+    let out = Line { id, kind, by, at }
+    if has(v, "name") { out.name = text_at(v, "name") ?? return .None }
+    if has(v, "text") { out.text = text_at(v, "text") ?? return .None }
+    if given(v, "provenance") { out.provenance = .Some(provenance(text_at(v, "provenance") ?? return .None) ?? return .None) }
+    if given(v, "replaces") { out.replaces = .Some(uuid_at(v, "replaces") ?? return .None) }
+    if given(v, "line") { out.line = .Some(uuid_at(v, "line") ?? return .None) }
+    for (key, value) in clanka.core.json.fields(v) {
+        if key != "cites" && key != "anchors" { continue }
+        if !value.is_array() { return .None }
+        for item in clanka.core.json.items(value) {
+            if key == "cites" {
+                out.cites.push(uuid(item.as_str() ?? return .None) ?? return .None)
+            } else {
+                out.anchors.push(Anchor { line: uuid_at(item, "line") ?? return .None, quote: text_at(item, "quote") ?? return .None })
+            }
+        }
+    }
+    .Some(out)
+}
+
+priv fn has(v: std.json.Value, key: str) -> bool { v.get_view(key) is .Some(_) }
+priv fn given(v: std.json.Value, key: str) -> bool { v.get_view(key) is .Some(x) && !x.is_null() }
+priv fn text_at(v: std.json.Value, key: str) -> Option<str> { if v.get_view(key) is .Some(x) { x.as_str() } else { .None } }
+priv fn uuid_at(v: std.json.Value, key: str) -> Option<str> { if text_at(v, key) is .Some(s) { uuid(s) } else { .None } }
+priv fn uuid(s: str) -> Option<str> {
+    let id = std.Uuid.parse(clanka.core.soul.hyphened(s)) ?? return .None
+    .Some("$id")
+}
+
+/// Path segments of a-z, 0-9 and -, separated by `/`.
+pub fn valid_id(id: str) -> bool { !id.ends_with("/") && clanka.core.soul.valid_grant(id) }
+
+/// Whether a soul's grant, an ID or a directory with its trailing `/`, covers
+/// the entry `id`.
+pub fn grants(grant: str, id: str) -> bool { if grant.ends_with("/") { id.starts_with(grant) } else { grant == id } }
+
+priv fn wrong(why: str) -> clanka.core.Error { .Lore(why.clone()) }
+
+priv fn parse(id: str, path: str, file: str) -> Entry fails { clanka.core.Error } {
+    let unix = file.replace("\r\n", "\n")
+    if !unix.starts_with("+++\n") { fail wrong("$path: an entry must start with a `+++` frontmatter line") }
+    let (front, body) = clanka.core.text.frontmatter(unix) ?? fail wrong("$path: the frontmatter has no closing `+++` line")
+    let table = try { toml.parse(front)? } catch {
+        toml.Error { line, msg, .. } => fail wrong("$path: frontmatter: line ${line + 1}: $msg")
+    }
+    let entry = Entry { id: id.clone(), title: "", text: clanka.core.text.trim(body) }
+    if table is .Table { entries } {
+        for field in entries {
+            match field.key {
+                "title" => entry.title = if field.value is .Str { v } { v.clone() } else { fail wrong("$path: frontmatter: `title` must be text") }
+                "aliases" => entry.aliases = texts(field.value) ?? fail wrong("$path: frontmatter: `aliases` must be a list of text")
+                "opens" => entry.opens = texts(field.value) ?? fail wrong("$path: frontmatter: `opens` must be a list of text")
+                "sealed" => entry.sealed = if field.value is .Bool { v } { v } else { fail wrong("$path: frontmatter: `sealed` must be true or false") }
+                _ => fail wrong("$path: frontmatter: unknown field `${field.key}`")
+            }
+        }
+    }
+    if clanka.core.text.is_blank(entry.title) { fail wrong("$path: the frontmatter has no title") }
+    for other in entry.opens {
+        if !valid_id(other) { fail wrong("$path: opens names ${std.json.encode(other)}, which is not an entry ID (segments of a-z, 0-9 and -)") }
+    }
+    entry
+}
+
+priv fn texts(v: toml.Value) -> Option<Vec<str>> {
+    let .Array { items } = v else { return .None }
+    let out: Vec<str> = []
+    for item in items { if item is .Str { v } { out.push(v.clone()) } else { return .None } }
+    .Some(out)
+}
+
+pub fn Lore.entry_path(l: Lore, id: str) -> str { std.path.join(l.dir, "$id.md") }
+pub fn Lore.ledger_path(l: Lore, id: str) -> str { std.path.join(l.dir, "$id.ledger.jsonl") }
+
+/// Every entry's ID, stubs included, sorted. A file whose name is none is left
+/// out (`problems` names it).
+pub fn Lore.ids(l: Lore) -> Vec<str> needs { std.sys.Fs } fails { clanka.core.Error } {
+    let ids = [id_of(file) for file in l.files()? if valid_id(id_of(file))]
+    ids.sort()
+    ids.dedup()
+    ids
+}
+
+/// Every `.md` and `.ledger.jsonl` under the directory, by its path in it,
+/// outside hidden directories (`.git`).
+priv fn Lore.files(l: Lore) -> Vec<str> needs { std.sys.Fs } fails { clanka.core.Error } {
+    let out: Vec<str> = []
+    let dirs: Vec<str> = [""]
+    let at: u64 = 0
+    while at < dirs.len() {
+        let inside = dirs[at].clone()
+        at += 1
+        let dir = std.path.join(l.dir, inside)
+        let found = try { std.sys.Fs.list(dir)? } catch {
+            e => if e.kind is .NotFound { [] } else { fail clanka.core.Error.Io { path: dir, why: e.kind.message() } }
+        }
+        for one in found {
+            if one.name.starts_with(".") { continue }
+            let name = "$inside${one.name}"
+            let kind = one.kind
+            if kind is .Symlink { if (try std.sys.Fs.stat(std.path.join(l.dir, name))) is .Ok(to) { kind = to.kind } }
+            if kind is .Dir { dirs.push("$name/") } else if name.ends_with(".md") || name.ends_with(LEDGER) { out.push(name) }
+        }
+    }
+    out.sort()
+    out
+}
+
+const LEDGER: str = ".ledger.jsonl"
+
+priv fn id_of(file: str) -> str { file.strip_suffix(LEDGER) ?? file.strip_suffix(".md") ?? file.clone() }
+
+/// The text of a file, or none when there is none.
+priv fn read(path: str) -> Option<str> needs { std.sys.Fs } fails { clanka.core.Error } {
+    try { .Some(std.sys.Fs.read_text(path)?) } catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound { .None } else { fail clanka.core.Error.Io { path: path.clone(), why: kind.message() } }
+        std.Malformed { .. } => fail clanka.core.Error.Io { path: path.clone(), why: "it is not valid UTF-8" }
+    }
+}
+
+/// An entry with its ledger, or none when there is neither file.
+pub fn Lore.entry(l: Lore, id: str) -> Option<Entry> needs { std.sys.Fs } fails { clanka.core.Error } {
+    if !valid_id(id) { return .None }
+    let (lines, bad_lines) = l.ledger(id)?
+    let path = l.entry_path(id)
+    let entry = if read(path)? is .Some(file) {
+        parse(id, path, file)?
+    } else if lines.find({ line => line.kind == .Stub }) is .Some(stub) {
+        Entry { id: id.clone(), title: stub.text.clone(), stub: true }
+    } else {
+        return .None
+    }
+    entry.lines = lines
+    entry.bad_lines = bad_lines
+    .Some(entry)
+}
+
+/// The ledger's lines, oldest first, each ID once (two machines' ledgers merged
+/// by git hold the union), and how many lines were not readable.
+priv fn Lore.ledger(l: Lore, id: str) -> (Vec<Line>, u64) needs { std.sys.Fs } fails { clanka.core.Error } {
+    let lines: Vec<Line> = []
+    let bad: u64 = 0
+    let .Some(text) = read(l.ledger_path(id))? else { return (lines, bad) }
+    let seen: Set<str> = Set.new()
+    for raw in text.lines() {
+        if clanka.core.text.is_blank(raw) { continue }
+        if decode(raw) is .Some(line) { if seen.insert(line.id.clone()) { lines.push(line) } } else { bad += 1 }
+    }
+    // Stable: lines of the same moment keep the order they were appended in.
+    lines.sort_by({ a, b => a.at.cmp(b.at) })
+    (lines, bad)
+}
+
+/// Appends lines to an entry's ledger under a lock held only for the append,
+/// then commits the ledger when the directory is a git repository. `author` is
+/// a companion's name and ID; with none, it is whoever git says the user is.
+pub fn Lore.append(l: Lore, id: str, lines: Vec<Line>, author: Option<(str, str)>) needs { std.sys.Fs, std.sys.Process } fails { clanka.core.Error } {
+    if !valid_id(id) { fail wrong("${std.json.encode(id)} is not an entry ID") }
+    if lines.is_empty() { return }
+    let path = l.ledger_path(id)
+    try { add(path, std.text.join(["${line.encode()}\n" for line in lines], ""))? } catch {
+        e => fail clanka.core.Error.Io { path, why: e.kind.message() }
+    }
+    let what = match lines[0].kind { .Strike | .Digest | .Stub => lines[0].kind.text(), _ => "lines" }
+    l.commit("$id$LEDGER", "$id: $what", author)
+}
+
+priv fn add(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.path.parent_view(path) is .Some(dir) { std.sys.Fs.make_dir_all(dir.to_owned())? }
+    let file = std.sys.Fs.open(path, .Append)?
+    defer std.sys.Fs.close_quiet(move file)
+    // Let go of when the file closes.
+    std.sys.Fs.lock(file, .Exclusive)?
+    // A ledger edited by hand may end without its newline.
+    let so_far = std.sys.Fs.read(path)?
+    let start = if so_far.is_empty() || so_far[so_far.len() - 1] == '\n' { "" } else { "\n" }
+    std.sys.Fs.write_all(file, std.bytes.of_str("$start$text"))?
+    std.sys.Fs.sync(file, .Stable)?
+}
+
+/// Commits `file` alone: never what else the user has staged or changed. When
+/// there is no git, or it refuses, nothing happens: the files are what counts.
+priv fn Lore.commit(l: Lore, file: str, message: str, author: Option<(str, str)>) needs { std.sys.Fs, std.sys.Process } {
+    if !(std.sys.Fs.exists(std.path.join(l.dir, ".git")) ?? false) { return }
+    let who: Vec<str> = []
+    if author is .Some((name, id)) {
+        for role in ["AUTHOR", "COMMITTER"] {
+            who.push("GIT_${role}_NAME=$name")
+            who.push("GIT_${role}_EMAIL=$id@clanka.invalid")
+        }
+    }
+    if l.git([], ["add", "--", file.clone()]) { let _ = l.git(who, ["commit", "--no-verify", "-q", "-m", message.clone(), "--only", "--", file.clone()]) }
+}
+
+/// Whether git did it: in the lore's directory, with no hooks, no signing and
+/// no prompts. env sets what git reads of its environment beside the rest.
+priv fn Lore.git(l: Lore, set: Vec<str>, args: Vec<str>) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("env")
+    std.sys.in_dir(mut cmd, l.dir)
+    std.sys.arg(mut cmd, "GIT_TERMINAL_PROMPT=0")
+    for a in set { std.sys.arg(mut cmd, a) }
+    for a in ["git", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"] { std.sys.arg(mut cmd, a) }
+    for a in args { std.sys.arg(mut cmd, a) }
+    let done = try std.sys.Process.run_status(cmd)
+    done is .Ok(out) && out.status is .Code(0)
+}
+
+/// Strikes a companion's line for the user: it is hidden from every reader.
+/// Returns the line.
+pub fn Lore.strike(l: Lore, id: str, reference: str) -> Line needs { clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process } fails { clanka.core.Error } {
+    let entry = l.entry(id)? ?? fail wrong("there is no entry ${std.json.encode(id)}")
+    let target = entry.line(reference)?
+    let strike = line(.Strike, USER, "")?
+    strike.line = .Some(target.id.clone())
+    l.append(id, [strike], .None)?
+    target
+}
+
+/// What is wrong, and the entries it is about.
+pub struct Problem { pub entries: Vec<str>, pub text: str }
+
+/// What keeps the lore from being read as written: a file whose name is no
+/// entry ID, an entry that doesn't parse, a ledger line that isn't one, and a
+/// title or alias several entries go by. A companion that reads them refuses to
+/// talk.
+pub fn Lore.problems(l: Lore) -> Vec<Problem> needs { std.sys.Fs } fails { clanka.core.Error } {
+    let out: Vec<Problem> = []
+    for file in l.files()? {
+        // The entry it was meant to be, for who reads it.
+        let id = id_of(file)
+        if !valid_id(id) { out.push(Problem { entries: [std.text.lower(id)], text: "${std.path.join(l.dir, file)}: the name is no entry ID (segments of a-z, 0-9 and -)" }) }
+    }
+    // Each name, as a message matches it, and the entries that go by it.
+    let named: Map<str, Vec<str>> = Map.new()
+    for id in l.ids()? {
+        let read = try l.entry(id)
+        if read is .Err(e) { out.push(Problem { entries: [id.clone()], text: e.message() }) }
+        if read is .Ok(.Some(entry)) {
+            if entry.bad_lines > 0 { out.push(Problem { entries: [id.clone()], text: "${l.ledger_path(id)}: ${entry.bad_lines} lines are not ledger lines and are skipped" }) }
+            for name in entry.names() {
+                let key = std.text.lower(clanka.core.text.trim(name))
+                let ids = named.lookup(key) ?? []
+                if !ids.contains(id) { ids.push(id.clone()) }
+                named.insert(key, ids)
+            }
+        }
+    }
+    // One problem per group of entries, with every name they share.
+    let shared: Map<str, Vec<str>> = Map.new()
+    let names = named.keys()
+    names.sort()
+    for name in names {
+        let ids = named.lookup(name) ?? []
+        if ids.len() < 2 { continue }
+        let group = std.text.join(ids, ", ")
+        let theirs = shared.lookup(group) ?? []
+        theirs.push(std.json.encode(name))
+        shared.insert(group, theirs)
+    }
+    let groups = shared.keys()
+    groups.sort()
+    for group in groups {
+        out.push(Problem { entries: group.split(", "), text: "$group all go by ${std.text.join(shared.lookup(group) ?? [], ", ")}: a message that says one opens every one of them; give each name to one entry" })
+    }
+    out
+}
+
+/// Every name the entry goes by.
+pub fn Entry.names(e: Entry) -> Vec<str> {
+    let out: Vec<str> = []
+    if !clanka.core.text.is_blank(e.title) { out.push(e.title.clone()) }
+    for name in e.aliases { if !clanka.core.text.is_blank(name) { out.push(name.clone()) } }
+    out
+}
+
+/// What a reader of an entry sees of its ledger.
+pub struct View {
+    /// The newest digest standing.
+    pub digest: Option<Line>
+    /// Deeds that make a sentence of the user's text untrue, with the
+    /// sentence, until the user rewrites it.
+    pub anchored: Vec<(Line, str)>
+    /// Lines after the digest, strongest first, newest first within each.
+    pub lines: Vec<Line>
+}
+
+/// What stands of the ledger: the user's strikes hide a line, a writer's
+/// retraction or replacement hides their own, the newest digest folds
+/// everything before it, and an anchored deed stands over the sentence it
+/// changed until the user rewrites that sentence.
+pub fn Entry.view(e: Entry) -> View {
+    let gone: Vec<str> = []
+    for l in e.lines {
+        let about = if l.kind == .Strike || l.kind == .Retract { l.line } else { l.replaces }
+        let .Some(target) = about else { continue }
+        let own = e.lines.find({ other => other.id == target }) is .Some(old) && old.by == l.by
+        if if l.kind == .Strike { l.by == USER } else { own } { gone.push(target.clone()) }
+    }
+    let standing = e.lines.filter({ l => l.kind.says() && !gone.contains(l.id) })
+    let anchored: Vec<(Line, str)> = []
+    let digest: Option<Line> = .None
+    let lines: Vec<Line> = []
+    for l in standing {
+        if l.kind != .Digest {
+            lines.push(l.clone())
+            continue
+        }
+        digest = .Some(l.clone())
+        lines = []
+        for a in l.anchors {
+            let .Some(deed) = standing.find({ d => d.id == a.line && d.kind == .Deed }) else { continue }
+            if clanka.core.said_verbatim(e.text, a.quote) && !anchored.any({ known => known.0.id == deed.id }) { anchored.push((deed, a.quote.clone())) }
+        }
+    }
+    // Stable, so within one weight the newest stays first.
+    lines.reverse()
+    lines.sort_by({ a, b => a.weight().rank().cmp(b.weight().rank()) })
+    View { digest, anchored, lines }
+}
+
+/// The newest line someone other than `me` wrote.
+pub fn Entry.newest_from_others(e: Entry, me: str) -> Option<str> {
+    let newest: Option<str> = .None
+    for l in e.lines { if l.by != me { newest = .Some(l.id.clone()) } }
+    newest
+}
+
+/// The line a short reference, or a whole ID, names.
+pub fn Entry.line(e: Entry, reference: str) -> Line fails { clanka.core.Error } {
+    let given = std.text.lower(bare(reference))
+    let found = e.lines.filter({ l => l.kind.says() && (l.id == given || given.len() >= 4 && l.id.replace("-", "").ends_with(given)) })
+    match found.len() {
+        0 => fail wrong("${e.id} has no line ${std.json.encode(given)}")
+        1 => found[0].clone()
+        _ => fail wrong("${std.json.encode(given)} names more than one line of ${e.id}; give more of its ID")
+    }
+}
+
+/// A reference without the `#` a model or a person may put before it.
+pub fn bare(reference: str) -> str {
+    let out = clanka.core.text.trim(reference)
+    while out.starts_with("#") { out = out[1..].clone() }
+    out
+}
+
+/// One of the entry's lines as a reader sees it. `me` is the reader's ID.
+priv fn Line.shown(l: Line, me: str) -> str { "${if l.by == me { "You" } else { l.name }} (${l.weight().label()}) [${l.short()}]: ${l.text}" }
+
+/// An open entry, within `room` estimated tokens: none when the user's text
+/// alone doesn't fit. Lines that don't fit are left out, weakest first.
+pub fn Entry.render(e: Entry, me: str, notes: Vec<(str, Provenance)>, changed: bool, room: u64) -> Option<str> {
+    let sealed = if e.sealed { ", sealed: nothing you learn here is shared" } else { "" }
+    let news = if changed { ", changed since you last read it" } else { "" }
+    let out = "### ${e.title} (${e.id})$sealed$news\n${if e.stub { "Nobody has written this down yet." } else { e.text }}"
+    let used = clanka.core.tokens(out)
+    if used > room { return .None }
+    let view = e.view()
+    let extra: Vec<str> = []
+    for (deed, quote) in view.anchored { extra.push("- No longer so: \"$quote\". ${deed.shown(me)}") }
+    if view.digest is .Some(d) { extra.push("- Since then (${d.weight().label()}): ${d.text}") }
+    for i in 0..std.num.min(view.lines.len(), SHOWN_LINES) { extra.push("- ${view.lines[i].shown(me)}") }
+    for line in extra {
+        let cost = clanka.core.tokens(line) + 1
+        if used + cost > room { break }
+        used += cost
+        out.push("\n$line")
+    }
+    for i in 0..std.num.min(notes.len(), SHOWN_NOTES) {
+        let (note, from) = notes[i].clone()
+        let heading = if i == 0 { "Your private notes:\n" } else { "" }
+        let line = "- $note (${from.label()})"
+        let cost = clanka.core.tokens(line) + clanka.core.tokens(heading) + 1
+        if used + cost > room { break }
+        used += cost
+        out.push("\n$heading$line")
+    }
+    .Some(out)
+}
+
+/// Where a name stands in a message as whole words: the byte span of each
+/// time. Both are in lower case already.
+pub fn named_at(message: str, name: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    if clanka.core.text.length(name) < 3 { return out }
+    let from: u64 = 0
+    while std.text.find_sub_in(message, from, message.len(), name) is .Some(start) {
+        let end = start + name.len()
+        let inside = false
+        if start > 0 { for c in message[message.floor_char_boundary(start - 1)..start].chars() { inside = std.text.is_alphanumeric(c) } }
+        for c in message[end..].chars() {
+            if std.text.is_alphanumeric(c) { inside = true }
+            break
+        }
+        if !inside { out.push((start, end)) }
+        for c in name.chars() {
+            from = start + clanka.core.text.width(c)
+            break
+        }
+    }
+    out
+}

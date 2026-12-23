@@ -1,0 +1,201 @@
+namespace clanka.core
+
+// What a companion reads of the lore. It may read the entries its soul's `lore`
+// grants, what an entry it read `opens`, and the stubs it made. What is open in
+// a conversation, its read receipts and its private notes are its own, in its
+// database.
+
+/// Entries the index lists.
+const INDEX_LIMIT: u64 = 40
+/// Said once, above the open entries.
+const LORE_HEADING: str = "## Lore\nHow the world is: the text of each entry is canon. Lines under it are what companions added: seen and told are as good as canon, claimed is their word only, worked out and dreamt may be wrong."
+
+/// The lore's problems this companion would read: about an entry it may read,
+/// or a name shared by two or more of them. A front end that finds any refuses
+/// to talk.
+pub fn Companion.lore_problems(c: Companion) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<str> = []
+    let .Some(lore) = c.lore else { return out }
+    for problem in lore.problems()? {
+        let readable: u64 = 0
+        for id in problem.entries { if c.may_read(id)? { readable += 1 } }
+        if readable > 0 && readable >= std.num.min(problem.entries.len(), 2) { out.push(problem.text.clone()) }
+    }
+    out
+}
+
+pub fn Companion.may_read(c: Companion, id: str) -> bool needs { std.sys.Fs } fails { Error } {
+    if c.soul.traits.lore.any({ g => clanka.core.lore.grants(g, id) }) { return true }
+    row(c.db, "SELECT 1 FROM lore_earned WHERE entry = ?", [clanka.db.text(id)])? is .Some(_)
+}
+
+/// Every entry the companion may read, sorted by ID. One that is broken is left
+/// out: it mustn't take every turn down with it.
+pub fn Companion.readable_lore(c: Companion) -> Vec<clanka.core.lore.Entry> needs { std.sys.Fs } fails { Error } {
+    let .Some(lore) = c.lore else { return [] }
+    c.entries_of(lore, lore.ids()?)?
+}
+
+/// Entries open in a session that are still there and readable, read most
+/// recently first.
+pub fn Companion.open_lore(c: Companion, session: i64) -> Vec<clanka.core.lore.Entry> needs { std.sys.Fs } fails { Error } {
+    let .Some(lore) = c.lore else { return [] }
+    let ids: Vec<str> = []
+    for r in rows(c.db, "SELECT entry FROM lore_open WHERE session_id = ? ORDER BY read_at DESC, rowid DESC", [.Int(session)])? { ids.push(text(r, 0)?) }
+    c.entries_of(lore, ids)?
+}
+
+priv fn Companion.entries_of(c: Companion, lore: clanka.core.lore.Lore, ids: Vec<str>) -> Vec<clanka.core.lore.Entry> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<clanka.core.lore.Entry> = []
+    for id in ids {
+        if !c.may_read(id)? { continue }
+        let read = try lore.entry(id)
+        if read is .Ok(.Some(entry)) { out.push(entry.clone()) }
+    }
+    out
+}
+
+/// The entry an ID, a title or an alias names, among those the companion may
+/// read. An entry's own title wins over another entry's alias.
+priv fn Companion.find_lore(c: Companion, query: str) -> clanka.core.lore.Entry needs { std.sys.Fs } fails { Error } {
+    let wanted = clanka.core.text.trim(query)
+    let readable = c.readable_lore()?
+    if readable.find({ e => e.id == wanted }) is .Some(entry) { return entry }
+    if readable.find({ e => goes_by(e.title, wanted) }) is .Some(entry) { return entry }
+    if readable.find({ e => e.names().any({ n => goes_by(n, wanted) }) }) is .Some(entry) { return entry }
+    let known = if readable.is_empty() { "; you know of no lore" } else { " you know of; you know of ${std.text.join([e.id.clone() for e in readable], ", ")}" }
+    fail Error.Lore("there is no entry ${std.json.encode(wanted)}$known")
+}
+
+priv fn goes_by(name: str, wanted: str) -> bool { clanka.core.text.trim(name).eq_ignore_ascii_case(wanted) }
+
+/// Opens an entry in a session, read at `read_at`: it stays open until the
+/// allotment has no room left for it beside entries read more recently. What
+/// the entry `opens` the companion may read from now on.
+priv fn Companion.open_entry(c: Companion, session: i64, entry: clanka.core.lore.Entry, read_at: i64) needs { std.sys.Fs } fails { Error } {
+    begin(c.db)?
+    defer c.db.settle()
+    let _ = run(c.db, "INSERT INTO lore_open (session_id, entry, read_at) VALUES (?, ?, ?) ON CONFLICT (session_id, entry) DO UPDATE SET read_at = excluded.read_at", [.Int(session), clanka.db.text(entry.id), .Int(read_at)])?
+    for id in entry.opens { let _ = run(c.db, "INSERT OR IGNORE INTO lore_earned (entry, via, earned_at) VALUES (?, ?, ?)", [clanka.db.text(id), clanka.db.text(entry.id), .Int(read_at)])? }
+    commit(c.db)?
+}
+
+/// Notes what of an open entry the model was shown, for a host that replays its
+/// history.
+priv fn Companion.mark_shown(c: Companion, session: i64, id: str, shown: str) needs { std.sys.Fs } fails { Error } {
+    let _ = run(c.db, "UPDATE lore_open SET shown = ? WHERE session_id = ? AND entry = ?", [clanka.db.text(clanka.core.soul.sha256(shown)), .Int(session), clanka.db.text(id)])?
+}
+
+/// Whether the entry changed since the companion last read it: the user's text,
+/// or a line someone else added.
+priv fn Companion.changed_since_read(c: Companion, entry: clanka.core.lore.Entry) -> bool needs { std.sys.Fs } fails { Error } {
+    let .Some(r) = row(c.db, "SELECT text_hash, last_line FROM lore_reads WHERE entry = ?", [clanka.db.text(entry.id)])? else { return false }
+    text(r, 0)? != clanka.core.soul.sha256(entry.text) || opt_text(r, 1)? != entry.newest_from_others(c.soul.traits.id)
+}
+
+/// The companion's private notes on an entry, newest first.
+priv fn Companion.private_notes(c: Companion, entry: str) -> Vec<(str, clanka.core.lore.Provenance)> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<(str, clanka.core.lore.Provenance)> = []
+    for r in rows(c.db, "SELECT text, provenance FROM lore_notes WHERE entry = ? AND released_line IS NULL ORDER BY id DESC", [clanka.db.text(entry)])? {
+        out.push((text(r, 0)?, clanka.core.lore.provenance(text(r, 1)?) ?? .WorkedOut))
+    }
+    out
+}
+
+/// The entry as the companion reads it, within `room`, and its read receipt
+/// updated. None when the user's text alone doesn't fit.
+priv fn Companion.read_entry(c: Companion, entry: clanka.core.lore.Entry, room: u64) -> Option<str> needs { Now, std.sys.Fs } fails { Error } {
+    let me = c.soul.traits.id.clone()
+    let .Some(shown) = entry.render(me, c.private_notes(entry.id)?, c.changed_since_read(entry)?, room) else { return .None }
+    let _ = run(c.db, "INSERT INTO lore_reads (entry, text_hash, last_line, read_at) VALUES (?, ?, ?, ?) ON CONFLICT (entry) DO UPDATE SET text_hash = excluded.text_hash, last_line = excluded.last_line, read_at = excluded.read_at", [clanka.db.text(entry.id), clanka.db.text(clanka.core.soul.sha256(entry.text)), clanka.db.text_or_null(entry.newest_from_others(me)), .Int(Now.ms())])?
+    .Some(shown)
+}
+
+/// What the `read_lore` tool and `/lore <id>` return: the entry an ID, title or
+/// alias names, which stays open for the rest of the conversation.
+pub fn Companion.read_lore(c: Companion, query: str) -> str needs { Now, std.sys.Fs } fails { Error } {
+    let .Some(lore) = c.lore else { fail Error.Lore("no lore is set up here") }
+    let entry = c.find_lore(query)?
+    let .Some(shown) = c.read_entry(entry, lore.tokens)? else { fail Error.Lore("${entry.id} is longer than the ${lore.tokens} tokens lore has; it can't be read") }
+    // Out of character, reading an entry is looking, not the companion learning
+    // it: the roleplay stays as it was.
+    if row(c.db, "SELECT 1 FROM ooc_sessions WHERE ended_at IS NULL LIMIT 1", [])? is .Some(_) { return shown }
+    if row(c.db, "SELECT id FROM sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1", [])? is .Some(r) {
+        let session = int(r, 0)?
+        c.open_entry(session, entry, Now.ms())?
+        c.mark_shown(session, entry.id, shown)?
+    }
+    shown
+}
+
+/// The lore part of a turn's context: entries the message names open first, then
+/// every open entry within the allotment, read most recently first, and an index
+/// of the others.
+pub fn Companion.lore_context(c: Companion, session: i64, message: str) -> Option<str> needs { Now, std.sys.Fs } fails { Error } {
+    let .Some(lore) = c.lore else { return .None }
+    let readable = c.readable_lore()?
+    if readable.is_empty() { return .None }
+    // The first named reads as the most recent, so it is the last to close when
+    // the allotment runs out.
+    let now = Now.ms()
+    let named = named_in(message, readable)
+    for i in 0..named.len() { c.open_entry(session, named[i], now - i.to_i64())? }
+    let heading = tokens(LORE_HEADING)
+    let full = if lore.tokens > heading { lore.tokens - heading } else { 0 }
+    let left = full
+    let out: Vec<str> = [LORE_HEADING.clone()]
+    let listed: Vec<str> = []
+    let closed: Vec<str> = []
+    for entry in c.open_lore(session)? {
+        if c.read_entry(entry, left)? is .Some(shown) {
+            listed.push(entry.id.clone())
+            left = less(left, tokens(shown) + 1)
+            c.mark_shown(session, entry.id, shown)?
+            out.push(shown)
+        } else {
+            // No room beside what was read more recently: it closes until it is
+            // named again. Said only when it doesn't fit even alone.
+            let _ = run(c.db, "DELETE FROM lore_open WHERE session_id = ? AND entry = ?", [.Int(session), clanka.db.text(entry.id)])?
+            if left == full { closed.push(entry.id.clone()) }
+        }
+    }
+    if !closed.is_empty() { out.push("Too long to keep in mind: ${std.text.join(closed, ", ")}.") }
+    let index: Vec<str> = []
+    for entry in readable {
+        if index.len() == INDEX_LIMIT { break }
+        if listed.contains(entry.id) || closed.contains(entry.id) { continue }
+        let line = "- ${entry.id}: ${entry.title}${if c.changed_since_read(entry)? { " (changed since you read it)" } else { "" }}"
+        let cost = tokens(line) + 1
+        if cost > left { break }
+        left -= cost
+        index.push(line)
+    }
+    if !index.is_empty() { out.push("Other entries you know of; one opens when it is named, and you read one with read_lore whenever the conversation touches it:\n${std.text.join(index, "\n")}") }
+    if out.len() == 1 { .None } else { .Some(std.text.join(out, "\n\n")) }
+}
+
+priv fn less(a: u64, b: u64) -> u64 { if a > b { a - b } else { 0 } }
+
+/// The entries `message` names, in the order it does. A name inside another
+/// entry's longer name ("guard" in "the Obsidian Guard") doesn't count.
+priv fn named_in(message: str, readable: Vec<clanka.core.lore.Entry>) -> Vec<clanka.core.lore.Entry> {
+    let said = std.text.lower(message)
+    // Which entry, and where its name starts and ends.
+    let found: Vec<(u64, u64, u64)> = []
+    for i in 0..readable.len() {
+        for name in readable[i].names() {
+            for (from, to) in clanka.core.lore.named_at(said, std.text.lower(clanka.core.text.trim(name))) { found.push((from, to, i)) }
+        }
+    }
+    let alone = found.filter({ f => !found.any({ o => o.2 != f.2 && o.0 <= f.0 && f.1 <= o.1 && o.1 - o.0 > f.1 - f.0 }) })
+    // Stable: two entries by the same name stay in ID order.
+    alone.sort_by({ a, b => a.0.cmp(b.0) })
+    let out: Vec<clanka.core.lore.Entry> = []
+    for (_, _, i) in alone { if !out.any({ e => e.id == readable[i].id }) { out.push(readable[i].clone()) } }
+    out
+}
+
+/// The tool a host offers the reply model when there is lore to read.
+pub fn read_lore_tool() -> Tool {
+    Tool { name: "read_lore", description: "Open an entry of the world's lore you know of, by its ID, title or alias, and read it. It stays open for the rest of the conversation.", parameters: r#"{"properties":{"entry":{"type":"string"}},"required":["entry"],"type":"object"}"# }
+}

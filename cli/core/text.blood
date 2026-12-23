@@ -29,6 +29,40 @@ pub fn width(c: std.text.Char) -> u64 { if c < 0x80 { 1 } else if c < 0x800 { 2 
 pub fn is_upper(c: std.text.Char) -> bool { std.text.lower_char(c) != c && std.text.upper_char(c) == c }
 pub fn is_lower(c: std.text.Char) -> bool { std.text.is_alphabetic(c) && std.text.upper_char(c) != c }
 
+/// How many characters `s` has.
+pub fn length(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+
+/// What stands between whitespace in `s`.
+pub fn words(s: str) -> Vec<str> { split(s, { c => std.text.is_whitespace(c) }) }
+
+/// The parts of `s` between characters that are a `cut`, none of them empty.
+pub fn split(s: str, cut: std.text.Char -> bool) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for (at, c) in s.char_indices() {
+        if !cut(c) { continue }
+        if at > from { out.push(s[from..at].clone()) }
+        from = at + width(c)
+    }
+    if from < s.len() { out.push(s[from..].clone()) }
+    out
+}
+
+/// What stands between the `+++` line that `text` starts with and the next one,
+/// and what comes after; none when it is never closed.
+pub fn frontmatter(text: str) -> Option<(str, str)> {
+    let rest = text[4..].clone()
+    if std.text.find_sub_in(rest, 0, rest.len(), "\n+++\n") is .Some(at) {
+        let front = rest[..at].clone()
+        return .Some((front, rest[at + 5..].clone()))
+    }
+    if rest.ends_with("\n+++") { .Some((rest[..rest.len() - 4].clone(), "")) } else { .None }
+}
+
 /// Where the spaces and tabs that `s` ends with start.
 pub fn before_blanks(s: str) -> u64 { s.rskip_bytes(s.len(), { b => b == ' ' || b == '\t' }) }
 /// Where the spaces and tabs that `s` starts with end.

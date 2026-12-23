@@ -1,0 +1,121 @@
+namespace clanka.core
+
+/// Nova, whose soul has `more` in its frontmatter, with `entries` in a lore
+/// directory beside its database: each an ID, its title, more of its
+/// frontmatter and its text.
+priv fn in_world(dir: str, more: str, entries: Vec<(str, str, str, str)>) -> Companion needs { Embedder, Now, std.sys.Fs, std.sys.Clock } fails { Error, std.sys.IoError } {
+    let root = std.path.join(dir, "lore")
+    for (id, title, front, text) in entries {
+        let path = std.path.join(root, "$id.md")
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? root)?
+        std.sys.Fs.write(path, std.bytes.of_str("+++\ntitle = \"$title\"\n$front\n+++\n$text\n"))?
+    }
+    let soul = std.path.join(dir, "soul.md")
+    std.sys.Fs.write(soul, std.bytes.of_str("+++\nid = \"01a2a373-c7cc-777e-9839-af5727d68623\"\nname = \"Nova\"\ncontrariness = 0.6\npersistence = 0.7\ntime_sense = true\nrecall_window = 2\ndrift = 0.4\ntired_at = 0.7\nsleep_at = 0.9\npushback_window = 20\ndoctor_token = \"5f1c0e2a9b7d4c3e8a6f\"\n$more\n+++\nHonest.\n"))?
+    let c = open_file(dir, soul)?
+    c.lore = .Some(clanka.core.lore.Lore { dir: root, tokens: clanka.core.lore.TOKENS })
+    c
+}
+
+/// What naming nothing or something in `message` puts in the context.
+priv fn told_of(c: Companion, message: str) -> str needs { Now, std.sys.Fs } fails { Error } { c.lore_context(c.open_session()?, message)? ?? "" }
+
+/// Why an entry can't be read, or nothing.
+priv fn unread(c: Companion, query: str) -> str needs { Now, std.sys.Fs } {
+    try { let _ = c.read_lore(query)?; "" } catch { e => e.message() }
+}
+
+test "a companion knows of what it is granted, and of what it reads there" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = in_world(dir, "lore = [\"ashford/\"]", [("ashford/manor", "Ashford Manor", "opens = [\"moonrot\"]", "A cold house."), ("ashford/mill", "The mill", "", "It grinds."), ("moonrot", "The moonrot", "aliases = [\"rot\"]", "Thought incurable."), ("cyberpunk", "Night City", "", "Neon.")])?
+            defer Companion.close(move c)
+            let known = told_of(c, "hello")?
+            assert known.contains("- ashford/manor: Ashford Manor\n- ashford/mill: The mill") && !known.contains("moonrot") && !known.contains("Night City") && !known.contains("cold house")
+            assert unread(c, "rot").contains("you know of ashford/manor, ashford/mill")
+            assert told_of(c, "Let's go to Ashford Manor.")?.contains("### Ashford Manor (ashford/manor)\nA cold house.")
+            assert c.read_lore(" ROT ")? == "### The moonrot (moonrot)\nThought incurable." && unread(c, "Night City") != ""
+            // Read once, both stay open, the last read first.
+            assert [e.id.clone() for e in c.open_lore(c.open_session()?)?] == ["moonrot", "ashford/manor"] && told_of(c, "And?")?.contains("Thought incurable.")
+
+            // Out of character, reading opens nothing in the roleplay.
+            let _ = run(c.db, "INSERT INTO ooc_sessions (chat, started_at) VALUES ('x', 1)", [])?
+            assert c.read_lore("The mill")?.contains("It grinds.") && c.open_lore(c.open_session()?)?.len() == 2
+
+            // A grant taken away goes at once.
+            let soul = std.path.join(dir, "soul.md")
+            std.sys.Fs.write(soul, std.bytes.of_str(std.sys.Fs.read_text(soul)?.replace("\"ashford/\"", "")))?
+            c.refresh()?
+            assert [e.id.clone() for e in c.readable_lore()?] == ["moonrot"]
+        }?
+    }
+}
+
+test "an entry opens by its own name, before another's alias and not inside a longer one" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = in_world(dir, "lore = [\"city/\"]", [("city/key", "Dreamkey", "aliases = [\"dreamscape\"]", "A device."), ("city/scape", "Dreamscape", "", "A reflection."), ("city/watch", "The City Watch", "aliases = [\"guard\", \"guards\"]", "Grey cloaks."), ("city/obsidian-guard", "The Obsidian Guard", "", "The empress's own.")])?
+            defer Companion.close(move c)
+            assert c.read_lore("dreamscape")?.contains("A reflection.") && c.read_lore("Dreamkey")?.contains("A device.")
+            let one = told_of(c, "The OBSIDIAN Guard came through.")?
+            assert one.contains("The empress's own.") && !one.contains("Grey cloaks.")
+            assert told_of(c, "And the guards on the wall?")?.contains("Grey cloaks.")
+        }?
+    }
+}
+
+test "the allotment decides what stays open, the first named before the others" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let entries: Vec<(str, str, str, str)> = []
+            for name in ["Amber", "Basalt", "Cobalt", "Dune", "Ember"] { entries.push(("w/${std.text.lower(name)}", name.clone(), "", "lore ".repeat(150))) }
+            entries.push(("w/library", "The library", "", "Shelves. ".repeat(1500)))
+            let c = in_world(dir, "lore = [\"w/\"]", entries)?
+            defer Companion.close(move c)
+            let all = told_of(c, "Ember, Dune, Cobalt, Basalt and Amber.")?
+            for name in ["Amber", "Basalt", "Cobalt", "Dune", "Ember"] { assert all.contains("### $name") }
+            assert unread(c, "w/library").contains("longer than the 3000 tokens")
+            let long = told_of(c, "The library, please.")?
+            assert long.contains("Too long to keep in mind: w/library.") && !long.contains("Shelves.")
+
+            // With room for one, the other is back in the index, not too long.
+            c.lore = .Some(clanka.core.lore.Lore { dir: std.path.join(dir, "lore"), tokens: 450 })
+            let one = told_of(c, "Ember, then Amber.")?
+            assert one.contains("### Ember") && !one.contains("### Amber") && one.contains("- w/amber: Amber") && !one.contains("Too long")
+        }?
+    }
+}
+
+test "an entry says when it changed since it was read" {
+    provide { Bench, Seeds.Live } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = in_world(dir, "lore = [\"rot\", \"mill\"]", [("rot", "The moonrot", "", "Incurable."), ("mill", "The mill", "", "It grinds.")])?
+            defer Companion.close(move c)
+            let lore = c.lore ?? fail Error.Lore("set above")
+            let news = "changed since you"
+            assert !c.read_lore("rot")?.contains(news) && !c.read_lore("rot")?.contains(news)
+            // Its own line is no news to it; another's is, once.
+            lore.append("rot", [clanka.core.lore.Line { text: "Mine.", ..clanka.core.lore.line(.Note, c.soul.traits.id, "Nova")? }], .None)?
+            assert !c.read_lore("rot")?.contains(news)
+            lore.append("rot", [clanka.core.lore.Line { text: "Theirs.", ..clanka.core.lore.line(.Note, "w", "Wren")? }], .None)?
+            assert c.read_lore("rot")?.contains(news) && !c.read_lore("rot")?.contains(news)
+            std.sys.Fs.write(lore.entry_path("rot"), std.bytes.of_str("+++\ntitle = \"The moonrot\"\n+++\nCured."))?
+            assert c.read_lore("rot")?.contains(news)
+        }?
+    }
+}
+
+test "only what is wrong with the lore a companion reads is its problem, and a broken entry takes no turn down" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = in_world(dir, "lore = [\"a\", \"b\"]", [("a", "Amber", "aliases = [\"stone\"]", "Yellow."), ("b", "Basalt", "", "Grey."), ("c", "Cobalt", "aliases = [\"stone\"]", "Blue."), ("d", "Dune", "tags = 1", "")])?
+            defer Companion.close(move c)
+            // `stone` is two entries' name, but only one is this companion's.
+            assert c.lore_problems()?.is_empty()
+            std.sys.Fs.write(std.path.join(dir, "lore/b.md"), std.bytes.of_str("Grey."))?
+            let found = c.lore_problems()?
+            assert found.len() == 1 && found[0].contains("b.md: an entry must start")
+            assert told_of(c, "Amber on Basalt")?.contains("Yellow.")
+        }?
+    }
+}

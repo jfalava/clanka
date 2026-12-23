@@ -24,6 +24,10 @@ pub enum Error {
     /// A write refused by a named rule. Diagnostics record the rule, which
     /// says nothing of what was written.
     Rule { name: str, why: str }
+    /// An entry or a line of the lore that isn't there or can't be read.
+    Lore(str)
+    /// What is wrong with the lore a companion would read.
+    LoreInvalid(Vec<str>)
     Embedder(str)
     Llm(str)
 }
@@ -49,6 +53,8 @@ pub fn Error.message(e: Error) -> str {
         .Seared(id) => "memory $id is seared and never changes"
         .Invalid(why) => "invalid write: $why"
         .Rule { why, .. } => "invalid write: $why"
+        .Lore(why) => "lore: $why"
+        .LoreInvalid(all) => "the lore this companion reads has errors; fix them (`clanka lore lint` lists them), then reopen the companion:\n${std.text.join(all, "\n")}"
         .Embedder(why) => "embedder: $why"
         .Llm(why) => "llm: $why"
     }

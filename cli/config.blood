@@ -17,6 +17,9 @@ pub struct Config {
     pub ranking: clanka.core.Ranking
     pub session_tokens: u64
     pub memory_tokens: u64
+    /// `[lore]`. Its directory is in the config directory unless it says where.
+    priv lore_dir: str
+    priv lore_tokens: u64
 }
 
 /// An OpenAI-compatible chat completions endpoint, and what to ask it for.
@@ -86,8 +89,6 @@ pub fn parse(text: str) -> Config fails { Error } {
     let _ = top.part("ui", ["glyphs"])?.word("glyphs", GLYPHS)?
     let _ = top.part("snapshots", ["keep"])?.count("keep")?
     let lore = top.part("lore", ["dir", "tokens"])?
-    let _ = lore.text("dir")?
-    let _ = lore.count("tokens")?
     let diagnostics = top.part("diagnostics", ["enabled", "upload"])?
     let _ = diagnostics.flag("enabled")?
     let upload = diagnostics.part("upload", ["url"])?
@@ -103,9 +104,17 @@ pub fn parse(text: str) -> Config fails { Error } {
         ranking: ranking(top, choice)?
         session_tokens: top.part("session", ["tokens"])?.count("tokens")? ?? clanka.core.SESSION_TOKENS
         memory_tokens: top.part("memory", ["tokens"])?.count("tokens")? ?? clanka.core.MEMORY_TOKENS
+        lore_dir: lore.text("dir")? ?? "lore"
+        lore_tokens: lore.count("tokens")? ?? clanka.core.lore.TOKENS
     }
     config.check()?
     config
+}
+
+/// The lore, for every companion on this machine: which entries each one reads
+/// is its soul's to say.
+pub fn Config.lore(c: Config) -> clanka.core.lore.Lore needs { std.sys.Env } {
+    clanka.core.lore.Lore { dir: if std.path.is_abs(c.lore_dir) { c.lore_dir.clone() } else { std.path.join(dir(), c.lore_dir) }, tokens: c.lore_tokens }
 }
 
 /// The model the companion `id` talks and remembers with: `[model]`, with

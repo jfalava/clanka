@@ -83,11 +83,7 @@ pub struct Context {
 
 /// A token estimate that runs high, one for every 3 characters, so what fits
 /// a budget by it fits the model.
-pub fn tokens(text: str) -> u64 {
-    let chars: u64 = 0
-    for _ in text.chars() { chars += 1 }
-    (chars + 2) / 3
-}
+pub fn tokens(text: str) -> u64 { (clanka.core.text.length(text) + 2) / 3 }
 
 priv struct Budget { total: u64, used: u64 }
 

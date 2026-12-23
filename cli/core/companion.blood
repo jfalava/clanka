@@ -55,6 +55,8 @@ pub linear struct Companion {
     pub session_tokens: u64
     /// What the persona and the memory shown on one turn may take.
     pub memory_tokens: u64
+    /// Where the lore is; none leaves it out of every turn.
+    pub lore: Option<clanka.core.lore.Lore>
     /// Its soul.md, read again by `refresh`; none when it was opened from text.
     pub soul_path: Option<str>
     /// The dream this handle is in. Any other that is open was lost: whoever
@@ -81,7 +83,7 @@ pub fn open(data: str, soul: clanka.core.soul.Soul) -> Companion needs { Embedde
             fail e
         }
     }
-    Companion { db, soul: soul.clone(), path, persona, duplicate_similarity: DUPLICATE_SIMILARITY, ranking: Ranking {}, session_tokens: SESSION_TOKENS, memory_tokens: MEMORY_TOKENS, soul_path: .None, dream: .None, file: .None }
+    Companion { db, soul: soul.clone(), path, persona, duplicate_similarity: DUPLICATE_SIMILARITY, ranking: Ranking {}, session_tokens: SESSION_TOKENS, memory_tokens: MEMORY_TOKENS, lore: .None, soul_path: .None, dream: .None, file: .None }
 }
 
 /// The companion of the soul.md at `soul_path`, for a handle that stays open.

@@ -323,16 +323,7 @@ pub fn newest_that_fit(turns: Vec<str>, room: u64) -> Vec<str> {
     out
 }
 
-pub fn words_in(s: str) -> u64 {
-    let n: u64 = 0
-    let spaced = true
-    for c in s.chars() {
-        let space = std.text.is_whitespace(c)
-        if spaced && !space { n += 1 }
-        spaced = space
-    }
-    n
-}
+pub fn words_in(s: str) -> u64 { clanka.core.text.words(s).len() }
 
 pub fn instructions(name: str) -> str {
     """
