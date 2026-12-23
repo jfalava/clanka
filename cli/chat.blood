@@ -9,10 +9,10 @@ namespace clanka.chat
 // conversation first, which is slept on behind the dream. A dream's replies may
 // call `wake_up`, so they arrive whole instead of as they are written; when the
 // companion wakes, the chat goes on awake while what stays of the dream is
-// decided. Leaving mid-dream drops it.
+// decided. Leaving mid-dream drops it. A companion with lore to read may call
+// `read_lore` in any reply, which then arrives whole too.
 //
-// Not here yet: lore, for which cli/main.blood hands the chat to the engine,
-// and the diagnostics log.
+// Not here yet: the diagnostics log.
 
 /// Replies are in character, not bookkeeping, so warmer than the writer's 0.2.
 const TEMPERATURE: f64 = 0.8
@@ -36,6 +36,8 @@ pub layer Voice.Endpoint(client: clanka.llm.Client): Voice needs { clanka.llm.Re
 pub shareable service Screen {
     /// Asks for the next line; false when nobody is there to read it.
     fn ask() -> bool
+    /// The line came: nobody is at the prompt until the next `ask`.
+    fn heard()
     /// A line of its own.
     fn say(text: str)
     /// Who the text after this is by.
@@ -64,6 +66,7 @@ pub layer Screen.Terminal(term: clanka.term.Term): Screen needs { std.sys.Clock,
             s.term.prompt(PROMPT)
         })
     }
+    fn heard() { shown.with({ mut s => s.asking = false }) }
     fn say(text: str) {
         shown.with({ mut s =>
             // A note from behind the chat goes above the prompt, not into it.
@@ -81,12 +84,7 @@ pub layer Screen.Terminal(term: clanka.term.Term): Screen needs { std.sys.Clock,
         })
     }
     fn write(text: str) { shown.with({ mut s => s.term.put(text) }) }
-    fn phase(label: str) {
-        shown.with({ mut s =>
-            s.asking = false
-            s.term.working(label, 0, 0, false)
-        })
-    }
+    fn phase(label: str) { shown.with({ mut s => s.term.working(label, 0, 0, false) }) }
     fn rest(state: str, label: str, why: str) { shown.with({ mut s => s.term.rest(state, label, why) }) }
     fn behind(state: str, what: str) { shown.with({ mut s => s.term.beside("reflect", state, "Reflection", what) }) }
     fn tick() { shown.with({ mut s => s.term.draw(s.term.glyphs ?? .Unicode) }) }
@@ -118,6 +116,7 @@ pub struct Place {
     pub ranking: clanka.core.Ranking
     pub session_tokens: u64
     pub memory_tokens: u64
+    pub lore: clanka.core.lore.Lore
 }
 
 /// One handle to the companion. The chat has one and the writing behind it
@@ -128,6 +127,7 @@ fn Place.open(p: Place) -> clanka.core.Companion needs { clanka.core.Embedder, c
     c.ranking = p.ranking.clone()
     c.session_tokens = p.session_tokens
     c.memory_tokens = p.memory_tokens
+    c.lore = .Some(p.lore.clone())
     c
 }
 
@@ -158,6 +158,8 @@ pub fn converse(place: Place) -> Ended needs { Voice, Screen, clanka.core.Llm, c
     let c = place.open()?
     defer clanka.core.Companion.close(move c)
     if c.persona is .Changed { .. } { fail clanka.core.Error.PersonaUnresolved }
+    let wrong = c.lore_problems()?
+    if !wrong.is_empty() { fail clanka.core.Error.LoreInvalid(wrong) }
     if c.is_frozen()? { return .Refused(FROZEN) }
     Screen.rest("idle", "Chatting with ${place.name}", "")
     let jobs = std.sync.Channel.unbounded<Job>()
@@ -180,13 +182,14 @@ pub fn converse(place: Place) -> Ended needs { Voice, Screen, clanka.core.Llm, c
 const FROZEN: str = "memory is frozen by the doctor; unfreeze it before chatting"
 
 /// The turns. `Slept` is for the writer to do: nothing is said of it yet.
-priv fn talk(mut c: clanka.core.Companion, jobs: std.sync.Channel<Job>, name: str) -> Ended needs { Voice, Screen, clanka.core.Embedder, clanka.core.Now, std.sys.Fs, std.sys.Stdio } fails { clanka.core.Error } {
+priv fn talk(mut c: clanka.core.Companion, jobs: std.sync.Channel<Job>, name: str) -> Ended needs { Voice, Screen, clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { clanka.core.Error } {
     let input = Input {}
     loop {
         // The terminal or pipe is gone: the conversation is over.
         if !Screen.ask() { return .Left }
         let heard = try { input.line()? } catch { e => return .Refused(e.message) }
         let .Some(line) = heard else { return .Left }
+        Screen.heard()
         let message = clanka.core.text.trim(line)
         if message.is_empty() { continue }
         // What clanka is asked is never a turn and never recorded.
@@ -195,7 +198,7 @@ priv fn talk(mut c: clanka.core.Companion, jobs: std.sync.Channel<Job>, name: st
             continue
         }
         if message == "/lore" || message.starts_with("/lore ") {
-            Screen.say("$name knows of no lore. Grant entries with `lore = [...]` in its soul.md, then start the chat again.")
+            Screen.say(try { lore(mut c, message[5..].clone())? } catch { e => e.message() })
             continue
         }
         if message == "/sleep" {
@@ -245,12 +248,33 @@ priv fn talk(mut c: clanka.core.Companion, jobs: std.sync.Channel<Job>, name: st
     }
 }
 
+/// `/lore`, with what followed it: nothing lists the entries the companion knows
+/// of, `<id>` opens one and shows it as the companion reads it, and
+/// `strike <id> <line>` hides a companion's line from every reader.
+priv fn lore(mut c: clanka.core.Companion, args: str) -> str needs { clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process } fails { clanka.core.Error } {
+    // A grant added since the last turn counts already.
+    c.refresh()?
+    let all = c.lore ?? fail clanka.core.Error.Lore("no lore is set up here")
+    let words = clanka.core.text.words(args)
+    if words.is_empty() {
+        let known = c.readable_lore()?
+        if known.is_empty() { return "${c.soul.traits.name} knows of no lore. Grant entries with `lore = [...]` in its soul.md; they live in ${all.dir}." }
+        return std.text.join(["${e.id}: ${e.title}${if e.stub { " (stub)" } else { "" }}" for e in known], "\n")
+    }
+    if words[0] != "strike" { return c.read_lore(args)? }
+    if words.len() != 3 { return "Usage: /lore strike <id> <line>" }
+    let struck = all.strike(words[1], words[2])?
+    "Struck [${struck.short()}] from ${words[1]}: ${struck.text}"
+}
+
 /// The companion's reply: its text on every side of the tools it called, which
 /// are answered before it goes on. What it wrote before `wake_up` is still the
 /// dream, and what it writes after the answer is the moment it wakes, or more
-/// of the dream.
-priv fn answer(c: clanka.core.Companion, mut t: clanka.core.OpenTurn, name: str) -> str needs { Voice, Screen, std.sys.Fs } fails { clanka.core.Error } {
+/// of the dream. `read_lore` opens the entry for the rest of the conversation.
+priv fn answer(c: clanka.core.Companion, mut t: clanka.core.OpenTurn, name: str) -> str needs { Voice, Screen, clanka.core.Now, std.sys.Fs } fails { clanka.core.Error } {
     let request = asked(t)
+    // Only with something to read: a reply that may call a tool arrives whole.
+    if !c.readable_lore()?.is_empty() { request.tools.push(clanka.core.read_lore_tool()) }
     let said: Vec<str> = []
     let round: u64 = 0
     loop {
@@ -264,11 +288,19 @@ priv fn answer(c: clanka.core.Companion, mut t: clanka.core.OpenTurn, name: str)
         if clanka.core.turn.wake_call(got.calls) is .Some(because) { woke = .Some(c.wake_in_turn(mut t, because)?) }
         request.messages.push(clanka.core.Message { role: .Assistant, content: got.text.clone(), calls: got.calls.clone() })
         for call in got.calls {
-            let answer = if call.name == "wake_up" { (woke ?? "").clone() } else { "error: there is no tool ${call.name}" }
+            let answer = match call.name {
+                "wake_up" => (woke ?? "").clone()
+                "read_lore" => {
+                    let arguments = std.json.Value.parse(call.arguments) ?? std.json.Value.Null
+                    let entry = (arguments.get("entry") ?? std.json.Value.Null).as_str() ?? ""
+                    try { c.read_lore(entry)? } catch { e => "error: ${e.message()}" }
+                }
+                _ => "error: there is no tool ${call.name}"
+            }
             request.messages.push(clanka.core.Message { role: .Tool, content: answer, answers: .Some(call.id.clone()) })
         }
         // Waking is asked once a reply, and the last round is followed by text.
-        if woke is .Some(_) || round == TOOL_ROUNDS { request.tools = [] }
+        request.tools = request.tools.filter({ tool => round < TOOL_ROUNDS && !(woke is .Some(_) && tool.name == "wake_up") })
     }
 }
 
@@ -410,10 +442,6 @@ pub bundle Online = { std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, st
 pub fn run(mut t: clanka.term.Term, soul: str, budget: Option<u64>, session_tokens: Option<u64>) -> bool needs { clanka.term.Machine, Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
     let config = try { clanka.config.load()? } catch { e => fail clanka.engine.failed(e.message) }
     let who = core(try clanka.core.soul.load(soul))?
-    if !who.traits.lore.is_empty() {
-        clanka.engine.become(std.os.args())?
-        return false
-    }
     let file = std.path.join(clanka.config.dir(), "config.toml")
     let model = config.model_for(who.traits.id) ?? fail clanka.engine.failed("no companion model configured; add a [model] section to $file")
     let client = try { clanka.llm.client(model)? } catch { e => fail clanka.engine.failed(e.message()) }
@@ -481,7 +509,10 @@ priv fn place(config: clanka.config.Config, file: str, soul: str, name: str, bud
     if (budget ?? config.memory_tokens) == 0 {
         fail clanka.engine.failed("${if budget is .Some(_) { "--budget" } else { file }}: memory tokens is 0; a turn needs room for its memory")
     }
+    let lore = config.lore()
+    if lore.tokens == 0 { fail clanka.engine.failed("$file: [lore] tokens is 0; lore needs some room") }
     Place {
+        lore
         data: clanka.config.data()
         soul: soul.clone()
         name: name.clone()

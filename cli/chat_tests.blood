@@ -68,7 +68,7 @@ priv bundle Bench = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
 priv fn nova(dir: str) -> Place needs { std.sys.Fs } fails { std.sys.IoError } {
     let soul = std.path.join(dir, "soul.md")
     std.sys.Fs.write(soul, std.bytes.of_str("+++\nid = \"01a2a373-c7cc-777e-9839-af5727d68623\"\nname = \"Nova\"\ncontrariness = 0.6\npersistence = 0.7\ntime_sense = false\nrecall_window = 2\ndrift = 0.4\ntired_at = 0.7\nsleep_at = 0.9\npushback_window = 20\ndoctor_token = \"$TOKEN\"\n+++\nHonest.\n"))?
-    Place { data: dir.clone(), soul, name: "Nova", duplicate_similarity: 0.92, ranking: clanka.core.Ranking {}, session_tokens: 64_000, memory_tokens: 16_000 }
+    Place { data: dir.clone(), soul, name: "Nova", duplicate_similarity: 0.92, ranking: clanka.core.Ranking {}, session_tokens: 64_000, memory_tokens: 16_000, lore: clanka.core.lore.Lore { dir: std.path.join(dir, "lore"), tokens: clanka.core.lore.TOKENS } }
 }
 
 priv fn plain() -> clanka.term.Term {
@@ -219,6 +219,11 @@ test "the live row leaves for the reply, and a note goes above the prompt" {
             assert Screen.ask()
             Screen.say("clanka: a note")
             assert std.sys.Stdio.Capture.stderr_text()? == "you> \r\x1b[2Kclanka: a note\nyou> "
+            // An answer to what was typed has no prompt to go back to.
+            std.sys.Stdio.Capture.clear_stderr()
+            Screen.heard()
+            Screen.say("moonrot: The moonrot")
+            assert std.sys.Stdio.Capture.stderr_text()? == "moonrot: The moonrot\n"
         }
     }
 }
@@ -243,6 +248,58 @@ test "the terminal hears what the chat and the writing behind it are at" {
             assert chat[0] == "idle:app=clanka:title=Y2xhbmthOiBDaGF0dGluZyB3aXRoIE5vdmE=:msg=Q2hhdHRpbmcgd2l0aCBOb3Zh"
             assert chat[4] == "done:app=clanka:title=Y2xhbmthOiBOb3ZhIHJlcGxpZWQ=:msg=Tm92YSByZXBsaWVk"
             assert behind == ["working", "clear"]
+        }?
+    }
+}
+
+/// A lore of two entries, the second readable once the first was read.
+priv fn world(place: Place) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let soul = std.sys.Fs.read_text(place.soul)?
+    std.sys.Fs.write(place.soul, std.bytes.of_str(soul.replace("doctor_token", "lore = [\"moonrot\"]\ndoctor_token")))?
+    std.sys.Fs.make_dir_all(place.lore.dir)?
+    std.sys.Fs.write(place.lore.entry_path("moonrot"), std.bytes.of_str("+++\ntitle = \"The moonrot\"\nopens = [\"mill\"]\n+++\nThought incurable."))?
+    std.sys.Fs.write(place.lore.entry_path("mill"), std.bytes.of_str("+++\ntitle = \"The mill\"\n+++\nIt stands still."))?
+}
+priv fn reads(text: str, entry: str) -> clanka.core.Response {
+    clanka.core.Response { text: text.clone(), calls: [clanka.core.Call { id: "r", name: "read_lore", arguments: "{\"entry\":${std.json.encode(entry)}}" }] }
+}
+
+test "a companion reads its lore as it talks, and /lore shows and strikes what is there" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let place = nova(dir)?
+            world(place)?
+            let note = clanka.core.Response { calls: [clanka.core.Call { id: "n", name: "lore_note", arguments: r#"{"entry":"moonrot","text":"Silver slows it.","release":true}"# }] }
+            let replies: Vec<clanka.core.Response> = [reads("Wait.", "The mill"), reads("", "Atlantis"), reads("", "moonrot"), says("It stands still."), says("Yes.")]
+            provide { Stage.Set(replies, [note]) } {
+                provide { Voice.Scripted, Llm.Scripted, Screen.Terminal(plain()) } {
+                    std.sys.Stdio.Capture.feed_text("The moonrot, and the mill?\n")
+                    assert converse(place)? is .Left
+                    let asked = Stage.asked()
+                    // Named, so open before the reply; the last round has no tools.
+                    assert asked[0].system.contains("### The moonrot (moonrot)\nThought incurable.") && [r.tools.len() for r in asked] == [1, 1, 1, 0]
+                    let told = lines(asked[3])
+                    assert told[2] == "tool: ### The mill (mill)\nIt stands still." && told[4].starts_with("tool: error: lore: there is no entry \"Atlantis\"")
+                    assert std.sys.Stdio.Capture.stdout_text()? == "Nova> Wait.\nNova> It stands still.\n"
+
+                    // What it wrote behind the chat is there, until it is struck.
+                    let entry = place.lore.entry("moonrot")? ?? fail clanka.core.Error.Lore("written above")
+                    let line = entry.lines[0].short()
+                    std.sys.Stdio.Capture.clear_stderr()
+                    std.sys.Stdio.Capture.feed_text("/lore\n/lore strike moonrot\n/lore strike moonrot $line\n/lore moonrot\n/lore Atlantis\n/lored\n")
+                    assert converse(place)? is .Left
+                    let notes = std.sys.Stdio.Capture.stderr_text()?
+                    assert notes.contains("mill: The mill\nmoonrot: The moonrot\n") && notes.contains("Usage: /lore strike <id> <line>") && notes.contains("Struck [$line] from moonrot: Silver slows it.")
+                    assert notes.contains("Thought incurable.\n") && !notes.contains("]: Silver slows it.") && notes.contains("there is no entry \"Atlantis\"")
+                    // Only the last was a message.
+                    assert Stage.asked().len() == 5
+
+                    // One broken entry it would read refuses the chat.
+                    std.sys.Fs.write(place.lore.entry_path("mill"), std.bytes.of_str("It stands still."))?
+                    let refused = try converse(place)
+                    assert refused is .Err(.LoreInvalid(_))
+                }
+            }
         }?
     }
 }

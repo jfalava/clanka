@@ -8,7 +8,7 @@ namespace clanka.core
 // `>>N` asks for a reply of about N paragraphs. Anywhere in a waking message,
 // text between a pair of `||` is said out of earshot.
 //
-// Not here yet: what a host that keeps its own history needs, lore, and what
+// Not here yet: what a host that keeps its own history needs, and what
 // crates/cli notes in the diagnostics log.
 
 /// What came of a message.
@@ -93,6 +93,10 @@ pub fn Companion.begin_turn(mut c: Companion, message: str) -> Begin needs { Emb
     if goodnight && dream { context.spent = true }
     let unheard = !dream && (heard(said) != said || context.turns.any({ t => heard(t.content) != t.content }))
     let session = if dreaming is .Some(id) { id } else { c.open_session()? }
+    // Reference, not memory: lore that can't be read is left out of the turn, and
+    // doesn't fail it.
+    let lore = try c.lore_context(session, said)
+    if lore is .Ok(shown) { context.lore = shown.clone() }
     let user_turn = if echo { c.record_echo(session, said)? } else { c.record_turn(session, .User, said)? }
     let recalled: Vec<i64> = []
     for m in context.told { recalled.push(m.id) }
