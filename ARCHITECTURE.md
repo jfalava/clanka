@@ -4,21 +4,25 @@ clanka gives a chat companion long-term memory. A person writes the companion's 
 
 ## Packages
 
-The Rust workspace is the root `Cargo.toml`:
+The `clanka` people type is written in Blood, in `cli/`. The rest of what runs on the user's machine is the Rust workspace, the root `Cargo.toml`:
 
 ```text
+cli               the clanka command, in Blood (runs `clanka-engine rpc` as a process)
+    │
+    ▼
 crates/core       the memory engine
     ▲
-crates/cli        the clanka binary and the host library ──► crates/protocol ◄── crates/app
+crates/cli        the clanka-engine binary and the host library ──► crates/protocol ◄── crates/app
     ▲                                                                            (runs `clanka rpc`
 crates/py         the _clanka Python module                                       as a process)
     ▲
 hermes/clanka     the Hermes Agent plugin
 ```
 
+- `cli` (`clanka`, Blood): the commands. `cli/main.blood` declares them; each asks `clanka-engine`, the Rust binary beside it, over the same JSON-RPC as the app (`cli/engine.blood`, with the answers' types in `cli/wire.blood`) and prints the answer. `engine_runs` in `cli/main.blood` names the commands it hands over whole by becoming the engine: those that talk with a model turn by turn (`chat`), serve a host (`mcp`, `rpc`) or replace files (`upgrade`), and a few more. `cli/term.blood` is the terminal: marks, the live row and the program status. `cli/blood.sh` runs the pinned Blood compiler and `cli/smoke.sh` checks the pair. Windows has no Blood `clanka`: its `clanka.exe` is the engine under that name.
 - `crates/core` (`clanka-core`): the memory engine; `Companion` is its handle on one companion. Its modules under `crates/core/src/`: `db` opens the database (SQLCipher, WAL, sqlite-vec, the migrations in `crates/core/src/migrations/` listed in `MIGRATIONS`); `soul` reads the soul.md; `context` assembles a turn's context; `recall` is the hybrid full-text and vector search; `memory` is the guarded write path and the transcript; `writer` is the reflection after each reply; `sleep` and `dream` consolidate a finished conversation or dream; `doctor` holds the repair tools; `ooc` is out-of-character mode, where the model that plays the companion reads the evidence and files proposals only the user applies; `lore` is shared world reference; `diagnostics` defines the events the core reports. Everything from outside (the model, the embedder, the clock) comes in through `Deps` in `crates/core/src/deps.rs`.
-- `crates/cli` (`clanka`): the binary and the library every host uses. `crates/cli/src/main.rs` declares the commands. Modules under `crates/cli/src/`: `setup` finds config.toml, the database key, the embedding model and the companion's model; `llm` is the OpenAI-compatible model client; `turn` is the begin and end of one exchange, shared by every front end; `chat`, `mcp` and `rpc` are the front ends; `actions` holds one function per user action, returning `clanka-protocol` types, which a command prints and `clanka rpc` sends; `hermes`, `upgrade`, `transfer`, `tidy`, `diagnostics` and `triage` are the commands of the same names; `ooc` is the Hermes plugin's `/ooc` command, including the only code that writes a soul.md; `lint` is `clanka soul lint`, which `ooc` runs too. Depends on `crates/core` and `crates/protocol`.
-- `crates/protocol` (`clanka-protocol`): the JSON-RPC methods between `clanka rpc` and the app, each a type implementing `Method`, and `PROTOCOL`, which both ends compare in `Hello` on connect. Depends on no crate here.
+- `crates/cli` (`clanka`): the `clanka-engine` binary and the library every host uses. `crates/cli/src/main.rs` declares the commands, every one of them, since Windows ships this binary alone. Modules under `crates/cli/src/`: `setup` finds config.toml, the database key, the embedding model and the companion's model; `llm` is the OpenAI-compatible model client; `turn` is the begin and end of one exchange, shared by every front end; `chat`, `mcp` and `rpc` are the front ends; `actions` holds one function per user action, returning `clanka-protocol` types, which a command prints and `clanka rpc` sends; `hermes`, `upgrade`, `transfer`, `tidy`, `diagnostics` and `triage` are the commands of the same names; `ooc` is the Hermes plugin's `/ooc` command, including the only code that writes a soul.md; `lint` is `clanka soul lint`, which `ooc` runs too. Depends on `crates/core` and `crates/protocol`.
+- `crates/protocol` (`clanka-protocol`): the JSON-RPC methods between `clanka rpc` and its two clients, the app and the Blood `clanka`, each a type implementing `Method`, and `PROTOCOL`, which both ends compare in `Hello` on connect. Depends on no crate here.
 - `crates/py` (`_clanka`, PyO3): a companion for Python host plugins. The host's model comes in as a Python callable, and each method releases the GIL while the core works. Depends on `crates/core` and the `crates/cli` library.
 - `crates/app` (`clanka-app`): the macOS app, on Rune. It links only `crates/protocol` and reaches companions by starting `clanka rpc`, as a child for this Mac or over SSH for another machine (`crates/app/src/machines.rs`). `crates/app/bundle.sh` builds `Clanka.app`. Linux never builds it.
 - `hermes/clanka/`: the Hermes Agent plugin, Python over `_clanka`, wired through Hermes's hooks (`pre_llm_call`, `post_llm_call`, `pre_tool_call`, session finalize) and tools (`recall_memory`, `go_to_sleep`, `wake_up`, `read_lore`, `clanka_ooc`). `hermes/install.sh` installs a release, `hermes/install.ps1` on Windows; `hermes/bench.sh` runs a scripted evening on a profile. `skills/clanka-soul-writer/SKILL.md` is the soul-writing guide and the interview an agent holds before it writes a new companion; `clanka soul guide` prints it without the interview. It ships in the release archive under its old folder name, soul-writer, where older `clanka upgrade`s look for it.
@@ -53,7 +57,7 @@ The Bun workspace is the root `package.json`. One Alchemy stack deploys all of i
 
 ## Entry points
 
-- The `clanka` binary (`crates/cli/src/main.rs`): commands, plus three long-running front ends: `clanka chat` in the terminal, `clanka mcp` as a stdio MCP server and `clanka rpc` as the app's JSON-RPC peer on stdio.
+- The `clanka` binary (`cli/main.blood`) and `clanka-engine` beside it (`crates/cli/src/main.rs`): commands, plus three long-running front ends: `clanka chat` in the terminal, `clanka mcp` as a stdio MCP server and `clanka rpc` as the app's JSON-RPC peer on stdio.
 - The Hermes plugin (`hermes/clanka/`), loaded by each Hermes profile that `clanka hermes profile` sets up.
 - `Clanka.app` (`crates/app`), installed by `hermes/install.sh` on macOS.
 - `.github/workflows/ci.yml` runs `bun run check` and the Rust jobs; `.github/workflows/advisories.yml` checks `Cargo.lock` against advisories first.
@@ -67,6 +71,6 @@ The Bun workspace is the root `package.json`. One Alchemy stack deploys all of i
 - Every memory write checks the freeze and the accepted persona inside its own transaction, and the writer has no tool to edit facts, lower a level, change a seared memory or write the persona. Out of character (`crates/core/src/ooc.rs`), only writes as the `ooc` actor get past the freeze, and only the user's own `/ooc apply` makes them: the model there only proposes.
 - clanka writes a soul.md only when the user types `/ooc apply <n> soul … confirm`, keeping the old file beside it, and never runs git. It never writes the Markdown of a lore entry.
 - A diagnostics event holds no text that was said, remembered or written by a model: `Event` has only numbers, yes/no and fixed words. Nothing leaves the machine without `[diagnostics.upload]`.
-- The app opens no database and no keychain; it only talks to `clanka rpc`, which listens on no port.
+- The app and the Blood `clanka` open no database and no keychain; they only talk to `clanka rpc`, which listens on no port.
 - `admin` never writes to D1, and only `router` has a hostname.
 - The Rust build reads nothing from the Bun workspace.

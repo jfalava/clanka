@@ -10,8 +10,9 @@ license.workspace = true
 name = "clanka"
 path = "src/lib.rs"
 
+# The engine the Blood `clanka` (cli/) runs; nobody types it.
 [[bin]]
-name = "clanka"
+name = "clanka-engine"
 path = "src/main.rs"
 
 [dependencies]

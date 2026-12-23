@@ -1,0 +1,6 @@
+Package {
+    name: "clanka"
+    entry: "clanka.main"
+    deps: [Dep { name: "toml", source: .Blood }]
+    ffi: Ffi {}
+}

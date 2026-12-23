@@ -170,7 +170,8 @@
                 }
                 $release = Join-Path $root 'target\release'
                 New-Item -ItemType Directory -Force -Path (Join-Path $files 'hermes\clanka'), (Join-Path $files 'skills\soul-writer') | Out-Null
-                Copy-Item -LiteralPath (Join-Path $release 'clanka.exe') -Destination $files
+                # Windows has the Rust binary alone: the Blood CLI (cli/) is not built here yet.
+                Copy-Item -LiteralPath (Join-Path $release 'clanka-engine.exe') -Destination (Join-Path $files 'clanka.exe')
                 Copy-Item -LiteralPath (Join-Path $release '_clanka.dll') -Destination (Join-Path $files 'hermes\clanka\_clanka.pyd')
                 Copy-Item -LiteralPath (Join-Path $root 'hermes\clanka\plugin.yaml'), (Join-Path $root 'hermes\clanka\__init__.py') -Destination (Join-Path $files 'hermes\clanka')
                 Copy-Item -LiteralPath (Join-Path $root 'skills\clanka-soul-writer\SKILL.md') -Destination (Join-Path $files 'skills\soul-writer')

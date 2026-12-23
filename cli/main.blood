@@ -1,0 +1,329 @@
+namespace clanka
+
+// `clanka`: the commands a person types. Each asks `clanka-engine rpc`, as the
+// clanka app does, and prints the answer; those in `engine_runs` the engine
+// runs itself, in this process's place.
+
+pub const VERSION: str = "0.15.0"
+
+@derive(cli.Command)
+pub enum Clanka {
+    Init {
+        @cli.Command(positional: true) name: str
+        @cli.Command(value_name: "FILE") from: Option<str>
+    }
+    Soul { command: Soul }
+    Doctor { command: Doctor }
+    Memories { @cli.Command(positional: true) soul: str }
+    Tics {
+        @cli.Command(positional: true) replies: Vec<str>
+        json: bool
+    }
+    List
+    Export {
+        @cli.Command(positional: true) soul: str
+        @cli.Command(positional: true) dir: str
+    }
+    Import { @cli.Command(positional: true) dir: str }
+    Recall {
+        @cli.Command(positional: true) soul: str
+        @cli.Command(positional: true) query: str
+    }
+    Eval {
+        @cli.Command(positional: true) soul: str
+        @cli.Command(positional: true) cases: str
+    }
+    Embedding
+    Hermes { command: Hermes }
+    Lore { command: Lore }
+    Tidy {
+        @cli.Command(positional: true) soul: Option<str>
+        apply: bool
+        sleep: bool
+        strike_repeats: bool
+        @cli.Command(conflicts: "apply sleep strike_repeats") unattended: bool
+    }
+}
+
+@derive(cli.Command)
+pub enum Soul {
+    Lint {
+        @cli.Command(positional: true) soul: str
+        json: bool
+        strict: bool
+    }
+    Guide
+    Draft {
+        @cli.Command(positional: true) name: str
+        brief: str
+        @cli.Command(default: "2") rounds: u64
+        @cli.Command(value_name: "COMMAND") writer: Option<str>
+    }
+    Persona { @cli.Command(positional: true) soul: str }
+    Continue { @cli.Command(positional: true) soul: str }
+    Update { @cli.Command(positional: true) soul: str }
+    Fork { @cli.Command(positional: true) soul: str }
+}
+
+@derive(cli.Command)
+pub enum Doctor {
+    Freeze { @cli.Command(positional: true) soul: str }
+    Unfreeze { @cli.Command(positional: true) soul: str }
+    EndSession { @cli.Command(positional: true) soul: str }
+    Log {
+        @cli.Command(positional: true) soul: str
+        @cli.Command(default: "1d", value_name: "WHEN") since: str
+    }
+    Rollback {
+        @cli.Command(positional: true) soul: str
+        @cli.Command(value_name: "WHEN") to: str
+    }
+    CheckFacts { @cli.Command(positional: true) soul: str }
+    Reinterpret {
+        @cli.Command(positional: true) soul: str
+        @cli.Command(positional: true) id: i64
+        @cli.Command(positional: true, value_name: "ID") more: Vec<i64>
+    }
+    Delete {
+        @cli.Command(positional: true) soul: str
+        @cli.Command(positional: true) id: i64
+        @cli.Command(positional: true, value_name: "ID") more: Vec<i64>
+    }
+    Reembed { @cli.Command(positional: true) soul: str }
+    Snapshot { @cli.Command(positional: true) soul: str }
+    Snapshots { @cli.Command(positional: true) soul: str }
+    DeleteSnapshot {
+        @cli.Command(positional: true) soul: str
+        @cli.Command(positional: true) name: str
+    }
+    Restore {
+        @cli.Command(positional: true) soul: str
+        @cli.Command(positional: true) name: str
+    }
+}
+
+@derive(cli.Command)
+pub enum Hermes { Restart }
+
+@derive(cli.Command)
+pub enum Lore {
+    New {
+        @cli.Command(positional: true) id: str
+        title: Option<str>
+    }
+    Edit { @cli.Command(positional: true) id: str }
+    Set {
+        @cli.Command(positional: true) id: str
+        file: str
+    }
+    List
+    Show { @cli.Command(positional: true) id: str }
+    Lint
+    Notes {
+        @cli.Command(positional: true) soul: str
+        @cli.Command(positional: true) id: Option<str>
+    }
+    Forget {
+        @cli.Command(positional: true) soul: str
+        @cli.Command(positional: true) note: i64
+    }
+    Strike {
+        @cli.Command(positional: true) line: Vec<str>
+        @cli.Command(conflicts: "line", require: "since", value_name: "SOUL") by: Option<str>
+        @cli.Command(value_name: "WHEN") since: Option<str>
+    }
+    Redigest {
+        @cli.Command(positional: true) soul: str
+        @cli.Command(positional: true) id: str
+    }
+}
+
+/// Whether the engine runs this command itself: it talks with a model turn by
+/// turn, serves a host, or replaces the files it runs from.
+pub fn engine_runs(words: Vec<str>) -> bool {
+    if words.is_empty() { return false }
+    let second = if words.len() > 1 { words[1].clone() } else { "" }
+    match words[0] {
+        "chat" | "mcp" | "rpc" | "upgrade" | "diagnostics" | "debug" => true
+        "doctor" => second == "delete-all"
+        "hermes" => second == "profile" || second == "refresh"
+        "soul" => second == "draft" && has(words, "--writer")
+        "tidy" => has(words, "--unattended")
+        _ => false
+    }
+}
+
+priv fn has(words: Vec<str>, option: str) -> bool {
+    for w in words {
+        if w == option || w.starts_with("$option=") { return true }
+    }
+    false
+}
+
+/// The command `args` asks help for, if it does: `clanka help doctor log`,
+/// `clanka doctor log --help` and `clanka doctor log help` are one.
+pub fn help_asked(args: Vec<str>) -> Option<Vec<str>> {
+    if args.is_empty() { return .None }
+    let words: Vec<str> = []
+    if args[0] == "help" {
+        for i in 1..args.len() {
+            if args[i] != "help" { words.push(args[i].clone()) }
+        }
+        return .Some(words)
+    }
+    let asked = args.len() > 1 && args[args.len() - 1] == "help"
+    for a in args {
+        if a == "--" { break }
+        if a == "--help" || a == "-h" { asked = true }
+    }
+    if !asked { return .None }
+    for a in args {
+        if a.starts_with("-") || a == "help" || words.len() == 2 { break }
+        words.push(a.clone())
+    }
+    .Some(words)
+}
+
+/// The help for `words`, or for the command they start with.
+priv fn help_text(words: Vec<str>) -> Option<str> {
+    if words.len() > 1 {
+        if clanka.help.of("${words[0]} ${words[1]}") is .Some(text) { return .Some(text) }
+    }
+    clanka.help.of(if words.is_empty() { "" } else { words[0] })
+}
+
+/// Runs a command. False is one that worked and found something wrong: its
+/// report is printed and the exit status says the rest.
+priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+    match command {
+        .Init { name, from } => clanka.moving.init(mut t, name, from)?
+        .Memories(soul) => clanka.memory.memories(mut t, soul)?
+        .Tics { replies, json } => clanka.memory.tics(mut t, replies, json)?
+        .List => clanka.memory.list(mut t)?
+        .Export { soul, dir } => clanka.moving.export(mut t, soul, dir)?
+        .Import(dir) => clanka.moving.bring(mut t, dir)?
+        .Recall { soul, query } => clanka.memory.recall(mut t, soul, query)?
+        .Eval { soul, cases } => return clanka.memory.eval(mut t, soul, cases)?
+        .Embedding => clanka.moving.embedding(mut t)?
+        .Hermes(.Restart) => clanka.doctor.hermes_restart(mut t)?
+        .Tidy { soul, apply, sleep, strike_repeats, .. } => return clanka.tidy.run(mut t, soul, apply, sleep, strike_repeats)?
+        .Soul(command) => return run_soul(mut t, command)?
+        .Doctor(command) => run_doctor(mut t, command)?
+        .Lore(command) => return run_lore(mut t, command)?
+    }
+    true
+}
+
+priv fn run_soul(mut t: clanka.term.Term, command: Soul) -> bool needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+    match command {
+        .Lint { soul, json, strict } => return clanka.soul.lint(mut t, soul, json, strict)?
+        .Guide => clanka.soul.guide(mut t)?
+        .Draft { name, brief, rounds, .. } => clanka.soul.draft(mut t, name, brief, rounds)?
+        .Persona(soul) => clanka.soul.persona(mut t, soul)?
+        .Continue(soul) => clanka.soul.keep(mut t, soul)?
+        .Update(soul) => clanka.soul.update(mut t, soul)?
+        .Fork(soul) => clanka.soul.fork(mut t, soul)?
+    }
+    true
+}
+
+/// `<ID> [ID]...`: at least one, which `Vec` alone does not ask for.
+priv fn all(first: i64, more: Vec<i64>) -> Vec<i64> {
+    let ids: Vec<i64> = [first]
+    for id in more { ids.push(id) }
+    ids
+}
+
+priv fn run_doctor(mut t: clanka.term.Term, command: Doctor) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+    match command {
+        .Freeze(soul) => clanka.doctor.freeze(mut t, soul)?
+        .Unfreeze(soul) => clanka.doctor.unfreeze(mut t, soul)?
+        .EndSession(soul) => clanka.doctor.end_session(mut t, soul)?
+        .Log { soul, since } => clanka.doctor.log(mut t, soul, since)?
+        .Rollback { soul, to } => clanka.doctor.rollback(mut t, soul, to)?
+        .CheckFacts(soul) => clanka.doctor.check_facts(mut t, soul)?
+        .Reinterpret { soul, id, more } => clanka.doctor.reinterpret(mut t, soul, all(id, more))?
+        .Delete { soul, id, more } => clanka.doctor.delete(mut t, soul, all(id, more))?
+        .Reembed(soul) => clanka.doctor.reembed(mut t, soul)?
+        .Snapshot(soul) => clanka.doctor.snapshot(mut t, soul)?
+        .Snapshots(soul) => clanka.doctor.snapshots(mut t, soul)?
+        .DeleteSnapshot { soul, name } => clanka.doctor.delete_snapshot(mut t, soul, name)?
+        .Restore { soul, name } => clanka.doctor.restore(mut t, soul, name)?
+    }
+}
+
+priv fn run_lore(mut t: clanka.term.Term, command: Lore) -> bool needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+    match command {
+        .New { id, title } => clanka.lore.start(mut t, id, title)?
+        .Edit(id) => clanka.lore.edit(mut t, id)?
+        .Set { id, file } => clanka.lore.set(mut t, id, file)?
+        .List => clanka.lore.list(mut t)?
+        .Show(id) => clanka.lore.show(mut t, id)?
+        .Lint => return clanka.lore.lint(mut t)?
+        .Notes { soul, id } => clanka.lore.notes(mut t, soul, id)?
+        .Forget { soul, note } => clanka.lore.forget(mut t, soul, note)?
+        .Strike { line, by, since } => {
+            if by is .Some(soul) {
+                clanka.lore.strike_by(mut t, soul, since ?? "")?
+            } else if line.len() == 2 {
+                clanka.lore.strike(mut t, line[0], line[1])?
+            } else {
+                fail clanka.engine.failed("give the entry and the line (clanka lore strike <id> <line>), or --by")
+            }
+        }
+        .Redigest { soul, id } => clanka.lore.redigest(mut t, soul, id)?
+    }
+    true
+}
+
+priv fn first_word(args: Vec<str>) -> str { if args.is_empty() { "" } else { args[0].clone() } }
+
+/// The exit status a usage error has, as clap's.
+const USAGE: u8 = 2
+/// 128 and SIGINT, what a shell reports for a command Ctrl-C ended.
+const INTERRUPTED: u8 = 130
+
+pub fn main() -> u8 needs { clanka.term.Machine, std.sys.ProcSys } {
+    let args = std.os.args()
+    let t = clanka.term.Term.open("auto")
+    let asked = help_asked(args)
+    let words = asked ?? args.clone()
+    if engine_runs(words) {
+        try { clanka.engine.become(args)? } catch { e => t.failure(e.message) }
+        return 1
+    }
+    if asked is .Some(command) {
+        if help_text(command) is .Some(text) {
+            t.print(clanka.help.painted(text, t.out))
+            return 0
+        }
+    }
+    // A group alone is a question about it.
+    let first = if args.len() == 1 { first_word(args) } else { "" }
+    if args.is_empty() || first == "soul" || first == "doctor" || first == "hermes" || first == "lore" {
+        t.log(clanka.help.painted(clanka.help.short(help_text(args) ?? ""), t.err))
+        return USAGE
+    }
+    // `clanka help nope`: the command it does not know is `nope`.
+    if first_word(args) == "help" { let _ = args.remove(0) ?? "" }
+    let command = try { cli.parse_versioned<Clanka>("clanka", "clanka $VERSION", args)? } catch {
+        u => return cli.report(move u)
+    }
+    t.setting = clanka.config.glyphs()
+    try {
+        let well = run(mut t, command)?
+        let summary = t.summary.clone()
+        t.close(if well { "done" } else { "error" }, summary)
+        if well { 0 } else { 1 }
+    } catch {
+        e => {
+            if e.interrupted {
+                t.close("idle", "")
+                return INTERRUPTED
+            }
+            t.close("error", e.message)
+            t.failure(e.message)
+            1
+        }
+    }
+}

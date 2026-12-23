@@ -1,7 +1,8 @@
 #!/bin/sh
-# Makes <out>/Clanka.app from <bin>/clanka-app and <bin>/clanka (a release
-# build), signed ad hoc: there is no Apple Developer ID to sign it with. The
-# app runs the clanka beside it, so the two always speak one protocol.
+# Makes <out>/Clanka.app from <bin>/clanka-app, <bin>/clanka and
+# <bin>/clanka-engine (a release build), signed ad hoc: there is no Apple
+# Developer ID to sign it with. The app runs the clanka beside it, and that the
+# engine beside it, so they always speak one protocol.
 #
 #   crates/app/bundle.sh target/release <out>
 #
@@ -13,7 +14,7 @@ app=$2/Clanka.app
 version=$("$bin/clanka" --version | cut -d ' ' -f 2)
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$bin/clanka-app" "$bin/clanka" "$app/Contents/MacOS/"
+cp "$bin/clanka-app" "$bin/clanka" "$bin/clanka-engine" "$app/Contents/MacOS/"
 cat >"$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -40,7 +41,8 @@ cat >"$app/Contents/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
-# The nested binary first: signing the bundle seals what is in it.
+# The nested binaries first: signing the bundle seals what is in it.
+codesign --force --sign - "$app/Contents/MacOS/clanka-engine"
 codesign --force --sign - "$app/Contents/MacOS/clanka"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"

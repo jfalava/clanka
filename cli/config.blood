@@ -1,0 +1,25 @@
+namespace clanka.config
+
+// The one thing this side reads of config.toml: how to draw. The engine reads
+// the rest.
+
+/// Where config.toml and the souls are, as crates/cli/src/setup.rs places them.
+pub fn dir() -> str needs { std.sys.Env } {
+    let given = std.sys.Env.var("CLANKA_HOME") ?? ""
+    if !given.is_empty() { return std.path.join(given, "config") }
+    let home = std.sys.Env.var("HOME") ?? ""
+    if std.os.target() is .MacOs { return "$home/Library/Application Support/clanka" }
+    let xdg = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+    if xdg.starts_with("/") { "$xdg/clanka" } else { "$home/.config/clanka" }
+}
+
+/// `[ui] glyphs`, or `auto`. A config.toml that doesn't load is for the engine
+/// to report.
+pub fn glyphs() -> str needs { std.sys.Env, std.sys.Fs } {
+    let text = std.sys.Fs.read_text(std.path.join(dir(), "config.toml")) ?? ""
+    let parsed = try { Option.Some(toml.parse(text)?) } catch { toml.Error { .. } => .None }
+    if parsed is .Some(config) {
+        if config.get_table("ui") is .Some(ui) { return ui.get_str("glyphs") ?? "auto" }
+    }
+    "auto"
+}

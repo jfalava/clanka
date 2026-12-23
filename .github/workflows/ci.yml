@@ -58,10 +58,11 @@ jobs:
               - "!LICENSES/**"
               - "!REUSE.toml"
             # clanka: what cargo builds or tests reads, which `advisories`, `rust`, `windows`, `app`
-            # and `macos` run on: the crates and their config, the files outside crates/ that include_str!,
+            # and `macos` run on: the crates and their config, the Blood CLI, the files outside crates/ that include_str!,
             # build.rs and the tests read, and the workflows.
             rust:
               - "crates/**"
+              - "cli/**"
               - "Cargo.toml"
               - "Cargo.lock"
               - "deny.toml"
@@ -147,6 +148,11 @@ jobs:
       - run: cargo clippy --workspace --exclude clanka-app --all-targets --locked -- -D warnings
       # The tests need no model provider, keyring, Hermes or network.
       - run: cargo test --workspace --exclude clanka-app --locked
+      # The Blood CLI (cli/), on the engine the tests built.
+      - run: cli/blood.sh check
+      - run: cli/blood.sh test
+      - run: cli/blood.sh build -o ../target/debug/clanka
+      - run: cli/smoke.sh target/debug/clanka
 
   # The same workspace as `rust`, on Windows (MSVC). Gated as `rust` is; `rust` checks its
   # formatting. Only Install Rust runs under bash; the cargo steps keep the runner's PowerShell,
@@ -293,3 +299,8 @@ jobs:
       - run: cargo test --workspace --exclude clanka-app --locked
         env:
           PYO3_PYTHON: ${{ steps.python.outputs.python-path }}
+      # The Blood CLI (cli/), on the engine the tests built.
+      - run: cli/blood.sh check
+      - run: cli/blood.sh test
+      - run: cli/blood.sh build -o ../target/debug/clanka
+      - run: cli/smoke.sh target/debug/clanka

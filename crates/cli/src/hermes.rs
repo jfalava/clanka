@@ -931,12 +931,24 @@ mod tests {
     }
 
     #[test]
-    fn the_plugin_is_versioned_with_the_workspace() {
+    fn the_plugin_and_the_blood_cli_are_versioned_with_the_workspace() {
         let manifest = include_str!("../../../hermes/clanka/plugin.yaml");
         let version = format!("version: \"{}\"", env!("CARGO_PKG_VERSION"));
         assert!(
             manifest.lines().any(|line| line == version),
             "hermes/clanka/plugin.yaml should say {version}, as Cargo.toml does"
+        );
+        let blood = include_str!("../../../cli/main.blood");
+        let version = format!("pub const VERSION: str = \"{}\"", env!("CARGO_PKG_VERSION"));
+        assert!(
+            blood.lines().any(|line| line == version),
+            "cli/main.blood should say {version}, as Cargo.toml does"
+        );
+        let protocol = format!("pub const PROTOCOL: u32 = {}", clanka_protocol::PROTOCOL);
+        let wire = include_str!("../../../cli/wire.blood");
+        assert!(
+            wire.lines().any(|line| line == protocol),
+            "cli/wire.blood should say {protocol}, as crates/protocol does"
         );
     }
 }

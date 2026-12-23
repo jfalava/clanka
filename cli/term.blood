@@ -1,0 +1,275 @@
+namespace clanka.term
+
+// What a person watching the terminal sees, and the program status a terminal
+// such as Rex reads (OSC 7501). Piped, clanka writes plain lines and neither.
+
+/// The services a command runs on.
+pub bundle Machine = { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.Signals.Live }
+
+const BOLD: str = "1"
+const DIM: str = "2"
+const RED: str = "31"
+const GREEN: str = "32"
+const YELLOW: str = "33"
+const BLUE: str = "34"
+const CYAN: str = "36"
+
+/// What one stream takes: marks on a terminal, colors unless NO_COLOR.
+@derive(Copy)
+pub struct Paint { pub marks: bool, pub color: bool }
+
+pub fn Paint.with(p: Paint, code: str, text: str) -> str {
+    if p.color { "\x1b[${code}m$text\x1b[0m" } else { text.clone() }
+}
+
+@derive(Copy, Eq)
+pub enum Glyphs { Nerd, Unicode, Ascii }
+
+pub fn Glyphs.success(g: Glyphs) -> str { if g == .Ascii { "+" } else { "✓" } }
+pub fn Glyphs.warning(g: Glyphs) -> str { match g { .Nerd => "\u{f002a}", .Unicode => "⚠", .Ascii => "!" } }
+pub fn Glyphs.error(g: Glyphs) -> str { match g { .Nerd => "\u{f015a}", .Unicode => "✗", .Ascii => "x" } }
+pub fn Glyphs.note(g: Glyphs) -> str { match g { .Nerd => "\u{f039e}", .Unicode => "›", .Ascii => "-" } }
+
+/// The step a command is on, as the live row and the status reports say it.
+pub struct Step {
+    pub label: str = ""
+    pub done: u64 = 0
+    pub total: u64 = 0
+    pub bytes: bool = false
+    pub began: u64 = 0
+}
+
+pub struct Term {
+    pub out: Paint
+    pub err: Paint
+    pub setting: str
+    pub glyphs: Option<Glyphs> = .None
+    /// Whether status reports go to the terminal.
+    pub reports: bool
+    pub step: Option<Step> = .None
+    pub reported: str = ""
+    /// The row is on the screen.
+    pub drawn: bool = false
+    pub summary: str = ""
+}
+
+/// `setting` is `[ui] glyphs` of config.toml.
+pub fn Term.open(setting: str) -> Term needs { std.sys.Env, std.sys.Stdio } {
+    let term = std.sys.Env.var("TERM") ?? ""
+    let color = (std.sys.Env.var("NO_COLOR") ?? "").is_empty()
+    let out = std.sys.Stdio.is_tty(1) && term != "dumb"
+    let err = std.sys.Stdio.is_tty(2) && term != "dumb"
+    Term {
+        out: Paint { marks: out, color: out && color }
+        err: Paint { marks: err, color: err && color }
+        setting: setting.clone()
+        reports: err && (std.sys.Env.var("CLANKA_PROGRAM_STATUS") ?? "") != "0"
+    }
+}
+
+priv fn has_nerd_font(dir: str, depth: u64) -> bool needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(dir) ?? []
+    for entry in entries {
+        if entry.name.contains("Nerd") { return true }
+    }
+    if depth == 0 { return false }
+    for entry in entries {
+        if entry.kind is .Dir && has_nerd_font(std.path.join(dir, entry.name), depth - 1) { return true }
+    }
+    false
+}
+
+/// The glyph set: the one config.toml names, else Nerd Font icons in a
+/// terminal that draws them itself or where such a font is installed.
+priv fn detect(setting: str) -> Glyphs needs { std.sys.Env, std.sys.Fs } {
+    if setting == "nerd" { return .Nerd }
+    if setting == "unicode" { return .Unicode }
+    if setting == "ascii" { return .Ascii }
+    let term = std.sys.Env.var("TERM") ?? ""
+    let program = std.sys.Env.var("TERM_PROGRAM") ?? ""
+    if term == "xterm-ghostty" || term == "xterm-kitty" || term == "xterm-rex" { return .Nerd }
+    if program == "ghostty" || program == "WezTerm" { return .Nerd }
+    if !(std.sys.Env.var("KITTY_WINDOW_ID") ?? "").is_empty() { return .Nerd }
+    if !(std.sys.Env.var("REX_SESSION") ?? "").is_empty() { return .Nerd }
+    if !(std.sys.Env.var("SSH_CONNECTION") ?? "").is_empty() { return .Unicode }
+    let home = std.sys.Env.var("HOME") ?? ""
+    let dirs = ["/Library/Fonts", "/usr/share/fonts", "/usr/local/share/fonts", "$home/Library/Fonts", "$home/.local/share/fonts", "$home/.fonts"]
+    for dir in dirs {
+        if has_nerd_font(dir, 3) { return .Nerd }
+    }
+    .Unicode
+}
+
+pub fn Term.set(mut t: Term) -> Glyphs needs { std.sys.Env, std.sys.Fs } {
+    if t.glyphs is .Some(g) { return g }
+    let g = detect(t.setting)
+    t.glyphs = .Some(g)
+    g
+}
+
+// A reader that went away is not the command's failure, as in every pipe.
+priv fn write_out(line: str) needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_out(line)
+}
+
+priv fn write_err(line: str) needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_err_bytes(line)
+}
+
+priv fn Term.erase(mut t: Term) needs { std.sys.Stdio } {
+    if t.drawn { write_err("\r\x1b[2K") }
+    t.drawn = false
+}
+
+/// A line on stdout.
+pub fn Term.print(mut t: Term, line: str) needs { std.sys.Stdio } {
+    t.erase()
+    write_out("$line\n")
+}
+
+/// A line on stderr.
+pub fn Term.log(mut t: Term, line: str) needs { std.sys.Stdio } {
+    t.erase()
+    write_err("$line\n")
+}
+
+/// `  <icon> message`, its later lines under the first one's text.
+pub fn marked(icon: str, message: str) -> str {
+    "  $icon ${message.replace("\n", "\n    ")}"
+}
+
+/// What a command did, on stdout.
+pub fn Term.success(mut t: Term, message: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    if !t.out.marks { return t.print(message) }
+    let icon = t.out.with(GREEN, t.set().success())
+    t.print("$icon $message")
+}
+
+/// Something that went wrong without stopping the command, on stderr.
+pub fn Term.warning(mut t: Term, message: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    if !t.err.marks { return t.log("warning: $message") }
+    let icon = t.err.with(YELLOW, t.set().warning())
+    t.log(marked(icon, message))
+}
+
+/// A command's failure, on stderr.
+pub fn Term.failure(mut t: Term, message: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    if !t.err.marks { return t.log("Error: $message") }
+    let icon = t.err.with(RED, t.set().error())
+    t.log(marked(icon, message))
+}
+
+/// One of clanka's own asides, on stderr.
+pub fn Term.note(mut t: Term, line: str) needs { std.sys.Stdio } {
+    t.log(t.err.with(DIM, line))
+}
+
+/// Text as one line a terminal takes: a model's or a file's words must not
+/// carry terminal commands.
+priv fn plain(text: str, limit: u64) -> str {
+    let s = ""
+    let gap = false
+    for c in text.chars() {
+        let bidi = (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) || c == 0xfeff
+        if c <= 0x20 || (c >= 0x7f && c <= 0xa0) || bidi {
+            gap = true
+            continue
+        }
+        if gap && !s.is_empty() { s.push(" ") }
+        gap = false
+        s.push_char(c)
+    }
+    s[..s.floor_char_boundary(std.num.min(limit, s.len()))].clone()
+}
+
+priv fn percent(step: Step) -> Option<u64> {
+    if step.total == 0 { return .None }
+    .Some(std.num.min(step.done, step.total) * 100 / step.total)
+}
+
+priv fn mega(n: u64) -> str { std.text.fmt_f64_fixed_ties_even(n.to_f64() / 1e6, 1) }
+
+/// `label · 3/40 · 7%`, or megabytes of a download.
+pub fn header(step: Step, paint: Paint) -> str {
+    let s = paint.with(BOLD, step.label)
+    if percent(step) is .Some(p) {
+        let done = std.num.min(step.done, step.total)
+        if step.bytes {
+            s.push(" · ${mega(done)}/${mega(step.total)} MB · $p%")
+        } else {
+            s.push(" · $done/${step.total} · $p%")
+        }
+    }
+    s
+}
+
+/// One OSC 7501 report about the run as a whole.
+pub fn record(state: str, title: str, message: str, percent: Option<u64>) -> str {
+    let s = "\x1b]7501;state=$state:app=clanka:title=${std.enc.base64_str(title, .Standard)}"
+    if !message.is_empty() { s.push(":msg=${std.enc.base64_str(message, .Standard)}") }
+    if percent is .Some(p) { s.push(":progress=$p") }
+    s.push("\x1b\\")
+    s
+}
+
+/// Names the step the command is on, or says how far it is.
+pub fn Term.working(mut t: Term, label: str, done: u64, total: u64, bytes: bool) needs { std.sys.Clock, std.sys.Stdio } {
+    let clean = plain(label, 180)
+    let began = std.sys.Clock.now()
+    if t.step is .Some(old) {
+        if old.label == clean { began = old.began }
+    }
+    let step = Step { label: clean, done, total, bytes, began }
+    if t.reports {
+        let title = "clanka: ${step.label}"
+        if percent(step) is .Some(p) { title.push(" $p%") }
+        let report = "\x1b]2;$title\x1b\\${record("working", title, step.label, percent(step))}"
+        if report != t.reported { write_err(report) }
+        t.reported = report
+    }
+    t.step = .Some(step)
+}
+
+const SPINNER: [str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+const ASCII_SPINNER: [str; 4] = ["|", "/", "-", "\\"]
+
+/// Draws the live row again: called about ten times a second while a step runs.
+pub fn Term.tick(mut t: Term) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    if !t.err.marks { return }
+    let set = t.set()
+    let row = ""
+    if t.step is .Some(step) {
+        let ms = (std.sys.Clock.now() - step.began) / 1_000_000
+        let seconds = ms / 1000
+        let lead = match set {
+            .Nerd => "\u{f051b}"
+            .Unicode => SPINNER[ms / 100 % 10].clone()
+            .Ascii => ASCII_SPINNER[ms / 100 % 4].clone()
+        }
+        let clock = "· ${seconds / 60}:${if seconds % 60 < 10 { "0" } else { "" }}${seconds % 60}"
+        row = "\r\x1b[2K${t.err.with(CYAN, lead)} ${header(step, t.err)} ${t.err.with(DIM, clock)}"
+    }
+    if row.is_empty() { return }
+    write_err(row)
+    t.drawn = true
+}
+
+/// The step is over: its row leaves the screen.
+pub fn Term.quiet(mut t: Term) needs { std.sys.Stdio } {
+    t.erase()
+    t.step = .None
+}
+
+/// The run's last report, which gives the window title back. Nothing when no
+/// step was ever named.
+pub fn Term.close(mut t: Term, state: str, message: str) needs { std.sys.Stdio } {
+    t.quiet()
+    if t.reported.is_empty() { return }
+    let label = match state {
+        "done" => "Done"
+        "error" => "Failed"
+        _ => "Stopped"
+    }
+    let said = plain(message, 2048)
+    write_err("${record(state, "clanka: $label", if said.is_empty() { label } else { said }, .None)}\x1b]2;\x1b\\")
+}

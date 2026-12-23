@@ -444,7 +444,7 @@ fn clanka_home_is_where_clanka_reads_and_writes() {
     )
     .unwrap();
 
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_clanka"))
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_clanka-engine"))
         .arg("list")
         .env("CLANKA_HOME", home.path())
         .output()

@@ -1,0 +1,23 @@
+namespace clanka.wire
+
+test "an answer keeps its result as it was written, and a refusal has none" {
+    let ok: Line = std.json.decode("{\"id\":2,\"jsonrpc\":\"2.0\",\"result\":{\"b\":1, \"a\":[2]}}")?
+    assert ok.result == "{\"b\":1, \"a\":[2]}"
+    assert ok.error is .None && ok.params is .None
+    let no: Line = std.json.decode("{\"id\":2,\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32002,\"message\":\"not frozen\"}}")?
+    assert no.error is .Some(e) && e.message == "not frozen"
+}
+
+test "progress reads with and without its numbers" {
+    let plain: Line = std.json.decode("{\"jsonrpc\":\"2.0\",\"method\":\"$$/progress\",\"params\":{\"id\":7,\"message\":\"Opening Nova\"}}")?
+    assert plain.params is .Some(p) && p.message == "Opening Nova" && p.done is .None
+    let counted: Line = std.json.decode("{\"jsonrpc\":\"2.0\",\"method\":\"$$/progress\",\"params\":{\"id\":7,\"message\":\"Embedding\",\"done\":64,\"total\":300}}")?
+    assert counted.params is .Some(q) && q.total is .Some(300)
+}
+
+test "a chore has only the fields its kind has" {
+    let c: Chore = std.json.decode("{\"chore\":\"skipped\",\"step\":\"opening\",\"error\":null}")?
+    assert c.step == "opening" && c.error is .None && c.nights == 0
+    let head: TidyHead = std.json.decode("{\"kind\":\"lore\",\"dir\":\"/l\"}")?
+    assert head.dir == "/l" && head.soul.is_empty()
+}

@@ -1,0 +1,47 @@
+namespace clanka.tidy
+
+// Every chore, as crates/cli/src/tidy.rs prints it.
+test "the report prints as tidy always has" {
+    let report: clanka.wire.TidyReport = std.json.decode("{\"sections\":[{\"head\":{\"kind\":\"unloaded\",\"soul\":\"/s/bad.md\"},\"chores\":[{\"chore\":\"does_not_load\",\"error\":\"no frontmatter\"}]},{\"head\":{\"kind\":\"companion\",\"id\":\"0\",\"name\":\"Nova\",\"soul\":\"/s/nova.md\"},\"chores\":[{\"chore\":\"soul_lint\",\"warning\":\"too short\"},{\"chore\":\"missing_grant\",\"grant\":\"places\"},{\"chore\":\"never_opened\"},{\"chore\":\"stale_vectors\"},{\"chore\":\"rebuilt\",\"memories\":3},{\"chore\":\"skipped\",\"step\":\"rebuilding\",\"error\":null},{\"chore\":\"skipped\",\"step\":\"rebuilding\",\"error\":\"disk full\"},{\"chore\":\"skipped\",\"step\":\"opening\",\"error\":null},{\"chore\":\"skipped\",\"step\":\"opening\",\"error\":\"disk full\"},{\"chore\":\"skipped\",\"step\":\"compacting\",\"error\":null},{\"chore\":\"skipped\",\"step\":\"compacting\",\"error\":\"disk full\"},{\"chore\":\"does_not_open\",\"error\":\"wrong key\"},{\"chore\":\"persona_changed\"},{\"chore\":\"frozen\"},{\"chore\":\"unsaid_facts\",\"facts\":2},{\"chore\":\"open_conversation\",\"days\":4},{\"chore\":\"slept\",\"nights\":2},{\"chore\":\"sleep_failed\",\"error\":\"offline\"},{\"chore\":\"no_model_to_sleep\",\"nights\":2},{\"chore\":\"unslept\",\"nights\":2},{\"chore\":\"flushed\",\"lines\":5},{\"chore\":\"flush_failed\",\"lines\":5,\"error\":\"read-only\"},{\"chore\":\"queued_lore\",\"lines\":5},{\"chore\":\"size\",\"bytes\":1572864},{\"chore\":\"free_space\",\"bytes\":2097152},{\"chore\":\"compacted\",\"before\":3145728,\"after\":1048576}]},{\"head\":{\"kind\":\"lore\",\"dir\":\"/lore\"},\"chores\":[{\"chore\":\"lore_lint\",\"problem\":\"bad id\"},{\"chore\":\"struck_repeats\",\"lines\":2},{\"chore\":\"repeated\",\"entry\":\"harbor\",\"name\":\"Ada\",\"line\":\"0a1b2c3d\",\"earlier\":\"4e5f6a7b\"},{\"chore\":\"stub\",\"entry\":\"lighthouse\"},{\"chore\":\"digest_due\",\"entry\":\"harbor\",\"lines\":41},{\"chore\":\"strangers\",\"entry\":\"harbor\",\"name\":\"Zed\",\"lines\":1}]}],\"left\":30,\"stopped\":false}")?
+    let expected = [
+        "/s/bad.md",
+        "  - does not load: no frontmatter",
+        "Nova  /s/nova.md",
+        "  - soul lint: too short",
+        "  · lore grants \"places\", which names no entry here",
+        "  · never opened",
+        "  - its vectors are from another embedding model: `--apply` rebuilds them (or `clanka doctor reembed /s/nova.md`)",
+        "  + rebuilt its vectors with the embedding model config.toml names; restart anything that has it open, such as the Hermes gateway",
+        "  - skipped rebuilding its vectors: another process is writing to it, such as the Hermes gateway; run tidy again when it is idle",
+        "  - rebuilding its vectors failed: disk full",
+        "  - skipped opening it: another process is writing to it, such as the Hermes gateway; run tidy again when it is idle",
+        "  - opening it failed: disk full",
+        "  - skipped compacting the database: another process is writing to it, such as the Hermes gateway; run tidy again when it is idle",
+        "  - compacting the database failed: disk full",
+        "  - does not open: wrong key",
+        "  - its persona changed since its memories were written: `clanka soul continue`, `update` or `fork` /s/nova.md",
+        "  - frozen by the doctor: `clanka doctor unfreeze /s/nova.md` when the repair is done",
+        "  - 2 facts were never said in the turns they cite: `clanka doctor check-facts /s/nova.md`",
+        "  - a conversation has been open since 4 days ago: sleep on it, or `clanka doctor end-session /s/nova.md`",
+        "  + slept on 2 nights",
+        "  - sleeping on the nights left failed: offline",
+        "  - 2 nights ended but were never slept on, and config.toml has no [model] to sleep with",
+        "  - 2 nights ended but were never slept on: `--sleep` sleeps on them (model calls)",
+        "  + wrote 5 queued lore lines to their ledgers",
+        "  - 5 lore lines wait to be written: read-only",
+        "  - 5 lore lines wait to be written to their ledgers: `--apply` writes them",
+        "  · 1.5 MB of memory",
+        "  - 2.0 MB of the database is free space: `--apply` gives it back",
+        "  + compacted the database from 3.0 MB to 1.0 MB",
+        "Lore  /lore",
+        "  - lore lint: bad id",
+        "  + struck 2 lines that repeat their writer's own",
+        "  - harbor: Ada's [0a1b2c3d] repeats their own [4e5f6a7b]: `clanka lore strike harbor 0a1b2c3d`",
+        "  - lighthouse: a companion started it and nobody wrote it: `clanka lore new lighthouse`",
+        "  - harbor: 41 lines since its last digest: `clanka lore redigest <soul> harbor`",
+        "  · harbor: 1 lines by Zed, who is not on this machine",
+    ]
+    let printed = lines(report)
+    for i in 0..expected.len() { assert printed[i] == expected[i] }
+    assert printed.len() == expected.len()
+}

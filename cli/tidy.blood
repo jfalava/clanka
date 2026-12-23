@@ -1,0 +1,99 @@
+namespace clanka.tidy
+
+/// `-` for a chore left to the owner, `+` for one done, `·` for a remark.
+priv fn mark(chore: str) -> str {
+    match chore {
+        "missing_grant" | "never_opened" | "snapshot" | "size" | "strangers" => "·"
+        "rebuilt" | "slept" | "flushed" | "compacted" | "struck_repeats" => "+"
+        _ => "-"
+    }
+}
+
+/// A chore in words; `soul` is the soul.md of the companion it is about.
+pub fn line(c: clanka.wire.Chore, soul: str) -> str {
+    let error = c.error ?? ""
+    match c.chore {
+        "does_not_load" => "does not load: $error"
+        "soul_lint" => "soul lint: ${c.warning}"
+        "missing_grant" => "lore grants ${clanka.quoted(c.grant)}, which names no entry here"
+        "never_opened" => "never opened"
+        "snapshot" => "took snapshot ${c.name} first: `clanka doctor restore $soul ${c.name}` goes back to it"
+        "stale_vectors" => "its vectors are from another embedding model: `--apply` rebuilds them (or `clanka doctor reembed $soul`)"
+        "rebuilt" => "rebuilt its vectors with the embedding model config.toml names; restart anything that has it open, such as the Hermes gateway"
+        "skipped" => skipped(c)
+        "does_not_open" => "does not open: $error"
+        "persona_changed" => "its persona changed since its memories were written: `clanka soul continue`, `update` or `fork` $soul"
+        "frozen" => "frozen by the doctor: `clanka doctor unfreeze $soul` when the repair is done"
+        "unsaid_facts" => "${c.facts} facts were never said in the turns they cite: `clanka doctor check-facts $soul`"
+        "open_conversation" => "a conversation has been open since ${c.days} days ago: sleep on it, or `clanka doctor end-session $soul`"
+        "slept" => "slept on ${c.nights} nights"
+        "sleep_failed" => "sleeping on the nights left failed: $error"
+        "no_model_to_sleep" => "${c.nights} nights ended but were never slept on, and config.toml has no [model] to sleep with"
+        "unslept" => "${c.nights} nights ended but were never slept on: `--sleep` sleeps on them (model calls)"
+        "flushed" => "wrote ${c.lines} queued lore lines to their ledgers"
+        "flush_failed" => "${c.lines} lore lines wait to be written: $error"
+        "queued_lore" => "${c.lines} lore lines wait to be written to their ledgers: `--apply` writes them"
+        "size" => "${clanka.mb(c.bytes)} MB of memory"
+        "free_space" => "${clanka.mb(c.bytes)} MB of the database is free space: `--apply` gives it back"
+        "compacted" => "compacted the database from ${clanka.mb(c.before)} MB to ${clanka.mb(c.after)} MB"
+        "lore_lint" => "lore lint: ${c.problem}"
+        "struck_repeats" => "struck ${c.lines} lines that repeat their writer's own"
+        "repeated" => "${c.entry}: ${c.name}'s [${c.line}] repeats their own [${c.earlier}]: `clanka lore strike ${c.entry} ${c.line}`"
+        "stub" => "${c.entry}: a companion started it and nobody wrote it: `clanka lore new ${c.entry}`"
+        "digest_due" => "${c.entry}: ${c.lines} lines since its last digest: `clanka lore redigest <soul> ${c.entry}`"
+        "strangers" => "${c.entry}: ${c.lines} lines by ${c.name}, who is not on this machine"
+        _ => c.chore.clone()
+    }
+}
+
+priv fn skipped(c: clanka.wire.Chore) -> str {
+    let what = match c.step {
+        "snapshotting" => "taking a snapshot before changing it"
+        "rebuilding" => "rebuilding its vectors"
+        "opening" => "opening it"
+        "compacting" => "compacting the database"
+        _ => c.step.clone()
+    }
+    if c.error is .Some(error) {
+        if c.step == "snapshotting" { return "$what failed, so nothing was changed: $error" }
+        return "$what failed: $error"
+    }
+    "skipped $what: another process is writing to it, such as the Hermes gateway; run tidy again when it is idle"
+}
+
+pub fn lines(report: clanka.wire.TidyReport) -> Vec<str> {
+    let out: Vec<str> = []
+    for section in report.sections {
+        let about = if section.head.kind == "lore" { section.head.dir.clone() } else { section.head.soul.clone() }
+        out.push(match section.head.kind {
+            "companion" => "${section.head.name}  $about"
+            "lore" => "Lore  $about"
+            _ => about.clone()
+        })
+        for chore in section.chores { out.push("  ${mark(chore.chore)} ${line(chore, about)}") }
+    }
+    out
+}
+
+/// False while something is left for the owner.
+pub fn run(mut t: clanka.term.Term, soul: Option<str>, apply: bool, sleep: bool, strike: bool) -> bool needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+    let link = clanka.engine.open(soul ?? "")?
+    defer clanka.engine.Link.close(move link)
+    link.greet(mut t)?
+    let companion = "null"
+    if soul is .Some(path) {
+        let listed = link.ask<Vec<clanka.wire.Listed>>(mut t, "list", "{}")?
+        for found in listed {
+            // A soul.md that does not load is a chore, as it is among them all.
+            if found.error is .Some(why) {
+                t.print("$path\n  - does not load: $why\n1 things left for you.")
+                return link.found(false)
+            }
+            companion = clanka.quoted(found.id ?? "")
+        }
+    }
+    let report = link.ask<clanka.wire.TidyReport>(mut t, "tidy", "{\"companion\":$companion,\"apply\":$apply,\"sleep\":$sleep,\"strike_repeats\":$strike}")?
+    for said in lines(report) { t.print(said) }
+    if report.left == 0 { t.success("Nothing left to do.") } else { t.print("${report.left} things left for you.") }
+    link.found(report.left == 0)
+}

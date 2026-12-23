@@ -36,6 +36,7 @@ const HELP: Styles = jfalava_ui_clap::HELP;
 #[derive(Parser)]
 #[command(
     name = "clanka",
+    bin_name = "clanka",
     version,
     styles = HELP,
     about = "Long-term memory for chat companions",
@@ -287,7 +288,15 @@ enum Command {
     /// stdin closes. Nothing listens on a port: whoever can run it can already run every
     /// other clanka command as you. Not for typing at.
     #[command(after_long_help = "Example, as the app runs it:\n  ssh oci-box clanka rpc")]
-    Rpc,
+    Rpc {
+        /// The command of the Blood `clanka` (cli/) this serves: the run is noted as that
+        /// command, once, and not as an `rpc`.
+        #[arg(long, hide = true, value_name = "COMMAND")]
+        cli: Option<String>,
+        /// Serve the companion of this soul.md alone, wherever the file is.
+        #[arg(long, hide = true, requires = "cli")]
+        soul: Option<PathBuf>,
+    },
     /// Download the embedding model config.toml names, if it is not here yet.
     ///
     /// Files already here are checked against the expected checksums, and any that is
@@ -584,7 +593,7 @@ impl Command {
             Self::Recall { .. } => "recall",
             Self::Eval { .. } => "eval",
             Self::Embedding => "embedding",
-            Self::Rpc => "rpc",
+            Self::Rpc { .. } => "rpc",
             Self::Hermes { command } => match command {
                 HermesCommand::Profile { .. } => "hermes profile",
                 HermesCommand::Refresh { .. } => "hermes refresh",
@@ -841,7 +850,11 @@ fn main() -> ExitCode {
     if session.on_terminal() {
         stop_on_interrupt(session.clone());
     }
-    let name = cli.command.name();
+    let served = match &cli.command {
+        Command::Rpc { cli, .. } => cli.clone().map(|command| &*command.leak()),
+        _ => None,
+    };
+    let name = served.unwrap_or_else(|| cli.command.name());
     let started = std::time::Instant::now();
     let ran = run(cli.command);
     // Reading the log, or sending it, is not something to find in it.
@@ -860,6 +873,10 @@ fn main() -> ExitCode {
                 error,
             },
         );
+    }
+    // The Blood `clanka` was told already, and says it.
+    if served.is_some() {
+        return ExitCode::SUCCESS;
     }
     match ran {
         Ok(true) => {
@@ -1002,7 +1019,8 @@ fn run(command: Command) -> Result<bool> {
             Ok(())
         }
         Command::Memories { soul } => memories(&paths, &soul),
-        Command::Rpc => rpc::serve(paths),
+        Command::Rpc { cli: None, .. } => rpc::serve(paths),
+        Command::Rpc { soul, .. } => return rpc::serve_command(paths, soul),
         Command::Tics { replies, json } => tics(&replies, json),
         Command::Hermes {
             command:

@@ -49,28 +49,31 @@ fn stale(what: &str) -> anyhow::Error {
 
 /// `clanka list`: every soul.md here, without opening a database.
 pub fn list(paths: &Paths) -> Result<Vec<Listed>> {
-    let listed = paths.soul_files()?.into_iter().map(|path| {
-        let soul = path.display().to_string();
-        match Soul::load(&path) {
-            Ok(loaded) => Listed {
-                soul,
-                id: Some(loaded.traits.id),
-                name: Some(loaded.traits.name),
-                db_bytes: std::fs::metadata(paths.data.join(format!("{}.db", loaded.traits.id)))
-                    .ok()
-                    .map(|meta| meta.len()),
-                error: None,
-            },
-            Err(e) => Listed {
-                soul,
-                id: None,
-                name: None,
-                db_bytes: None,
-                error: Some(e.to_string()),
-            },
-        }
-    });
-    Ok(listed.collect())
+    let souls = paths.soul_files()?;
+    Ok(souls.iter().map(|path| listed(paths, path)).collect())
+}
+
+/// One soul.md as `clanka list` shows it.
+pub fn listed(paths: &Paths, path: &Path) -> Listed {
+    let soul = path.display().to_string();
+    match Soul::load(path) {
+        Ok(loaded) => Listed {
+            soul,
+            id: Some(loaded.traits.id),
+            name: Some(loaded.traits.name),
+            db_bytes: std::fs::metadata(paths.data.join(format!("{}.db", loaded.traits.id)))
+                .ok()
+                .map(|meta| meta.len()),
+            error: None,
+        },
+        Err(e) => Listed {
+            soul,
+            id: None,
+            name: None,
+            db_bytes: None,
+            error: Some(e.to_string()),
+        },
+    }
 }
 
 /// A companion's state, mood, note and soul sections; `model` is the one that

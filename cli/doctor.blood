@@ -1,0 +1,184 @@
+namespace clanka.doctor
+
+pub fn freeze(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+    let link = clanka.engine.open(soul)?
+    defer clanka.engine.Link.close(move link)
+    let who = link.companion(mut t, soul)?
+    let _ = link.ask<clanka.wire.Done>(mut t, "doctor.freeze", who.params(""))?
+    t.success("Frozen $soul. Nothing writes to its memory until you unfreeze.")
+}
+
+pub fn unfreeze(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+    let link = clanka.engine.open(soul)?
+    defer clanka.engine.Link.close(move link)
+    let who = link.companion(mut t, soul)?
+    let was = link.ask<clanka.wire.Overview>(mut t, "overview", who.params(""))?
+    let _ = link.ask<clanka.wire.Done>(mut t, "doctor.unfreeze", who.params(""))?
+    let ooc = if was.ooc { " That ended the stretch out of character: its Hermes chat never goes back to the roleplay." } else { "" }
+    t.success("Unfrozen $soul. Writes go through again.$ooc")
+}
+
+pub fn end_session(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+    let link = clanka.engine.open(soul)?
+    defer clanka.engine.Link.close(move link)
+    let who = link.companion(mut t, soul)?
+    let done = link.ask<clanka.wire.Ended>(mut t, "doctor.end_session", who.params(""))?
+    match done.ended {
+        "dream" => t.success("Dropped the open dream of $soul; nothing of it is kept.")
+        "conversation" => t.success("Ended the open conversation of $soul. The next message starts a new one.")
+        _ => t.print("$soul has no conversation open.")
+    }
+}
+
+pub fn log(mut t: clanka.term.Term, soul: str, since: str) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+    let from = clanka.since(since)?
+    let link = clanka.engine.open(soul)?
+    defer clanka.engine.Link.close(move link)
+    let who = link.companion(mut t, soul)?
+    let entries = link.ask<Vec<clanka.wire.WriteEntry>>(mut t, "doctor.log", who.params(",\"since\":$from"))?
+    for e in entries {
+        let target = if e.target_id is .Some(id) { "${e.target} #$id" } else { e.target.clone() }
+        t.print("${clanka.when.date_time(e.created_at)}  ${e.actor}  ${e.action}  $target  ${e.payload}")
+    }
+    t.print("${entries.len()} writes since ${clanka.when.date_time(from)} UTC.")
+}
+
+pub fn rollback(mut t: clanka.term.Term, soul: str, to: str) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+    let to = clanka.since(to)?
+    let link = clanka.engine.open(soul)?
+    defer clanka.engine.Link.close(move link)
+    let who = link.companion(mut t, soul)?
+    // The plan's `seen` has the engine refuse when something wrote in between.
+    let plan = link.ask<clanka.wire.RollbackPlan>(mut t, "doctor.rollback_plan", who.params(",\"to\":$to"))?
+    let report = link.ask<clanka.wire.Rollback>(mut t, "doctor.rollback", who.params(",\"to\":$to,\"seen\":${plan.seen}"))?
+    t.success("Rolled $soul back to ${clanka.when.date_time(to)} UTC: ${report.removed.len()} memories removed, ${report.restored.len()} restored to their earlier text, ${report.reopened.len()} threads reopened or made hot again, ${report.state_rows} mood, note and section entries dropped.")
+    if !report.kept_seared.is_empty() {
+        t.print("Seared memories are never rolled back; left as they are: ${clanka.numbered(report.kept_seared)}.")
+    }
+}
+
+pub fn check_facts(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+    let link = clanka.engine.open(soul)?
+    defer clanka.engine.Link.close(move link)
+    let who = link.companion(mut t, soul)?
+    let issues = link.ask<Vec<clanka.wire.FactIssue>>(mut t, "doctor.check_facts", who.params(""))?
+    for issue in issues {
+        if issue.fact is .Some(fact) {
+            t.print("#${issue.memory}: ${fact[0]} = ${clanka.quoted(fact[1])} was not said in the turns it cites")
+        } else {
+            t.print("#${issue.memory}: has facts but cites no turns")
+        }
+    }
+    if issues.is_empty() { t.print("Every fact was said in the turns its memory cites.") }
+}
+
+/// The most memories the engine re-reads in one request.
+const BATCH: u64 = 20
+
+pub fn reinterpret(mut t: clanka.term.Term, soul: str, ids: Vec<i64>) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+    let link = clanka.engine.open(soul)?
+    defer clanka.engine.Link.close(move link)
+    let who = link.companion(mut t, soul)?
+    let done: u64 = 0
+    let calls: u64 = 0
+    let refused: Vec<str> = []
+    let at: u64 = 0
+    while at < ids.len() {
+        let some = ids.slice(at, std.num.min(at + BATCH, ids.len()))
+        let reread = link.ask<clanka.wire.Reread>(mut t, "doctor.reinterpret", who.params(",\"ids\":${clanka.json_ids(some)}"))?
+        done += reread.rewritten
+        calls += reread.model_calls
+        for why in reread.refused { refused.push(why.clone()) }
+        at += BATCH
+    }
+    for why in refused { t.print("  $why") }
+    t.print("Re-read $done of ${ids.len()} memories in $calls model calls.")
+    t.summary = "Re-read $done of ${ids.len()} memories"
+    if done < ids.len() {
+        fail clanka.engine.failed("${ids.len() - done} memories were not rewritten (${refused.len()} refused calls); run it again for those")
+    }
+}
+
+/// After a delete: the snapshots that still hold what it deleted.
+pub fn still_held(snapshots: Vec<str>) -> str {
+    if snapshots.len() == 1 {
+        return "A snapshot taken since still holds it: ${snapshots[0]}. `clanka doctor delete-snapshot` deletes it for good."
+    }
+    "Snapshots taken since still hold it: ${std.text.join(snapshots, ", ")}. `clanka doctor delete-snapshot` deletes each for good."
+}
+
+pub fn delete(mut t: clanka.term.Term, soul: str, ids: Vec<i64>) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+    let link = clanka.engine.open(soul)?
+    defer clanka.engine.Link.close(move link)
+    let who = link.companion(mut t, soul)?
+    let gone = link.ask<clanka.wire.Deletion>(mut t, "doctor.delete", who.params(",\"ids\":${clanka.json_ids(ids)}"))?
+    let restored = if gone.restored.is_empty() {
+        ""
+    } else if gone.restored.len() == 1 {
+        "; #${gone.restored[0]}, which one of them had replaced, is current again"
+    } else {
+        "; ${clanka.numbered(gone.restored)}, which they had replaced, are current again"
+    }
+    t.success("Deleted ${clanka.numbered(ids)} and ${gone.turns.len()} turns only they cited$restored.")
+    if !gone.snapshots.is_empty() { t.warning(still_held(gone.snapshots)) }
+}
+
+pub fn reembed(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+    let link = clanka.engine.open(soul)?
+    defer clanka.engine.Link.close(move link)
+    let who = link.companion(mut t, soul)?
+    let rebuilt = link.ask<clanka.wire.Reembedded>(mut t, "doctor.reembed", who.params(""))?
+    t.summary = "Rebuilt the vectors"
+    t.success("Rebuilt the vectors of $soul with ${rebuilt.model}.")
+    if rebuilt.changed {
+        t.print("Restart anything that has it open, such as the Hermes gateway (`clanka hermes restart`): until then its turns fail instead of mixing the two models.")
+    }
+}
+
+pub fn snapshot(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+    let link = clanka.engine.open(soul)?
+    defer clanka.engine.Link.close(move link)
+    let who = link.companion(mut t, soul)?
+    let taken = link.ask<clanka.wire.Snapshot>(mut t, "doctor.snapshot", who.params(""))?
+    t.success("Took snapshot ${taken.name} of $soul (${clanka.mb(taken.bytes)} MB). `clanka doctor restore $soul ${taken.name}` goes back to it.")
+}
+
+pub fn snapshots(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+    let link = clanka.engine.open(soul)?
+    defer clanka.engine.Link.close(move link)
+    let who = link.companion(mut t, soul)?
+    let listed = link.ask<Vec<clanka.wire.Snapshot>>(mut t, "doctor.snapshots", who.params(""))?
+    for s in listed {
+        let line = "${s.name}  ${clanka.when.date_time(s.taken_at)}  "
+        std.text.push_pad_end(mut line, s.reason, 7, std.text.Char(' '))
+        t.print("$line  ${clanka.mb(s.bytes)} MB")
+    }
+    t.print("${listed.len()} snapshots of $soul.")
+}
+
+pub fn delete_snapshot(mut t: clanka.term.Term, soul: str, name: str) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+    let link = clanka.engine.open(soul)?
+    defer clanka.engine.Link.close(move link)
+    let who = link.companion(mut t, soul)?
+    let _ = link.ask<clanka.wire.Done>(mut t, "doctor.snapshot_remove", who.params(",\"snapshot\":${clanka.quoted(name)}"))?
+    t.success("Deleted snapshot $name of $soul.")
+}
+
+pub fn restore(mut t: clanka.term.Term, soul: str, name: str) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+    let link = clanka.engine.open(soul)?
+    defer clanka.engine.Link.close(move link)
+    let who = link.companion(mut t, soul)?
+    let params = who.params(",\"snapshot\":${clanka.quoted(name)}")
+    let plan = link.ask<clanka.wire.RestorePlan>(mut t, "doctor.restore_plan", params)?
+    let done = link.ask<clanka.wire.Restored>(mut t, "doctor.restore", params)?
+    t.success("Restored $soul to snapshot ${done.from.name}, taken ${clanka.when.date_time(done.from.taken_at)} UTC: ${plan.memories} memories, ${plan.turns} turns and ${plan.writes} writes since are gone. What it replaced is snapshot ${done.kept.name}. It stays frozen.")
+    t.print("Restart anything that has it open, such as the Hermes gateway (`clanka hermes restart`): until then it answers nothing from it.")
+}
+
+pub fn hermes_restart(mut t: clanka.term.Term) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+    let link = clanka.engine.open("")?
+    defer clanka.engine.Link.close(move link)
+    link.greet(mut t)?
+    let done = link.ask<clanka.wire.GatewayRestarted>(mut t, "hermes.restart", "{}")?
+    t.success("Restarted ${std.text.join(done.restarted, " and ")}.")
+}

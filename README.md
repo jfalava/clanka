@@ -37,8 +37,8 @@ irm https://clanka.jfa.dev/install.ps1 | iex
 ```
 
 The installers and `clanka upgrade` check the archive against the release's
-`SHA256SUMS` before installing anything. The installer puts `clanka` in
-`~/.local/bin`, the Hermes plugin in `~/.hermes/plugins/clanka` and, on a Mac,
+`SHA256SUMS` before installing anything. The installer puts `clanka` and the
+`clanka-engine` it runs in `~/.local/bin`, the Hermes plugin in `~/.hermes/plugins/clanka` and, on a Mac,
 the app in `~/Applications/Clanka.app`. On Windows it puts `clanka.exe` in
 `%LOCALAPPDATA%\clanka\bin`, which it adds to your `PATH`, and the plugin in
 `%LOCALAPPDATA%\hermes\plugins\clanka`; it needs Windows 10 2004 or later and the
@@ -46,12 +46,18 @@ Visual C++ runtime.
 
 ## Build
 
-Needs Rust 1.95, a C toolchain, `perl` (for the vendored OpenSSL) and Python
-3.11 or newer (for `crates/py`).
+The `clanka` command is written in [Blood](https://github.com/anomalyco/blood)
+(`cli/`) and runs the memory engine, in Rust, as `clanka-engine` beside it.
+Needs Rust 1.99, Clang 16 or newer, `perl` (for the vendored OpenSSL) and
+Python 3.11 or newer (for `crates/py`); `cli/blood.sh` installs the Blood it
+needs under `~/.blood`.
 
 ```sh
-cargo build --release -p clanka     # target/release/clanka
+cargo build --release -p clanka     # target/release/clanka-engine
+cli/blood.sh build --release -o ../target/release/clanka
 ```
+
+On Windows, `clanka-engine.exe` alone is the whole CLI.
 
 ## Try it
 
@@ -129,11 +135,15 @@ gives every profile clanka made the new plugin and restarts the gateway;
 cargo fmt --all
 cargo clippy --workspace --exclude clanka-app --all-targets -- -D warnings
 cargo test --workspace --exclude clanka-app
+cli/blood.sh check
+cli/blood.sh test
+cli/blood.sh build -o ../target/debug/clanka
+cli/smoke.sh target/debug/clanka
 ```
 
 The tests need no model provider, keyring, Hermes or network. CI's `rust` job
-runs the same three commands on Linux, its `macos` job the lint and tests on
-macOS, and its `windows` job the lint and tests on Windows (`windows-2025`),
+runs the same commands on Linux, its `macos` job all but the format check on
+macOS, and its `windows` job the Rust lint and tests on Windows (`windows-2025`),
 in PowerShell. What each system needs to build is in the docs'
 [Building from source](https://clanka.jfa.dev/building/).
 
@@ -147,6 +157,7 @@ for the companions on this Mac:
 
 ```sh
 cargo build -p clanka -p clanka-app
+cli/blood.sh build -o ../target/debug/clanka
 target/debug/clanka-app
 cargo clippy -p clanka-app --all-targets -- -D warnings
 cargo test -p clanka-app            # headless: no window, no clanka rpc

@@ -1,0 +1,317 @@
+namespace clanka.wire
+
+// What `clanka-engine rpc` answers with: crates/protocol/src/model.rs, without
+// the fields no command prints. Raise PROTOCOL with that crate's.
+
+pub const PROTOCOL: u32 = 4
+
+@derive(std.Json)
+pub struct Greeting { pub protocol: u32, pub clanka: str }
+
+@derive(std.Json)
+pub struct RpcError { pub code: i64, pub message: str }
+
+@derive(std.Json)
+pub struct Progress {
+    pub message: str
+    pub done: Option<u64> = .None
+    pub total: Option<u64> = .None
+}
+
+/// One line from the engine: an answer, or progress about the request.
+@derive(std.Json)
+pub struct Line {
+    pub method: Option<str> = .None
+    @std.Json(raw: true)
+    pub result: str = "null"
+    pub error: Option<RpcError> = .None
+    pub params: Option<Progress> = .None
+}
+
+@derive(std.Json)
+pub struct Listed {
+    pub soul: str
+    pub id: Option<str> = .None
+    pub name: Option<str> = .None
+    pub db_bytes: Option<u64> = .None
+    pub error: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct Mood { pub valence: f64, pub energy: f64, pub warmth: f64, pub cause: str }
+
+@derive(std.Json)
+pub struct SectionVersion { pub content: str }
+
+@derive(std.Json)
+pub struct SectionHistory { pub name: str, pub versions: Vec<SectionVersion> }
+
+@derive(std.Json)
+pub struct Overview {
+    pub ooc: bool
+    pub mood: Option<Mood> = .None
+    pub note: Option<str> = .None
+    pub sections: Vec<SectionHistory>
+}
+
+@derive(std.Json)
+pub struct Memory {
+    pub id: i64
+    pub kind: str
+    pub level: str
+    @std.Json(raw: true)
+    pub facts: str
+    pub interpretation: str
+    pub status: str
+    pub urgency: Option<str> = .None
+    pub resolved_at: Option<i64> = .None
+    pub valence: Option<f64> = .None
+    pub dreamt: bool
+    pub created_at: i64
+}
+
+@derive(std.Json)
+pub struct Recalled { pub memory: Memory, pub relevance: f64, pub score: f64 }
+
+@derive(std.Json)
+pub struct Found {
+    pub found: Vec<Recalled>
+    pub limit: u64
+    pub min_relevance: f64
+    pub min_score: f64
+}
+
+@derive(std.Json)
+pub struct WriteEntry {
+    pub actor: str
+    pub action: str
+    pub target: str
+    pub target_id: Option<i64> = .None
+    @std.Json(raw: true)
+    pub payload: str
+    pub created_at: i64
+}
+
+@derive(std.Json)
+pub struct FactIssue { pub memory: i64, pub fact: Option<Vec<str>> = .None }
+
+@derive(std.Json)
+pub struct Deletion { pub turns: Vec<i64>, pub restored: Vec<i64>, pub snapshots: Vec<str> }
+
+@derive(std.Json)
+pub struct Snapshot { pub name: str, pub taken_at: i64, pub reason: str, pub bytes: u64 }
+
+@derive(std.Json)
+pub struct RestorePlan { pub memories: u64, pub turns: u64, pub writes: u64 }
+
+@derive(std.Json)
+pub struct Restored { pub from: Snapshot, pub kept: Snapshot }
+
+@derive(std.Json)
+pub struct Rollback {
+    pub removed: Vec<i64>
+    pub restored: Vec<i64>
+    pub reopened: Vec<i64>
+    pub kept_seared: Vec<i64>
+    pub state_rows: u64
+}
+
+@derive(std.Json)
+pub struct RollbackPlan { pub seen: i64 }
+
+@derive(std.Json)
+pub struct Ended { pub ended: str }
+
+@derive(std.Json)
+pub struct Reread { pub rewritten: u64, pub model_calls: u64, pub refused: Vec<str> }
+
+/// `soul lint --json` prints it as it is, so its fields keep their order.
+@derive(std.Json)
+pub struct Lint {
+    pub valid: bool
+    pub core_values: u64
+    pub chat_tokens: u64
+    pub memory_tokens: u64
+    pub warnings: Vec<str>
+    pub notes: Vec<str>
+}
+
+@derive(std.Json)
+pub struct FileText { pub path: str, pub text: str, pub hash: str }
+
+@derive(std.Json)
+pub struct Settled { pub changed: bool }
+
+@derive(std.Json)
+pub struct Updated {
+    pub changed: bool
+    pub rewritten: u64
+    pub model_calls: u64
+    pub frozen: bool
+}
+
+@derive(std.Json)
+pub struct Forked { pub archived: str, pub id: str }
+
+@derive(std.Json)
+pub struct Drafted { pub soul: str, pub id: str, pub lint: Lint }
+
+@derive(std.Json)
+pub struct Created { pub soul: str, pub id: str }
+
+@derive(std.Json)
+pub struct Exported {
+    pub dir: str
+    pub name: str
+    pub id: str
+    pub lore: Vec<str>
+    pub lore_dir: str
+}
+
+@derive(std.Json)
+pub struct Check { pub state: str, pub why: str = "", pub stored: str = "" }
+
+@derive(std.Json)
+pub struct Imported {
+    pub soul: str
+    pub name: str
+    pub id: str
+    pub check: Check
+    pub missing_lore: Vec<str>
+    pub lore_dir: str
+}
+
+@derive(std.Json)
+pub struct TidyHead { pub kind: str, pub name: str = "", pub soul: str = "", pub dir: str = "" }
+
+/// A chore of any kind: `chore` names it and says which of the rest it has.
+@derive(std.Json)
+pub struct Chore {
+    pub chore: str
+    pub error: Option<str> = .None
+    pub warning: str = ""
+    pub grant: str = ""
+    pub name: str = ""
+    pub step: str = ""
+    pub facts: u64 = 0
+    pub days: i64 = 0
+    pub nights: u64 = 0
+    pub lines: u64 = 0
+    pub bytes: u64 = 0
+    pub before: u64 = 0
+    pub after: u64 = 0
+    pub problem: str = ""
+    pub entry: str = ""
+    pub line: str = ""
+    pub earlier: str = ""
+}
+
+@derive(std.Json)
+pub struct TidySection { pub head: TidyHead, pub chores: Vec<Chore> }
+
+@derive(std.Json)
+pub struct TidyReport { pub sections: Vec<TidySection>, pub left: u64 }
+
+@derive(std.Json)
+pub struct EvalText { pub text: str, pub rank: Option<u64> = .None }
+
+@derive(std.Json)
+pub struct EvalCase {
+    pub query: str
+    pub recalled: u64
+    pub expected: Vec<EvalText>
+    pub unwanted: Vec<EvalText>
+}
+
+@derive(std.Json)
+pub struct EvalReport {
+    pub cases: Vec<EvalCase>
+    pub found: u64
+    pub expected: u64
+    pub mean_rank: f64
+    pub unwanted: u64
+}
+
+@derive(std.Json)
+pub struct Tic { pub kind: str, pub quote: str }
+
+@derive(std.Json)
+pub struct ReplyTics { pub tics: Vec<Tic> }
+
+@derive(std.Json)
+pub struct ModelFetched { pub model: str, pub dir: str }
+
+@derive(std.Json)
+pub struct Reembedded { pub model: str, pub changed: bool }
+
+@derive(std.Json)
+pub struct GatewayRestarted { pub restarted: Vec<str> }
+
+@derive(std.Json)
+pub struct LoreListed {
+    pub id: str
+    pub title: Option<str> = .None
+    pub standing: u64
+    pub stub: bool
+    pub sealed: bool
+    pub error: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct LoreIndex { pub dir: str, pub entries: Vec<LoreListed>, pub unread: Vec<str> }
+
+@derive(std.Json)
+pub struct LoreLine {
+    pub short: str
+    pub kind: str
+    pub name: str
+    pub provenance: Option<str> = .None
+    pub text: str
+}
+
+@derive(std.Json)
+pub struct Anchored { pub line: LoreLine, pub quote: str }
+
+@derive(std.Json)
+pub struct LoreEntry {
+    pub id: str
+    pub title: str
+    pub text: str
+    pub stub: bool
+    pub digest: Option<LoreLine> = .None
+    pub anchored: Vec<Anchored>
+    pub lines: Vec<LoreLine>
+    pub struck: u64
+    pub unreadable: u64
+    pub file: FileText
+}
+
+@derive(std.Json)
+pub struct LoreCreated { pub path: str, pub git: bool }
+
+@derive(std.Json)
+pub struct LoreWritten { pub hash: str }
+
+@derive(std.Json)
+pub struct LoreLint { pub errors: Vec<str>, pub warnings: Vec<str>, pub entries: u64 }
+
+@derive(std.Json)
+pub struct Struck { pub line: LoreLine }
+
+@derive(std.Json)
+pub struct StruckBy { pub struck: u64 }
+
+@derive(std.Json)
+pub struct LoreNote {
+    pub id: i64
+    pub entry: str
+    pub text: str
+    pub provenance: str
+    pub released: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct Redigested { pub digest: bool }
+
+@derive(std.Json)
+pub struct Done {}

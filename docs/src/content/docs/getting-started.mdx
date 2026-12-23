@@ -38,10 +38,13 @@ On any other machine, or to run your own changes, install what
 git clone https://github.com/jfalava/clanka.git
 cd clanka
 cargo build --release -p clanka
+cli/blood.sh build --release -o ../target/release/clanka
 ```
 
-The binary is `target/release/clanka` (`target\release\clanka.exe` on
-Windows). Put it on your `PATH`.
+Put `target/release/clanka` and `target/release/clanka-engine`, which it runs,
+in one directory on your `PATH`. On Windows skip the last command:
+`target\release\clanka-engine.exe` is the whole CLI; put it on your `PATH` as
+`clanka.exe`.
 
 ## Create a companion
 

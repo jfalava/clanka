@@ -73,7 +73,7 @@ fn soul(dir: &Path) -> PathBuf {
 
 /// `clanka hermes args…` with only the stand-ins in `dir/bin` on PATH.
 fn clanka_hermes(dir: &Path, home: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_clanka"))
+    Command::new(env!("CARGO_BIN_EXE_clanka-engine"))
         .arg("hermes")
         .args(args)
         .env("HERMES_HOME", home)

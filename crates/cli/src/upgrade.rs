@@ -1,4 +1,4 @@
-//! `clanka upgrade`: this binary, and the Hermes plugin and the clanka app
+//! `clanka upgrade`: the CLI's binaries, and the Hermes plugin and the clanka app
 //! when they are installed, replaced by the latest GitHub release once its
 //! archive matches the release's SHA256SUMS.
 
@@ -55,18 +55,20 @@ pub fn run(restart: bool) -> Result<()> {
     let installed = install(&tag, target, &staging, &exe);
     let _ = std::fs::remove_dir_all(&staging);
     let plugin = installed?;
+    // This process is the engine beside it, or the whole CLI in one binary.
+    let clanka = exe.with_file_name(program("clanka"));
     // The app's update badge reads this line as the install done (`Step::after`
     // in crates/app/src/update.rs), and gateway restarts' `Restarting …`.
     clanka::ui::success(&format!(
         "clanka {current} is now {latest}: {}",
-        exe.display()
+        clanka.display()
     ));
     status::summary(&format!("Upgraded to {latest}"));
     if plugin {
         // The new build refreshes the profiles: what a profile gets may have
         // changed with it.
         status::quiet();
-        let mut refresh = Command::new(&exe);
+        let mut refresh = Command::new(&clanka);
         refresh.args(["hermes", "refresh"]);
         if !restart {
             refresh.arg("--no-restart");
@@ -86,8 +88,8 @@ pub fn run(restart: bool) -> Result<()> {
 }
 
 /// Downloads the release archive, checks it against the release's SHA256SUMS,
-/// unpacks it into `staging` and puts its files in place: the binary at `exe`,
-/// then the Hermes plugin and the soul-writer skill where they are installed.
+/// unpacks it into `staging` and puts its files in place: the CLI where `exe`
+/// is, then the Hermes plugin and the soul-writer skill where they are installed.
 /// Says whether the plugin was.
 fn install(tag: &str, target: &str, staging: &Path, exe: &Path) -> Result<bool> {
     let base = format!("https://github.com/{REPO}/releases/download/{tag}");
@@ -159,12 +161,31 @@ impl Places {
     }
 }
 
-/// Puts the unpacked release in `files` in place: the binary at `exe`, then
+/// A binary's file name on this platform.
+fn program(name: &str) -> String {
+    format!("{name}{}", std::env::consts::EXE_SUFFIX)
+}
+
+/// Puts the release's CLI in `bin`. The archive's `clanka` is the Rust binary,
+/// which has every command: what an upgrader from before 0.16 installs alone, and
+/// all there is on Windows. Where the archive has the Blood `clanka` too, that one is
+/// what a person types, and the Rust one is the engine beside it.
+fn place_cli(files: &Path, bin: &Path) -> Result<()> {
+    let clanka = program("clanka");
+    let typed = files.join("cli").join(&clanka);
+    if !typed.is_file() {
+        return replace(&files.join(&clanka), &bin.join(&clanka));
+    }
+    replace(&files.join(&clanka), &bin.join(program("clanka-engine")))?;
+    replace(&typed, &bin.join(&clanka))
+}
+
+/// Puts the unpacked release in `files` in place: the CLI where `exe` is, then
 /// the app, the Hermes plugin and the soul-writer skill where they are
 /// installed, and a link to the skill where Hermes reads skills when both are
 /// installed and nothing is there yet. Says whether the plugin was.
 fn place(files: &Path, exe: &Path, places: &Places) -> Result<bool> {
-    let new_exe = files.join(format!("clanka{}", std::env::consts::EXE_SUFFIX));
+    let bin = exe.parent().context("this binary has no directory")?;
     let new_app = files.join("Clanka.app");
     let app_is_new = |app: &Path| {
         clanka::ui::success(&format!(
@@ -180,15 +201,16 @@ fn place(files: &Path, exe: &Path, places: &Places) -> Result<bool> {
             app_is_new(&app);
             let cli = places.bin.join("clanka");
             if cli.is_file() {
-                replace(&new_exe, &cli)?;
+                place_cli(files, &places.bin)?;
                 clanka::ui::success(&format!("{} is new", cli.display()));
             }
         }
         _ => {
-            replace(&new_exe, exe).with_context(|| {
+            place_cli(files, bin).with_context(|| {
                 format!(
-                    "replacing {}; if something else installed it there, upgrade it that way",
-                    exe.display()
+                    "replacing the clanka in {}; if something else installed it there, upgrade it \
+                     that way",
+                    bin.display()
                 )
             })?;
             let app = places.apps.join("Clanka.app");
@@ -498,6 +520,27 @@ mod tests {
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, "new").unwrap();
         }
+        if cfg!(unix) {
+            std::fs::create_dir_all(files.join("cli")).unwrap();
+            std::fs::write(files.join("cli/clanka"), "typed").unwrap();
+        }
+    }
+
+    /// The CLI in `bin`: what a person types, and the engine it runs.
+    fn cli(bin: &Path) -> (String, Option<String>) {
+        (
+            std::fs::read_to_string(bin.join(program("clanka"))).unwrap(),
+            std::fs::read_to_string(bin.join(program("clanka-engine"))).ok(),
+        )
+    }
+
+    /// The CLI a release puts in place.
+    fn new_cli() -> (String, Option<String>) {
+        if cfg!(unix) {
+            ("typed".into(), Some("new".into()))
+        } else {
+            ("new".into(), None)
+        }
     }
 
     #[test]
@@ -547,14 +590,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let files = dir.path().join("release");
         release(&files);
-        let exe = dir.path().join("installed").join("clanka");
-        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        // The one binary an upgrader from before 0.16 left.
+        let exe = dir.path().join("installed").join(program("clanka"));
+        let bin = exe.parent().unwrap();
+        std::fs::create_dir_all(bin).unwrap();
         std::fs::write(&exe, "old").unwrap();
         let places = places(dir.path());
 
         // Neither the plugin nor the skill is installed: both stay so.
         assert!(!place(&files, &exe, &places).unwrap());
-        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new");
+        assert_eq!(cli(bin), new_cli());
         assert!(!places.plugin.exists());
         assert!(!places.skills.exists());
         assert!(!places.hermes_skills.exists());
@@ -569,8 +614,15 @@ mod tests {
         std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
         std::fs::write(&skill, "old").unwrap();
         std::fs::write(&exe, "old").unwrap();
-        assert!(place(&files, &exe, &places).unwrap());
-        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new");
+        // From here on the engine upgrades, and `clanka` beside it goes too.
+        let engine = if cfg!(unix) {
+            bin.join("clanka-engine")
+        } else {
+            exe.clone()
+        };
+        std::fs::write(&engine, "old").unwrap();
+        assert!(place(&files, &engine, &places).unwrap());
+        assert_eq!(cli(bin), new_cli());
         for file in plugin_files {
             assert_eq!(
                 std::fs::read_to_string(places.plugin.join(file)).unwrap(),

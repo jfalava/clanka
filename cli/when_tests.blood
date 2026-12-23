@@ -1,0 +1,29 @@
+namespace clanka.when
+
+test "a time the log prints reads back as itself" {
+    let now: i64 = 1_794_268_800_000 + 14 * HOUR + 30 * MINUTE + 5 * SECOND + 123
+    assert date_time(now) == "2026-11-10T14:30:05"
+    assert parse(date_time(now), 0)? == now - 123
+    assert parse("2026-11-10", 0)? == 1_794_268_800_000
+    assert parse("2026-11-10 14:30", 0)? == 1_794_268_800_000 + 14 * HOUR + 30 * MINUTE
+    assert parse("2024-02-29", 0)? == 1_709_164_800_000
+    assert parse("1970-01-01T00:00:00", 0)? == 0
+    assert date_time(-1) == "1969-12-31T23:59:59"
+}
+
+test "an age counts back from now" {
+    let now: i64 = 1_794_321_005_123
+    assert parse("45m", now)? == now - 45 * MINUTE
+    assert parse(" 6h ", now)? == now - 6 * HOUR
+    assert parse("2d", now)? == now - 2 * DAY
+}
+
+test "what is no time is refused with the text as typed" {
+    let bad = ["", "soon", "d", "-2d", "2w", "2026-02-31", "2025-02-29", "2026-13-01", "2026-11-10T24:00", "2026-11-10T10", "2026-11", "10:30"]
+    for text in bad {
+        let got = try parse(text, 1_794_321_005_123)
+        assert got is .Err(_)
+    }
+    let why = try { let _ = parse("soon", 0)?; "" } catch { e => e.message() }
+    assert why == "\"soon\" is not a time: use 2026-03-09T14:30:05, 2026-03-09 or an age like 6h"
+}

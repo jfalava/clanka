@@ -67,6 +67,12 @@ type Handles = Mutex<HashMap<Uuid, Arc<Mutex<Companion>>>>;
 /// The companions of this machine, as `clanka rpc` serves them.
 pub struct Machine {
     paths: Paths,
+    /// A soul.md the command line named (`rpc --soul`): served from wherever it
+    /// is, and made its database when it has none, as a command asks for it.
+    given: Option<PathBuf>,
+    /// What became of the command of the Blood `clanka` this serves, when it
+    /// serves one (`rpc --cli`): `main` notes that, so no method notes itself.
+    command: Option<Mutex<Result<bool>>>,
     /// Opens a companion without a model, for reads and the repairs that need none.
     open: Open,
     opened: Handles,
@@ -153,6 +159,8 @@ impl Machine {
     pub fn new(paths: Paths, open: Open, model: ModelName, on_model: Open) -> Self {
         Self {
             paths,
+            given: None,
+            command: None,
             open,
             opened: Mutex::default(),
             model,
@@ -171,9 +179,11 @@ impl Machine {
 
     /// The soul.md of companion `id`, loaded; opens no database.
     fn soul_of(&self, id: Uuid) -> Result<(PathBuf, Soul)> {
-        self.paths
-            .soul_files()?
+        let files = self.paths.soul_files()?;
+        self.given
+            .clone()
             .into_iter()
+            .chain(files)
             .find_map(|path| {
                 let soul = Soul::load(&path).ok()?;
                 (soul.traits.id == id).then_some((path, soul))
@@ -218,7 +228,8 @@ impl Machine {
     fn opened_soul(&self, id: Uuid) -> Result<(PathBuf, String)> {
         let (soul, loaded) = self.soul_of(id)?;
         let name = loaded.traits.name;
-        if !self.paths.data.join(format!("{id}.db")).exists() {
+        if self.given.as_ref() != Some(&soul) && !self.paths.data.join(format!("{id}.db")).exists()
+        {
             return Err(missing(format!(
                 "{name} has never been opened, so it has no memory yet"
             )));
@@ -317,7 +328,7 @@ impl Machine {
         let handle = self.handle(id, &self.opened, &self.open, request)?;
         let mut companion = caught_up(id, &handle, &self.opened)?;
         request.check()?;
-        noted(&mut companion, command, work)
+        self.noted_on(&mut companion, command, work)
     }
 
     /// The name of the model the companion re-reads memories on, or the
@@ -343,7 +354,7 @@ impl Machine {
         let mut companion = caught_up(id, &handle, &self.rereaders)?;
         request.check()?;
         request.progress(format!("Asking {model} to re-read {} memories", ids.len()));
-        noted(&mut companion, "doctor reinterpret", |c| {
+        self.noted_on(&mut companion, "doctor reinterpret", |c| {
             actions::reinterpret(c, ids)
         })
     }
@@ -355,7 +366,7 @@ impl Machine {
         let handle = self.handle(id, &self.rereaders, &self.on_model, request)?;
         let mut companion = caught_up(id, &handle, &self.rereaders)?;
         request.check()?;
-        noted(&mut companion, "soul update", |c| {
+        self.noted_on(&mut companion, "soul update", |c| {
             actions::persona_update(c, &mut |done, of| {
                 request.progress(format!("{model} re-read {done} of {of} memories"));
             })
@@ -371,6 +382,9 @@ impl Machine {
         work: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
         use clanka_core::diagnostics::Recorder;
+        if self.command.is_some() {
+            return work();
+        }
         let started = std::time::Instant::now();
         let done = work();
         self.log.record(
@@ -382,6 +396,28 @@ impl Machine {
                 error: done.as_ref().err().map(error_code),
             },
         );
+        done
+    }
+
+    /// Runs `work` on an open companion and notes it as a `command` event, as
+    /// a run of the command itself is noted.
+    fn noted_on<T>(
+        &self,
+        companion: &mut Companion,
+        command: &'static str,
+        work: impl FnOnce(&mut Companion) -> Result<T>,
+    ) -> Result<T> {
+        if self.command.is_some() {
+            return work(companion);
+        }
+        let started = std::time::Instant::now();
+        let done = work(companion);
+        companion.diagnose(&Event::Command {
+            name: command,
+            ms: ms_since(started),
+            outcome: if done.is_ok() { "ok" } else { "error" },
+            error: done.as_ref().err().map(error_code),
+        });
         done
     }
 
@@ -397,7 +433,7 @@ impl Machine {
         let mut companion = caught_up(id, &handle, &self.rereaders)?;
         request.check()?;
         request.progress(format!("Asking {model} to digest {entry}"));
-        noted(&mut companion, "lore redigest", |c| {
+        self.noted_on(&mut companion, "lore redigest", |c| {
             actions::lore_redigest(c, entry)
         })
     }
@@ -423,7 +459,10 @@ impl Machine {
                     hermes: (self.hermes)(),
                 })
             }),
-            List::NAME => call::<List>(params, |_| actions::list(&self.paths)),
+            List::NAME => call::<List>(params, |_| match &self.given {
+                Some(soul) => Ok(vec![actions::listed(&self.paths, soul)]),
+                None => actions::list(&self.paths),
+            }),
             GetOverview::NAME => call::<GetOverview>(params, |p| {
                 self.read(p.companion, r, |c| {
                     actions::overview(c, (self.model)(p.companion))
@@ -783,24 +822,6 @@ fn stale(companion: &Companion, configured: Option<&str>) -> bool {
     edited || reembedded || reconfigured
 }
 
-/// Runs `work` and notes it as a `command` event, as a run of the command
-/// itself is noted.
-fn noted<T>(
-    companion: &mut Companion,
-    command: &'static str,
-    work: impl FnOnce(&mut Companion) -> Result<T>,
-) -> Result<T> {
-    let started = std::time::Instant::now();
-    let done = work(companion);
-    companion.diagnose(&Event::Command {
-        name: command,
-        ms: ms_since(started),
-        outcome: if done.is_ok() { "ok" } else { "error" },
-        error: done.as_ref().err().map(error_code),
-    });
-    done
-}
-
 /// An error as the app is told it.
 fn rpc_error(error: &anyhow::Error) -> RpcError {
     // Its own code, and the whole chain: an RpcError may be the context of
@@ -828,6 +849,10 @@ fn rpc_error(error: &anyhow::Error) -> RpcError {
     RpcError::new(code, format!("{error:#}"))
 }
 
+/// What the Blood `clanka` sends when its command worked and found something
+/// wrong, such as a lint with warnings: only the command knows.
+const FOUND: &str = "found";
+
 /// Serves `input` until it ends, answering on `output`.
 pub fn serve_on(
     machine: Arc<Machine>,
@@ -854,6 +879,11 @@ pub fn serve_on(
                     flag.store(true, Ordering::SeqCst);
                 }
             }
+            Ok(Message::Notification { method, .. }) if method == FOUND => {
+                if let Some(command) = &machine.command {
+                    *lock(command) = Ok(false);
+                }
+            }
             // Nothing else is sent to the server unasked.
             Ok(Message::Notification { .. } | Message::Response { .. }) => {}
             Ok(Message::Request { id, method, params }) => {
@@ -866,9 +896,13 @@ pub fn serve_on(
                         cancelled: &cancelled,
                         out: &out,
                     };
-                    let outcome = machine
-                        .answer(&method, params, &request)
-                        .map_err(|e| rpc_error(&e));
+                    let outcome = machine.answer(&method, params, &request).map_err(|e| {
+                        let told = rpc_error(&e);
+                        if let Some(command) = &machine.command {
+                            *lock(command) = Err(e);
+                        }
+                        told
+                    });
                     lock(&running).remove(&id.to_string());
                     out.send(&Message::Response { id, outcome });
                 }));
@@ -906,6 +940,25 @@ fn configured(paths: &Paths, config: &Config, slot: &Slot) -> Result<SharedEmbed
 
 /// `clanka rpc`: serves this machine's companions on stdin and stdout.
 pub fn serve(paths: Paths) -> Result<()> {
+    let machine = Arc::new(real(paths)?);
+    serve_on(machine, std::io::stdin().lock(), std::io::stdout())
+}
+
+/// `clanka rpc --cli`: serves one command of the Blood `clanka`, about the
+/// soul.md `given` when it is about one, and says what became of it as `run`
+/// does for a command.
+pub fn serve_command(paths: Paths, given: Option<PathBuf>) -> Result<bool> {
+    let mut machine = real(paths)?;
+    machine.given = given;
+    machine.command = Some(Mutex::new(Ok(true)));
+    let machine = Arc::new(machine);
+    serve_on(machine.clone(), std::io::stdin().lock(), std::io::stdout())?;
+    let ran = machine.command.as_ref().expect("set above");
+    std::mem::replace(&mut *lock(ran), Ok(true))
+}
+
+/// The companions of this machine, with its models, keys and gateway.
+fn real(paths: Paths) -> Result<Machine> {
     // The embedding model config.toml names loads with the first companion
     // opened, and once. config.toml is read each time, so an edit needs no
     // restart: another `[embedding] model` replaces the loaded one, and the
@@ -947,9 +1000,5 @@ pub fn serve(paths: Paths) -> Result<()> {
         |_| clanka::diagnostics::Log::off(),
         |config| clanka::diagnostics::Log::open(&machine.paths, &config),
     );
-    serve_on(
-        Arc::new(machine),
-        std::io::stdin().lock(),
-        std::io::stdout(),
-    )
+    Ok(machine)
 }

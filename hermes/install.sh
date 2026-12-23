@@ -1,6 +1,6 @@
 #!/bin/sh
-# Installs clanka's latest GitHub release: the clanka CLI into
-# $CLANKA_BIN_DIR (default ~/.local/bin), the Hermes plugin into
+# Installs clanka's latest GitHub release: the clanka CLI and its engine,
+# clanka-engine, into $CLANKA_BIN_DIR (default ~/.local/bin), the Hermes plugin into
 # $HERMES_HOME/plugins/clanka (default ~/.hermes), and the soul-writer skill
 # into ~/.agents/skills so any agent on this machine (Amp, Codex…) can
 # interview you and write a soul, with a link to it in $HERMES_HOME/skills,
@@ -38,8 +38,10 @@ if [ "${1-}" = --source ]; then
   python=${PYO3_PYTHON:-$(ls -d "$HOME"/.hermes/tools/python-3.*/bin/python3 | sort -V | tail -1)}
   PYO3_PYTHON=$python cargo build --release -p clanka-py -p clanka --manifest-path "$root/Cargo.toml"
   case $(uname -s) in Darwin) lib=lib_clanka.dylib ;; *) lib=lib_clanka.so ;; esac
-  mkdir -p "$files/hermes/clanka" "$files/skills/soul-writer"
-  cp "$root/target/release/clanka" "$files/"
+  "$root/cli/blood.sh" build --release -o ../target/release/clanka
+  mkdir -p "$files/cli" "$files/hermes/clanka" "$files/skills/soul-writer"
+  cp "$root/target/release/clanka-engine" "$files/clanka"
+  cp "$root/target/release/clanka" "$files/cli/clanka"
   cp "$root/target/release/$lib" "$files/hermes/clanka/_clanka.abi3.so"
   cp "$root/hermes/clanka/plugin.yaml" "$root/hermes/clanka/__init__.py" "$files/hermes/clanka/"
   cp "$root/skills/clanka-soul-writer/SKILL.md" "$files/skills/soul-writer/"
@@ -80,8 +82,19 @@ fi
 # fails its code signature). A new file renamed over the old one leaves the
 # running copy intact.
 mkdir -p "$bin"
-cp "$files/clanka" "$bin/.clanka.new"
-mv -f "$bin/.clanka.new" "$bin/clanka"
+put() {
+  cp "$1" "$bin/.$2.new"
+  mv -f "$bin/.$2.new" "$bin/$2"
+}
+# The archive's `clanka` is the Rust binary, which has every command, and
+# cli/clanka the Blood one people type, which runs the other as its engine.
+# Releases before 0.16 have the first alone.
+if [ -f "$files/cli/clanka" ]; then
+  put "$files/clanka" clanka-engine
+  put "$files/cli/clanka" clanka
+else
+  put "$files/clanka" clanka
+fi
 dest=$home/plugins/clanka
 mkdir -p "$dest"
 cp "$files/hermes/clanka/plugin.yaml" "$files/hermes/clanka/__init__.py" "$dest/"

@@ -2,7 +2,9 @@ name: Release
 
 # A tag v<version> builds clanka for Linux (x86_64, arm64), macOS (Apple
 # Silicon) and Windows (x86_64) and publishes a GitHub release of it. Each
-# archive holds the CLI, the Hermes plugin with its extension and the
+# archive holds the CLI (`clanka`, the Rust binary with every command, and but
+# on Windows cli/clanka, the Blood one that runs it as clanka-engine; the
+# first is where `clanka upgrade`s from before 0.16 look), the Hermes plugin with its extension and the
 # soul-writer skill, and the macOS one also Clanka.app (crates/app/bundle.sh);
 # SHA256SUMS lists their checksums, which hermes/install.sh, hermes/install.ps1
 # and `clanka upgrade` check before installing anything. There is no Intel
@@ -146,6 +148,7 @@ jobs:
             *-apple-darwin) cargo build --release --locked -p clanka -p clanka-py -p clanka-app ;;
             *) cargo build --release --locked -p clanka -p clanka-py ;;
           esac
+          cli/blood.sh build --release -o ../target/release/clanka
       - name: Package
         if: runner.os != 'Windows'
         env:
@@ -153,15 +156,18 @@ jobs:
           PYTHON: ${{ steps.python.outputs.python-path }}
         run: |
           dir=clanka-$TARGET
-          mkdir -p "$dir/hermes/clanka" "$dir/skills/soul-writer"
-          cp target/release/clanka "$dir/"
+          mkdir -p "$dir/cli" "$dir/hermes/clanka" "$dir/skills/soul-writer"
+          cp target/release/clanka-engine "$dir/clanka"
+          cp target/release/clanka "$dir/cli/clanka"
           case $TARGET in *-apple-darwin) lib=lib_clanka.dylib ;; *) lib=lib_clanka.so ;; esac
           cp "target/release/$lib" "$dir/hermes/clanka/_clanka.abi3.so"
           cp hermes/clanka/plugin.yaml hermes/clanka/__init__.py "$dir/hermes/clanka/"
           cp skills/clanka-soul-writer/SKILL.md "$dir/skills/soul-writer/"
-          # Both halves start: the CLI reports the tagged version and the
-          # extension imports.
+          # Every part starts: both binaries report the tagged version, the CLI
+          # reaches its engine and the extension imports.
           test "$("$dir/clanka" --version)" = "clanka ${GITHUB_REF_NAME#v}"
+          test "$("$dir/cli/clanka" --version)" = "clanka ${GITHUB_REF_NAME#v}"
+          cli/smoke.sh target/release/clanka
           "$PYTHON" -c "import sys; sys.path.insert(0, '$dir/hermes/clanka'); import _clanka"
           app=
           case $TARGET in
@@ -172,7 +178,7 @@ jobs:
               ;;
           esac
           # No AppleDouble files: they would break the bundle's seal.
-          COPYFILE_DISABLE=1 tar -czf "$dir.tar.gz" -C "$dir" clanka hermes skills $app
+          COPYFILE_DISABLE=1 tar -czf "$dir.tar.gz" -C "$dir" clanka cli hermes skills $app
       # Without NASM on PATH the vendored OpenSSL builds with no assembly, and says nothing, so the
       # build fails without it. As in ci.yml's `windows` job.
       - name: NASM is on PATH
@@ -202,7 +208,7 @@ jobs:
         run: |
           dir=clanka-$TARGET
           mkdir -p "$dir/hermes/clanka" "$dir/skills/soul-writer"
-          cp target/release/clanka.exe "$dir/"
+          cp target/release/clanka-engine.exe "$dir/clanka.exe"
           cp target/release/_clanka.dll "$dir/hermes/clanka/_clanka.pyd"
           cp hermes/clanka/plugin.yaml hermes/clanka/__init__.py "$dir/hermes/clanka/"
           cp skills/clanka-soul-writer/SKILL.md "$dir/skills/soul-writer/"
