@@ -43,8 +43,9 @@ pub shareable service Screen {
     /// Who the text after this is by.
     fn speaker(name: str)
     fn write(text: str)
-    /// The step the chat is on, shown until something is written.
-    fn phase(label: str)
+    /// The step the chat is on, shown until something is written, and how far
+    /// it is, of `total` when there is one.
+    fn phase(label: str, done: u64, total: u64)
     fn rest(state: str, label: str, why: str)
     /// What is remembered behind the chat; with no state, nothing is.
     fn behind(state: str, what: str)
@@ -84,7 +85,7 @@ pub layer Screen.Terminal(term: clanka.term.Term): Screen needs { std.sys.Clock,
         })
     }
     fn write(text: str) { shown.with({ mut s => s.term.put(text) }) }
-    fn phase(label: str) { shown.with({ mut s => s.term.working(label, 0, 0, false) }) }
+    fn phase(label: str, done: u64, total: u64) { shown.with({ mut s => s.term.working(label, done, total, false) }) }
     fn rest(state: str, label: str, why: str) { shown.with({ mut s => s.term.rest(state, label, why) }) }
     fn behind(state: str, what: str) { shown.with({ mut s => s.term.beside("reflect", state, "Reflection", what) }) }
     fn tick() { shown.with({ mut s => s.term.draw(s.term.glyphs ?? .Unicode) }) }
@@ -99,7 +100,7 @@ pub layer Screen.Terminal(term: clanka.term.Term): Screen needs { std.sys.Clock,
 }
 
 /// A word about each wait, where the person waiting for the reply sees it.
-layer Retries.Told: clanka.llm.Retries needs { Screen } {
+pub layer Retries.Told: clanka.llm.Retries needs { Screen } {
     fn waiting(why: Option<str>) { if why is .Some(w) { Screen.say("clanka: $w") } }
 }
 /// The same for a wait nobody sits through.
@@ -144,7 +145,7 @@ pub fn converse(place: clanka.Place) -> Ended needs { Voice, Screen, clanka.core
         let writer = fork { write(jobs, place) }
         let left = try talk(mut c, jobs, place.name)
         if left is .Ok(.Slept(_)) {
-            Screen.phase("${place.name} is falling asleep")
+            Screen.phase("${place.name} is falling asleep", 0, 0)
             let _ = jobs.send(.Sleep)
         }
         jobs.close()
@@ -254,7 +255,7 @@ priv fn answer(c: clanka.core.Companion, mut t: clanka.core.OpenTurn, name: str)
     let said: Vec<str> = []
     let round: u64 = 0
     loop {
-        Screen.phase("$name is replying")
+        Screen.phase("$name is replying", 0, 0)
         let got = speak(request, name)?
         let text = clanka.core.text.trim(got.text)
         if !text.is_empty() { said.push(text) }
@@ -413,17 +414,42 @@ priv fn triage(c: clanka.core.Companion) -> str needs { std.sys.Fs } fails { cla
 /// What a chat needs of the machine beyond what every command does.
 pub bundle Online = { std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.ProcSys }
 
+/// The companion's model, ready to be asked. Refused as well while there is no
+/// embedding model: what the companion then writes couldn't be kept.
+pub fn model_of(config: clanka.config.Config, who: clanka.core.soul.Soul) -> clanka.llm.Client needs { std.sys.Env, std.sys.Fs } fails { clanka.engine.Failed } {
+    let model = config.model_for(who.traits.id) ?? fail clanka.engine.failed("no companion model configured; add a [model] section to ${clanka.config.file()}")
+    let client = try { clanka.llm.client(model)? } catch { e => fail clanka.engine.failed(e.message()) }
+    if !(std.sys.Fs.exists(std.path.join(std.path.join(clanka.config.models(), config.embedding.id()), "model.onnx")) ?? false) {
+        fail clanka.engine.failed("the embedding model is not here yet; run `clanka embedding` to download it")
+    }
+    client
+}
+
+/// Does `work` for a command that is not a chat, with the live row moving
+/// meanwhile. The command's own `Term` named the step before `Screen` took it
+/// up, so its last report still says how the command went.
+pub fn watched<T: std.Clone>(work: () -> Result<T, clanka.core.Error>) -> T needs { Screen, std.sys.ProcSys, std.sys.Signals, std.tasks.Tasks } fails { clanka.engine.Failed } {
+    let over = std.sync.WaitFlag.new()
+    defer over.close()
+    let done: Result<T, clanka.core.Error> = scope {
+        let row = fork { tick(over) }
+        let done = work()
+        over.notify_all()
+        std.tasks.Task.join_ok(move row)
+        done
+    }
+    // Nothing but the row leaving the screen.
+    Screen.write("")
+    clanka.done(done)?
+}
+
 /// `clanka chat <soul>`. False when the companion couldn't sleep at the end.
 /// `budget` and `session_tokens` win over config.toml's.
 pub fn run(mut t: clanka.term.Term, soul: str, budget: Option<u64>, session_tokens: Option<u64>) -> bool needs { clanka.term.Machine, clanka.Memory, Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
     let config = try { clanka.config.load()? } catch { e => fail clanka.engine.failed(e.message) }
     let who = clanka.done(try clanka.core.soul.load(soul))?
-    let model = config.model_for(who.traits.id) ?? fail clanka.engine.failed("no companion model configured; add a [model] section to ${clanka.config.file()}")
-    let client = try { clanka.llm.client(model)? } catch { e => fail clanka.engine.failed(e.message()) }
+    let client = model_of(config, who)?
     let place = clanka.place(config, soul, who.traits.name, budget, session_tokens)?
-    if !(std.sys.Fs.exists(std.path.join(std.path.join(clanka.config.models(), config.embedding.id()), "model.onnx")) ?? false) {
-        fail clanka.engine.failed("the embedding model is not here yet; run `clanka embedding` to download it")
-    }
     // Asked for now, since the live row is drawn where nothing can look.
     if t.err.marks { let _ = t.set() }
     provide { Screen.Terminal(t) } {

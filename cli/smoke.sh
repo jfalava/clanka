@@ -53,6 +53,7 @@ says "Every fact was said" doctor check-facts "$nova"
 says "Took snapshot" doctor snapshot "$nova"
 snapshot=$("$clanka" doctor snapshots "$nova" | head -n 1 | cut -d ' ' -f 1)
 says "Restored" doctor restore "$nova" "$snapshot"
+fails 1 "no companion model configured" doctor reinterpret "$nova" 1
 says "2 snapshots of" doctor snapshots "$nova"
 says "Deleted snapshot" doctor delete-snapshot "$nova" "$snapshot"
 says "Unfrozen" doctor unfreeze "$nova"

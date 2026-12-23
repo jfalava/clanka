@@ -347,11 +347,17 @@ pub fn Companion.drift_memory(c: Companion, session: i64, interpretation: str, o
     if text(r, 0)? == "seared" { fail Error.Seared(id) }
     if text(r, 1)? == "superseded" { fail invalid("memory $id is superseded") }
     let event = insert(c.db, "INSERT INTO drift_events (session_id, memory_id, seed, magnitude, created_at) VALUES (?, ?, ?, ?, ?)", [.Int(session), .Int(id), clanka.db.text("${offer.seed}"), .Real(offer.magnitude), .Int(now)])?
-    let _ = run(c.db, "UPDATE memories SET interpretation = ?, persona_hash = ?, updated_at = ? WHERE id = ?", [clanka.db.text(interpretation), clanka.db.text(c.soul.hash), .Int(now), .Int(id)])?
-    version(c, id, "drift", .Some(event), now)?
-    set_vector(c.db, id, embedding)?
+    retell(c, id, interpretation, embedding, "drift", .Some(event), now)?
     log(c.db, "sleep", "drift", "memory", .Some(id), "{\"drift_event\":$event,\"magnitude\":${offer.magnitude}}", now)?
     commit(c.db)?
+}
+
+/// Puts `words` in place of how a memory reads, with their vector, and adds
+/// them to its history. The schema refuses it for a seared one.
+fn retell(c: Companion, id: i64, words: str, embedding: clanka.db.Value, reason: str, drift: Option<i64>, now: i64) needs { std.sys.Fs } fails { Error } {
+    let _ = run(c.db, "UPDATE memories SET interpretation = ?, persona_hash = ?, updated_at = ? WHERE id = ?", [clanka.db.text(words), clanka.db.text(c.soul.hash), .Int(now), .Int(id)])?
+    version(c, id, reason, drift, now)?
+    set_vector(c.db, id, embedding)?
 }
 
 /// The user's hard delete: the memory, its versions, drift events and vector,

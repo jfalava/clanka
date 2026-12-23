@@ -214,3 +214,85 @@ test "a rollback changes nothing when something was written while it was worked 
         }?
     }
 }
+
+priv fn retold(id: i64, words: str) -> (str, str) { ("reinterpret", "{\"memory_id\":$id,\"interpretation\":${std.json.encode(words)}}") }
+
+/// Why a re-reading was refused, or nothing.
+priv fn unread_again(c: Companion, some: Vec<i64>) -> str needs { Llm, Embedder, Now, std.sys.Fs } {
+    try { let _ = c.reinterpret(some, { _, _ => {} })?; "" } catch { e => e.message() }
+}
+
+test "a re-reading rewrites the memories listed from what was heard, and nothing else" {
+    provide { Bench, Desk.Kept, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            c.duplicate_similarity = 2.0
+            let s = c.open_session()?
+            let said = c.record_turn(s, .User, "Laura said it was loud. ||I made that up||")?
+            let replied = c.record_turn(s, .Companion, "Poor Laura.")?
+            let wrong = c.write(.Writer, Draft { level: .Vivid, ..fact("{\"who\":\"Laura\"}", "Laura hates Sam", [said, replied]) })?
+            let other = c.write(.Writer, fact("{}", "Laura was loud", [said]))?
+            let uncited = c.write(.Writer, draft(.Episode, "A quiet evening"))?
+            let seared = c.write(.Writer, Draft { level: .Seared, turns: [said], ..draft(.Relationship, "Laura, forever") })?
+
+            assert unread_again(c, [wrong]) == Error.NotFrozen.message()
+            c.set_frozen(true)?
+            // One that can't be re-read stops them all before the model is asked.
+            assert unread_again(c, [wrong, 99]) == "memory 99 not found"
+            assert unread_again(c, [wrong, seared]) == Error.Seared(seared).message()
+            assert unread_again(c, [wrong, uncited]) == "invalid write: memory $uncited cites no turns to re-read"
+            {
+                let edited = open(dir, nova("Kind.")?)?
+                defer Companion.close(move edited)
+                assert unread_again(edited, [wrong]) == Error.PersonaUnresolved.message()
+            }
+            assert Desk.asked().is_empty()
+
+            Desk.put([
+                round([retold(wrong, "The concert was too loud for Laura"), retold(wrong, "Twice"), retold(uncited, "Not asked"), retold(seared, "Never"), retold(other, " "), ("remember", "{}")]),
+                round([retold(other, "Laura found it loud, like dad")]),
+            ])
+            let steps: Vec<(u64, u64)> = []
+            let r = c.reinterpret([wrong, other], { at, total => steps.push((at, total)) })?
+            assert steps == [(0, 2), (2, 2)] && r.rounds == 2
+            assert [o.ok for o in r.calls] == [true, false, false, false, false, false, true]
+            assert r.calls[1].result == "error: invalid write: memory $wrong is already re-interpreted"
+            assert r.calls[2].result == "error: invalid write: memory $uncited isn't one of the memories to re-read"
+            assert r.calls[4].result == "error: invalid write: interpretation is empty"
+
+            let asked = Desk.asked()[0].clone()
+            assert asked.system.starts_with("Honest.\n\nYou are Nova.") && asked.messages[0].content == "#$wrong [user_fact, vivid] Laura hates Sam\nWhat was said:\n(user) Laura said it was loud.\n(you) Poor Laura.\n\n#$other [user_fact, normal] Laura was loud\nWhat was said:\n(user) Laura said it was loud."
+
+            let now = c.memory(wrong)?
+            assert now.interpretation == "The concert was too loud for Laura" && now.level == .Vivid && now.facts == "{\"who\":\"Laura\"}"
+            assert c.memory(uncited)?.interpretation == "A quiet evening" && c.memory(seared)?.interpretation == "Laura, forever"
+            // Its vector went with it, and the old words stay in its history.
+            assert ids(c, "concert")?.contains(wrong) && ids(c, "dad")?.contains(other)
+            assert tally(c, "memory_versions WHERE memory_id = $wrong")? == 2 && tally(c, "memory_versions WHERE memory_id = $wrong AND reason = 'reinterpreted' AND interpretation LIKE 'The concert%'")? == 1
+            assert tally(c, "write_log WHERE actor = 'doctor' AND action = 'reinterpret'")? == 2
+        }?
+    }
+}
+
+test "many memories are re-read 20 at a time, each request about its own" {
+    provide { Bench, Desk.Kept, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let said = c.record_turn(c.open_session()?, .User, "Laura called")?
+            c.duplicate_similarity = 2.0
+            let all: Vec<i64> = []
+            for i in 0..21 { all.push(c.write(.Writer, fact("{}", "Call $i", [said]))?) }
+            c.set_frozen(true)?
+            // The first of the second request is not the first request's to rewrite.
+            Desk.put([round([retold(all[0], "The first call"), retold(all[20], "Too soon")]), says(""), round([retold(all[20], "The last call")])])
+            let r = c.reinterpret(all, { _, _ => {} })?
+            assert r.rounds == 3 && [o.ok for o in r.calls] == [true, false, true]
+            let asked = Desk.asked()
+            assert asked[0].messages[0].content.contains("Call 19") && !asked[0].messages[0].content.contains("Call 20")
+            assert asked[2].messages.len() == 1 && asked[2].messages[0].content.starts_with("#${all[20]} ")
+            assert c.memory(all[0])?.interpretation == "The first call" && c.memory(all[20])?.interpretation == "The last call"
+        }?
+    }
+}

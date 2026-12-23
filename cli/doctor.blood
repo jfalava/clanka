@@ -63,30 +63,30 @@ pub fn check_facts(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machi
     if issues.is_empty() { t.print("Every fact was said in the turns its memory cites.") }
 }
 
-/// The most memories the engine re-reads in one request.
-const BATCH: u64 = 20
+priv fn rereading(client: clanka.llm.Client) -> str { "${client.model.model} is re-reading what was said" }
 
-pub fn reinterpret(mut t: clanka.term.Term, soul: str, ids: Vec<i64>) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
-    let link = clanka.engine.open(soul)?
-    defer clanka.engine.Link.close(move link)
-    let who = link.companion(mut t, soul)?
-    let done: u64 = 0
-    let calls: u64 = 0
-    let refused: Vec<str> = []
-    let at: u64 = 0
-    while at < ids.len() {
-        let some = ids.slice(at, std.num.min(at + BATCH, ids.len()))
-        let reread = link.ask<clanka.wire.Reread>(mut t, "doctor.reinterpret", who.params(",\"ids\":${clanka.json_ids(some)}"))?
-        done += reread.rewritten
-        calls += reread.model_calls
-        for why in reread.refused { refused.push(why.clone()) }
-        at += BATCH
+priv fn reread(client: clanka.llm.Client, c: clanka.core.Companion, ids: Vec<i64>) -> clanka.core.Reflection needs { clanka.chat.Screen, clanka.Memory, clanka.chat.Online, std.sys.Clock, std.sys.Fs, std.sys.Signals, std.tasks.Tasks } fails { clanka.engine.Failed } {
+    provide { clanka.chat.Retries.Told, clanka.core.Llm.Endpoint(client) } {
+        clanka.chat.watched({ => try c.reinterpret(ids, { at, total => clanka.chat.Screen.phase(rereading(client), at, total) }) })?
     }
-    for why in refused { t.print("  $why") }
-    t.print("Re-read $done of ${ids.len()} memories in $calls model calls.")
-    t.summary = "Re-read $done of ${ids.len()} memories"
-    if done < ids.len() {
-        fail clanka.engine.failed("${ids.len() - done} memories were not rewritten (${refused.len()} refused calls); run it again for those")
+}
+
+pub fn reinterpret(mut t: clanka.term.Term, soul: str, ids: Vec<i64>) needs { clanka.term.Machine, clanka.Memory, clanka.chat.Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
+    let config = try { clanka.config.load()? } catch { e => fail clanka.engine.failed(e.message) }
+    let client = clanka.chat.model_of(config, clanka.done(try clanka.core.soul.load(soul))?)?
+    let c = clanka.opened(soul)?
+    defer clanka.core.Companion.close(move c)
+    let some: Vec<i64> = []
+    for id in ids { if !some.contains(id) { some.push(id) } }
+    if t.err.marks { let _ = t.set() }
+    t.working(rereading(client), 0, some.len(), false)
+    let read = provide { clanka.chat.Screen.Terminal(t) } { reread(client, c, some)? }
+    let done = read.calls.filter({ o => o.ok }).len()
+    for o in read.calls { if !o.ok { t.print("  ${o.name}: ${o.result}") } }
+    t.print("Re-read $done of ${some.len()} memories in ${read.rounds} model calls.")
+    t.summary = "Re-read $done of ${some.len()} memories"
+    if done < some.len() {
+        fail clanka.engine.failed("${some.len() - done} memories were not rewritten (${read.calls.len() - done} refused calls); run it again for those")
     }
 }
 

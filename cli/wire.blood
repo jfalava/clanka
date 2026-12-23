@@ -37,9 +37,6 @@ pub struct Listed {
     pub error: Option<str> = .None
 }
 
-@derive(std.Json)
-pub struct Reread { pub rewritten: u64, pub model_calls: u64, pub refused: Vec<str> }
-
 /// `soul lint --json` prints it as it is, so its fields keep their order.
 @derive(std.Json)
 pub struct Lint {

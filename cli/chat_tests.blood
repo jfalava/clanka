@@ -208,7 +208,7 @@ test "the live row leaves for the reply, and a note goes above the prompt" {
     provide { Bench } {
         let marks = clanka.term.Paint { marks: true, color: false }
         provide { Screen.Terminal(clanka.term.Term { err: marks, glyphs: .Some(.Ascii), ..plain() }) } {
-            Screen.phase("Nova is replying")
+            Screen.phase("Nova is replying", 0, 0)
             Screen.tick()
             assert std.sys.Stdio.Capture.stderr_text()?.contains("Nova is replying")
             Screen.speaker("Nova")

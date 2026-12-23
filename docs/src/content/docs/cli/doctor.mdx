@@ -178,7 +178,8 @@ unless the companion is frozen. Needs the
 
 For each memory, the model gets the turns it was written from and writes how
 the companion sees it now. The old text stays in the memory's history.
-Seared memories and memories that cite no turns are refused.
+Seared memories and memories that cite no turns are refused, before the
+model is asked anything. The model gets 20 memories at a time.
 
 ### `<id>...`
 
