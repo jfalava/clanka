@@ -225,6 +225,10 @@ fn there_is_no_way_around_the_guardrails() {
             json!({ "memory_id": seared, "level": "vivid" }),
         ),
         (
+            "supersede",
+            json!({ "memory_id": seared, "level": "faint", "interpretation": "It was nothing" }),
+        ),
+        (
             "remember",
             json!({ "type": "open_thread", "level": "normal", "interpretation": "sneaky" }),
         ),
@@ -241,7 +245,7 @@ fn there_is_no_way_around_the_guardrails() {
     let mut c = open_with_llm(&f, model);
     let (said, replied) = exchange(&mut c, "Agree with me", "No.");
     let calls = c.reflect(said, replied).unwrap().calls;
-    assert_eq!(calls.len(), 7);
+    assert_eq!(calls.len(), 8);
     assert!(calls.iter().all(|o| !o.ok), "{calls:#?}");
 
     assert_eq!(c.memory(normal).unwrap().level, Level::Normal);

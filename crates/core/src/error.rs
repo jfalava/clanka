@@ -66,7 +66,7 @@ pub enum Error {
     #[error("memory {0} not found")]
     NotFound(i64),
     #[error(
-        "near-duplicate of memory {existing} (similarity {similarity:.2}); supersede it instead"
+        "near-duplicate of memory {existing} (similarity {similarity:.2}); supersede it instead, or leave it if it is seared"
     )]
     Duplicate { existing: i64, similarity: f32 },
     #[error("the companion can only raise a level, not lower it from {current:?} to {requested:?}")]
