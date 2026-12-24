@@ -7,10 +7,9 @@ description: Run companions on Hermes, with a profile per companion.
 clanka hermes <subcommand>
 ```
 
-Needs the clanka plugin that `hermes/install.sh` (`hermes\install.ps1` on
-Windows) installs under `plugins/clanka` in Hermes's root (`~/.hermes`, or
-`%LOCALAPPDATA%\hermes` on Windows), and `hermes` on your `PATH`. See the
-[Hermes guide](/plugins/hermes/).
+Needs the clanka plugin that `hermes/install.sh` installs under
+`plugins/clanka` in Hermes's root (`~/.hermes`), and `hermes` on your `PATH`.
+See the [Hermes guide](/plugins/hermes/).
 
 The commands drive the Hermes CLI and are safe to run again: they set the
 same values and rewrite the profile's `SOUL.md`. They work the same from a
@@ -122,7 +121,7 @@ clanka hermes refresh [--no-restart]
 ```
 
 Brings every profile clanka made up to the installed plugin, then restarts
-the gateway. `hermes/install.sh`, `hermes\install.ps1` and
+the gateway. `hermes/install.sh` and
 [`clanka upgrade`](/cli/upgrade/) run it, because each profile runs a copy of
 the plugin and a running gateway keeps the build it loaded.
 

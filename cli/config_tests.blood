@@ -1,0 +1,75 @@
+namespace clanka.config
+
+const NAMED: str = "00000000-0000-0000-0000-000000000001"
+const THINKER: str = "00000000-0000-0000-0000-000000000002"
+const ELSEWHERE: str = "00000000-0000-0000-0000-000000000003"
+
+const SHARED: str = "[model]\nbase_url = \"https://api.example.com/v1\"\nmodel = \"shared\"\napi_key_env = \"A_KEY\"\neffort = \"low\"\n"
+const OTHER: str = "[companions.$ELSEWHERE]\nbase_url = \"https://other.example.com/v1\"\nmodel = \"theirs\"\napi_key_env = \"OTHER_KEY\"\n"
+
+priv fn refusal(text: str) -> str { try { let _ = parse(text)?; "" } catch { e => e.message } }
+
+test "every section is optional and what one leaves out keeps its default" {
+    let empty = parse("")?
+    assert empty.embedding == .English && empty.duplicate_similarity == 0.92 && empty.ranking.min_relevance == 0.25
+    assert empty.session_tokens == clanka.core.SESSION_TOKENS && empty.memory_tokens == clanka.core.MEMORY_TOKENS
+    assert empty.model_for(NAMED) is .None
+
+    let set = parse("[embedding]\nmodel = \"multilingual\"\nduplicate_similarity = 0.9\n[recall]\nlimit = 3\nthread_boost = 2\nlevel_weights = [1, 1.5, 2, 3]\n[session]\ntokens = 128000\n[memory]\ntokens = 40000\n")?
+    assert set.embedding == .Multilingual && set.duplicate_similarity == 0.9
+    assert set.ranking.limit == 3 && set.ranking.seared_limit == 2 && set.ranking.thread_boost == 2.0
+    assert set.ranking.level_weights[1] == 1.5 && set.ranking.level_weights[3] == 3.0
+    assert set.session_tokens == 128_000 && set.memory_tokens == 40_000
+}
+
+test "thresholds left out are the embedding model's own" {
+    let nomic = parse("[embedding]\nmodel = \"nomic\"\n")?
+    assert nomic.ranking.min_relevance == 0.6 && nomic.duplicate_similarity == 0.87
+    // One the file sets is kept, even to the English model's.
+    let set = parse("[embedding]\nmodel = \"nomic\"\nduplicate_similarity = 0.92\n[recall]\nmin_relevance = 0.25\n")?
+    assert set.ranking.min_relevance == 0.25 && set.duplicate_similarity == 0.92
+}
+
+test "a companion sets its own model and effort over the shared one" {
+    let c = parse("$SHARED[companions.$NAMED]\nmodel = \"its-own\"\n[companions.$THINKER]\neffort = \"high\"\n$OTHER")?
+    let shared = Model { base_url: "https://api.example.com/v1", model: "shared", api_key_env: "A_KEY", effort: .Some("low") }
+    let theirs = Model { base_url: "https://other.example.com/v1", model: "theirs", api_key_env: "OTHER_KEY", effort: .Some("low") }
+    assert c.model_for("00000000-0000-0000-0000-000000000009") == .Some(shared.clone())
+    assert c.model_for(NAMED) == .Some(Model { model: "its-own", ..shared.clone() })
+    assert c.model_for(THINKER) == .Some(Model { effort: .Some("high"), ..shared.clone() })
+    // An endpoint of its own is asked with its own key, never [model]'s.
+    assert c.model_for(ELSEWHERE) == .Some(theirs.clone())
+
+    // Without a [model], one with a whole endpoint still has one.
+    let alone = parse(OTHER)?
+    assert alone.model_for(ELSEWHERE) == .Some(Model { effort: .None, ..theirs })
+    assert alone.model_for(NAMED) is .None
+}
+
+test "an endpoint without its key, or a model without an endpoint, is refused" {
+    let url = "[companions.$NAMED]\nbase_url = \"https://other.example.com/v1\"\n"
+    // [model]'s key would go to an endpoint it wasn't named for.
+    assert refusal("$SHARED$url").contains("without api_key_env")
+    assert refusal("[companions.$NAMED]\nmodel = \"its-own\"\n").contains("needs a base_url")
+    assert refusal("${url}api_key_env = \"K\"\n").contains("no model")
+}
+
+test "a setting misspelt, of the wrong kind or out of its words is refused" {
+    for bad in [
+        "[recall]\nlimits = 3\n", "[recal]\nlimit = 3\n", "[recall]\nlimit = -1\n", "[recall]\nlimit = 3.0\n", "[recall]\nlevel_weights = [1, 1, 1]\n"
+        "[ui]\nglyphs = \"emoji\"\n", "[lore]\ntokens = \"many\"\n", "[snapshots]\nkeep = -1\n", "[embedding]\nmodel = \"klingon\"\n"
+        "[model]\nmodel = \"m\"\n", "model = \"m\"\n", "[session\n"
+        "$SHARED[companions.nova]\nmodel = \"its-own\"\n", "$SHARED[companions.$NAMED]\nmodle = \"its-own\"\n", "$SHARED[companions.$NAMED]\neffort = \"hgih\"\n"
+    ] {
+        assert refusal(bad) != ""
+    }
+    assert refusal("[recall]\nlimits = 3\n").starts_with("unknown setting recall.limits")
+}
+
+test "the lore is beside the souls unless config.toml says where" {
+    provide { std.sys.SystemEnv } {
+        assert parse("")?.lore() == clanka.core.lore.Lore { dir: std.path.join(dir(), "lore"), tokens: 3_000 }
+        assert parse("[lore]\ndir = \"world\"\ntokens = 50\n")?.lore() == clanka.core.lore.Lore { dir: std.path.join(dir(), "world"), tokens: 50 }
+        assert parse("[lore]\ndir = \"/srv/lore\"\n")?.lore().dir == "/srv/lore"
+    }
+}

@@ -1,0 +1,468 @@
+namespace clanka.core.tics
+
+// Em dashes, taken out of a reply. A model that writes one writes one in
+// almost every reply whatever its persona says about them, and its own replies
+// teach it the next, so they go before the reply is shown or recorded.
+//
+// Below that, the finder of the other prose tics: the shapes a model's writing
+// falls into and then repeats, in a persona (where the companion picks them up)
+// and in its own replies (where the last ones set the shape of the next).
+//
+// Only shapes a few words can pin down are looked for, so every finding is a
+// guess: "The shop isn't open. It's on the corner." reads the same as "That
+// isn't courage. It's the current." One such sentence is how people talk; a
+// tic is the shape coming back. Callers act on repetition, never on one hit.
+
+/// A reply on its way through. Pieces go in as they arrive and come out with
+/// the dashes gone; spaces and dashes are held back until what follows them is
+/// known, so call `finish` last.
+pub struct Dashless {
+    /// The last character written on this line that is not a space.
+    priv last: Option<std.text.Char> = Option.None
+    /// Spaces and dashes not yet written.
+    priv held: str = ""
+}
+
+pub fn dashless() -> Dashless { Dashless {} }
+
+pub fn Dashless.push(mut d: Dashless, piece: str) -> str {
+    let out = ""
+    for c in piece.chars() {
+        if c == ' ' || among(c, "\u{2013}\u{2014}\u{2015}") {
+            d.held.push_char(c)
+            continue
+        }
+        out.push(d.release(.Some(c)))
+        out.push_char(c)
+        d.last = if c == '\n' { .None } else { .Some(c) }
+    }
+    out
+}
+
+/// What was held back at the end of the reply.
+pub fn Dashless.finish(mut d: Dashless) -> str { d.release(.None) }
+
+/// What is written for the spaces and dashes held back, now that `next` is known.
+priv fn Dashless.release(mut d: Dashless, next: Option<std.text.Char>) -> str {
+    let held = d.held.clone()
+    d.held = ""
+    let spaced = held.contains(" ")
+    // An en dash stands for an em dash only with a space beside it: 1914–1918
+    // is a range.
+    if !(held.contains("\u{2014}") || held.contains("\u{2015}") || held.contains("\u{2013}") && spaced) { return held }
+    // A line that opens on a dash: dialogue, or a name under a quote.
+    let .Some(last) = d.last else { return "" }
+    if next is .Some(n) { if digit(last) && digit(n) && !spaced { return "-" } }
+    if among(last, "([\"\u{201c}\u{2018}*_") { return "" }
+    let stopped = among(last, ".,;:!?\u{2026}")
+    // Speech that breaks off: "I would never—"
+    let breaks_off = if next is .Some(n) { among(n, "\n\"\u{201d}*_)") } else { true }
+    if breaks_off { return if stopped { "" } else { "..." } }
+    if stopped { return " " }
+    if next is .Some(n) { if among(n, ".,;:!?") { return "" } }
+    ", "
+}
+
+priv fn digit(c: std.text.Char) -> bool { c >= '0' && c <= '9' }
+
+priv fn among(c: std.text.Char, set: str) -> bool {
+    for s in set.chars() { if s == c { return true } }
+    false
+}
+
+/// `text` without its em dashes: each becomes a comma, and one that breaks a
+/// sentence off becomes "...".
+pub fn without_dashes(text: str) -> str {
+    let d = dashless()
+    let out = d.push(text)
+    out.push(d.finish())
+    out
+}
+
+/// A shape of sentence that models repeat.
+@derive(Copy, Eq)
+pub enum Kind {
+    /// Denies one framing to reveal another: "That's not courage. That's the
+    /// current."
+    Negation
+    /// Calls something the real, whole or only one: "That's the whole trade."
+    Label
+    /// Three or more clipped fragments in a row: "Few words. Hard ones. No
+    /// speeches."
+    Fragments
+    /// Ends on a general truth with nobody in it: "The river takes the rest."
+    Maxim
+}
+
+pub const KINDS: [Kind; 4] = [.Negation, .Label, .Fragments, .Maxim]
+
+pub fn Kind.name(k: Kind) -> str {
+    match k { .Negation => "negation-first reveal", .Label => "significance label", .Fragments => "clipped fragments", .Maxim => "closing maxim" }
+}
+
+/// As `clanka rpc` has it.
+pub fn Kind.word(k: Kind) -> str { match k { .Negation => "negation", .Label => "label", .Fragments => "fragments", .Maxim => "maxim" } }
+
+/// What to write instead, as an instruction.
+pub fn Kind.instead(k: Kind) -> str {
+    match k {
+        .Negation => "Say what it is without first saying what it is not"
+        .Label => "Say the thing without calling it the real, whole or only one"
+        .Fragments => "Write whole sentences"
+        .Maxim => "End on something said to the person, not a general truth"
+    }
+}
+
+/// One found, with the words that carry it.
+pub struct Tic { pub kind: Kind, pub quote: str }
+
+/// The tics in running prose: a persona's body or a reply.
+pub fn in_prose(text: str) -> Vec<Tic> {
+    let found: Vec<Tic> = []
+    for block in blocks(text) {
+        let said = [words(s) for s in block]
+        for i in 0..block.len() {
+            if i + 1 < block.len() && turns_on_next(said[i], said[i + 1]) {
+                found.push(Tic { kind: .Negation, quote: "${shown(block[i])} ${shown(block[i + 1])}" })
+            } else if turns_within(said[i]) {
+                found.push(Tic { kind: .Negation, quote: shown(block[i]) })
+            }
+            if designates(said[i]) && !asks(block[i]) { found.push(Tic { kind: .Label, quote: shown(block[i]) }) }
+        }
+        let run: Vec<str> = []
+        for i in 0..block.len() + 1 {
+            if i < block.len() && is_fragment(block[i], said[i]) {
+                run.push(shown(block[i]))
+                continue
+            }
+            if run.len() >= 3 { found.push(Tic { kind: .Fragments, quote: std.text.join(run, " ") }) }
+            run = []
+        }
+    }
+    found
+}
+
+/// The maxim a persona's voice line ends on, if it does: its last sentence,
+/// when another comes before it. Not looked for in replies, where half of what
+/// it finds is small talk ("The bread is getting cold.").
+pub fn closing_maxim(text: str) -> Option<Tic> {
+    let all = sentences(text)
+    if all.len() < 2 || !is_maxim(all[all.len() - 1]) { return .None }
+    .Some(Tic { kind: .Maxim, quote: shown(all[all.len() - 1]) })
+}
+
+/// A sentence as quoted back: without a "Good news:" label or the quote marks
+/// of the voice line it is in.
+priv fn shown(s: str) -> str {
+    let quote = s.clone()
+    for open in [": \"", ": \u{201c}"] {
+        if (try s.rfind(open)) is .Ok(at) {
+            quote = s[at + open.len()..].clone()
+            break
+        }
+    }
+    clanka.core.text.trim_where(quote, { c => among(c, "\"\u{201c}\u{201d}*_") })
+}
+
+/// The text as runs of prose: a paragraph or a list item each, split into
+/// sentences. Headings and fenced code are left out.
+priv fn blocks(text: str) -> Vec<Vec<str>> {
+    let runs: Vec<str> = []
+    let open = false
+    let fenced = false
+    for raw in text.lines() {
+        let line = clanka.core.text.trim(raw)
+        let fence = line.starts_with("```")
+        if fence { fenced = !fenced }
+        if fence || fenced || line.is_empty() || line.starts_with("#") {
+            open = false
+            continue
+        }
+        if line.starts_with("- ") || line.starts_with("* ") {
+            runs.push(line[2..].clone())
+        } else if open {
+            runs.push("${runs.pop() ?? ""} $line")
+        } else {
+            runs.push(line)
+        }
+        open = true
+    }
+    [sentences(r) for r in runs]
+}
+
+/// A run of prose split after each `.`, `!`, `?` or `…`, with any quote or
+/// bracket that closes it, that a space or the end follows.
+pub fn sentences(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let chars: Vec<(u64, std.text.Char)> = []
+    for (at, c) in text.char_indices() { chars.push((at, c)) }
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < chars.len() {
+        i += 1
+        if !among(chars[i - 1].1, ".!?\u{2026}") { continue }
+        while i < chars.len() && among(chars[i].1, "\"\u{201d})*_") { i += 1 }
+        if i < chars.len() && !std.text.is_whitespace(chars[i].1) { continue }
+        let end = if i < chars.len() { chars[i].0 } else { text.len() }
+        out.push(clanka.core.text.trim(text[start..end].clone()))
+        start = end
+    }
+    let rest = clanka.core.text.trim(text[start..].clone())
+    if !rest.is_empty() { out.push(rest) }
+    out
+}
+
+/// A word in lower case with a straight apostrophe and no punctuation around
+/// it, and whether a comma, colon, semicolon or dash closes the clause after
+/// it.
+priv struct Word { text: str, breaks: bool }
+
+priv fn words(sentence: str) -> Vec<Word> {
+    let out: Vec<Word> = []
+    // A dash glued between two words ("loved—they") still closes a clause.
+    for raw in clanka.core.text.words(sentence.replace("--", "\u{2014}").replace("\u{2014}", " \u{2014} ")) {
+        let raw = raw.replace("\u{2019}", "'")
+        let breaks = raw == "-" || raw.ends_with(",") || raw.ends_with(";") || raw.ends_with(":") || raw.ends_with("\u{2014}") || raw.ends_with("\u{2013}")
+        let text = std.text.lower(clanka.core.text.trim_where(raw, { c => !std.text.is_alphanumeric(c) }))
+        if !text.is_empty() {
+            out.push(Word { text, breaks })
+        } else if breaks && !out.is_empty() {
+            out[out.len() - 1].breaks = true
+        }
+    }
+    out
+}
+
+/// Whether `word` is one of the words of `list`.
+priv fn any(list: str, word: str) -> bool { !word.is_empty() && " $list ".contains(" $word ") }
+
+const BE: str = "is are was were am"
+/// A subject and its "be" in one word.
+const BE_JOINED: str = "it's that's this's they're he's she's i'm you're we're"
+const NOT_JOINED: str = "isn't aren't wasn't weren't"
+/// Something other than the two people talking.
+const IT: str = "it that this they he she"
+const IT_IS: str = "it's that's they're he's she's"
+/// The two people talking. What one of them is not ("I'm not sure", "you're
+/// not wrong") is a plain answer, not a reframing.
+const PERSON: str = "i you we i'm you're we're i'd you'd i'll you'll i've you've let's"
+
+/// Where the clause that word `i` is in starts.
+priv fn clause_of(w: Vec<Word>, i: u64) -> u64 {
+    let j = i
+    while j > 0 {
+        j -= 1
+        if j == 0 || w[j - 1].breaks { return j }
+    }
+    0
+}
+
+/// Where a sentence says what something is not: the index of its "is not",
+/// "isn't" or "that's not". "Don't" and "never" alone deny an act, which is no
+/// tic; nor is what one of the two talking is not ("I'm not sure", "you are
+/// not wrong"), or a condition ("when it's not raining").
+priv fn denial(w: Vec<Word>) -> Option<u64> {
+    for i in 0..w.len() {
+        let s = w[i].text.clone()
+        // What is denied something: the word before "isn't" or "is not", or
+        // the "that's" of "that's not".
+        let whose: Option<u64> = .None
+        if any(NOT_JOINED, s) {
+            if i > 0 { whose = .Some(i - 1) }
+        } else if s == "not" && i > 0 && any(BE_JOINED, w[i - 1].text) {
+            whose = .Some(i - 1)
+        } else if s == "not" && i > 0 && any(BE, w[i - 1].text) {
+            // "The people around you is not a small thing" is not about you.
+            if i > 1 && w[i - 1].text != "is" { whose = .Some(i - 2) }
+        } else {
+            continue
+        }
+        if whose is .Some(j) { if any(PERSON, w[j].text) { continue } }
+        if any("if when unless while until once whether", w[clause_of(w, i)].text) { continue }
+        return .Some(i)
+    }
+    .None
+}
+
+/// Whether the clause at `from` opens by saying what something is: "It is",
+/// "That's", "They are", with no denial of its own, about something other than
+/// the two people talking. "It's okay" after "It's not your fault" reassures
+/// and reframes nothing.
+priv fn reveals(w: Vec<Word>, from: u64) -> bool {
+    let what = if from < w.len() && any(IT_IS, w[from].text) {
+        from + 1
+    } else if from + 1 < w.len() && any(IT, w[from].text) && any(BE, w[from + 1].text) {
+        from + 2
+    } else {
+        return false
+    }
+    if what < w.len() && any("okay ok fine alright", w[what].text) { return false }
+    denial(w.slice(from, std.num.min(from + 3, w.len()))) is .None
+}
+
+/// The verb a sentence denies doing ("does not give", "don't stay"), when that
+/// is what it says.
+priv fn denied_act(w: Vec<Word>) -> Option<str> {
+    if w.len() < 3 { return .None }
+    for i in 0..w.len() - 2 {
+        if any("don't doesn't didn't", w[i].text) { return .Some(w[i + 1].text.clone()) }
+        if any("do does did", w[i].text) && w[i + 1].text == "not" { return .Some(w[i + 2].text.clone()) }
+    }
+    .None
+}
+
+/// Whether the clause at `from` opens by doing what was just denied: "It gives
+/// a fact" after "It does not give a reason".
+priv fn does_instead(w: Vec<Word>, from: u64, verb: str) -> bool {
+    if from >= w.len() || !any(IT, w[from].text) { return false }
+    for i in from + 1..std.num.min(from + 3, w.len()) {
+        let s = w[i].text.clone()
+        if s.len() > 2 && any("$verb ${verb}s ${verb}es ${verb}d ${verb}ed", s) { return true }
+    }
+    false
+}
+
+/// "That is not superstition. That is a promise.", "Not the result. The part
+/// that kept going.", "It does not give a reason. It gives a fact.": the denial
+/// in one sentence and the reveal in the next.
+priv fn turns_on_next(w: Vec<Word>, next: Vec<Word>) -> bool {
+    if denial(w) is .Some(_) && reveals(next, 0) { return true }
+    if denied_act(w) is .Some(verb) { if does_instead(next, 0, verb) { return true } }
+    if next.is_empty() { return false }
+    // "Not yet.", "Not really." and "Not stupid." answer someone; a noun or a
+    // reason after "Not" sets up what comes next. That is the thing itself
+    // ("The part that kept going.") or takes up the same words ("Not as news.
+    // As a statement of account."). "Not a problem. Happy to help." is an
+    // answer and a new thought.
+    let opens = next[0].text.clone()
+    if w.len() > 1 && w.len() <= 8 && w[0].text == "not" && any("a an the as like because for from", w[1].text) {
+        if any("a an the it that this they it's that's they're", opens) { return true }
+        for i in 1..w.len() { if w[i].text == opens { return true } }
+    }
+    // "That is the comfortable answer. It is not the true one." "It's okay.
+    // It's not your fault." reassures; the reveal names a thing ("the
+    // comfortable answer") for the denial to take back.
+    let names = false
+    for i in 0..std.num.min(w.len(), 3) { if any("a an the", w[i].text) { names = true } }
+    if !names || !reveals(w, 0) || next.len() > 8 || !(any(IT, opens) || any(IT_IS, opens)) { return false }
+    if denial(next) is .Some(at) { at <= 2 } else { false }
+}
+
+/// "It's not X, it's Y", "is not X, but Y", "is X, not Y" and "doesn't X; it
+/// Ys" in one sentence.
+priv fn turns_within(w: Vec<Word>) -> bool {
+    if closes_on_denial(w) { return true }
+    // Not X, but Y; isn't X, it's Y: a clause break soon after the denial, then
+    // "but" and a noun, or a reveal.
+    if denial(w) is .Some(not) {
+        for i in not..std.num.min(not + 9, w.len()) {
+            if !w[i].breaks { continue }
+            if reveals(w, i + 1) { return true }
+            if i + 2 < w.len() && w[i + 1].text == "but" {
+                let then = w[i + 2].text.clone()
+                if !any(IT, then) && !any(PERSON, then) && !any(IT_IS, then) && then != "there" { return true }
+            }
+        }
+    }
+    // Doesn't X; it Ys.
+    if denied_act(w) is .Some(verb) {
+        for i in 0..w.len() { if w[i].breaks && does_instead(w, i + 1, verb) { return true } }
+    }
+    false
+}
+
+/// X, not Y: a clause that says what something is closes on a short denial
+/// after a comma. "Once a conversation, not in every reply" has no "is";
+/// "You're a nurse, not a doctor" is a fact about one of the two talking.
+priv fn closes_on_denial(w: Vec<Word>) -> bool {
+    let not: u64 = 0
+    for i in 1..w.len() {
+        if w[i].text != "not" || !w[i - 1].breaks || i + 1 >= w.len() { continue }
+        if any("that to even just really yet for because if when until since with in on at sure now always only so much quite", w[i + 1].text) { continue }
+        not = i
+        break
+    }
+    if not == 0 { return false }
+    let start = clause_of(w, not)
+    // "Work's a crossing" says what work is; "Anna's car" does not.
+    let says = false
+    for j in start..not {
+        let s = w[j].text.clone()
+        let article = j + 1 < not && any("a an the", w[j + 1].text)
+        if any(BE, s) || any(IT_IS, s) || s.ends_with("'s") && article { says = true }
+    }
+    // The denial is a few words and the clause ends on it.
+    let end = w.len() - 1
+    for j in not..w.len() {
+        if w[j].breaks {
+            end = j
+            break
+        }
+    }
+    says && !any(PERSON, w[start].text) && denial(w.slice(start, not)) is .None && end - not <= 5
+}
+
+const LABELS: str = "whole only real actual first one key true"
+const THINGS: str = "thing things part bit point question answer trade trick difference lesson problem reason job work mechanism sentence decision distinction"
+
+priv fn at(w: Vec<Word>, i: u64) -> str { if i < w.len() { w[i].text.clone() } else { "" } }
+
+/// "Is the only honest thing", "that's the whole trade", "the real question
+/// is", "is the part worth catching": calling something the real, whole or only
+/// one, or the part that matters.
+priv fn designates(w: Vec<Word>) -> bool {
+    for i in 0..w.len() {
+        if w[i].text != "the" { continue }
+        let before = if i > 0 { w[i - 1].text.clone() } else { "" }
+        let said = any("is are was", before) || any(BE_JOINED, before) || before.ends_with("'s")
+        let (label, after) = (at(w, i + 1), at(w, i + 2))
+        // "Is the only honest thing", "that's the whole trade".
+        if said && any(LABELS, label) && (any(THINGS, after) || any(THINGS, at(w, i + 3))) { return true }
+        // "That's the point", "is the part worth catching".
+        if said && any(THINGS, label) && (before == "that's" || after == "that" || after == "worth") { return true }
+        // "The real question is", "the distinction that matters".
+        if (label == "real" || label == "actual") && any(THINGS, after) { return true }
+        if any(THINGS, label) && after == "that" && at(w, i + 3) == "matters" { return true }
+    }
+    false
+}
+
+/// A sentence without the marks that close what it is quoted or set in.
+priv fn unclosed(sentence: str) -> str {
+    let end = sentence.len()
+    while end > 0 {
+        let s = sentence[0..end].clone()
+        if s.ends_with("\"") || s.ends_with("*") || s.ends_with("_") || s.ends_with(")") { end -= 1 } else if s.ends_with("\u{201d}") { end -= 3 } else { break }
+    }
+    sentence[0..end].clone()
+}
+
+/// Whether a sentence is a clipped fragment: three words or fewer, stated, with
+/// nobody named in it. "You live alone." and "Tell me." are short sentences;
+/// "Hard ones." is a fragment, and so, wrongly, is "Sleep well."
+priv fn is_fragment(sentence: str, w: Vec<Word>) -> bool {
+    if w.is_empty() || w.len() > 3 { return false }
+    // "Well..." trails off and "1." numbers a list.
+    let end = unclosed(sentence)
+    if !end.ends_with(".") || end.ends_with("..") { return false }
+    if any("i you we he she it they that this there i'm you're we're it's that's he's she's they're i'd i'll i've you'd you'll you've", w[0].text) { return false }
+    let number = true
+    for one in w {
+        if one.text == "me" || one.text == "us" { return false }
+        for c in one.text.chars() { if !digit(c) { number = false } }
+    }
+    !number
+}
+
+/// Whether a sentence is a question.
+priv fn asks(sentence: str) -> bool { unclosed(sentence).ends_with("?") }
+
+/// Whether a sentence is a general truth: a statement whose subject is "the",
+/// "most", "bad" or the like, with nobody in it to talk to. "That sounds hard"
+/// and "Go on" are said to someone, so they are not.
+priv fn is_maxim(sentence: str) -> bool {
+    let w = words(sentence)
+    if w.len() < 3 || asks(sentence) { return false }
+    if !any("the a an every most some nobody nothing everyone everything people all bad good old", w[0].text) { return false }
+    !w.any({ one => any("i i'm i'd i'll i've me my mine myself you you're you'd you'll you've your yours yourself we we're us our let's", one.text) })
+}

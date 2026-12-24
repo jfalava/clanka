@@ -1,0 +1,54 @@
+namespace clanka.core.embed
+
+// The vectors themselves need a model's files, so these stop at the tokens. The
+// expected ones are what Hugging Face's `tokenizers` 0.23.2 answers.
+
+const PIECES: str = r###"{"model": {"vocab": {"[UNK]": 100, "[CLS]": 101, "[SEP]": 102, "cafe": 1, "light": 2, "##house": 3, "##h": 4, "!": 5, "漢": 6, "a": 7, "##a": 8}}}"###
+
+priv fn pieces(text: str) -> Vec<i64> fails { std.json.Bad } {
+    let raw = std.bytes.of_str(PIECES)
+    let v = clanka.core.wordpiece.read(raw.view_of())?
+    Model { tokens: .Pieces(v), session: 0, dimensions: 0 }.ids(text)
+}
+
+test "a word is its longest pieces, without case or accents" {
+    assert pieces("Café lighthouse!")? == [101, 1, 2, 3, 5, 102]
+    assert pieces("cafe\u{301}")? == [101, 1, 102]
+    assert pieces("a漢a")? == [101, 7, 6, 7, 102]
+    // `lighth` is known but the `z` is not, so the word is no part of itself.
+    assert pieces("lighthz a")? == [101, 100, 7, 102]
+    assert pieces("")? == [101, 102]
+}
+
+test "a marker written out in a text is the marker" {
+    assert pieces("a[SEP]a [sep]")? == [101, 7, 102, 7, 100, 100, 100, 102]
+}
+
+test "long words are unknown and long texts are cut" {
+    let word = ""
+    for _ in 0..100 { word.push("a") }
+    assert pieces(word)?.len() == 102
+    word.push("a")
+    assert pieces(word)? == [101, 100, 102]
+    let text = ""
+    for _ in 0..600 { text.push("a ") }
+    let ids = pieces(text)?
+    assert ids.len() == 512 && ids[510] == 7 && ids[511] == 102
+}
+
+const UNIGRAMS: str = r#"{"normalizer": {"precompiled_charsmap": ""}, "model": {"vocab": [["<s>", 0], ["<pad>", 0], ["</s>", 0], ["<unk>", 0], ["▁", -2], ["▁ab", -5], ["a", -1], ["b", -1], ["▁abc", -9], ["c", -3.5]]}}"#
+
+priv fn unigrams(text: str) -> Vec<i64> fails { std.json.Bad } {
+    let raw = std.bytes.of_str(UNIGRAMS)
+    let v = clanka.core.unigram.read(raw.view_of())?
+    Model { tokens: .Unigram(v), session: 0, dimensions: 0 }.ids(text)
+}
+
+test "a word is cut the likeliest way, not into its longest pieces" {
+    // `▁` `a` `b` is worth -4 and `▁ab` -5; with `c`, -7.5 beats `▁abc`'s -9.
+    assert unigrams("ab abc")? == [0, 4, 6, 7, 4, 6, 7, 9, 2]
+}
+
+test "letters no piece holds are one unknown together" {
+    assert unigrams("axyzb x")? == [0, 4, 6, 3, 7, 4, 3, 2]
+}

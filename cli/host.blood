@@ -1,0 +1,408 @@
+namespace clanka.host
+
+// `clanka host`: one companion for a program that has a model and keeps the
+// conversation itself, such as the Hermes plugin, which starts this as a child
+// and ends it by closing stdin.
+//
+// JSON-RPC 2.0, one message per line, both ways: the host asks for a turn's
+// memory, and this asks the host's model for the words memory is written in, so
+// the companion remembers with the model it chats with. `open` comes first and
+// names the soul.md; one that failed can be sent again.
+//
+// Two handles on the companion work side by side, as in cli/chat.blood: one
+// answers the chat, the other reflects, sleeps and wakes, which take the model
+// many seconds, and never hold up a turn.
+
+/// Raise it with any change to a method; hermes/clanka/memory.py has the same.
+pub const PROTOCOL: u64 = 1
+
+const PARSE: i64 = -32700
+const NO_METHOD: i64 = -32601
+const INVALID_PARAMS: i64 = -32602
+/// The memory engine or config.toml refused, or failed; `data.kind` says which
+/// of the kinds the host has words for it is.
+const FAILED: i64 = -32000
+
+pub struct Refusal { pub code: i64 = FAILED, pub message: str, pub kind: str = "other" }
+
+priv fn kind_of(e: clanka.core.Error) -> str {
+    match e {
+        .PersonaUnresolved => "persona_unresolved"
+        .LoreInvalid(_) => "lore_invalid"
+        .DatabaseGone(_) => "database_gone"
+        .EmbedderChanged { .. } => "embedder_changed"
+        _ => "other"
+    }
+}
+
+priv fn refusal(e: clanka.core.Error) -> Refusal { Refusal { message: e.message(), kind: kind_of(e) } }
+priv fn unset(e: clanka.config.Error) -> Refusal { Refusal { message: e.message.clone(), kind: "config_invalid" } }
+
+/// What the host's model answered, by the question's number.
+struct Answer { id: u64, said: Result<str, str> }
+
+/// The host, at the other end of the pipes.
+pub shareable service Host {
+    /// One message, on a line of its own.
+    fn send(message: str)
+    /// Asks the host's model. Only one question is out at a time: the chat's
+    /// handle never asks.
+    fn ask(params: str) -> str fails { clanka.core.Error }
+}
+
+struct Out { asked: u64 }
+priv fn quiet() -> std.sync.Mutex<Out> { std.sync.Mutex.new(Out { asked: 0 }) }
+
+layer Host.Piped(answers: std.sync.Channel<Answer>): Host needs { std.sys.Stdio } {
+    let out: std.sync.Mutex<Out> = quiet()
+    fn send(message: str) {
+        // Under the lock, so lines don't mix. A host that went away ends this
+        // through stdin.
+        out.with({ mut _ =>
+            let _ = try std.sys.Stdio.write_out("$message\n")
+        })
+    }
+    fn ask(params: str) -> str fails { clanka.core.Error } {
+        let id = out.with({ mut o =>
+            o.asked += 1
+            let _ = try std.sys.Stdio.write_out("{\"jsonrpc\":\"2.0\",\"id\":${o.asked},\"method\":\"model\",\"params\":$params}\n")
+            o.asked
+        })
+        loop {
+            let got = try { answers.recv()? } catch { std.sync.ChannelClosed {} => fail clanka.core.Error.Llm("the host is gone") }
+            if got.id != id { continue }
+            match got.said {
+                .Ok(text) => return text.clone()
+                .Err(why) => fail clanka.core.Error.Llm("host model: $why")
+            }
+        }
+    }
+}
+
+@derive(std.Json)
+priv struct Said { role: str, content: str }
+@derive(std.Json)
+priv struct Question { system: str, messages: Vec<Said>, temperature: f64 }
+
+/// The host's model. It returns text and nothing else, so what memory would do
+/// is asked for as JSON (cli/core/actions.blood).
+layer Llm.Hosted: clanka.core.Llm needs { Host } {
+    fn tool_calls() -> bool { false }
+    fn complete(request: clanka.core.Request) -> clanka.core.Response fails { clanka.core.Error } {
+        let messages = [Said { role: if m.role == .Assistant { "assistant" } else { "user" }, content: m.content.clone() } for m in request.messages]
+        clanka.core.Response { text: Host.ask(std.json.encode(Question { system: request.system.clone(), messages, temperature: request.temperature }))? }
+    }
+}
+
+/// A request from the host: its number and its parameters as JSON.
+struct Asked { id: str, method: str, params: str }
+
+priv fn Asked.of<T: std.Json>(r: Asked) -> T fails { Refusal } {
+    try { std.json.decode<T>(r.params)? } catch { bad => fail Refusal { code: INVALID_PARAMS, message: bad.format() } }
+}
+
+priv fn Asked.answer(r: Asked, got: Result<str, Refusal>) needs { Host } {
+    match got {
+        .Ok(result) => Host.send("{\"jsonrpc\":\"2.0\",\"id\":${r.id},\"result\":$result}")
+        .Err(e) => Host.send(failure(r.id, e))
+    }
+}
+
+priv fn failure(id: str, e: Refusal) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":${e.code},\"message\":${std.json.encode(e.message)},\"data\":{\"kind\":\"${e.kind}\"}}}" }
+
+@derive(std.Json)
+priv struct Opening { soul: str, memory_tokens: Option<u64> = .None, session_tokens: Option<u64> = .None }
+@derive(std.Json)
+priv struct Tool { name: str, description: str, parameters: str }
+@derive(std.Json)
+priv struct Opened { protocol: u64, name: str, persona: str }
+@derive(std.Json)
+priv struct Turn { message: str, first: bool, chat: str }
+@derive(std.Json)
+priv struct Began { kind: str, context: str }
+@derive(std.Json)
+priv struct Reply { reply: str }
+@derive(std.Json)
+priv struct Ended { user: i64, companion: i64, consolidates: bool }
+@derive(std.Json)
+priv struct Because { because: str }
+@derive(std.Json)
+priv struct Waking { wakes: bool, note: str }
+@derive(std.Json)
+priv struct Query { query: str }
+@derive(std.Json)
+priv struct Closing { wake_dream: bool }
+@derive(std.Json)
+priv struct Args { args: str }
+@derive(std.Json)
+priv struct Entry { entry: str }
+@derive(std.Json)
+priv struct Typed { chat: str, args: str }
+@derive(std.Json)
+priv struct Told { text: str, then: str, persona: Option<Vec<str>> = .None }
+@derive(std.Json)
+priv struct Call { arguments: str }
+@derive(std.Json)
+priv struct Exchange { user: i64, companion: i64 }
+@derive(std.Json)
+priv struct Reflected { ok: u64, refused: Vec<str>, left_out: Vec<str>, caught_up: u64 }
+
+/// What a turn needs besides the companion.
+bundle Chatting = { Host, clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process }
+
+/// The tools the host's model is offered, which the engine has the words of.
+pub fn tools() -> str {
+    std.json.encode([Tool { name: t.name.clone(), description: t.description.clone(), parameters: t.parameters.clone() } for t in [clanka.core.dream.wake_up_tool(), clanka.core.read_lore_tool(), clanka.core.ooc.tool()]])
+}
+
+/// Where the companion is that `r` opens, refused like a turn when it can't be
+/// talked with as things are.
+priv fn placed(r: Asked) -> clanka.Place needs { std.sys.Env, std.sys.Fs } fails { Refusal } {
+    let of = r.of<Opening>()?
+    let config = try { clanka.config.load()? } catch { e => fail unset(e) }
+    let soul = try { clanka.core.soul.load(of.soul)? } catch { e => fail refusal(e) }
+    // The file's own settings are at fault unless the host gave worse.
+    let place = try { clanka.place(config, of.soul, soul.traits.name, of.memory_tokens, of.session_tokens)? } catch { e => fail Refusal { message: e.message, kind: "config_invalid" } }
+    if !clanka.config.embedded(config.embedding) { fail Refusal { message: clanka.chat.NO_EMBEDDING.clone() } }
+    place
+}
+
+/// Answers what the host asks of the chat, once a companion opened, until it
+/// asks nothing more.
+priv fn attend(chat: std.sync.Channel<Asked>, writer: std.sync.Channel<Asked>, env: std.sys.EnvMap) needs { Chatting, std.sys.Clock, std.tasks.Tasks } {
+    provide { std.sys.Env.Fixed(env.clone()) } { attended(chat, writer) }
+}
+
+priv fn attended(chat: std.sync.Channel<Asked>, writer: std.sync.Channel<Asked>) needs { Chatting, std.sys.Env, std.sys.Clock, std.tasks.Tasks } {
+    loop {
+        let r = try { chat.recv()? } catch { std.sync.ChannelClosed {} => return }
+        if r.method == "tools" {
+            r.answer(.Ok(tools()))
+            continue
+        }
+        if r.method != "open" {
+            r.answer(.Err(Refusal { message: "no companion is open" }))
+            continue
+        }
+        let place = match try placed(r) {
+            .Ok(p) => p
+            .Err(e) => {
+                r.answer(.Err(e))
+                continue
+            }
+        }
+        match try place.open() {
+            .Ok(c) => {
+                defer clanka.core.Companion.close(move c)
+                // The model's files are read now, not on the first message.
+                let ready = try {
+                    c.talkable()?
+                    let _ = clanka.core.Embedder.embed(place.name)?
+                }
+                if ready is .Err(e) {
+                    r.answer(.Err(refusal(e)))
+                    continue
+                }
+                r.answer(.Ok(std.json.encode(Opened { protocol: PROTOCOL, name: place.name.clone(), persona: c.soul.persona() })))
+                return scope {
+                    let behind = fork { write(writer, place) }
+                    converse(mut c, chat)
+                    std.tasks.Task.join_ok(move behind)
+                }
+            }
+            .Err(e) => r.answer(.Err(refusal(e)))
+        }
+    }
+}
+
+/// The chat's requests, in the order they came.
+priv fn converse(mut c: clanka.core.Companion, chat: std.sync.Channel<Asked>) needs { Chatting, std.sys.Env } {
+    let waiting: Option<clanka.core.OpenTurn> = .None
+    loop {
+        let r = try { chat.recv()? } catch { std.sync.ChannelClosed {} => return }
+        r.answer(try answer(mut c, mut waiting, r))
+    }
+}
+
+priv fn answer(mut c: clanka.core.Companion, mut waiting: Option<clanka.core.OpenTurn>, r: Asked) -> str needs { Chatting, std.sys.Env } fails { Refusal } {
+    try { answered(mut c, mut waiting, r)? } catch {
+        Refusal { code, message, kind } => fail Refusal { code, message, kind }
+        clanka.Failed { message, .. } => fail Refusal { message }
+        e => fail refusal(e)
+    }
+}
+
+priv fn answered(mut c: clanka.core.Companion, mut waiting: Option<clanka.core.OpenTurn>, r: Asked) -> str needs { Chatting, std.sys.Env } fails { Refusal, clanka.Failed, clanka.core.Error } {
+    match r.method {
+        "begin_turn" => {
+            let of = r.of<Turn>()?
+            // A turn that never ended (the model failed, the user stopped it)
+            // can't be ended now: Hermes ends a blocked turn too, and its notice
+            // would be kept as the answer to this one.
+            waiting = .None
+            let (kind, context) = match c.begin_host_turn(of.message, of.first, .Some(of.chat))? {
+                .Doctor => ("doctor", "")
+                .Frozen => ("frozen", "")
+                .OutOfCharacter => ("ooc_elsewhere", "")
+                .AsItself(told) => ("ooc", told)
+                .Spent => ("spent", "")
+                .Open(t) => {
+                    let context = t.for_host()
+                    let kind = if t.sleep { "goodnight" } else if t.wake { "waking" } else { "open" }
+                    waiting = .Some(t)
+                    (kind, context)
+                }
+            }
+            std.json.encode(Began { kind: kind.clone(), context })
+        }
+        "end_turn" => {
+            let of = r.of<Reply>()?
+            let Some(t) = waiting.clone() else { return "null" }
+            waiting = .None
+            std.json.encode(Ended { user: t.user_turn, consolidates: t.consolidates(), companion: c.end_turn(t, of.reply)? })
+        }
+        "wake_up" => {
+            let of = r.of<Because>()?
+            let Some(t) = waiting.clone() else { return std.json.encode(Waking { wakes: false, note: "No turn is open: call wake_up before your reply." }) }
+            let note = c.wake_in_turn(mut t, of.because)?
+            let wakes = t.wake
+            waiting = .Some(t)
+            std.json.encode(Waking { wakes, note })
+        }
+        "recall" => {
+            let of = r.of<Query>()?
+            c.refresh()?
+            let found = c.recall(of.query, c.ranking)?
+            if waiting.clone() is .Some(t) {
+                for one in found { t.recalled.push(one.memory.id) }
+                waiting = .Some(t)
+            }
+            std.json.encode([one.memory.interpretation.clone() for one in found])
+        }
+        "drop_dream" => "${c.drop_dream()? is .Some(_)}"
+        // A dream another process of the host started is lost, unless this end
+        // of the chat came from there: then it wakes.
+        "close" => {
+            if !r.of<Closing>()?.wake_dream { let _ = c.drop_lost_dream()? }
+            "${c.close_open()?}"
+        }
+        "lore" => std.json.encode(clanka.chat.lore(mut c, r.of<Args>()?.args)?)
+        "read_lore" => std.json.encode(c.read_lore(r.of<Entry>()?.entry)?)
+        "triage" => std.json.encode(clanka.chat.triage(c)?)
+        "ooc_chat" => if c.stretch()? is .Some(open) { std.json.encode(open.chat) } else { "null" }
+        "ooc" => {
+            let of = r.of<Typed>()?
+            let said = clanka.ooc.run(mut c, of.chat, of.args)?
+            let then = match said.then { .Nothing => "", .Sleep => "sleep", .Update => "update" }
+            std.json.encode(Told { text: said.text, then: then.clone(), persona: if said.persona is .Some((old, new)) { .Some([old.clone(), new.clone()]) } else { .None } })
+        }
+        "ooc_tool" => std.json.encode(c.ooc_call(r.of<Call>()?.arguments)?)
+        "resumed" => "${c.is_resumed()?}"
+        // As `end_turn` records it.
+        "without_dashes" => std.json.encode(clanka.core.tics.without_dashes(r.of<Reply>()?.reply))
+        "tools" => tools()
+        // The companion keeps the settings it opened with, so an edit that broke
+        // the file shows only here until the host starts again.
+        "check_config" => {
+            let _ = try { clanka.config.load()? } catch { e => fail unset(e) }
+            "null"
+        }
+        "open" => fail Refusal { message: "a companion is open already" }
+        method => fail Refusal { code: NO_METHOD, message: "no method ${std.json.encode(method)}" }
+    }
+}
+
+/// What the writer's handle answers; the rest is the chat's.
+priv fn is_slow(method: str) -> bool { method == "reflect" || method == "consolidate" || method == "update_persona" }
+
+/// The slow requests, one at a time and in order, with the host's model.
+priv fn write(writer: std.sync.Channel<Asked>, place: clanka.Place) needs { Chatting, std.sys.Clock } {
+    match try place.open() {
+        .Ok(c) => {
+            defer clanka.core.Companion.close(move c)
+            loop {
+                let r = try { writer.recv()? } catch { std.sync.ChannelClosed {} => return }
+                r.answer(try written(mut c, place.name, r))
+            }
+        }
+        .Err(e) => loop {
+            let r = try { writer.recv()? } catch { std.sync.ChannelClosed {} => return }
+            r.answer(.Err(refusal(e)))
+        }
+    }
+}
+
+priv fn written(mut c: clanka.core.Companion, name: str, r: Asked) -> str needs { Chatting } fails { Refusal } {
+    try { provide { Llm.Hosted } { remember(mut c, name, r)? } } catch {
+        Refusal { code, message, kind } => fail Refusal { code, message, kind }
+        e => fail refusal(e)
+    }
+}
+
+priv fn remember(mut c: clanka.core.Companion, name: str, r: Asked) -> str needs { Chatting, clanka.core.Llm } fails { Refusal, clanka.core.Error } {
+    match r.method {
+        "reflect" => {
+            let of = r.of<Exchange>()?
+            let read = c.reflect(of.user, of.companion)?
+            let left_out = ["${o.name}: ${o.result}" for o in read.calls if o.ok && o.result.contains(clanka.core.LEFT_OUT)]
+            std.json.encode(Reflected { ok: read.calls.filter({ o => o.ok }).len(), refused: ["${o.name}: ${o.result}" for o in read.calls if !o.ok], left_out, caught_up: read.caught_up })
+        }
+        "consolidate" => std.json.encode([clanka.chat.left_by(name, one) for one in c.consolidate()?])
+        _ => {
+            // Takes up the persona that was just written.
+            c.refresh()?
+            let read = c.update_persona({ _, _ => })?
+            "${read.calls.filter({ o => !o.ok }).len()}"
+        }
+    }
+}
+
+/// Takes in one line from the host: a request, or an answer of its model.
+priv fn hear(line: str, chat: std.sync.Channel<Asked>, writer: std.sync.Channel<Asked>, answers: std.sync.Channel<Answer>) needs { Host } {
+    if clanka.core.text.is_blank(line) { return }
+    let heard = try { std.json.Value.parse(line)? } catch { bad => return Host.send(failure("null", Refusal { code: PARSE, message: bad.format() })) }
+    let id = heard.get("id") ?? std.json.Value.Null
+    if (heard.get("method") ?? std.json.Value.Null).as_str() is .Some(method) {
+        let params = "{}"
+        if (try heard.get("params")) is .Ok(p) { params = p.encode() }
+        let r = Asked { id: id.encode(), method: method.clone(), params }
+        let _ = if is_slow(method) { writer.send(r) } else { chat.send(r) }
+        return
+    }
+    let said: Result<str, str> = match (heard.get("result") ?? std.json.Value.Null).as_str() {
+        .Some(text) => .Ok(text.clone())
+        .None => {
+            let error = heard.get("error") ?? std.json.Value.Null
+            .Err((error.get("message") ?? std.json.Value.Null).as_str() ?? "it gave no text")
+        }
+    }
+    let _ = answers.send(Answer { id: id.as_u64() ?? 0, said })
+}
+
+/// `clanka host`: until stdin ends. A question still out then has no answer, and
+/// the night or the exchange it was for waits for the next time.
+pub fn run() needs { clanka.Memory, clanka.core.Seeds, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+    let env = std.sys.Env.snapshot()
+    let chat = std.sync.Channel.unbounded<Asked>()
+    defer std.sync.Channel.release(move chat)
+    let writer = std.sync.Channel.unbounded<Asked>()
+    defer std.sync.Channel.release(move writer)
+    let answers = std.sync.Channel.unbounded<Answer>()
+    defer std.sync.Channel.release(move answers)
+    provide { Host.Piped(answers) } {
+        scope {
+            let attending = fork { attend(chat, writer, env) }
+            let heard = std.bytes.Bytes.new()
+            while (std.sys.Stdio.read_in(mut heard) ?? 0) > 0 {
+                while heard.view_of().find_byte_opt('\n') is .Some(end) {
+                    if (try std.bytes.to_str(heard.view_of()[..end])) is .Ok(line) { hear(line, chat, writer, answers) } else { Host.send(failure("null", Refusal { code: PARSE, message: "not UTF-8" })) }
+                    heard.consume(end + 1)
+                }
+            }
+            chat.close()
+            writer.close()
+            answers.close()
+            std.tasks.Task.join_ok(move attending)
+        }
+    }
+}

@@ -7,9 +7,9 @@ description: Set up the companion a clanka export directory holds.
 clanka import <dir>
 ```
 
-Stores the companion's key (in the system's key store, or in a key file with
-[`[keys] store = "file"`](/configuration/#keys)), then copies its database
-and `soul.md` into place and opens it once to check the key fits.
+Copies the companion's database and `soul.md` into place, then opens it once
+to check it. An export clanka made up to 0.15 holds an encrypted database,
+which this version refuses.
 
 It never overwrites: it refuses if a companion with that ID is already here.
 

@@ -948,7 +948,7 @@ impl Moving {
         self.unfreezing.is_none() && (self.failed.is_some() || self.at >= self.steps.len())
     }
 
-    /// Whether Cancel can still stop it: until the import stores the key,
+    /// Whether Cancel can still stop it: until the import copies the database,
     /// which the import's own cancel rule covers.
     pub fn cancellable(&self) -> bool {
         !self.over()

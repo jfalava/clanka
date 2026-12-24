@@ -165,9 +165,9 @@ clanka doctor delete ~/.config/clanka/souls/<id>.md 12
 
 ## Start blank
 
-`delete-all` deletes every memory, the whole transcript, the mood and every
-session, so the companion starts blank. It refuses to run unless the
-companion is frozen, and the companion stays frozen afterwards.
+`delete-all` deletes every memory, the whole transcript, the mood, every
+session and then every snapshot, so the companion starts blank. It refuses to
+run unless the companion is frozen, and the companion stays frozen afterwards.
 
 ```sh
 clanka doctor freeze ~/.config/clanka/souls/<id>.md
@@ -175,7 +175,7 @@ clanka doctor delete-all ~/.config/clanka/souls/<id>.md
 clanka doctor unfreeze ~/.config/clanka/souls/<id>.md
 ```
 
-The `soul.md`, the database key and the write log are kept.
+The `soul.md` and the write log are kept.
 
 To keep the old memories and start a new companion from the same soul, use
 [`clanka soul fork`](/cli/soul/#fork) instead. It archives the old database

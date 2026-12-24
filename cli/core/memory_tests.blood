@@ -1,0 +1,339 @@
+namespace clanka.core
+
+/// One dimension per keyword and a constant, so a test picks which texts are
+/// alike: the same keywords are a cosine of 1, different ones far below.
+layer Embedder.Keywords: Embedder {
+    fn model() -> str { "keywords" }
+    fn dimensions() -> u64 { 4 }
+    fn embed(text: str) -> Vec<f32> {
+        let out: Vec<f32> = []
+        for word in ["laura", "concert", "dad"] { out.push(if (std.text.find_fold_from(text, word, 0) ?? text.len()) < text.len() { 1.0 } else { 0.0 }) }
+        out.push(0.1)
+        out
+    }
+}
+
+/// A second later each time it is asked, so every timestamp is its own.
+layer Now.Ticks: Now {
+    let at: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(1_700_000_000_000)
+    fn ms() -> i64 { at.fetch_add(1000, .SeqCst).to_i64() }
+}
+
+bundle Bench = { std.sys.Host, Embedder.Keywords, Now.Ticks }
+
+priv fn nova(body: str) -> clanka.core.soul.Soul fails { Error } {
+    clanka.core.soul.parse("+++\nid = \"01a2a373-c7cc-777e-9839-af5727d68623\"\nname = \"Nova\"\ncontrariness = 0.6\npersistence = 0.7\ntime_sense = true\nrecall_window = 2\ndrift = 0.4\ntired_at = 0.7\nsleep_at = 0.9\npushback_window = 20\ndoctor_token = \"5f1c0e2a9b7d4c3e8a6f\"\n+++\n$body\n")?
+}
+
+priv fn begun(dir: str) -> Companion needs { Embedder, Now, std.sys.Fs, std.sys.Clock } fails { Error } { open(dir, nova("Honest.")?)? }
+
+priv fn draft(kind: clanka.core.words.Kind, words: str) -> Draft { Draft { kind, level: .Normal, interpretation: words.clone() } }
+
+priv fn fact(facts: str, words: str, turns: Vec<i64>) -> Draft { Draft { facts: facts.clone(), turns: turns.clone(), ..draft(.UserFact, words) } }
+
+/// Why a write was refused, or nothing.
+priv fn refused(c: Companion, d: Draft) -> str needs { Embedder, Now, std.sys.Fs } {
+    try { let _ = c.write(.Writer, d)?; "" } catch { e => e.message() }
+}
+
+priv fn ids(c: Companion, message: str) -> Vec<i64> needs { Embedder, std.sys.Fs } fails { Error } {
+    let out: Vec<i64> = []
+    for r in c.recall(message, Ranking {})? { out.push(r.memory.id) }
+    out
+}
+
+/// Rows in every table a write touches.
+priv fn footprint(c: Companion) -> Vec<i64> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<i64> = []
+    for sql in ["sessions", "turns", "memories", "memory_versions", "memory_sources", "memory_vectors", "memories_fts WHERE memories_fts MATCH 'laura'", "write_log WHERE action NOT IN ('freeze', 'unfreeze')", "mood_states", "turn_notes", "soul_section_versions"] {
+        if row(c.db, "SELECT count(*) FROM $sql", [])? is .Some(r) { out.push(int(r, 0)?) }
+    }
+    out
+}
+
+/// Pushes memories down by volume, with rows that are never recalled.
+priv fn bury(c: Companion, n: i64) needs { std.sys.Fs } fails { Error } {
+    begin(c.db)?
+    for i in 1..n + 1 { let _ = run(c.db, "INSERT INTO memories (type, level, interpretation, persona_hash, created_at, updated_at) VALUES ('episode', 'faint', ?, 'h', 0, 0)", [clanka.db.text("filler $i")])? }
+    commit(c.db)?
+}
+
+test "a changed persona is refused until it is continued" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            {
+                let c = begun(dir)?
+                defer Companion.close(move c)
+                assert c.persona is .New
+            }
+            let c = open(dir, nova("Kind.")?)?
+            defer Companion.close(move c)
+            assert c.persona is .Changed { .. }
+            assert refused(c, draft(.Episode, "x")).starts_with("the persona changed")
+            c.continue_with_persona()?
+            assert c.persona is .Unchanged && refused(c, draft(.Episode, "x")) == ""
+        }?
+    }
+}
+
+test "supersede keeps the past word for word" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let s = c.open_session()?
+            let madrid = c.record_turn(s, .User, "I live in Madrid")?
+            let lisbon = c.record_turn(s, .User, "I moved to Lisbon")?
+            let old = c.write(.Writer, fact("{\"city\":\"Madrid\"}", "Sam loves Madrid", [madrid]))?
+            let new = c.supersede(.Writer, old, fact("{\"city\":\"Lisbon\"}", "Sam left for Lisbon, for Laura", [lisbon]))?
+            let was = c.memory(old)?
+            assert was.superseded_by == .Some(new) && was.interpretation == "Sam loves Madrid" && was.facts == "{\"city\":\"Madrid\"}" && was.turns == [madrid]
+            let is_now = c.memory(new)?
+            assert is_now.superseded_by is .None && is_now.turns == [lisbon]
+            let twice = try { let _ = c.supersede(.Writer, old, fact("{}", "Porto", []))?; "" } catch { e => e.message() }
+            assert twice == "invalid write: memory $old is already superseded"
+            let retyped = try { let _ = c.supersede(.Writer, new, draft(.Episode, "Lisbon trip"))?; "" } catch { e => e.message() }
+            assert retyped == "invalid write: memory $new is a user_fact, not a episode"
+            assert c.memories()?.len() == 2 && c.memories()?[0].turns == [madrid]
+        }?
+    }
+}
+
+test "a freeze from another handle stops every write and leaves no trace" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let s = c.open_session()?
+            let said = c.record_turn(s, .User, "My sister Laura called")?
+            let id = c.write(.Writer, fact("{\"sister\":\"Laura\"}", "Laura matters to Sam", [said]))?
+            let before = footprint(c)?
+            {
+                let doctor = begun(dir)?
+                defer Companion.close(move doctor)
+                doctor.set_frozen(true)?
+            }
+            let mood = Mood { valence: 0.2, energy: 0.1, warmth: 0.5, cause: "Laura called" }
+            let frozen = "memory writes are frozen by the doctor"
+            assert (try { let _ = c.open_session()?; "" } catch { e => e.message() }) == frozen
+            assert (try { let _ = c.record_turn(s, .User, "hello?")?; "" } catch { e => e.message() }) == frozen
+            assert refused(c, draft(.Episode, "A concert night")) == frozen
+            assert (try { let _ = c.supersede(.Writer, id, fact("{}", "Lara", []))?; "" } catch { e => e.message() }) == frozen
+            assert (try { c.set_level(.Cli, id, .Vivid)?; "" } catch { e => e.message() }) == frozen
+            assert (try { c.set_mood(.Writer, mood)?; "" } catch { e => e.message() }) == frozen
+            assert (try { c.write_turn_note(.Writer, said, "Ask")?; "" } catch { e => e.message() }) == frozen
+            assert (try { c.write_section(.Writer, .AboutUser, "Has a sister")?; "" } catch { e => e.message() }) == frozen
+            assert (try { c.mark_recalled(s, [id])?; "" } catch { e => e.message() }) == frozen
+            assert footprint(c)? == before && ids(c, "Laura")? == [id]
+            // The doctor can still close the session.
+            c.end_session(s, "doctor")?
+            c.set_frozen(false)?
+            assert refused(c, draft(.Episode, "A concert night")) == ""
+        }?
+    }
+}
+
+test "a write that fails at its last step leaves nothing behind" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let said = c.record_turn(c.open_session()?, .User, "Laura is visiting")?
+            let before = footprint(c)?
+            c.db.exec("CREATE TRIGGER fail_log BEFORE INSERT ON write_log BEGIN SELECT RAISE(ABORT, 'boom'); END")?
+            assert refused(c, fact("{\"sister\":\"Laura\"}", "Laura is coming", [said])).contains("constraint failed, in: INSERT INTO write_log")
+            assert footprint(c)? == before
+        }?
+    }
+}
+
+test "only the user lowers a level, and nobody touches a seared memory" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let id = c.write(.Writer, draft(.Episode, "We argued about the concert"))?
+            assert (try { c.set_level(.Writer, id, .Faint)?; "" } catch { e => e.message() }).contains("can only raise a level")
+            c.set_level(.Writer, id, .Vivid)?
+            c.set_level(.Cli, id, .Faint)?
+            let history = ""
+            for r in rows(c.db, "SELECT level || ':' || reason FROM memory_versions ORDER BY id", [])? { history = "$history ${text(r, 0)?}" }
+            assert history == " normal:written vivid:escalated faint:cli"
+            c.set_level(.Writer, id, .Seared)?
+            for actor in [clanka.core.words.Actor.Writer, clanka.core.words.Actor.Cli] {
+                assert (try { c.set_level(actor, id, .Vivid)?; "" } catch { e => e.message() }) == "memory $id is seared and never changes"
+            }
+            // Nor is it replaced, awake or asleep, whatever the new level.
+            for (actor, level) in [(clanka.core.words.Actor.Writer, clanka.core.words.Level.Faint), (clanka.core.words.Actor.Sleep, clanka.core.words.Level.Seared)] {
+                assert (try { let _ = c.supersede(actor, id, Draft { level, ..draft(.Episode, "It was nothing") })?; "" } catch { e => e.message() }) == "memory $id is seared and never changes"
+            }
+            assert c.memory(id)?.superseded_by is .None && c.memories()?.len() == 1
+        }?
+    }
+}
+
+test "a near copy is refused however many old versions sit as near" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let first = c.write(.Writer, draft(.UserFact, "Sam misses Laura"))?
+            let other = c.write(.Writer, draft(.Preference, "Laura likes fado"))?
+            for i in 0..40 { other = c.supersede(.Writer, other, draft(.Preference, "Laura likes fado, take $i"))? }
+            assert refused(c, draft(.UserFact, "Laura is always on Sam's mind")) == "near-duplicate of memory $first (similarity 1.00); supersede it instead, or leave it if it is seared"
+            // Under another type, or only related, it is no copy.
+            assert refused(c, draft(.Episode, "Sam misses Laura")) == ""
+            assert refused(c, draft(.UserFact, "Laura took Sam to a concert")) == ""
+            let found = ids(c, "How is Laura?")?
+            assert found.contains(first) && found.contains(other)
+        }?
+    }
+}
+
+test "a memory must be well formed and cite turns that are there" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let said = c.record_turn(c.open_session()?, .User, "I'm 34")?
+            assert refused(c, fact("{\"age\":34}", "Sam's 34", [])) == "invalid write: facts must cite the turns they come from"
+            assert refused(c, fact("{\"age\":34}", "Sam's 34", [said, 999])) == "invalid write: source turn 999 does not exist"
+            assert refused(c, draft(.OpenThread, "No answer")).contains("have an urgency")
+            assert refused(c, draft(.Opinion, "Overrated")) == "invalid write: an opinion needs a strength"
+            assert refused(c, Draft { strength: .Some(1.5), ..draft(.Opinion, "Overrated") }).contains("0–1")
+            assert refused(c, draft(.Episode, " \u{00a0}")) == "invalid write: interpretation is empty"
+            assert c.memories()?.is_empty()
+            let thread = c.write(.Writer, Draft { urgency: .Some(.Hot), ..draft(.OpenThread, "No answer about dad") })?
+            c.resolve_thread(.Writer, thread)?
+            assert (try { c.resolve_thread(.Writer, thread)?; "" } catch { e => e.message() }).contains("already closed")
+        }?
+    }
+}
+
+test "a delete takes the turns only it cited and brings the past back" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let s = c.open_session()?
+            let first = c.record_turn(s, .User, "I live in Madrid")?
+            let shared = c.record_turn(s, .User, "Laura and my dad came to the concert")?
+            let own = c.record_turn(s, .User, "I moved to Lisbon for Laura")?
+            let madrid = c.write(.Writer, fact("{\"city\":\"Madrid\"}", "Sam loves Madrid", [first]))?
+            let lisbon = c.supersede(.Writer, madrid, Draft { level: .Seared, ..fact("{\"city\":\"Lisbon\"}", "Sam moved for Laura", [own, shared]) })?
+            let dad = c.write(.Writer, fact("{\"dad\":\"came\"}", "Sam's dad came to the concert", [shared]))?
+            // The user's alone: it works on a seared memory, under the freeze.
+            c.set_frozen(true)?
+            let gone = c.delete(.Cli, lisbon)?
+            assert gone.turns == [own] && gone.restored == .Some(madrid)
+            assert (try { let _ = c.delete(.Cli, lisbon)?; "" } catch { e => e.message() }) == "memory $lisbon not found"
+            assert c.memory(madrid)?.superseded_by is .None && c.memory(dad)?.turns == [shared]
+            for sql in ["memory_versions WHERE memory_id = $lisbon", "memory_sources WHERE memory_id = $lisbon", "memory_vectors WHERE memory_id = $lisbon", "memories_fts WHERE memories_fts MATCH 'laura'", "memories_fts WHERE memories_fts MATCH 'lisbon'", "turns WHERE id = $own", "write_log WHERE payload LIKE '%Laura%' OR payload LIKE '%Lisbon%'"] {
+                assert row(c.db, "SELECT count(*) FROM $sql", [])? is .Some(r) && int(r, 0)? == 0
+            }
+        }?
+    }
+}
+
+test "burial sinks old memories and recall lifts them back" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let older = c.write(.Writer, draft(.UserFact, "Laura's birthday is in May"))?
+            let newer = c.write(.Writer, draft(.Episode, "Laura got a new job"))?
+            bury(c, 400)?
+            assert ids(c, "Laura?")? == [newer, older]
+            let s = c.open_session()?
+            c.mark_recalled(s, [older])?
+            assert ids(c, "Laura?")? == [older, newer]
+            // Again in the same session counts once.
+            c.mark_recalled(s, [older])?
+            assert c.memory(older)?.recall_count == 1
+        }?
+    }
+}
+
+test "levels decide what outlasts burial, and seared ones are capped" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let seared: Vec<i64> = []
+            for kind in [clanka.core.words.Kind.UserFact, clanka.core.words.Kind.Episode, clanka.core.words.Kind.Relationship] {
+                seared.push(c.write(.Writer, Draft { level: .Seared, ..draft(kind, "The day Laura left") })?)
+            }
+            let _ = c.write(.Writer, Draft { level: .Faint, ..draft(.Promise, "Call Laura back") })?
+            let _ = c.write(.Writer, draft(.Preference, "Laura likes jazz"))?
+            let vivid = c.write(.Writer, Draft { level: .Vivid, ..draft(.PersonaNote, "Laura scares me a bit") })?
+            bury(c, 3000)?
+            let got = ids(c, "What about Laura?")?
+            assert got.len() == 3 && seared.contains(got[0]) && seared.contains(got[1]) && got[2] == vivid
+        }?
+    }
+}
+
+test "names in facts count, moods pull, and nothing typed breaks the search" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let s = c.open_session()?
+            let said = c.record_turn(s, .User, "My friend Marta")?
+            let marta = c.write(.Writer, Draft { valence: .Some(-0.8), ..fact("{\"friend\":\"Marta\"}", "Sam's dad is strict", [said]) })?
+            // Closed, so the window doesn't pull "Marta" into the query.
+            c.end_session(s, "sleep")?
+            let other = c.write(.Writer, Draft { valence: .Some(0.8), ..draft(.Episode, "Dad cooks badly") })?
+            assert ids(c, "Dad?")? == [other, marta]
+            assert ids(c, "Marta's dad?")? == [marta, other]
+            c.set_mood(.Writer, Mood { valence: -0.9, energy: 0.0, warmth: 0.0, cause: "test" })?
+            assert ids(c, "Dad?")? == [marta, other]
+            for hostile in ["Marta\" OR -NEAR(dad*", "\"", "", "a b", "*:^-"] { let _ = c.recall(hostile, Ranking {})? }
+            assert (try { let _ = c.recall("x", Ranking { faint_half_life: 0.0 })?; "" } catch { e => e.message() }).ends_with("it must be above 0")
+        }?
+    }
+}
+
+test "the query covers the soul's window of the user's messages" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let laura = c.write(.Writer, draft(.UserFact, "Laura is Sam's sister"))?
+            let _ = c.write(.Writer, draft(.Episode, "We went to a concert"))?
+            let s = c.open_session()?
+            for words in ["I bought concert tickets", "Laura called ||at the concert||"] { let _ = c.record_turn(s, .User, words)? }
+            let _ = c.record_turn(s, .Companion, "Oh? What did she say?")?
+            // The one before this one; the tickets are out of the window, and
+            // what was out of earshot never searches.
+            assert ids(c, "Anyway")? == [laura]
+        }?
+    }
+}
+
+test "what was said out of earshot is not heard" {
+    assert heard("a ||b|| c") == "a c" && heard("||b||") == "" && heard("a||b||c") == "ac"
+    assert heard(" a || b ") == " a || b " && heard("x ||a|| y ||b") == "x y ||b"
+}
+
+test "mood, notes and sections read back their latest" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            assert c.mood()? is .None && c.last_turn_note()? is .None && c.section(.AboutUser)? is .None
+            c.set_mood(.Writer, Mood { valence: -0.4, energy: -1.0, warmth: 1.0, cause: "Sam blew me off" })?
+            c.set_mood(.Writer, Mood { valence: 0.6, energy: -1.0, warmth: 1.0, cause: "Sam apologised" })?
+            assert c.mood()? is .Some(m) && m.valence == 0.6 && m.cause == "Sam apologised"
+            assert (try { c.set_mood(.Writer, Mood { valence: 1.5, energy: 0.0, warmth: 0.0, cause: "x" })?; "" } catch { e => e.message() }).contains("valence = 1.5")
+            let said = c.record_turn(c.open_session()?, .User, "Work")?
+            c.write_turn_note(.Writer, said, "Check on Sam")?
+            assert c.last_turn_note()? is .Some((turn, note)) && turn == said && note == "Check on Sam"
+            // The cap counts characters: "é" is two bytes.
+            let full = "é".repeat(2000)
+            c.write_section(.Writer, .Relationship, full)?
+            assert (try { c.write_section(.Writer, .Relationship, "$full!")?; "" } catch { e => e.message() }).contains("is 2001 characters")
+            assert c.section(.Relationship)? is .Some(kept) && kept == full
+        }?
+    }
+}

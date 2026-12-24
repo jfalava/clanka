@@ -318,7 +318,7 @@ fn run_step(app: &mut App) {
 }
 
 /// A step that could not be sent. Before the import it stops the move. Once
-/// the import stored the key, it is that step's result, as a refusal would
+/// the import went through, it is that step's result, as a refusal would
 /// be, and the move goes on to its end: unfreezing the source beside a copy
 /// that opened would let the two drift.
 fn unsent(app: &mut App, why: String) {
@@ -397,7 +397,7 @@ fn fail(app: &mut App, why: String) {
     }
 }
 
-/// Cancel: until the import stores the key. A request at work is asked to
+/// Cancel: until the import copies the database. A request at work is asked to
 /// stop and the copy is killed; the move stops once the step answers.
 pub fn cancel_move(app: &mut App) {
     let Some(m) = app.moving.as_mut().filter(|m| m.cancellable()) else {
@@ -528,7 +528,7 @@ pub(super) fn answer(app: &mut App, machine: &str, id: u64, outcome: Result<Valu
     };
     // A step that went through is recorded before a Stop is heeded, so the
     // failure unfreezes what it froze and names what it wrote. An import that
-    // went through stored the key and cannot be taken back: it goes on.
+    // went through cannot be taken back: it goes on.
     let cancelled = m.cancelled;
     let go_on = move |app: &mut App| {
         if cancelled {

@@ -9,7 +9,7 @@
   },
   "execution": {
     "determinism": "environmental",
-    "scope": ["crates/core/src/db.rs", "crates/core/src/migrations", "crates/core/src/companion.rs"]
+    "scope": ["cli/migrations.blood"]
   },
   "renderer": "database"
 }

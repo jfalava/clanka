@@ -1,0 +1,49 @@
+namespace clanka.core
+
+// What the engine asks of a language model.
+
+/// The companion's own model, the one it chats with: reflection, sleep and the
+/// doctor are separate calls to it, made in the companion's voice.
+pub shareable service Llm {
+    fn complete(request: Request) -> Response fails { Error }
+    /// Whether it takes `tools` and answers with `calls`. One that only
+    /// returns text is asked for the same calls as JSON (see actions.blood).
+    fn tool_calls() -> bool
+}
+
+pub struct Request {
+    pub system: str
+    pub messages: Vec<Message>
+    pub tools: Vec<Tool>
+    pub temperature: f64
+}
+
+@derive(Copy, Eq)
+pub enum Role { User, Assistant, Tool }
+
+pub struct Message {
+    pub role: Role
+    pub content: str
+    /// The assistant's: what it called.
+    pub calls: Vec<Call> = []
+    /// A tool's: the call this answers.
+    pub answers: Option<str> = Option.None
+}
+
+/// A tool the model may call.
+pub struct Tool {
+    pub name: str
+    pub description: str
+    /// JSON Schema of its arguments.
+    pub parameters: str
+}
+
+pub struct Call {
+    /// The provider's, sent back with the answer.
+    pub id: str
+    pub name: str
+    /// A JSON object.
+    pub arguments: str
+}
+
+pub struct Response { pub text: str = "", pub calls: Vec<Call> = [] }

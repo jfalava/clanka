@@ -1,0 +1,176 @@
+namespace clanka.llm
+
+const OK: str = r#"{"choices":[{"message":{"content":"hello"}}]}"#
+const HEL: str = "data: {\"choices\":[{\"delta\":{\"content\":\"hel\"}}]}\n\n"
+
+shareable service Waits { fn heard() -> Vec<str> }
+
+/// Keeps what it is told of the waits.
+layer Kept: Retries, Waits {
+    let said: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new<Vec<str>>([])
+    fn waiting(why: Option<str>) { said.with({ mut all => all.push((why ?? "(sent)").clone()) }) }
+    fn heard() -> Vec<str> { said.with({ mut all => all.clone() }) }
+}
+
+priv bundle Wire = { std.sys.Host, std.tasks.PoolTasks, http.LiteralLookup, http.tls.Live, Kept }
+
+/// A provider on this machine that answers a connection with each of `replies`
+/// in turn, a piece at a time, and gives back what it was asked. A connection
+/// that asks nothing says that the client is done.
+fn serve(listener: std.os.Fd, replies: Vec<Vec<str>>) -> Vec<str> needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let asked: Vec<str> = []
+    for pieces in replies {
+        let peer = std.sys.Net.accept(listener)?
+        defer std.sys.Net.close(move peer) ?? ()
+        let read = std.bytes.Bytes.new()
+        while !whole(std.text.from_utf8_lossy(read.view_of())) { if std.sys.Net.recv(peer, mut read)? == 0 { break } }
+        if read.is_empty() { return asked }
+        asked.push(std.text.from_utf8_lossy(read.view_of()))
+        for piece in pieces {
+            std.sys.Net.send(peer, std.bytes.of_str(piece))?
+            std.time.sleep(std.time.millis(5))
+        }
+    }
+    asked
+}
+
+priv fn whole(request: str) -> bool {
+    let .Some(head) = std.text.find_sub_in(request, 0, request.len(), "\r\n\r\n") else { return false }
+    for line in std.text.split(request[0..head].clone(), "\r\n") {
+        let lower = std.text.lower(line)
+        if lower.starts_with("content-length:") { return request.len() >= head + 4 + (std.num.parse_u64(clanka.core.text.trim(lower[15..lower.len()])) ?? 0) }
+    }
+    true
+}
+
+fn reply(status: str, more: str, body: str) -> str { "HTTP/1.1 $status\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n$more\r\n$body" }
+
+priv fn hello() -> clanka.core.Request {
+    clanka.core.Request { system: "sys", messages: [clanka.core.Message { role: .User, content: "hi" }], tools: [], temperature: 0.2 }
+}
+
+/// What came of asking a provider that gives `replies`: the reply or why there
+/// is none, the pieces it came in, and the requests.
+priv struct Asked { text: str, pieces: Vec<str>, requests: Vec<str> }
+
+priv fn ask(replies: Vec<Vec<str>>, streamed: bool, backoff_ms: u64, limit_ms: u64) -> Asked needs { Wire } fails { std.sys.IoError } {
+    let loopback = std.sys.Ipv4Addr.from_bits(0x7f000001)
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(loopback, 0), std.sys.ListenOptions { backlog: 4 })?
+    defer std.sys.Net.close(move listener) ?? ()
+    let port = std.sys.Net.local_port(listener)?
+    let model = clanka.config.Model { base_url: "http://127.0.0.1:$port/v1/", model: "m", api_key_env: "KEY", effort: .None }
+    let client = Client { model, key: "secret", backoff_ms, limit_ms }
+    let pieces: Vec<str> = []
+    scope {
+        let served = fork { serve(listener, replies)? }
+        let text = try {
+            if streamed { client.stream(hello(), { piece => pieces.push(piece.clone()) })?.text } else { client.complete(hello())?.text }
+        } catch { e => e.message() }
+        let told: Result<(), std.sys.IoError> = try { std.sys.Net.close(std.sys.Net.connect(std.sys.SocketAddr.v4(loopback, port), .None)?)? }
+        let requests = match std.tasks.Task.join(move served) { .Ok(all) => all, .Err(e) => fail e }
+        told?
+        Asked { text, pieces, requests }
+    }
+}
+
+test "a passing failure is tried again, with a word about each wait" {
+    provide { Wire } {
+        let a = ask([[reply("503 Service Unavailable", "", "busy")], [reply("429 Too Many Requests", "Retry-After: 0\r\n", "slow down")], [reply("200 OK", "", OK)]], false, 20, 180_000)?
+        assert a.text == "hello" && a.requests.len() == 3
+        let said = Waits.heard()
+        assert said.len() == 4 && said[0].ends_with("/v1/chat/completions: HTTP 503: busy; trying again in 0.0s") && said[1] == "(sent)"
+        let lower = std.text.lower(a.requests[0])
+        assert a.requests[0].starts_with("POST /v1/chat/completions HTTP/1.1\r\n") && lower.contains("\r\nauthorization: bearer secret\r\n") && lower.contains("\r\ncontent-type: application/json")
+        assert a.requests[2].ends_with(r#"{"max_tokens":2048,"messages":[{"content":"sys","role":"system"},{"content":"hi","role":"user"}],"model":"m","temperature":0.2}"#)
+    }
+}
+
+test "a request the provider rejects, or answers much later, fails at once" {
+    provide { Wire } {
+        // Only one answer is served: a second try would find nobody.
+        assert ask([[reply("401 Unauthorized", "", "bad key")]], false, 1, 180_000)?.text.ends_with(": HTTP 401: bad key")
+        assert ask([[reply("429 Too Many Requests", "Retry-After: 3600\r\n", "slow down")]], false, 1, 180_000)?.text.ends_with(": HTTP 429: slow down")
+        // The first wait would pass the limit.
+        assert ask([[reply("500 Internal Server Error", "", "down")]], false, 30_000, 30_000)?.text.ends_with(": HTTP 500: down")
+        assert Waits.heard().is_empty()
+    }
+}
+
+test "a model that takes no temperature is asked again without one" {
+    provide { Wire } {
+        let refusal: Vec<str> = [reply("400 Bad Request", "", r#"{"error":{"message":"`temperature` is deprecated for this model."}}"#)]
+        // No wait, so the backoff would show; a second refusal is final.
+        let a = ask([refusal.clone(), [reply("200 OK", "", OK)]], false, 30_000, 180_000)?
+        assert a.text == "hello" && a.requests[0].contains("temperature") && !a.requests[1].contains("temperature") && Waits.heard().is_empty()
+        let b = ask([refusal.clone(), refusal.clone()], false, 1, 180_000)?
+        assert b.text.contains("HTTP 400") && b.requests.len() == 2
+    }
+}
+
+test "tries stop after the last one" {
+    provide { Wire } {
+        let down: Vec<str> = [reply("500 Internal Server Error", "", "down")]
+        let a = ask([down.clone(), down.clone(), down.clone(), down.clone()], false, 1, 180_000)?
+        assert a.text.ends_with(": HTTP 500: down") && a.requests.len() == ATTEMPTS
+    }
+}
+
+test "a streamed reply arrives in pieces, however the wire cuts it" {
+    provide { Wire } {
+        let events = "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\r\n\r\n$HEL: keep-alive\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"lo \u{e9}\"}}]}\n\ndata: [DONE]\n\n"
+        let wire = reply("200 OK", "Content-Type: text/event-stream\r\n", events)
+        let at = std.text.find_sub_in(wire, 0, wire.len(), "hel") ?? 0
+        let a = ask([[wire[0..at + 1].clone(), wire[at + 1..at + 60].clone(), wire[at + 60..wire.len()].clone()]], true, 1, 180_000)?
+        assert a.text == "hello \u{e9}" && a.pieces == ["hel", "lo \u{e9}"] && a.requests[0].contains(r#""stream":true"#)
+        // A character split between two reads is still one.
+        let h = Heard {}
+        let out: Vec<str> = []
+        for byte in std.bytes.of_str(events) { h.push([byte], { piece => out.push(piece.clone()) })? }
+        h.end({ piece => out.push(piece.clone()) })?
+        assert out == ["hel", "lo \u{e9}"] && h.done && h.text == a.text
+    }
+}
+
+/// What a whole stream reads as, and the pieces.
+priv fn streamed(body: str) -> (str, Vec<str>) {
+    let h = Heard {}
+    let pieces: Vec<str> = []
+    try {
+        h.push(std.bytes.of_str(body), { piece => pieces.push(piece.clone()) })?
+        h.end({ piece => pieces.push(piece.clone()) })?
+        (h.text.clone(), pieces)
+    } catch { e => (e.message(), pieces) }
+}
+
+test "a stream must say it finished, and an answer that is no stream is read whole" {
+    let (cut, _) = streamed(HEL)
+    assert cut.contains("cut off")
+    // A finish reason ends it as well as [DONE] does, last text included and
+    // without a last newline.
+    assert streamed("${HEL}data: {\"choices\":[{\"delta\":{\"content\":\"lo\"},\"finish_reason\":\"stop\"}]}") == ("hello", ["hel", "lo"])
+    assert streamed(OK) == ("hello", ["hello"])
+    let (refused, _) = streamed(r#"{"error":{"message":"overloaded"}}"#)
+    assert refused.contains("overloaded")
+    let (stopped, pieces) = streamed("${HEL}data: {\"error\":{\"message\":\"overloaded\"}}\n\n")
+    assert stopped.contains("stopped mid-reply") && pieces == ["hel"]
+}
+
+test "a tool call goes out and comes back in the endpoint's shape" {
+    let request = clanka.core.Request {
+        system: "sys"
+        messages: [
+            clanka.core.Message { role: .User, content: "hi" }
+            clanka.core.Message { role: .Assistant, content: "", calls: [clanka.core.Call { id: "c1", name: "set_mood", arguments: r#"{"valence":0.2}"# }] }
+            clanka.core.Message { role: .Tool, content: "ok", answers: .Some("c1") }
+        ]
+        tools: [clanka.core.Tool { name: "set_mood", description: "d", parameters: r#"{"type":"object"}"# }]
+        temperature: 0.2
+    }
+    let sent = body(clanka.config.Model { base_url: "", model: "m", api_key_env: "", effort: .Some("xhigh") }, request, false, true)?
+    assert sent.contains(r#"{"content":null,"role":"assistant","tool_calls":[{"function":{"arguments":"{\"valence\":0.2}","name":"set_mood"},"id":"c1","type":"function"}]}"#)
+    assert sent.contains(r#"{"content":"ok","role":"tool","tool_call_id":"c1"}"#) && sent.contains(r#""reasoning_effort":"xhigh""#)
+    assert sent.contains(r#""tools":[{"function":{"description":"d","name":"set_mood","parameters":{"type":"object"}},"type":"function"}]"#)
+    // Some providers send the arguments as an object, or leave them out.
+    let got = answer(r#"{"choices":[{"message":{"content":null,"tool_calls":[{"id":"c2","function":{"name":"remember","arguments":{"a":1}}},{"id":"c3","function":{"name":"rest"}}]}}]}"#)?
+    assert got.text == "" && got.calls.len() == 2 && got.calls[0].id == "c2" && got.calls[0].arguments == r#"{"a":1}"# && got.calls[1].arguments == "{}"
+}

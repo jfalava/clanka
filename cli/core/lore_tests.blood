@@ -1,0 +1,165 @@
+namespace clanka.core.lore
+
+const NOVA: str = "01a2a373-c7cc-777e-9839-af5727d68623"
+const MOONROT: str = "+++\ntitle = \"The moonrot\"\naliases = [\"rot\"]\n+++\n\nThe moonrot is a wasting sickness. It is thought incurable.\n"
+
+priv fn put(l: Lore, file: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = std.path.join(l.dir, file)
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? l.dir)?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+/// A line whose ID ends in `n`, as the companion `by` wrote it.
+priv fn said(n: u64, kind: Kind, by: str, text: str) -> Line {
+    Line { id: "01a2a373-c7cc-7000-8000-00000000000$n", kind, by: by.clone(), name: "Wren", at: n.to_i64(), text: text.clone(), provenance: .Some(.WorkedOut) }
+}
+priv fn about(l: Line, target: Line) -> Line { Line { line: .Some(target.id.clone()), text: "", ..l.clone() } }
+priv fn git(dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("git")
+    std.sys.in_dir(mut cmd, dir)
+    for a in args { std.sys.arg(mut cmd, a) }
+    std.sys.Process.run_status(cmd)?.stdout
+}
+/// What stands of "one", a deed, and "two", a note, once `more` follows them.
+priv fn standing(more: Vec<Line>) -> Vec<str> {
+    let lines: Vec<Line> = [one(), two()]
+    for l in more { lines.push(l.clone()) }
+    [l.text.clone() for l in Entry { id: "x", title: "X", lines }.view().lines]
+}
+priv fn one() -> Line { said(1, .Deed, "w", "one") }
+priv fn two() -> Line { said(2, .Note, "w", "two") }
+
+test "a grant covers an entry, or everything in a directory and nothing beside it" {
+    assert valid_id("ashford/manor-2") && !valid_id("Ashford") && !valid_id("a//b") && !valid_id("../x") && !valid_id("ashford/") && !valid_id("")
+    assert grants("ashford/", "ashford/manor") && !grants("ashford/", "ashfordshire") && !grants("ashford/", "ashford") && grants("rot", "rot") && !grants("rot", "rot/a")
+}
+
+test "names match whole words of a message" {
+    assert named_at("we went to the old mill.", "old mill") == [(15, 23)]
+    assert named_at("mill, éclair, millstone and windmill: mill", "mill") == [(0, 4), (39, 43)]
+    assert named_at("ñmill mill\u{e9}", "mill").is_empty() && named_at("a an", "an").is_empty()
+}
+
+test "a line is written and read back whole, and what isn't one is none" {
+    let digest = Line { replaces: .Some(NOVA), line: .Some(NOVA), cites: [NOVA], anchors: [Anchor { line: NOVA, quote: "It \"is\"" }], ..said(1, .Digest, NOVA, "é\n") }
+    // The ledgers written so far must stay readable.
+    assert digest.encode() == r#"{"id":"01a2a373-c7cc-7000-8000-000000000001","kind":"digest","by":"01a2a373-c7cc-777e-9839-af5727d68623","name":"Wren","provenance":"worked_out","at":1,"text":"é\n","replaces":"01a2a373-c7cc-777e-9839-af5727d68623","line":"01a2a373-c7cc-777e-9839-af5727d68623","cites":["01a2a373-c7cc-777e-9839-af5727d68623"],"anchors":[{"line":"01a2a373-c7cc-777e-9839-af5727d68623","quote":"It \"is\""}]}"#
+    assert decode(digest.encode()) is .Some(back) && back.encode() == digest.encode()
+    let bare = r#"{"id":"01A2A373C7CC7000800000000000000A","kind":"note","by":"w","at":1,"more":2}"#
+    assert decode(bare) is .Some(l) && l.id == "01a2a373-c7cc-7000-8000-00000000000a" && l.weight() == .WorkedOut
+    for bad in ["", "[]", bare.replace("note", "boast"), bare.replace("1,", "1.5,"), bare.replace("\"by\":\"w\",", ""), bare.replace("2}", "2,\"text\":null}"), bare.replace("2}", "2,\"cites\":[\"x\"]}"), bare.replace("0A", "")] { assert decode(bad) is .None }
+}
+
+test "a line goes when the user strikes it or its own writer takes it back" {
+    assert standing([]) == ["two", "one"]
+    assert standing([about(said(3, .Strike, USER, ""), one())]) == ["two"]
+    assert standing([about(said(3, .Retract, "w", ""), one())]) == ["two"]
+    assert standing([Line { replaces: .Some(one().id), ..said(3, .Note, "w", "three") }]) == ["three", "two"]
+    // Another companion can do neither.
+    assert standing([about(said(3, .Strike, "n", ""), one()), about(said(4, .Retract, "n", ""), two())]) == ["two", "one"]
+    // The strongest come first, whenever they were written.
+    assert standing([Line { provenance: .Some(.Dreamt), ..said(3, .Note, "w", "three") }, Line { provenance: .Some(.Told), ..said(4, .Note, "w", "four") }]) == ["four", "two", "one", "three"]
+}
+
+test "a digest folds what came before it, and its anchor holds until the sentence is rewritten" {
+    let deed = said(1, .Deed, "w", "Wren cured it.")
+    let digest = Line { anchors: [Anchor { line: deed.id.clone(), quote: "It is thought incurable" }], ..said(2, .Digest, "w", "It is cured now.") }
+    let entry = Entry { id: "moonrot", title: "The moonrot", text: "A sickness. It is thought incurable.", lines: [deed, digest, said(3, .Note, "n", "So they say.")] }
+    assert (entry.render("n", [("Mine", .Dreamt)], true, 500) ?? "") == "### The moonrot (moonrot), changed since you last read it\nA sickness. It is thought incurable.\n- No longer so: \"It is thought incurable\". Wren (worked out) [00000001]: Wren cured it.\n- Since then (worked out): It is cured now.\n- You (worked out) [00000003]: So they say.\nYour private notes:\n- Mine (dreamt)"
+    assert Entry { text: "A sickness. Wren cured it.", ..entry.clone() }.view().anchored.is_empty()
+    // What doesn't fit is left out from the end, the user's own text never in part.
+    assert entry.render("n", [], false, 60) is .Some(shown) && shown.ends_with("Wren cured it.")
+    assert entry.render("n", [], false, 20) is .None
+}
+
+test "a reference names one line of the entry" {
+    let entry = Entry { id: "x", title: "X", lines: [said(1, .Note, "w", "one"), said(2, .Note, "w", "two"), said(3, .Stub, "w", "X")] }
+    assert entry.line(" #00000001")?.text == "one" && entry.line("01A2A373-C7CC-7000-8000-000000000002")?.text == "two"
+    for (reference, why) in [("001", "has no line"), ("0000", "has no line"), ("00000003", "has no line")] {
+        assert (try entry.line(reference)) is .Err(e) && e.message().contains(why)
+    }
+    let twins = Entry { lines: [said(1, .Note, "w", "one"), Line { id: "01a2a373-c7cc-7000-9000-000000000001", ..said(1, .Note, "w", "two") }], ..entry }
+    assert (try twins.line("0001")) is .Err(e) && e.message().contains("more than one line")
+}
+
+test "what is wrong with the lore is said, each thing once" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let l = Lore { dir: std.path.join(dir, "lore"), tokens: TOKENS }
+            // No directory is no lore, and no error.
+            assert l.ids()?.is_empty() && l.problems()?.is_empty()
+            put(l, "moonrot.md", MOONROT)?
+            put(l, "city/watch.md", "+++\r\ntitle = \"The Watch\"\r\naliases = [\"ROT \"]\r\n+++\r\nGrey cloaks.")?
+            put(l, "city/gone.ledger.jsonl", "nonsense\n\n${Line { text: "The Gone", ..said(1, .Stub, "w", "") }.encode()}")?
+            put(l, "City.md", MOONROT)?
+            put(l, "bad.md", "+++\ntitle = \"Bad\"\ntags = []\n+++\n")?
+            put(l, "none.md", "+++\naliases = []\n+++\n")?
+            put(l, ".git/x.md", "")?
+            put(l, "notes.txt", "")?
+            assert l.ids()? == ["bad", "city/gone", "city/watch", "moonrot", "none"]
+            assert l.entry("city/watch")? is .Some(e) && e.text == "Grey cloaks." && !e.stub
+            assert l.entry("city/gone")? is .Some(e) && e.title == "The Gone" && e.stub && e.bad_lines == 1
+            assert l.entry("nowhere")? is .None && l.entry("../lore/moonrot")? is .None
+            let found = [p.text.clone() for p in l.problems()?]
+            assert found.len() == 5
+            for (i, part) in [(0u64, "City.md: the name is no entry ID"), (1, "bad.md: frontmatter: unknown field `tags`"), (2, "gone.ledger.jsonl: 1 lines are not"), (3, "none.md: the frontmatter has no title"), (4, "city/watch, moonrot all go by \"rot\": ")] { assert found[i].contains(part) }
+        }?
+    }
+}
+
+test "lines are appended after one cut short, and committed as the companion's when the lore is a repository" {
+    provide { std.sys.Host, clanka.core.Now.Ticks, clanka.core.Seeds.Live } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let l = Lore { dir: dir.clone(), tokens: TOKENS }
+            put(l, "moonrot.md", MOONROT)?
+            put(l, "moonrot.ledger.jsonl", said(1, .Note, "w", "one").encode())?
+            let _ = git(dir, ["init", "-q"])?
+            // Neither the user's name nor their unsaved work is the companion's.
+            l.append("moonrot", [said(2, .Deed, NOVA, "two")], .Some(("Nova", NOVA)))?
+            assert git(dir, ["log", "--format=%an <%ae> %cn %s", "--name-only"])? == "Nova <$NOVA@clanka.invalid> Nova moonrot: lines\n\nmoonrot.ledger.jsonl\n"
+
+            assert l.strike("moonrot", "00000001")?.text == "one"
+            assert l.entry("moonrot")? is .Some(e) && e.bad_lines == 0 && e.lines.len() == 3 && [s.text.clone() for s in e.view().lines] == ["two"]
+            assert (try l.strike("moonrot", "ffff")) is .Err(_) && (try l.strike("nowhere", "00000001")) is .Err(_)
+        }?
+    }
+}
+
+test "an entry is started once, under a stub's own name, and written only when it parses" {
+    provide { std.sys.Host, clanka.core.Now.Ticks, clanka.core.Seeds.Live } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let l = Lore { dir: std.path.join(dir, "new/lore"), tokens: TOKENS }
+            put(l, "city/gone.ledger.jsonl", Line { text: "The \"Gone\"", ..said(1, .Stub, "w", "") }.encode())?
+            assert !l.has_git() && l.start("city/gone", .None)? && l.start("city/old-mill", .None)? && l.start("mill", .Some("Mill"))? && l.has_git()
+            for (id, title) in [("city/gone", "The \"Gone\""), ("city/old-mill", "old mill"), ("mill", "Mill")] { assert l.entry(id)? is .Some(e) && e.title == title && !e.stub }
+            assert (try l.start("mill", .Some("Again"))) is .Err(e) && e.message().contains("lore edit mill")
+            assert (try l.start("Mill", .None)) is .Err(_) && (try l.write("../x", MOONROT)) is .Err(_) && (try l.file("../lore/mill")) is .Err(_)
+
+            // Git commits nothing for a person it has no name for.
+            let _ = git(l.dir, ["config", "user.name", "Sam"])?
+            let _ = git(l.dir, ["config", "user.email", "sam@example.com"])?
+            l.write("mill", MOONROT)?
+            assert (try l.write("mill", "no frontmatter")) is .Err(_) && l.file("mill")? == .Some(MOONROT)
+            assert git(l.dir, ["log", "--format=%an %s", "--name-only", "-n", "1"])? == "Sam mill: text\n\nmill.md\n"
+            // One that doesn't parse can still be read, to be mended.
+            put(l, "mill.md", "+++\nbroken")?
+            assert l.file("mill")? == .Some("+++\nbroken") && (try l.entry("mill")) is .Err(e) && e.message().contains("mill.md: ")
+        }?
+    }
+}
+
+test "everything one companion added since a time is struck, what a digest folded with it" {
+    provide { std.sys.Host, clanka.core.Now.Ticks, clanka.core.Seeds.Live } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let l = Lore { dir: dir.clone(), tokens: TOKENS }
+            put(l, "moonrot.md", MOONROT)?
+            put(l, "mill.md", MOONROT.replace("rot", "mill"))?
+            l.append("moonrot", [said(1, .Note, "w", "before"), said(2, .Deed, "w", "folded"), said(3, .Note, "n", "another's"), said(4, .Digest, "w", "all of it"), said(5, .Note, "w", "after")], .None)?
+            l.append("mill", [said(6, .Note, "w", "elsewhere")], .None)?
+            assert l.strike_by("w", 2, true)? == 4 && l.strike_by("w", 2, false)? == 4
+            assert l.entry("moonrot")? is .Some(e) && [s.text.clone() for s in e.view().lines] == ["another's", "before"] && e.view().digest is .None
+            assert l.entry("mill")? is .Some(m) && m.view().lines.is_empty()
+            assert l.strike_by("w", 2, false)? == 0
+        }?
+    }
+}

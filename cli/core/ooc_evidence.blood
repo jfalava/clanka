@@ -1,0 +1,247 @@
+namespace clanka.core.ooc
+
+// What the model out of character is told, and the one tool it has then: the
+// evidence of what it was given, read here, and a proposal to file. It never
+// sees a trait's value.
+
+pub const TOOL: str = "clanka_ooc"
+
+/// What each trait a proposal may move does.
+const TRAITS: str = """
+- contrariness (0 to 1): how often it pushes back; 0.5 argues sometimes, 0.8 is a handful.
+- persistence (0 to 1): 0 forgets and forgives; 1 chases unresolved things hardest and longest.
+- time_sense (on or off): time away shifts its warmth, warmer after a good parting, cooler after a bad one.
+- recall_window (1 to 5): how many of the user's recent messages are used to search memory.
+- drift (0 to 1): how much memories blur while it sleeps; 0 is a tape recorder.
+- tired_at and sleep_at (0 to 1, tired_at below sleep_at): how much of the conversation's room it fills before it gets tired, then asks to sleep.
+- pushback_window (turns): how many turns its pushback budget is counted over.
+"""
+
+/// What the model is told on its first message out of character, after the
+/// persona it still has above.
+pub fn framing(name: str) -> str {
+    """
+    OUT OF CHARACTER. The user typed /ooc: the roleplay is stopped and memory is frozen. Until they end this, nothing said here is remembered, and you are not $name. You are the model that plays $name, talking with the user, as yourself, about how the roleplay went: what you were given, why the replies came out as they did, and what to change in the memory, the persona or the way they talk to $name. Answer as the model, in plain words, never in $name's voice, even though $name's persona is still above.
+
+    You cannot see your own reasons for what you wrote, only what you were given. So when asked why, point at it: the memory, mood or note that was in your context (by number: "memory #12 was in my context"), what the user had just said, and the lines of the persona that pull that way. Memory is written after each reply, so what a turn wrote was never in context for that reply, only for later ones: check which turn each write came after before you blame it. If nothing in your context explains a reply, say so instead of making a reason up.
+
+    The $TOOL tool reads the evidence; use it before you answer anything you would otherwise guess. Its actions:
+    - conversation: the conversation, every turn numbered, turns a rewind hid included, and what memory wrote from it: memories, mood, notes.
+    - memory (memory: a number): one memory, its history and the turns it was written from.
+    - recall (query): searches memory as $name would.
+    - soul: the persona as written, with the notes in it, and what each trait does. You never see the trait values.
+    - lore (entry, optional): every lore entry with its title and whether $name may read it, or one entry whole, its ledger and struck lines included.
+    - dreams (dream, optional): the dreams, or one dream's transcript.
+    - proposals: what you proposed so far, and what the user applied.
+    - propose (change, reason): files a change for the user to apply.
+
+    The user has commands of their own, which you can suggest but never run. /ooc rewind <n> takes their last n exchanges out of the conversation and rolls back everything memory wrote from them, mood and notes included; a seared memory stays until a proposal deletes it. When a message went wrong (a typo, an autocorrect, a line they didn't mean), suggest a rewind instead of patching memories one by one: mood and notes can't be proposed, and only a rewind resets them. /ooc resume goes back to the roleplay in a new chat, /ooc sleep goes back and sleeps on the conversation, and /ooc discard throws the conversation away. Nothing said here reaches the roleplay: $name never hears what the user tells you.
+
+    A proposal changes nothing. Only the user's own command applies it; nothing you write can, so never say a change was made or agreed to. Each needs a one-line reason, from the turns. The change is one of:
+    - {"kind": "append_memory", "type": "episode", "level": "normal", "interpretation": "...", "facts": {"name": "..."}, "cites": [12, 13]}. Types: user_fact, preference, episode, relationship, promise, opinion (with strength 0 to 1), open_thread (with urgency simmering or hot), persona_note. Levels: faint, normal, vivid, seared. Facts must be said word for word in the turns it cites; with none cited, it has no facts.
+    - {"kind": "rewrite_memory", "memory": 12, "interpretation": "...", "level": "faint"}, either or both.
+    - {"kind": "delete_memory", "memory": 12}
+    - {"kind": "resolve_thread", "memory": 12} or {"kind": "reopen_thread", "memory": 12}
+    - {"kind": "section", "section": "about_user" or "relationship", "content": "..."}: the whole new text.
+    - {"kind": "soul_body", "body": "..."}: the whole new persona, everything after the frontmatter. Keep the notes in it unless they are wrong.
+    - {"kind": "trait", "name": "persistence", "direction": "raise" or "lower"}: say which way from what the turns show; the user picks the value. time_sense takes "value": true or false instead.
+
+    The traits:
+    $TRAITS
+
+    Lore, and whether $name's dreams are its own, are the user's to change, never yours to propose; say so if you think they should change. If lore entries are broken or contradict each other, name them and quote the lines that clash: it may be intentional.
+
+    Every tool but clanka's is off, and the files and git are the user's.
+    """
+}
+
+/// What every later message out of character is told, so that the persona above
+/// doesn't take over again. The user's commands never reach the model, which
+/// would otherwise call an applied proposal pending.
+pub fn reminder(name: str, proposals: Vec<clanka.core.Proposal>) -> str {
+    let out = "Still out of character: answer as the model that plays $name, from the evidence, not as $name."
+    let applied = std.text.join(["#${p.id}" for p in proposals if p.applied], ", ")
+    let waiting = std.text.join(["#${p.id}" for p in proposals if !p.applied], ", ")
+    if !applied.is_empty() { out.push(" The user applied your proposals $applied: they are in memory or the soul now.") }
+    if !waiting.is_empty() { out.push(" Not applied yet: $waiting.") }
+    out
+}
+
+/// The tool for the host to register. A host's tools are fixed when a chat
+/// starts, so the roleplay sees it too: this keeps it out of the roleplay, and
+/// it refuses outside `/ooc`. The framing tells the model the rest.
+pub fn tool() -> clanka.core.Tool {
+    clanka.core.Tool {
+        name: TOOL.clone()
+        description: "Only for out-of-character mode, which the user starts by typing /ooc. Never call it otherwise: it refuses, and does nothing."
+        parameters: r#"{"type":"object","properties":{"action":{"type":"string","enum":["conversation","memory","recall","soul","lore","dreams","proposals","propose"]},"memory":{"type":"integer","description":"memory: its number"},"query":{"type":"string","description":"recall: what to search for"},"entry":{"type":"string","description":"lore: an entry's ID"},"dream":{"type":"integer","description":"dreams: one dream's number"},"change":{"type":"object","description":"propose: the change"},"reason":{"type":"string","description":"propose: why, in a line"}},"required":["action"]}"#
+    }
+}
+
+namespace clanka.core
+
+/// Answers a call of the tool. Refused outside `/ooc`.
+pub fn Companion.ooc_call(c: Companion, given: str) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    if c.stretch()? is .None { fail Error.NotOutOfCharacter }
+    let a = arguments(Call { id: "", name: clanka.core.ooc.TOOL.clone(), arguments: given.clone() })?
+    match a.text("action", .None)? {
+        "conversation" => c.shown_conversation()?
+        "memory" => c.shown_memory(a.whole("memory")? ?? fail invalid("memory needs a number"))?
+        "recall" => {
+            let query = a.text_if_any("query")? ?? ""
+            if clanka.core.text.is_blank(query) { fail invalid("recall needs a query") }
+            let found = [r.memory.clone() for r in c.recall(query, c.ranking)?]
+            if found.is_empty() { "Nothing comes up." } else { listed(found, .Some(Now.ms())) }
+        }
+        "soul" => c.shown_soul()?
+        "lore" => {
+            let entry = a.text_if_any("entry")? ?? ""
+            if clanka.core.text.is_blank(entry) { c.shown_lore()? } else { c.shown_entry(entry)? }
+        }
+        "dreams" => if a.whole("dream")? is .Some(dream) { c.shown_dream(dream)? } else { c.shown_dreams()? }
+        "proposals" => {
+            let all = c.proposals()?
+            if all.is_empty() { return "No proposals yet." }
+            std.text.join(["${p.id}: ${p.change.describe()} (${if p.applied { "applied" } else { "not applied" }}). Why: ${p.reason}" for p in all], "\n")
+        }
+        "propose" => {
+            let change = change_of(a.part("change")? ?? fail invalid("propose needs a change"))?
+            let p = c.propose(change, a.text_if_any("reason")? ?? "")?
+            "Filed as proposal ${p.id}: ${p.change.describe()}. Nothing changes unless the user types `/ooc apply ${p.id}`; don't say it changed."
+        }
+        other => fail invalid("there is no action ${std.json.encode(other)}")
+    }
+}
+
+/// The conversation going on, or the last one: every turn numbered, and what
+/// memory wrote while it went on. Memory is written after each reply, so each
+/// write says which turn it came after, or a reply is blamed on a memory that
+/// didn't exist yet.
+priv fn Companion.shown_conversation(c: Companion) -> str needs { Now, std.sys.Fs } fails { Error } {
+    let last: Option<i64> = c.conversation()?
+    if last is .None { if row(c.db, "SELECT max(session_id) FROM turns", [])? is .Some(r) { last = opt_int(r, 0)? } }
+    let session = last ?? return "Nothing has been said to this companion yet."
+    let s = row(c.db, "SELECT started_at, ended_at, dream FROM sessions WHERE id = ?", [.Int(session)])? ?? return "Nothing has been said to this companion yet."
+    let started = int(s, 0)?
+    let out: Vec<str> = ["${if int(s, 2)? != 0 { "Dream" } else { "Conversation" }} $session, begun ${clanka.when.date(started)}${if s.is_null(1) { ", going on" } else { ", over" }}.", c.transcript(session)?]
+
+    let writes: Vec<str> = []
+    let touched: Vec<i64> = []
+    for w in c.writes(started)? {
+        if w.target == "memory" { if w.target_id is .Some(id) { if !touched.contains(id) { touched.push(id) } } }
+        if w.actor == "doctor" || (w.actor == "ooc" && w.target == "companion") { continue }
+        writes.push("- ${c.after(session, w.created_at)?}: ${w.actor} ${w.action} ${w.target}${if w.target_id is .Some(id) { " #$id" } else { "" }} ${w.payload}")
+    }
+    out.push(if writes.is_empty() { "Memory wrote nothing since it began." } else {
+        "What memory wrote since it began, oldest first, each with the turn it came after. A write after #6 was in your context from the reply after #7 on, never for #6 or earlier:\n${std.text.join(writes, "\n")}"
+    })
+
+    touched.sort()
+    let memories: Vec<Memory> = []
+    // One that is gone since is only in the list above.
+    for id in touched { if (try c.memory(id)) is .Ok(m) { memories.push(m.clone()) } }
+    if !memories.is_empty() { out.push("Those memories as they are now:\n${listed(memories, .Some(Now.ms()))}") }
+
+    let moods: Vec<str> = []
+    for r in rows(c.db, "SELECT valence, energy, warmth, cause, created_at FROM mood_states WHERE created_at >= ? ORDER BY id", [.Int(started)])? {
+        moods.push("- ${c.after(session, int(r, 4)?)?}: valence ${signed(real(r, 0)?)}, energy ${signed(real(r, 1)?)}, warmth ${signed(real(r, 2)?)}: ${text(r, 3)?}")
+    }
+    if !moods.is_empty() { out.push("Moods set since it began:\n${std.text.join(moods, "\n")}") }
+
+    let notes: Vec<str> = []
+    for r in rows(c.db, "SELECT turn_id, note FROM turn_notes WHERE created_at >= ? ORDER BY id", [.Int(started)])? { notes.push("- after #${int(r, 0)?}: ${text(r, 1)?}") }
+    if !notes.is_empty() { out.push("Notes for the next reply:\n${std.text.join(notes, "\n")}") }
+    std.text.join(out, "\n\n")
+}
+
+/// The turn of a session that something came after.
+priv fn Companion.after(c: Companion, session: i64, at: i64) -> str needs { std.sys.Fs } fails { Error } {
+    if row(c.db, "SELECT max(id) FROM turns WHERE session_id = ? AND created_at <= ?", [.Int(session), .Int(at)])? is .Some(r) { if opt_int(r, 0)? is .Some(turn) { return "after #$turn" } }
+    "before the first turn"
+}
+
+/// A session's turns, numbered, hidden ones marked.
+priv fn Companion.transcript(c: Companion, session: i64) -> str needs { std.sys.Fs } fails { Error } {
+    let out: Vec<str> = []
+    for r in rows(c.db, "SELECT id, role, echo, content, id IN (SELECT turn_id FROM hidden_turns) FROM turns WHERE session_id = ? ORDER BY id", [.Int(session)])? {
+        let who = if text(r, 1)? == "companion" { c.soul.traits.name.clone() } else if int(r, 2)? != 0 { "user, an echo" } else { "user" }
+        out.push("#${int(r, 0)?} ($who${if int(r, 4)? != 0 { HIDDEN } else { "" }}) ${text(r, 3)?}")
+    }
+    if out.is_empty() { "Nothing was said in it." } else { std.text.join(out, "\n") }
+}
+
+const HIDDEN: str = ", hidden by a rewind"
+
+/// One memory, its history and the turns it was written from.
+priv fn Companion.shown_memory(c: Companion, id: i64) -> str needs { Now, std.sys.Fs } fails { Error } {
+    let m = c.memory(id)?
+    let out: Vec<str> = [listing(m, .Some(Now.ms()))]
+    if m.superseded_by is .Some(newer) { out.push("Superseded by #$newer.") }
+    out.push("Its history, oldest first:\n${std.text.join(["- ${clanka.when.date(v.created_at)} (${v.reason}, ${v.level}): ${v.interpretation}" for v in c.memory_versions(id)?], "\n")}")
+    let sources = ["#${t.id} (${t.speaker}${if t.hidden { HIDDEN } else { "" }}) ${t.content}" for t in c.source_turns(id)?]
+    out.push(if sources.is_empty() { "It cites no turns." } else { "Written from:\n${std.text.join(sources, "\n")}" })
+    std.text.join(out, "\n\n")
+}
+
+/// The persona as written, with the notes no model sees in the roleplay.
+priv fn Companion.shown_soul(c: Companion) -> str needs { std.sys.Fs } fails { Error } {
+    let body = c.soul.body.clone()
+    if c.soul_path is .Some(path) {
+        let whole = try { std.sys.Fs.read_text(path)? } catch {
+            std.sys.IoError { kind, .. } => fail Error.Io { path: path.clone(), why: kind.message() }
+            std.Malformed { .. } => fail Error.Io { path: path.clone(), why: "it is not valid UTF-8" }
+        }
+        if whole.starts_with("+++") { if clanka.core.text.frontmatter(whole.replace("\r\n", "\n")) is .Some((_, written)) { body = written.clone() } }
+    }
+    "The persona as written, its notes (<!-- -->, which no model sees in the roleplay) included:\n\n${clanka.core.text.trim(body)}\n\nThe traits that set how ${c.soul.traits.name} behaves, whose values only the user sees:\n${clanka.core.ooc.TRAITS}"
+}
+
+/// Every lore entry, whether the companion may read it or not.
+priv fn Companion.shown_lore(c: Companion) -> str needs { std.sys.Fs } fails { Error } {
+    let .Some(lore) = c.lore else { return "No lore is set up here." }
+    let out: Vec<str> = []
+    for id in lore.ids()? {
+        match try lore.entry(id) {
+            .Ok(.Some(e)) => out.push("$id: ${e.title}${if e.stub { ", a stub" } else { "" }} (${c.soul.traits.name} ${if c.may_read(id)? { "may read" } else { "may not read" }}; ${e.lines.len()} ledger lines)")
+            .Ok(.None) => {}
+            .Err(e) => out.push("$id: broken: ${e.message()}")
+        }
+    }
+    if out.is_empty() { "The lore has no entries." } else { std.text.join(out, "\n") }
+}
+
+/// One entry whole, with its ledger and the lines struck from it.
+priv fn Companion.shown_entry(c: Companion, id: str) -> str needs { std.sys.Fs } fails { Error } {
+    let .Some(lore) = c.lore else { return "No lore is set up here." }
+    let e = lore.entry(id)? ?? fail Error.Lore("there is no entry $id")
+    let struck: Vec<str> = []
+    for l in e.lines { if l.kind == .Strike || l.kind == .Retract { if l.line is .Some(target) { struck.push(target.clone()) } } }
+    let ledger = ["[${l.short()}] ${l.kind.text()} by ${if l.by == clanka.core.lore.USER { "the user" } else { l.name }}${if l.provenance is .Some(p) { ", ${p.text()}" } else { "" }}, ${clanka.when.date(l.at)}${if struck.contains(l.id) { " (struck)" } else { "" }}: ${l.text}" for l in e.lines]
+    """
+    # ${e.title}
+    aliases: ${std.text.join(e.aliases, ", ")}
+    opens: ${std.text.join(e.opens, ", ")}
+    sealed: ${e.sealed}
+    ${c.soul.traits.name} ${if c.may_read(e.id)? { "may read it" } else { "may not read it" }}.
+
+    ${clanka.core.text.trim(e.text)}
+
+    Ledger, oldest first:
+    ${if ledger.is_empty() { "(empty)" } else { std.text.join(ledger, "\n") }}${if e.bad_lines > 0 { "\n${e.bad_lines} ledger lines are broken and skipped." } else { "" }}
+    """
+}
+
+priv fn Companion.shown_dreams(c: Companion) -> str needs { std.sys.Fs } fails { Error } {
+    let out: Vec<str> = []
+    for r in rows(c.db, "SELECT id, started_at, ended_at, ended_by, (SELECT count(*) FROM turns WHERE session_id = sessions.id) FROM sessions WHERE dream = 1 ORDER BY id DESC LIMIT 30", [])? {
+        let how = if r.is_null(2) { "going on" } else if r.is_null(3) { "dropped" } else { "woke" }
+        out.push("Dream ${int(r, 0)?}: ${clanka.when.date(int(r, 1)?)}, ${int(r, 4)?} turns, $how")
+    }
+    if out.is_empty() { "No dreams yet." } else { "The last dreams, newest first:\n${std.text.join(out, "\n")}" }
+}
+
+priv fn Companion.shown_dream(c: Companion, id: i64) -> str needs { std.sys.Fs } fails { Error } {
+    let r = row(c.db, "SELECT dream FROM sessions WHERE id = ?", [.Int(id)])? ?? fail invalid("there is no dream $id")
+    if int(r, 0)? == 0 { fail invalid("$id is a conversation, not a dream") }
+    c.transcript(id)?
+}

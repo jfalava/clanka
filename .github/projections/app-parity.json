@@ -9,7 +9,7 @@
   },
   "execution": {
     "determinism": "pure",
-    "scope": ["crates/protocol/src/lib.rs", "crates/cli/src/main.rs"]
+    "scope": ["crates/protocol/src/lib.rs", "cli/rpc_tests.blood"]
   },
   "renderer": "architecture",
   "presentation": {

@@ -1,6 +1,5 @@
 //! What the methods answer with: a companion's memory as `clanka rpc` sends
-//! it. The shapes are the core's own (`clanka-core`), which `clanka rpc`
-//! converts through JSON; a test in the CLI fails when the two drift apart.
+//! it. `cli/wire.blood` has the same shapes: change both.
 //! Times are milliseconds since the epoch.
 
 use serde::{Deserialize, Serialize};
@@ -452,7 +451,7 @@ pub struct Imported {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Check {
-    /// It opened: the key fits and the copy is whole.
+    /// It opened: the copy is whole.
     Opened,
     /// It was not opened, e.g. the embedding model is not here.
     Unchecked { why: String },
@@ -466,7 +465,7 @@ pub enum Check {
 pub struct ExportRemoved {
     pub left: Vec<String>,
     /// The snapshot the export's database was kept as, when the companion is
-    /// set up on this machine and its key opens it.
+    /// set up on this machine.
     pub kept: Option<Snapshot>,
 }
 

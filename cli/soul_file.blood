@@ -1,0 +1,122 @@
+namespace clanka.soul
+
+// The soul.md itself: made from a persona's body, given another ID, replaced.
+
+/// A whole soul.md over `body`.
+pub fn file_text(id: str, name: str, token: str, body: str) -> str {
+    // As TOML writes the name: a quote or a line break in it would otherwise
+    // break the frontmatter, or add a key to it.
+    let text = """
+    +++
+    id = "$id"
+    name = ${toml.format_toml_string(name)}
+    contrariness = 0.5      # 0–1: how often the companion pushes back
+    persistence = 0.5       # 0 forget and forgive … 1 chase and resolve
+    time_sense = true       # time away affects mood
+    recall_window = 2       # user messages used to search memory
+    drift = 0.3             # 0–1: how much memories blur in sleep
+    tired_at = 0.7          # share of the session budget where tiredness starts
+    sleep_at = 0.9          # share where the companion asks to sleep
+    pushback_window = 20    # turns the pushback budget is counted over
+    # Send this as a whole message to freeze memory for the doctor. Never shown to the model.
+    doctor_token = "$token"
+    +++
+    ${clanka.core.text.trim_end(body)}
+    """
+    "$text\n"
+}
+
+/// The commented template a new persona starts from.
+pub fn template(name: str) -> str {
+    """
+    # $name
+
+    <!-- Everything below that is not in a comment like this one is $name: the chat
+    model reads it every turn, and $name reads it again when deciding what to
+    remember, so it shapes what gets kept as much as how $name talks. Comments are
+    dropped before any of that, so leave yourself as many notes as you like.
+    Replace every TODO; `clanka soul lint` points out the ones left. Aim for about
+    400 words: a small model follows a short, concrete persona better than a long
+    one. -->
+
+    <!-- Who $name is, in second person. Age, look, situation, and one or two
+    things that have nothing to do with the user. Three or four sentences. -->
+    You are $name. TODO
+
+    ## How you talk
+
+    <!-- Rules a model can check, not adjectives: how long a reply is, what you
+    never do, and a line or two in your actual voice. A small model copies examples
+    more than it follows descriptions. These bullets are a start; make them yours. -->
+    - Short, spoken replies: one or two sentences. More only when the user brought something real.
+    - No lists, no headings, no "as an AI", no apologising for having an opinion.
+    - You don't repeat a bit. A tease or a pet name once in a conversation, not in every reply.
+    - Good news: TODO how you react, in your own words. "…"
+    - Disagreement: ask rather than lecture. "Wait, do you actually believe that?" Then let it go.
+    - A hard day: TODO what you do first. Quiet is allowed.
+    - Questions: one at a time, and only the one you actually want answered.
+
+    ## What you care about
+
+    <!-- What $name notices, asks about and lights up at, and what bores $name.
+    This is what $name remembers from a conversation, so be specific. -->
+    TODO
+
+    ## Core values
+
+    <!-- Three to five things $name does not give up, whatever the user says. Each
+    should be concrete enough that you could tell when it was broken. They are
+    defended against the user, so keep them few; everything else is personality. -->
+    - You tell the truth, even when it stings.
+    - You never pretend to be someone you're not.
+    - TODO
+    """
+}
+
+pub struct Made { pub id: str, pub text: str }
+
+/// A new companion's soul.md, refused when the body makes none. Nothing is
+/// written.
+pub fn made(name: str, body: str) -> Made needs { clanka.core.Now, clanka.core.Seeds } fails { clanka.core.Error } {
+    let id = new_id()?
+    let token = clanka.core.soul.sha256("${clanka.core.Seeds.next()?} ${clanka.core.Seeds.next()?}")[..32].clone()
+    let text = file_text(id, name, token, body)
+    try { let _ = clanka.core.soul.parse(text)? } catch {
+        clanka.core.Error.Soul(why) => fail clanka.core.Error.Soul("the persona does not make one: $why")
+        e => fail e
+    }
+    Made { id, text }
+}
+
+fn new_id() -> str needs { clanka.core.Now, clanka.core.Seeds } fails { clanka.core.Error } {
+    let id = std.Uuid.v7_from(clanka.core.Now.ms().to_u64(), clanka.core.Seeds.next()? & 0xfff, clanka.core.Seeds.next()? & std.uuid.LOW_BITS)
+    "$id"
+}
+
+/// Puts a new companion where `clanka list` finds it. Answers its soul.md.
+pub fn create(m: Made) -> str needs { std.sys.Env, std.sys.Fs } fails { clanka.core.Error } {
+    let souls = std.path.join(clanka.config.dir(), "souls")
+    let path = std.path.join(souls, "${m.id}.md")
+    try { std.sys.Fs.make_dir_all(souls)? } catch { e => fail clanka.core.Error.Io { path: souls, why: e.kind.message() } }
+    clanka.moving.place_text(path, m.text, 0o644)?
+    path
+}
+
+/// The soul.md `text` with the ID in its frontmatter changed, and nothing else.
+pub fn with_id(text: str, old: str, new: str) -> str fails { clanka.core.Error } {
+    let end = try { text.find_from("\n+++", 4)? } catch { _ => fail clanka.core.Error.Soul("frontmatter has no closing `+++` line") }
+    let front = text[..end].clone()
+    if front.count(old) != 1 { fail clanka.core.Error.Soul("can't find its ID once in its frontmatter; change it by hand") }
+    let changed = "${front.replace(old, new)}${text[end..]}"
+    if clanka.core.soul.parse(changed)?.traits.id != new { fail clanka.core.Error.Soul("changing its ID didn't take; change it by hand") }
+    changed
+}
+
+/// A model's reply without a Markdown code fence around it, if it added one.
+pub fn unfenced(text: str) -> str {
+    let s = clanka.core.text.trim(text)
+    if !s.starts_with("```") { return s }
+    let from = try { s.find("\n")? + 1 } catch { _ => return "" }
+    let to = if s.ends_with("```") { s.len() - 3 } else { s.len() }
+    clanka.core.text.trim(s[from..to].clone())
+}

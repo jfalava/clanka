@@ -1,0 +1,59 @@
+namespace clanka
+
+// What every command shares.
+
+pub fn quoted(text: str) -> str { std.json.encode(text) }
+
+pub fn read_file(path: str) -> str needs { std.sys.Fs } fails { clanka.Failed } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { kind, .. } => fail clanka.failed("reading $path: ${kind.message()}")
+        std.Malformed { .. } => fail clanka.failed("reading $path: it is not UTF-8")
+    }
+}
+
+const STDIN_LIMIT: u64 = 67_108_864
+
+pub fn read_stdin() -> str needs { std.sys.Stdio } fails { clanka.Failed } {
+    try { std.sys.Stdio.read_all_bytes(STDIN_LIMIT)?.to_str()? } catch {
+        std.sys.IoError { kind, .. } => fail clanka.failed("reading stdin: ${kind.message()}")
+        std.Malformed { .. } => fail clanka.failed("stdin is not UTF-8")
+    }
+}
+
+/// `path` with this directory before it.
+pub fn absolute(path: str) -> str needs { std.sys.Fs } fails { clanka.Failed } {
+    if path.starts_with("/") { return path.clone() }
+    let here = try { std.path.resolve(".")? } catch {
+        std.sys.IoError { kind, .. } => fail clanka.failed("finding this directory: ${kind.message()}")
+    }
+    std.path.join(here, path)
+}
+
+/// The time of day: `Clock.now` counts from no date.
+pub fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+pub fn since(text: str) -> i64 needs { std.sys.Clock } fails { clanka.Failed } {
+    try { clanka.when.parse(text, now_ms())? } catch { e => fail clanka.failed(e.message()) }
+}
+
+pub fn fixed(x: f64, decimals: u64) -> str { std.text.fmt_f64_fixed_ties_even(x, decimals) }
+
+/// With its sign, as `{:+.1}` prints it.
+pub fn signed(x: f64) -> str { if x < 0.0 { fixed(x, 1) } else { "+${fixed(x, 1)}" } }
+
+pub fn shortest(x: f64) -> str {
+    let s = ""
+    std.text.push_f64_shortest_compact(mut s, x)
+    s
+}
+
+pub fn mb(bytes: u64) -> str { fixed(bytes.to_f64() / 1_048_576.0, 1) }
+
+pub fn numbered(ids: Vec<i64>) -> str {
+    let each: Vec<str> = []
+    for id in ids { each.push("#$id") }
+    std.text.join(each, ", ")
+}
+
+/// JSON as a person reads it, two spaces a level.
+pub fn pretty(json: str) -> str { std.json.format_pretty(json) ?? json.clone() }

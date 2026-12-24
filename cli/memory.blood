@@ -1,0 +1,124 @@
+namespace clanka.memory
+
+/// Every soul.md in the config directory, by path.
+pub fn souls() -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { clanka.Failed } {
+    let dir = std.path.join(clanka.config.dir(), "souls")
+    let files = try { std.sys.Fs.list(dir)? } catch {
+        e => if e.kind is .NotFound { [] } else { fail clanka.failed("reading $dir: ${e.kind.message()}") }
+    }
+    let out = [std.path.join(dir, file.name) for file in files if file.name.ends_with(".md") && file.name != ".md"]
+    out.sort()
+    out
+}
+
+/// Every soul.md, whose it is and how big its memory. Opens no database.
+pub fn listed() -> Vec<clanka.wire.Listed> needs { std.sys.Env, std.sys.Fs } fails { clanka.Failed } {
+    let out: Vec<clanka.wire.Listed> = []
+    for path in souls()? {
+        let loaded = try clanka.core.soul.load(path)
+        out.push(match loaded {
+            .Err(e) => clanka.wire.Listed { soul: path.clone(), error: .Some(e.message()) }
+            .Ok(soul) => {
+                let db = try std.sys.Fs.stat(std.path.join(clanka.config.data(), "${soul.traits.id}.db"))
+                clanka.wire.Listed { soul: path.clone(), id: .Some(soul.traits.id.clone()), name: .Some(soul.traits.name.clone()), db_bytes: if db is .Ok(file) { .Some(file.len) } else { .None } }
+            }
+        })
+    }
+    out
+}
+
+pub fn list(mut t: clanka.term.Term) needs { clanka.term.Machine } fails { clanka.Failed } {
+    let all = listed()?
+    if all.is_empty() {
+        t.print("No companions in ${clanka.config.dir()}/souls. Make one with `clanka init <name>`.")
+    }
+    for one in all {
+        if one.error is .Some(why) {
+            t.print("?  ${one.soul}\n   does not load: $why")
+            continue
+        }
+        let memory = if one.db_bytes is .Some(bytes) { "${clanka.mb(bytes)} MB of memory" } else { "never opened" }
+        t.print("${one.name ?? ""}  ${one.soul}\n   ${one.id ?? ""}, $memory")
+    }
+}
+
+pub fn memories(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
+    let c = clanka.opened(soul)?
+    defer clanka.core.Companion.close(move c)
+    let said = clanka.done(try shown(c))?
+    for line in said { t.print(line) }
+}
+
+/// The companion's state and what it remembers, as `clanka memories` prints it.
+pub fn shown(c: clanka.core.Companion) -> Vec<str> needs { std.sys.Fs } fails { clanka.core.Error } {
+    let out: Vec<str> = []
+    if c.is_out_of_character()? {
+        out.push("Out of character in a Hermes chat (/ooc): memory is frozen until `/ooc resume`, `sleep` or `discard` there.")
+    }
+    if c.mood()? is .Some(m) {
+        out.push("Mood: valence ${clanka.signed(m.valence)}, energy ${clanka.signed(m.energy)}, warmth ${clanka.signed(m.warmth)}. Why: ${m.cause}")
+    } else {
+        out.push("Mood: not set yet.")
+    }
+    if c.last_turn_note()? is .Some((_, note)) { out.push("Note for the next reply: $note") }
+    for section in [clanka.core.words.Section.AboutUser, clanka.core.words.Section.Relationship] {
+        let content = c.section(section)? ?? ""
+        if clanka.core.text.is_blank(content) { content = "(empty)" }
+        out.push("\n${section.text()}:\n$content")
+    }
+    let threads: Vec<str> = []
+    let memories: Vec<str> = []
+    for m in c.memories()? {
+        if m.superseded_by is .Some(_) { continue }
+        let day = clanka.when.date(m.created_at)
+        if m.kind == .OpenThread && m.resolved_at is .None {
+            threads.push("#${m.id} [${if m.urgency is .Some(u) { u.text() } else { "?" }}, ${m.level.text()}, $day] ${m.interpretation}")
+            continue
+        }
+        let valence = if m.valence is .Some(v) { ", ${clanka.signed(v)}" } else { "" }
+        let facts = if m.facts == "{}" { "" } else { " facts ${m.facts}" }
+        let closed = if m.resolved_at is .Some(_) { ", closed" } else { "" }
+        let dreamt = if m.dreamt { ", dreamt" } else { "" }
+        memories.push("#${m.id} [${m.kind.text()}$closed$dreamt, ${m.level.text()}$valence, $day] ${m.interpretation}$facts")
+    }
+    out.push("\nOpen threads (${threads.len()}):")
+    for line in threads { out.push(line.clone()) }
+    out.push("\nMemories (${memories.len()}):")
+    for line in memories { out.push(line.clone()) }
+    out
+}
+
+/// What a query brings up. Nothing is marked as recalled.
+pub fn recall(mut t: clanka.term.Term, soul: str, query: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
+    let c = clanka.opened(soul)?
+    defer clanka.core.Companion.close(move c)
+    let found = clanka.done(try c.search(query, c.ranking))?
+    for r in found {
+        t.print("${clanka.fixed(r.relevance, 2)} relevance, ${clanka.fixed(r.score, 2)} score  #${r.memory.id} [${r.memory.kind.text()}, ${r.memory.level.text()}] ${r.memory.interpretation}")
+    }
+    t.print("${found.len()} of at most ${c.ranking.limit} memories (min_relevance ${clanka.shortest(c.ranking.min_relevance)}, min_score ${clanka.shortest(c.ranking.min_score)}).")
+}
+
+pub fn tics(mut t: clanka.term.Term, files: Vec<str>, json: bool) needs { clanka.term.Machine } fails { clanka.Failed } {
+    let replies: Vec<ReplyTics> = []
+    if files.is_empty() { replies.push(tics_of("-", clanka.read_stdin()?)) }
+    for file in files { replies.push(tics_of(file, clanka.read_file(file)?)) }
+    if json { return t.print(clanka.pretty(std.json.encode(replies))) }
+    let total: u64 = 0
+    let with: u64 = 0
+    for r in replies {
+        for tic in r.tics { t.print("${r.reply}: ${tic.kind}: \"${tic.quote}\"") }
+        total += r.tics.len()
+        if !r.tics.is_empty() { with += 1 }
+    }
+    t.print("$total tics in $with of ${replies.len()} replies")
+}
+
+@derive(std.Json)
+priv struct NamedTic { kind: str, quote: str }
+@derive(std.Json)
+priv struct ReplyTics { reply: str, tics: Vec<NamedTic> }
+
+priv fn tics_of(reply: str, text: str) -> ReplyTics {
+    ReplyTics { reply: reply.clone(), tics: [NamedTic { kind: tic.kind.name(), quote: tic.quote.clone() } for tic in clanka.core.tics.in_prose(text)] }
+}

@@ -1,0 +1,25 @@
+namespace clanka.core.file
+
+test "a replaced file keeps its permissions, a link to it stays one, and one that is not there is made" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let file = std.path.join(dir, "real.md")
+            let link = std.path.join(dir, "link.md")
+            std.sys.write_text(file, "old and longer")?
+            {
+                let fd = std.sys.Fs.open(file, .ReadWrite)?
+                defer std.sys.close_quiet(move fd)
+                std.sys.set_file_mode(fd, 0o600)?
+            }
+            std.sys.Fs.symlink(file, link)?
+            replace(link, "new")?
+            assert std.sys.Fs.read_text(file)? == "new" && std.sys.Fs.stat(file)?.mode.to_u32() & 0o777 == 0o600
+            assert std.sys.Fs.lstat(link)?.kind is .Symlink
+            let new = std.path.join(dir, "new.md")
+            replace(new, "first")?
+            assert std.sys.Fs.read_text(new)? == "first" && std.sys.Fs.stat(new)?.mode.to_u32() & 0o777 == 0o644
+            // Nothing it wrote on the way is left behind.
+            assert std.sys.Fs.list(dir)?.len() == 3
+        }?
+    }
+}

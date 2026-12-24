@@ -1,0 +1,417 @@
+namespace clanka.wire
+
+// The messages of `clanka rpc`, as crates/protocol/src/model.rs has them: what
+// it takes from the app and answers it with. The app refuses a field it doesn't
+// know. Those that are types of `clanka.core` are not here. Raise PROTOCOL with that crate's.
+
+pub const PROTOCOL: u32 = 4
+
+/// `hello`, answered.
+@derive(std.Json)
+pub struct Hello { pub protocol: u32, pub clanka: str, pub os: str, pub arch: str, pub hermes: bool }
+
+@derive(std.Json)
+pub struct Listed {
+    pub soul: str
+    pub id: Option<str> = .None
+    pub name: Option<str> = .None
+    pub db_bytes: Option<u64> = .None
+    pub error: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct Of { pub companion: str }
+@derive(std.Json)
+pub struct OfMemory { pub companion: str, pub memory: i64 }
+@derive(std.Json)
+pub struct OfMemories { pub companion: str, pub ids: Vec<i64> }
+@derive(std.Json)
+pub struct Query { pub companion: str, pub query: str }
+@derive(std.Json)
+pub struct Since { pub companion: str, pub since: Option<i64> = .None }
+@derive(std.Json)
+pub struct RollbackTo { pub companion: str, pub to: i64 }
+@derive(std.Json)
+pub struct RollbackOrder { pub companion: str, pub to: i64, pub seen: i64 }
+@derive(std.Json)
+pub struct OfSnapshot { pub companion: str, pub snapshot: str }
+
+@derive(std.Json)
+pub struct SectionHistory { pub name: str, pub versions: Vec<clanka.core.SectionVersion> }
+
+@derive(std.Json)
+pub struct Overview {
+    pub id: str
+    pub name: str
+    pub soul: str
+    pub frozen: bool
+    pub ooc: bool
+    pub archived: bool
+    pub persona_changed: bool
+    pub session: str
+    pub nights_waiting: u64
+    pub mood: Option<clanka.core.Mood>
+    pub note: Option<str>
+    pub sections: Vec<SectionHistory>
+    pub model: Option<str>
+}
+
+@derive(std.Json)
+pub struct Memory {
+    pub id: i64
+    pub kind: str
+    pub level: str
+    @std.Json(raw: true)
+    pub facts: str
+    pub interpretation: str
+    pub status: str
+    pub superseded_by: Option<i64>
+    pub occurred_at: Option<i64>
+    pub persona_hash: str
+    pub strength: Option<f64>
+    pub urgency: Option<str>
+    pub resolved_at: Option<i64>
+    pub valence: Option<f64>
+    pub dreamt: bool
+    pub recall_count: i64
+    pub last_recalled_session: Option<i64>
+    pub source_turns: Vec<i64>
+    pub created_at: i64
+    pub updated_at: i64
+}
+
+pub fn memory(m: clanka.core.Memory) -> Memory {
+    Memory {
+        id: m.id
+        kind: m.kind.text()
+        level: m.level.text()
+        facts: m.facts.clone()
+        interpretation: m.interpretation.clone()
+        status: if m.superseded_by is .Some(_) { "superseded" } else { "active" }
+        superseded_by: m.superseded_by
+        occurred_at: m.occurred_at
+        persona_hash: m.persona_hash.clone()
+        strength: m.strength
+        urgency: if m.urgency is .Some(u) { .Some(u.text()) } else { .None }
+        resolved_at: m.resolved_at
+        valence: m.valence
+        dreamt: m.dreamt
+        recall_count: m.recall_count
+        last_recalled_session: m.last_recalled_session
+        source_turns: m.turns.clone()
+        created_at: m.created_at
+        updated_at: m.updated_at
+    }
+}
+
+@derive(std.Json)
+pub struct Detail { pub versions: Vec<clanka.core.MemoryVersion>, pub turns: Vec<clanka.core.SourceTurn> }
+
+@derive(std.Json)
+pub struct Recalled { pub memory: Memory, pub relevance: f64, pub score: f64 }
+
+@derive(std.Json)
+pub struct Found { pub found: Vec<Recalled>, pub limit: u64, pub min_relevance: f64, pub min_score: f64 }
+
+@derive(std.Json)
+pub struct FactIssue { pub memory: i64, pub fact: Option<Vec<str>> }
+
+@derive(std.Json)
+pub struct Frozen { pub frozen: bool }
+@derive(std.Json)
+pub struct Ended { pub ended: str }
+
+@derive(std.Json)
+pub struct RollbackPlan { pub plan: clanka.core.Rollback, pub seen: i64 }
+
+@derive(std.Json)
+pub struct Snapshot { pub name: str, pub taken_at: i64, pub reason: str, pub bytes: u64 }
+
+pub fn snapshot(s: clanka.core.snapshot.Snapshot) -> Snapshot { Snapshot { name: s.name.clone(), taken_at: s.taken_at, reason: s.reason.text(), bytes: s.bytes } }
+
+@derive(std.Json)
+pub struct RestorePlan { pub snapshot: Snapshot, pub memories: i64, pub turns: i64, pub writes: i64 }
+
+@derive(std.Json)
+pub struct Restored { pub from: Snapshot, pub kept: Snapshot }
+
+/// What `clanka soul lint` says, and as JSON with `--json`.
+@derive(std.Json)
+pub struct Lint {
+    pub valid: bool
+    pub core_values: u64
+    pub chat_tokens: u64
+    pub memory_tokens: u64
+    pub warnings: Vec<str>
+    pub notes: Vec<str>
+}
+
+/// A file to edit, and the hash a save sends back to say what it started from.
+@derive(std.Json)
+pub struct FileText { pub path: str, pub text: str, pub hash: str }
+
+@derive(std.Json)
+pub struct SoulEdit { pub companion: str, pub text: str, pub base: str }
+@derive(std.Json)
+pub struct SoulWritten { pub hash: str, pub lint: Lint }
+
+@derive(std.Json)
+pub struct Settled { pub changed: bool }
+@derive(std.Json)
+pub struct Forked { pub archived: str, pub id: str }
+
+/// `soul.update`; `changed` is false when there was nothing to update.
+@derive(std.Json)
+pub struct Updated { pub changed: bool, pub rewritten: u64, pub model_calls: u64, pub frozen: bool }
+@derive(std.Json)
+pub struct Reread { pub rewritten: u64, pub model_calls: u64, pub refused: Vec<str> }
+
+@derive(std.Json)
+pub struct DraftOrder { pub name: str, pub brief: str, pub rounds: u64 }
+@derive(std.Json)
+pub struct Drafted { pub soul: str, pub id: str, pub rounds: u64, pub lint: Lint }
+
+@derive(std.Json)
+pub struct OfDigest { pub companion: str, pub entry: str }
+@derive(std.Json)
+pub struct Redigested { pub digest: bool }
+
+@derive(std.Json)
+pub struct NewCompanion { pub name: str, pub body: Option<str> = .None }
+@derive(std.Json)
+pub struct Created { pub soul: str, pub id: str }
+
+@derive(std.Json)
+pub struct ExportTo { pub companion: str, pub dir: str }
+/// `lore` is what its soul.md grants, which is not in the export: it is in
+/// `lore_dir` on this machine.
+@derive(std.Json)
+pub struct Exported { pub dir: str, pub name: str, pub id: str, pub lore: Vec<str>, pub lore_dir: str }
+
+@derive(std.Json)
+pub struct Directory { pub dir: str }
+/// Whether an imported companion was opened to check it.
+@derive(std.Json)
+@std.Json(tag: "state", rename_all: "snake_case")
+pub enum Check {
+    Opened
+    /// Not for a reason of its own, such as an embedding model that isn't here.
+    Unchecked { why: str }
+    /// Its vectors come from another embedding model: they are rebuilt first.
+    Reembed { stored: str }
+}
+@derive(std.Json)
+pub struct Imported {
+    pub soul: str
+    pub name: str
+    pub id: str
+    pub check: Check
+    /// Its lore grants that name no entry here, as sentences.
+    pub missing_lore: Vec<str>
+    pub lore_dir: str
+}
+
+/// `keep` has the database kept as a snapshot of a companion that is here.
+@derive(std.Json)
+pub struct RemoveExport {
+    pub dir: str
+    pub keep: bool = true
+}
+/// `left` is what else was in the directory, which then stays.
+@derive(std.Json)
+pub struct ExportRemoved { pub left: Vec<str>, pub kept: Option<Snapshot> }
+
+@derive(std.Json)
+pub struct Replies { pub replies: Vec<str> }
+@derive(std.Json)
+pub struct Tic { pub kind: str, pub quote: str }
+@derive(std.Json)
+pub struct ReplyTics { pub tics: Vec<Tic> }
+
+/// `cases` is a cases file's text.
+@derive(std.Json)
+pub struct EvalOrder { pub companion: str, pub cases: str }
+/// `rank` counts from 1, best first; none is a miss.
+@derive(std.Json)
+pub struct EvalText { pub text: str, pub rank: Option<u64> }
+@derive(std.Json)
+pub struct EvalCase { pub query: str, pub recalled: u64, pub expected: Vec<EvalText>, pub unwanted: Vec<EvalText> }
+/// `mean_rank` is the mean of 1/rank over every expected text, a miss
+/// counting 0.
+@derive(std.Json)
+pub struct EvalReport { pub cases: Vec<EvalCase>, pub found: u64, pub expected: u64, pub mean_rank: f64, pub unwanted: u64 }
+
+@derive(std.Json)
+pub struct OfEntry { pub entry: str }
+@derive(std.Json)
+pub struct NewEntry { pub entry: str, pub title: Option<str> = .None }
+@derive(std.Json)
+pub struct EntryEdit { pub entry: str, pub text: str, pub base: Option<str> = .None }
+@derive(std.Json)
+pub struct OfLine { pub entry: str, pub line: str }
+@derive(std.Json)
+pub struct StrikeBy { pub companion: str, pub since: i64, pub dry_run: bool = false }
+@derive(std.Json)
+pub struct OfNotes { pub companion: str, pub entry: Option<str> = .None }
+@derive(std.Json)
+pub struct OfNote { pub companion: str, pub note: i64 }
+
+@derive(std.Json)
+pub struct LoreListed {
+    pub id: str
+    pub title: Option<str> = .None
+    pub standing: u64 = 0
+    pub stub: bool = false
+    pub sealed: bool = false
+    pub error: Option<str> = .None
+}
+@derive(std.Json)
+pub struct LoreIndex { pub dir: str, pub entries: Vec<LoreListed>, pub unread: Vec<str> }
+
+@derive(std.Json)
+pub struct LoreLine {
+    pub id: str
+    pub short: str
+    pub kind: str
+    pub by: str
+    pub name: str
+    pub provenance: Option<str>
+    pub at: i64
+    pub text: str
+}
+
+pub fn lore_line(l: clanka.core.lore.Line) -> LoreLine {
+    LoreLine { id: l.id.clone(), short: l.short(), kind: l.kind.text(), by: l.by.clone(), name: l.name.clone(), provenance: if l.provenance is .Some(p) { .Some(p.text()) } else { .None }, at: l.at, text: l.text.clone() }
+}
+
+@derive(std.Json)
+pub struct Anchored { pub line: LoreLine, pub quote: str }
+
+@derive(std.Json)
+pub struct LoreEntry {
+    pub id: str
+    pub title: str
+    pub text: str
+    pub stub: bool
+    pub sealed: bool
+    pub digest: Option<LoreLine>
+    pub anchored: Vec<Anchored>
+    pub lines: Vec<LoreLine>
+    pub struck: u64
+    pub unreadable: u64
+    pub file: FileText
+}
+
+@derive(std.Json)
+pub struct LoreCreated { pub path: str, pub git: bool }
+@derive(std.Json)
+pub struct LoreWritten { pub hash: str }
+/// An error keeps companions from reading the lore.
+@derive(std.Json)
+pub struct LoreLint { pub errors: Vec<str>, pub warnings: Vec<str>, pub entries: u64 }
+@derive(std.Json)
+pub struct Struck { pub line: LoreLine }
+@derive(std.Json)
+pub struct StruckBy { pub struck: u64 }
+
+@derive(std.Json)
+pub struct LoreNote {
+    pub id: i64
+    pub entry: str
+    pub text: str
+    pub provenance: str
+    pub released: Option<str>
+    pub created_at: i64
+}
+
+pub fn lore_note(n: clanka.core.LoreNote) -> LoreNote {
+    LoreNote { id: n.id, entry: n.entry.clone(), text: n.text.clone(), provenance: n.provenance.text(), released: n.released.clone(), created_at: n.created_at }
+}
+
+/// What a section of tidy's report is about.
+@derive(std.Json)
+@std.Json(tag: "kind", rename_all: "snake_case")
+pub enum TidyHead {
+    Companion { id: str, name: str, soul: str }
+    /// A soul.md that does not load.
+    Unloaded { soul: str }
+    /// The world's lore.
+    Lore { dir: str }
+}
+
+/// One thing tidy found or did. Sizes are bytes.
+@derive(std.Json)
+@std.Json(tag: "chore", rename_all: "snake_case")
+pub enum Chore {
+    DoesNotLoad { error: str }
+    SoulLint { warning: str }
+    /// A lore grant that names no entry here.
+    MissingGrant { grant: str }
+    NeverOpened
+    /// A snapshot taken before a rebuild or a sleep, to go back to.
+    Snapshot { name: str }
+    /// Its vectors are from another embedding model.
+    StaleVectors
+    Rebuilt { memories: u64 }
+    /// A step that did not run: `snapshotting`, `rebuilding`, `opening` or
+    /// `compacting`. No error when another process was writing to the database.
+    Skipped { step: str, error: Option<str> }
+    DoesNotOpen { error: str }
+    PersonaChanged
+    Frozen
+    /// Facts never said in the turns they cite.
+    UnsaidFacts { facts: u64 }
+    OpenConversation { days: i64 }
+    /// Nights ended but never slept on.
+    Unslept { nights: u64 }
+    /// Nights to sleep on, with no `[model]` to sleep with.
+    NoModelToSleep { nights: u64 }
+    Slept { nights: u64 }
+    SleepFailed { error: str }
+    QueuedLore { lines: u64 }
+    Flushed { lines: u64 }
+    FlushFailed { lines: u64, error: str }
+    Size { bytes: u64 }
+    FreeSpace { bytes: u64 }
+    Compacted { before: u64, after: u64 }
+    LoreLint { problem: str }
+    /// A ledger line that repeats an earlier one by the same writer.
+    Repeated { entry: str, name: str, line: str, earlier: str }
+    StruckRepeats { lines: u64 }
+    /// An entry a companion started and nobody wrote.
+    Stub { entry: str }
+    DigestDue { entry: str, lines: u64 }
+    /// Lines by a writer not on this machine.
+    Strangers { entry: str, name: str, lines: u64 }
+}
+
+@derive(std.Json)
+pub struct TidySection { pub head: TidyHead, pub chores: Vec<Chore> }
+
+@derive(std.Json)
+pub struct TidyReport {
+    pub sections: Vec<TidySection>
+    /// The chores still left for the owner.
+    pub left: u64
+    /// Cancelled after some chore ran: the sections are what it got to.
+    pub stopped: bool
+}
+
+/// One companion's chores, or everyone's and the lore's.
+@derive(std.Json)
+pub struct TidyOrder { pub companion: Option<str> = .None, pub apply: bool, pub sleep: bool, pub strike_repeats: bool }
+
+@derive(std.Json)
+pub struct ModelFetched {
+    pub model: str
+    pub dir: str
+    /// The files fetched, by name; none when every one was already whole.
+    pub fetched: Vec<str>
+}
+
+/// The embedding model config.toml names, and its files that are not here.
+@derive(std.Json)
+pub struct ModelState { pub setting: str, pub model: str, pub dir: str, pub missing: Vec<str> }
+
+@derive(std.Json)
+pub struct GatewayRestarted { pub restarted: Vec<str> }

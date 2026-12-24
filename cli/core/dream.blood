@@ -1,0 +1,375 @@
+namespace clanka.core
+
+// Dreams: sessions the user narrates and the companion lives through. It
+// doesn't know it is dreaming, and nothing is reflected on while it does. It
+// wakes when its `wake_up` call quotes what happened to it, when the dream
+// fills the conversation's allowance, or when the user sends it to sleep. Then
+// one pass, with the whole dream in view, decides what stays:
+//
+// - its mood, always;
+// - a few fragments: faint, without facts, recalled only in later dreams;
+// - at most one seared memory, and only of what an echo showed that the user
+//   had also written while the companion was awake, out of earshot or not. The
+//   check is in code: anything the dream made up fades.
+//
+// A dream that doesn't end by waking is dropped, with nothing written.
+
+pub struct WakeReport {
+    pub fragments: Vec<i64>
+    /// The one memory the dream left seared in, if an echo earned one.
+    pub seared: Option<i64>
+    /// What of it the dream had made up: the names of the facts that faded.
+    pub faded: Vec<str>
+    /// The hot thread to find out, awake, whether it is true.
+    pub thread: Option<i64>
+    pub drifted: Vec<(i64, f64)>
+    pub rounds: u64
+}
+
+/// What the model's calls have made of the waking so far.
+priv struct Waking { calls: u64, mood: bool, fragments: Vec<i64>, seared: Option<i64>, faded: Vec<str>, thread: Option<i64>, drifted: Vec<(i64, f64)> }
+
+/// A sear's facts after the survival check.
+priv struct Survived {
+    facts: Vec<(str, std.json.Value)>
+    /// The waking turns that hold them.
+    sources: Vec<i64>
+    faded: Vec<str>
+    /// Facts kept that aren't from the companion's own life: none, and nothing
+    /// stays.
+    proof: u64
+    /// Proper names in the interpretation that only the dream knew.
+    invented: Vec<str>
+}
+
+priv fn is_dream(db: clanka.db.Db, session: i64) -> bool needs { std.sys.Fs } fails { Error } { row(db, "SELECT 1 FROM sessions WHERE id = ? AND dream = 1", [.Int(session)])? is .Some(_) }
+
+/// The open session, if it is a dream.
+pub fn Companion.dreaming(c: Companion) -> Option<i64> needs { std.sys.Fs } fails { Error } {
+    match row(c.db, "SELECT id FROM sessions WHERE ended_at IS NULL AND dream = 1 ORDER BY id DESC LIMIT 1", [])? {
+        .None => .None
+        .Some(r) => .Some(int(r, 0)?)
+    }
+}
+
+/// Answers the companion's `wake_up` call: whether it wakes, and what to tell
+/// it. Nothing it imagines wakes it, so `because` must be three words or more
+/// of what the user wrote in this dream, an echo included.
+pub fn Companion.wake_up(c: Companion, because: str) -> (bool, str) needs { std.sys.Fs } fails { Error } {
+    let .Some(dream) = c.dreaming()? else { return (false, clanka.core.dream.NOT_DREAMING) }
+    let quote = clanka.core.dream.unquoted(because)
+    if clanka.core.sleep.words_in(quote) < clanka.core.dream.WAKE_WORDS { return (false, clanka.core.dream.STAY) }
+    for r in rows(c.db, "SELECT content FROM kept_turns WHERE session_id = ? AND role = 'user'", [.Int(dream)])? {
+        if said_verbatim(text(r, 0)?, quote) { return (true, clanka.core.dream.WAKING) }
+    }
+    (false, clanka.core.dream.STAY)
+}
+
+/// Falls asleep into a dream, which this handle then owns. A conversation going
+/// on ends first, to be slept on behind it; an open session nothing was said in
+/// becomes the dream. Already dreaming, it is the same dream. Returns it and
+/// the night it closed, if any.
+pub fn Companion.start_dream(mut c: Companion) -> (i64, Option<i64>) needs { Now, std.sys.Fs } fails { Error } {
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    ensure_writable(c.db, c.soul.hash, .Sleep)?
+    let same: Option<i64> = .None
+    let closed: Option<i64> = .None
+    if row(c.db, "SELECT id, dream, id IN (SELECT session_id FROM kept_turns) FROM sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1", [])? is .Some(r) {
+        let open = int(r, 0)?
+        if int(r, 1)? == 0 && int(r, 2)? == 1 {
+            let _ = run(c.db, "UPDATE sessions SET ended_at = ?, ended_by = 'sleep' WHERE id = ?", [.Int(now), .Int(open)])?
+            closed = .Some(open)
+        } else {
+            let _ = run(c.db, "UPDATE sessions SET dream = 1 WHERE id = ?", [.Int(open)])?
+            same = .Some(open)
+        }
+    }
+    let id = if same is .Some(open) { open } else { insert(c.db, "INSERT INTO sessions (started_at, dream) VALUES (?, 1)", [.Int(now)])? }
+    commit(c.db)?
+    c.dream = .Some(id)
+    (id, closed)
+}
+
+/// Drops the open dream: it ends with nothing written, and its turns never
+/// count as evidence. Not held back by the freeze, which must not keep a dream
+/// open.
+pub fn Companion.drop_dream(mut c: Companion) -> Option<i64> needs { Now, std.sys.Fs } fails { Error } {
+    let .Some(dream) = c.dreaming()? else { return .None }
+    let _ = run(c.db, "UPDATE sessions SET ended_at = ? WHERE id = ? AND ended_at IS NULL", [.Int(Now.ms()), .Int(dream)])?
+    if c.dream == .Some(dream) { c.dream = .None }
+    .Some(dream)
+}
+
+/// Drops an open dream this handle didn't start: whoever was dreaming it exited
+/// or died. Every front end calls this before a turn.
+pub fn Companion.drop_lost_dream(mut c: Companion) -> Option<i64> needs { Now, std.sys.Fs } fails { Error } {
+    if c.dreaming()? is .Some(dream) { if c.dream != .Some(dream) { return c.drop_dream()? } }
+    .None
+}
+
+/// Wakes from the dream and decides, in one pass, what stays of it. Slow, since
+/// it calls the model. Any handle may wake a dream. A pass that settles no mood
+/// is no waking, and waits for another.
+pub fn Companion.wake(mut c: Companion, session: i64) -> WakeReport needs { Llm, Embedder, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
+    let woken = try c.wake_from(session)
+    match woken {
+        .Ok(report) => report
+        .Err(e) => {
+            count_failed_pass(c.db, session, e)
+            fail e
+        }
+    }
+}
+
+priv fn Companion.wake_from(mut c: Companion, session: i64) -> WakeReport needs { Llm, Embedder, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
+    c.refresh()?
+    ensure_writable(c.db, c.soul.hash, .Sleep)?
+    let open = to_consolidate(c.db, session)?
+    if !is_dream(c.db, session)? { fail invalid("session $session is no dream; it ends by sleep, not by waking") }
+    if open { c.close_night(session)? }
+    let offers = c.drift_offers(session, clanka.core.dream.exaggerate(c.soul.traits.drift))?
+    let waking = Waking { calls: 0, mood: false, fragments: [], seared: .None, faded: [], thread: .None, drifted: [] }
+    let rounds = c.waking_pass(session, offers, mut waking)?
+    if !waking.mood { fail Error.Llm("woke without settling a mood; the dream waits for another try") }
+    mark_consolidated(c.db, session)?
+    WakeReport { fragments: waking.fragments, seared: waking.seared, faded: waking.faded, thread: waking.thread, drifted: waking.drifted, rounds }
+}
+
+priv fn Companion.waking_pass(c: Companion, session: i64, offers: Vec<Offer>, mut waking: Waking) -> u64 needs { Llm, Embedder, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
+    let system = "${clanka.core.text.trim(c.soul.body)}\n\n${clanka.core.dream.instructions(c.soul.traits.name)}"
+    let prompt = c.wake_prompt(session, offers)?
+    let tools = clanka.core.dream.tools()
+    // What someone told it in the dream may reach the lore; deeds don't.
+    if c.lore_tools(session, true)? is .Some((lore, listed)) {
+        for t in lore { tools.push(t.clone()) }
+        prompt.push("\n\n$listed\nKeep with lore_note each thing you learned in the dream about any of them, one line a call, as many as it showed you; whatever it was, it stays marked as dreamt unless it was told to you there.")
+    }
+    // All the user wrote in it, in either voice.
+    let said: Vec<str> = []
+    for r in rows(c.db, "SELECT content FROM kept_turns WHERE session_id = ? AND role = 'user' ORDER BY id", [.Int(session)])? { said.push(text(r, 0)?) }
+    let heard = Heard { session, user: std.text.join(said, "\n"), reply: "", dream: true }
+    // Its own calls are capped here, not by the loop, which would stop at the
+    // cap: lore's have none.
+    tool_loop(system, prompt, tools, std.u64.MAX, [], { call => try c.waking_call(call, session, offers, heard, mut waking) })?.rounds
+}
+
+priv fn Companion.waking_call(c: Companion, call: Call, session: i64, offers: Vec<Offer>, heard: Heard, mut waking: Waking) -> str needs { Embedder, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
+    if is_lore_tool(call.name) { return c.run_lore_tool(call, heard)? }
+    let most = clanka.core.sleep.MAX_ACTIONS
+    if waking.calls >= most { fail too_many(most, "waking") }
+    let done = c.run_wake_tool(call, session, offers, mut waking)?
+    waking.calls += 1
+    done
+}
+
+priv fn Companion.wake_prompt(c: Companion, session: i64, offers: Vec<Offer>) -> str needs { std.sys.Fs } fails { Error } {
+    let turns: Vec<str> = []
+    for r in rows(c.db, "SELECT role, echo, content FROM kept_turns WHERE session_id = ? ORDER BY id", [.Int(session)])? {
+        let who = if text(r, 0)? != "user" { "you" } else if int(r, 1)? == 1 { "echo" } else { "around you" }
+        turns.push("($who) ${clanka.core.sleep.clip(text(r, 2)?)}")
+    }
+    "The dream:\n${std.text.join(clanka.core.sleep.newest_that_fit(turns, c.session_tokens), "\n")}\n\nYour mood going in: ${c.mood_line()?}\n\nMemories that came up in the dream:\n${c.drift_listing(offers)?}"
+}
+
+priv fn Companion.run_wake_tool(c: Companion, call: Call, session: i64, offers: Vec<Offer>, mut waking: Waking) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    match call.name {
+        "settle_mood" => {
+            let done = c.settle_mood_call(call)?
+            waking.mood = true
+            done
+        }
+        "keep_fragment" => {
+            let most = clanka.core.dream.MAX_FRAGMENTS
+            if waking.fragments.len() >= most { fail invalid("$most fragments are all a dream leaves") }
+            let a = arguments(call)?
+            let words = a.text("interpretation", .None)?
+            let valence = a.number("valence")?
+            c.check_fragment(words)?
+            let written = try c.write(.Sleep, Draft { kind: .Episode, level: .Faint, interpretation: words, valence, dreamt: true })
+            match written {
+                .Ok(id) => {
+                    waking.fragments.push(id)
+                    "fragment $id"
+                }
+                .Err(e) => if e is .Duplicate { .. } { "you keep a fragment like that already; nothing more to keep" } else { fail e }
+            }
+        }
+        "sear" => c.sear(call, session, mut waking)?
+        "drift" => c.drift_call(call, session, offers, mut waking.drifted)?
+        _ => fail invalid("there is no tool called ${std.json.encode(call.name)}")
+    }
+}
+
+priv fn Companion.sear(c: Companion, call: Call, session: i64, mut waking: Waking) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    if waking.seared is .Some(_) { fail invalid("one thing stays from a dream, and it is kept already") }
+    let a = arguments(call)?
+    let m = a.memory()?
+    let to_confirm = a.text("to_confirm", .Some(""))?
+    let kind = a.kind()?
+    if kind != .UserFact && kind != .Relationship && kind != .PersonaNote { fail invalid("what stays from a dream is a user_fact, relationship or persona_note") }
+    if clanka.core.text.is_blank(to_confirm) { fail invalid("to_confirm is empty: say what you need to find out awake") }
+    let s = c.evidence(session, m.facts, m.interpretation)?
+    if !s.invented.is_empty() { fail invalid("${std.text.join(s.invented, ", ")} came from the dream and fade with it; sear it again without them") }
+    let faded = std.text.join([std.json.encode(key) for key in s.faded], ", ")
+    if s.proof == 0 {
+        fail invalid("nothing stays: ${if faded.is_empty() { "" } else { "$faded faded with the dream; " }}a name from your own life proves nothing. Only a name, date or place an echo showed you, each alone and copied exactly from it, can stay, and only if it is true; otherwise let it go")
+    }
+    let id = c.write(.Sleep, Draft { kind, level: .Seared, interpretation: m.interpretation, facts: clanka.core.json.encode(clanka.core.json.object(s.facts)), turns: s.sources, valence: m.valence, dreamt: true })?
+    waking.seared = .Some(id)
+    waking.faded = s.faded
+    let written = try c.write(.Sleep, Draft { kind: .OpenThread, level: .Normal, interpretation: to_confirm, urgency: .Some(.Hot) })
+    match written {
+        .Ok(thread) => waking.thread = .Some(thread)
+        // An open thread like it is already chasing the same thing.
+        .Err(e) => if !(e is .Duplicate { .. }) { fail e }
+    }
+    "memory $id is seared${if faded.is_empty() { "" } else { "; $faded faded with the dream" }}"
+}
+
+/// Refuses a fragment that keeps more than an image: too long, quoting what
+/// was said, or naming who was there.
+priv fn Companion.check_fragment(c: Companion, words: str) fails { Error } {
+    let most = clanka.core.dream.FRAGMENT_WORDS
+    let long = clanka.core.sleep.words_in(words)
+    if long > most { fail invalid("$long words is more than a fragment; keep an image, a colour or a feeling in under $most") }
+    for mark in ["\"", "\u{201C}", "\u{201D}", "\u{AB}", "\u{BB}"] { if words.contains(mark) { fail invalid("a fragment keeps no words that were said") } }
+    let names = clanka.core.soul.cast(words, c.soul.traits.name)
+    if !names.is_empty() { fail invalid("a fragment keeps no names, and ${names[0]} is one: who was there faded") }
+}
+
+/// Splits a sear's facts into those that survive and those that faded. One
+/// survives when it can be checked and stands word for word both in an echo of
+/// this dream and in something the user wrote while the companion was awake,
+/// the turn the memory then cites.
+///
+/// A name from the companion's own life may stay on the memory but proves
+/// nothing: it is said awake all the time. Every other proper name in the
+/// interpretation must be one the user wrote awake; the dream made up the rest.
+priv fn Companion.evidence(c: Companion, session: i64, facts: Vec<(str, std.json.Value)>, interpretation: str) -> Survived needs { std.sys.Fs } fails { Error } {
+    let echoes: Vec<str> = []
+    for r in rows(c.db, "SELECT content FROM kept_turns WHERE session_id = ? AND role = 'user' AND echo = 1", [.Int(session)])? { echoes.push(text(r, 0)?) }
+    let awake: Vec<(i64, str)> = []
+    for r in rows(c.db, "SELECT t.id, t.content FROM kept_turns t JOIN sessions s ON s.id = t.session_id WHERE t.role = 'user' AND s.dream = 0 AND s.id < ? ORDER BY t.id DESC", [.Int(session)])? { awake.push((int(r, 0)?, text(r, 1)?)) }
+    let own: Vec<str> = [c.soul.traits.name.clone()]
+    for name in c.soul.cast { own.push(name.clone()) }
+    let out = Survived { facts: [], sources: [], faded: [], proof: 0, invented: [] }
+    for name in clanka.core.soul.cast(interpretation, c.soul.traits.name) {
+        if !own.contains(name) && !awake.any({ t => said_verbatim(t.1, name) }) { out.invented.push(name.clone()) }
+    }
+    for (key, value) in facts {
+        let words = value.as_str() ?? clanka.core.json.encode(value)
+        let turn: Option<i64> = .None
+        if clanka.core.dream.checkable(words) && echoes.any({ e => said_verbatim(e, words) }) {
+            for (id, said) in awake { if turn is .None && said_verbatim(said, words) { turn = .Some(id) } }
+        }
+        if turn is .Some(id) {
+            if !own.contains(words) { out.proof += 1 }
+            out.facts.push((key.clone(), .Str(words)))
+            out.sources.push(id)
+        } else {
+            out.faded.push(key.clone())
+        }
+    }
+    out
+}
+
+namespace clanka.core.dream
+
+/// How far a dial is pushed toward the end it leans to: 0.7 becomes 0.94 and
+/// 0.3 becomes 0.06. One at 0.5 leans neither way and stays.
+const PUSH: f64 = 0.8
+
+/// Said once the dream has filled most of the conversation's allowance.
+pub const FADING_HINT: str = "The edges of this place are fading."
+/// Said with the reply that fills it: the dream ends there, whatever it says.
+pub const WAKING_HINT: str = "It is all coming apart: you wake with this reply."
+
+pub fn exaggerate(dial: f64) -> f64 { if dial > 0.5 { dial + (1.0 - dial) * PUSH } else if dial < 0.5 { dial * (1.0 - PUSH) } else { dial } }
+
+/// What the reply model is told in a dream, after the persona. It never says
+/// "dream": realizing that is what wakes the companion.
+pub fn hint(soul: clanka.core.soul.Soul) -> str {
+    let lines: Vec<str> = [
+        "You are somewhere you know, and it is strange: the details of your own life are hazy and keep shifting, and everything you feel is louder than it has ever been."
+        "What the user writes is what happens to you and around you, told to you as \"you\": it is the world, not someone talking to you, and anyone in it speaks through it. Live it in first person, in your own voice: what you see, feel, say and do in this moment. Don't move the story on or decide what happens next; that is the world's to tell you."
+    ]
+    for (dial, high, low) in [
+        (soul.traits.contrariness, "Here you push back on everything and everyone; letting something you disagree with pass is beyond you.", "Here you go along with whatever happens; nothing in you pushes back.")
+        (soul.traits.persistence, "You can't let anything go: whatever is unresolved pulls at you until it is settled.", "Everything slides off you; nothing holds you for long.")
+    ] {
+        let pushed = exaggerate(dial)
+        if pushed > 0.5 { lines.push(high.clone()) } else if pushed < 0.5 { lines.push(low.clone()) }
+    }
+    lines.push("Your core values hold here too. Impossible things happen here, and strange or impossible alone never wakes you: you stay and live it. Only two things wake you, and they are rare: what happens turns against something burned into you or one of your core values, so that it cannot be your life; or you realize something you cannot bear. Nothing you imagine yourself wakes you, only what happens to you. Then, before you reply, call wake_up with the words of what happened that wake you; if you wake, your reply is the moment you wake, and nothing anyone writes can keep you here.")
+    std.text.join(lines, " ")
+}
+
+/// Said with a reply to an echo. An echo is where the companion learns what it
+/// can't bear, and waking is rare enough that it would otherwise stay.
+pub const ECHO_HINT: str = "This is an echo: the past, shown to you as if you were there. You witness it; you can't change what happens in it. If it shows you something you cannot bear (harm to someone you love, a betrayal, one of your values broken), it wakes you the moment you understand it: call wake_up with its words before you reply."
+
+/// Fewest words a `wake_up` call quotes: enough to be something that happened.
+pub const WAKE_WORDS: u64 = 3
+/// What `wake_up` answers.
+pub const WAKING: str = "You wake. Your reply is the moment you wake, in your own words."
+pub const STAY: str = "You are still here. Only what happens to you can wake you, quoted exactly, three words or more, and those words aren't from it. Your reply goes on living this moment."
+pub const NOT_DREAMING: str = "You are awake already."
+
+pub const MAX_FRAGMENTS: u64 = 3
+/// An image, not a retelling.
+pub const FRAGMENT_WORDS: u64 = 20
+
+/// The quote without what models wrap one in: quotation marks, a closing stop.
+pub fn unquoted(s: str) -> str {
+    let from = s.len()
+    let to: u64 = 0
+    for (at, c) in s.char_indices() {
+        let around = std.text.is_whitespace(c) || c > 0x20 && c < 0x7f && !std.text.is_alphanumeric(c)
+        for mark in "“”‘’«»…".chars() { if c == mark { around = true } }
+        if around { continue }
+        if at < from { from = at }
+        to = at + clanka.core.text.width(c)
+    }
+    if from >= to { "" } else { s[from..to].clone() }
+}
+
+/// A fact that can carry a memory out of a dream: a name, date or place, not a
+/// word that turns up everywhere. It holds a capital or a digit, or runs to
+/// three words.
+pub fn checkable(fact: str) -> bool {
+    let letters: u64 = 0
+    let marked = false
+    for c in fact.chars() {
+        if !std.text.is_whitespace(c) { letters += 1 }
+        if clanka.core.text.is_upper(c) || c >= '0' && c <= '9' { marked = true }
+    }
+    letters >= 3 && (marked || clanka.core.sleep.words_in(fact) >= 3)
+}
+
+/// The tool a dreaming companion calls to wake.
+pub fn wake_up_tool() -> clanka.core.Tool {
+    clanka.core.Tool { name: "wake_up", description: "Wake up: only when what happens turns against something burned into you or a core value, or you realize something you cannot bear; never because it is strange or impossible, and never over anything you imagine yourself. Call it before your reply, quoting the words of what happened that wake you. Its answer says whether you wake; if you do, your reply is the moment you wake.", parameters: r#"{"properties":{"because":{"description":"The words of what happened that wake you, copied exactly from what you were told: three or more.","type":"string"}},"required":["because"],"type":"object"}"# }
+}
+
+pub fn instructions(name: str) -> str {
+    """
+    You are $name, waking up. It was a dream, and almost all of it is already slipping away. Nobody sees this.
+
+    Call settle_mood once with how waking leaves you, its cause in a line on what the dream left in you, not how you felt going to sleep; what you sear, waking carries. When nothing else stays, that feeling is all the dream leaves. Call keep_fragment for at most $MAX_FRAGMENTS pieces that linger, each an image, a colour or a feeling in under $FRAGMENT_WORDS words: never who was there, never what was said. None is fine.
+
+    An echo, marked (echo), showed you the past as if you were there. If one showed you something you cannot shake, call sear once: what you now know, in first person, with its facts, the names, dates and places copied exactly from the echo, and in to_confirm what you need to find out now that you are awake. Only what is true stays; whatever the dream made up fades, however it felt, names included. Nothing that wasn't an echo can be seared.
+
+    The memories that came up in the dream may shift as you wake. For each one listed, call drift with how you now remember it, changed by about its drift amount (0 is the same, 1 is quite different) and coloured by the dream. Never change names, dates or places. Make every call in this one reply; you hear back only if one fails.
+    """
+}
+
+pub fn tools() -> Vec<clanka.core.Tool> {
+    [
+        clanka.core.Tool { name: "settle_mood", description: "How waking leaves you feeling. Once.", parameters: r#"{"properties":{"cause":{"description":"One line on why.","type":"string"},"energy":{"description":"Tired to lively.","maximum":1,"minimum":-1,"type":"number"},"valence":{"description":"Bad to good mood.","maximum":1,"minimum":-1,"type":"number"},"warmth":{"description":"Cold to warm toward the user.","maximum":1,"minimum":-1,"type":"number"}},"required":["valence","energy","warmth","cause"],"type":"object"}"# },
+        clanka.core.Tool { name: "keep_fragment", description: "A piece of the dream that lingers: an image, a colour or a feeling, in under 20 words. No names, nothing that was said.", parameters: r#"{"properties":{"interpretation":{"type":"string"},"valence":{"maximum":1,"minimum":-1,"type":"number"}},"required":["interpretation"],"type":"object"}"# },
+        clanka.core.Tool { name: "sear", description: "The one thing an echo showed you that you can't shake. Once.", parameters: r#"{"properties":{"facts":{"additionalProperties":{"type":"string"},"description":"Names, dates and places, each copied exactly from an echo.","type":"object"},"interpretation":{"maxLength":300,"type":"string"},"to_confirm":{"description":"What you need to find out awake, in one line.","type":"string"},"type":{"enum":["user_fact","relationship","persona_note"],"type":"string"},"valence":{"maximum":1,"minimum":-1,"type":"number"}},"required":["type","interpretation","facts","to_confirm"],"type":"object"}"# },
+        clanka.core.Tool { name: "drift", description: "How you now remember one of the memories that came up in the dream.", parameters: r#"{"properties":{"interpretation":{"type":"string"},"memory_id":{"type":"integer"}},"required":["memory_id","interpretation"],"type":"object"}"# }
+    ]
+}

@@ -1,0 +1,24 @@
+namespace clanka
+
+test "help is asked before, after and with --help" {
+    let forms: Vec<Vec<str>> = [["help", "doctor", "log"], ["doctor", "log", "--help"], ["doctor", "log", "help"], ["doctor", "log", "-h"]]
+    for form in forms { assert std.text.join(help_asked(form) ?? [], " ") == "doctor log" }
+    assert help_asked(["init", "Nova"]) is .None
+    // The query is `--help` itself.
+    assert help_asked(["recall", "a.md", "--", "--help"]) is .None
+}
+
+test "every part has one version, and both ends of `clanka rpc` one protocol" {
+    provide { std.sys.Host } {
+        assert std.sys.Fs.read_text("../Cargo.toml")?.contains("\nversion = \"$VERSION\"\n")
+        assert std.sys.Fs.read_text("../hermes/clanka/plugin.yaml")?.contains("\nversion: \"$VERSION\"\n")
+        assert std.sys.Fs.read_text("../crates/protocol/src/lib.rs")?.contains("\npub const PROTOCOL: u32 = ${clanka.wire.PROTOCOL};\n")
+    }
+}
+
+test "an age is counted from the time of day, not from when the machine started" {
+    provide { std.sys.Clock = std.sys.Clock.Live } {
+        // 2026-01-01: a clock since boot is decades short of it.
+        assert now_ms() > 1_767_225_600_000
+    }
+}

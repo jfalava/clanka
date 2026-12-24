@@ -1,0 +1,71 @@
+namespace clanka.hermes
+
+priv bundle Machine = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live }
+
+/// Writes down, beside itself, how it was called and what it was given to read.
+const NOTES: str = "#!/bin/sh\nprintf '%s|%s|%s\\n' \"$$HERMES_HOME\" \"$$*\" \"$$(cat)\" >> \"$${0%/*}/calls\"\n"
+
+priv fn script(path: str, more: str) needs { std.sys.Fs } fails { std.sys.IoError, clanka.core.Error } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+    clanka.moving.place_text(path, "$NOTES$more\n", 0o755)?
+}
+
+/// A restart on a machine that is all in `dir`, where only the programs in its
+/// `bin` are on PATH: what was restarted, or why not.
+priv fn tried(dir: str, hermes_home: str) -> (str, bool) needs { std.sys.Fs, std.sys.Process } {
+    let vars = std.sys.EnvMap.from([("HOME", dir.clone()), ("PATH", "$dir/bin"), ("HERMES_HOME", hermes_home.clone())]) ?? std.sys.EnvMap.empty()
+    provide { std.sys.Env.Fixed(vars) } {
+        try { (std.text.join(gateway()?.restart()?, "+"), false) } catch { e => (e.message.clone(), e.refused) }
+    }
+}
+
+test "a gateway is restarted through hermes, for the root and not for one profile" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let root = "$dir/hermes"
+            script("$dir/bin/hermes", "")?
+            let (why, refused) = tried(dir, root)
+            assert refused && why.contains("is not installed on this machine") && !std.sys.Fs.exists("$dir/bin/calls")?
+            std.sys.Fs.make_dir_all("$root/plugins/clanka")?
+            std.sys.Fs.write("$root/plugins/clanka/memory.py", std.bytes.of_str(""))?
+            assert tried(dir, "$root/profiles/nova") == ("hermes gateway", false)
+            assert std.sys.Fs.read_text("$dir/bin/calls")? == "$root|gateway restart --yes --detach|\n"
+
+            // Its own words, all of them, when it does not.
+            script("$dir/bin/hermes", "i=0; while [ $$i -lt 9000 ]; do echo 'some words'; i=$$((i+1)); done; echo 'no gateway' >&2; exit 3")?
+            let (failed, refused) = tried(dir, root)
+            assert !refused && failed.starts_with("hermes gateway was not restarted (exit status 3):\nsome words\n") && failed.ends_with("\nno gateway")
+            assert failed.len() > 90_000
+
+            // Where the installer puts it, when PATH has none.
+            std.sys.Fs.remove("$dir/bin/hermes")?
+            assert tried(dir, root).0.contains("there is no hermes on PATH")
+            script("$dir/.local/bin/hermes", "")?
+            assert tried(dir, root).0 == "hermes gateway" && std.sys.Fs.exists("$dir/.local/bin/calls")?
+        }?
+    }
+}
+
+test "under systemd the running units are restarted, and hermes is left alone" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            std.sys.Fs.make_dir_all("$dir/plugins/clanka")?
+            std.sys.Fs.write("$dir/plugins/clanka/memory.py", std.bytes.of_str(""))?
+            script("$dir/.local/bin/hermes", "")?
+            let units = "if [ \"$$2\" = list-units ]; then echo '  hermes-gateway.service loaded active running Hermes'; echo 'hermes-serve@a.service loaded active running Serve'; fi"
+            script("$dir/bin/systemctl", units)?
+            assert tried(dir, dir).0 == "hermes-gateway.service+hermes-serve@a.service"
+            let calls = std.sys.Fs.read_text("$dir/bin/calls")?
+            assert calls.contains("--state=active") && calls.ends_with("|--user restart hermes-gateway.service hermes-serve@a.service|\n")
+            assert !std.sys.Fs.exists("$dir/.local/bin/calls")?
+            script("$dir/bin/systemctl", "$units; [ \"$$2\" = list-units ]")?
+            assert tried(dir, dir).0.starts_with("hermes-gateway.service and hermes-serve@a.service was not restarted (exit status 1)")
+            // None running, and no systemd to ask.
+            for more in ["", "echo 'hermes-gateway.service'; exit 1"] {
+                script("$dir/bin/systemctl", more)?
+                assert tried(dir, dir).0 == "hermes gateway"
+            }
+        }?
+    }
+}

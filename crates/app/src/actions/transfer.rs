@@ -110,8 +110,8 @@ pub fn exported_status(app: &App, machine: &str, e: &Exported) -> Repair {
     }
     Repair::Done {
         summary: format!(
-            "Exported {} to {}. It holds the database key in plain text beside the database: \
-             keep it where only you can read it, and delete it once it is imported.",
+            "Exported {} to {}. Whoever can read it can read every memory: keep it where only \
+             you can, and delete it once it is imported.",
             e.name, e.dir
         ),
         notes,
@@ -175,7 +175,7 @@ pub fn import(app: &mut App) {
     }
 }
 
-/// Cancel: stops an import before its key is stored, which leaves nothing;
+/// Cancel: stops an import before it copies the database, which leaves nothing;
 /// else closes the dialog.
 pub fn cancel_import(app: &mut App) {
     let Some(i) = app.importing.as_ref() else {

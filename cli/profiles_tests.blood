@@ -1,0 +1,207 @@
+namespace clanka.profiles
+
+priv bundle Machine = { std.os.Libc, std.sys.ProcSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture, std.sys.Signals.Live, std.tasks.PoolTasks }
+
+/// A hermes that keeps each setting in a file of its name, as it was given,
+/// beside a profile's config.yaml, and notes every call in `calls`. One whose
+/// words are in `breaks` fails.
+const HERMES: str = r##"#!/bin/sh
+echo "$*" >> "$HERMES_HOME/calls"
+if [ -f "$HERMES_HOME/breaks" ] && [ "$*" = "$(cat "$HERMES_HOME/breaks")" ]; then echo 'it broke' >&2; exit 1; fi
+d=$HERMES_HOME
+if [ "$1" = -p ]; then d=$d/profiles/$2; shift 2; fi
+case "$1 $2" in
+  'config get') if [ -f "$d/$3" ]; then echo 'a notice'; v=$(cat "$d/$3"); case $v in [\"{0-9]*|true|false|null) echo "$v" ;; *) echo "\"$v\"" ;; esac; else echo 'Config key not set'; exit 1; fi ;;
+  'config set') shift 2; if [ "$1" = --force ]; then shift; fi; printf '%s\n' "$2" > "$d/$1" ;;
+  'profile create') mkdir "$d/profiles/$3" && : > "$d/profiles/$3/config.yaml" ;;
+  'profile delete') rm -r "$d/profiles/$4" ;;
+esac
+"##
+
+priv fn text(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+/// A machine that is all in `dir`: Hermes with the plugin, no systemd, and a
+/// companion's soul.md.
+priv fn furnish(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, clanka.core.Error } {
+    for path in ["$dir/bin", "$dir/hermes/profiles"] { std.sys.Fs.make_dir_all(path)? }
+    clanka.moving.place_text("$dir/bin/hermes", HERMES, 0o755)?
+    for file in PLUGIN { put("$dir/hermes/plugins/clanka/$file", "new $file")? }
+    put("$dir/soul.md", "+++\nid = \"01a2a373-c7cc-777e-9839-af5727d68623\"\nname = \"Nova\"\ncontrariness = 0.6\npersistence = 0.7\ntime_sense = false\nrecall_window = 2\ndrift = 0.4\ntired_at = 0.7\nsleep_at = 0.9\npushback_window = 20\ndoctor_token = \"5f1c0e2a9b7d4c3e8a6f\"\n+++\n# Nova\n\nHonest.\n")?
+}
+
+/// A profile that is there already, with these settings.
+priv fn settled(dir: str, name: str, settings: Vec<(str, str)>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put("$dir/hermes/profiles/$name/config.yaml", "")?
+    for (key, value) in settings { put("$dir/hermes/profiles/$name/$key", "$value\n")? }
+}
+
+priv fn plain() -> clanka.term.Term {
+    let paint = clanka.term.Paint { marks: false, color: false }
+    clanka.term.Term { out: paint, err: paint, setting: "ascii", reports: false }
+}
+
+/// `clanka hermes profile` there, or `refresh` with no name: why it failed.
+priv fn why(dir: str, name: str, runs: Runs, restart: bool) -> str needs { std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.sys.ProcSys, std.tasks.Tasks } {
+    let vars = std.sys.EnvMap.from([("HOME", dir.clone()), ("PATH", "$dir/bin"), ("HERMES_HOME", "$dir/hermes/profiles/nova")]) ?? std.sys.EnvMap.empty()
+    provide { std.sys.Env.Fixed(vars) } {
+        let t = plain()
+        try {
+            if name.is_empty() { refresh(mut t, restart)? } else { make(mut t, name, "$dir/soul.md", runs)? }
+            ""
+        } catch { e => e.message.clone() }
+    }
+}
+
+test "a new profile is the companion and nothing else, with the root's providers and their keys" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let dir = std.path.resolve(dir)?
+            furnish(dir)?
+            put("$dir/hermes/providers", "{\"glm\": {\"key_env\": \"GLM_KEY\", \"url\": \"http://x\"}, \"odd\": {\"key_env\": \"NOT_THERE\"}}\n")?
+            put("$dir/hermes/$TITLE_BY_MODEL", "false\n")?
+            put("$dir/hermes/.env", "GLM_KEY_2=no\nGLM_KEY=a=b\r\nMINE=1\n")?
+            assert why(dir, "nova", Runs { model: .Some("glm-5"), provider: .Some("glm"), effort: .Some(.None) }, false) == ""
+            let nova = "$dir/hermes/profiles/nova"
+            assert text("$nova/SOUL.md").starts_with("# Nova\n\nHonest.\n\nYou are talking")
+            for file in PLUGIN { assert text("$nova/plugins/clanka/$file") == "new $file" }
+            assert text("$nova/$SOUL") == "$dir/soul.md\n"
+            assert text("$nova/model.default") == "glm-5\n" && text("$nova/model.provider") == "glm\n"
+            // `none` would be stored as no choice.
+            assert text("$nova/$EFFORT") == "false\n" && text("$nova/$MEMORY_EFFORT") == "false\n"
+            assert text("$nova/platform_toolsets.telegram") == "[clanka]\n" && text("$nova/$TITLE_BY_MODEL") == "false\n"
+            for (key, value) in SETTINGS { assert text("$nova/$key") == "$value\n" }
+            assert text("$nova/providers") == "{\"glm\":{\"key_env\":\"GLM_KEY\",\"url\":\"http://x\"},\"odd\":{\"key_env\":\"NOT_THERE\"}}\n"
+            assert text("$nova/.env") == "GLM_KEY=a=b\n" && std.sys.Fs.stat("$nova/.env")?.mode.to_u32() & 0o777 == 0o600
+            assert std.sys.Stdio.Capture.stdout_text()? == "Profile nova is Nova: hermes -p nova chat\n"
+            assert std.sys.Stdio.Capture.stderr_text()? == "warning: NOT_THERE is not in $dir/hermes/.env; its provider will not work from the nova profile\n"
+        }?
+    }
+}
+
+test "a profile that can't be finished is removed when this run made it, and kept when it didn't" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            furnish(dir)?
+            let nova = "$dir/hermes/profiles/nova"
+            put("$dir/hermes/breaks", "-p nova plugins enable clanka")?
+            let made = why(dir, "nova", Runs {}, false)
+            assert made == "setting up the nova profile failed, so the new profile was removed again: hermes plugins enable clanka failed:\nit broke"
+            assert !std.sys.Fs.exists(nova)?
+            settled(dir, "nova", [("mine", "1")])?
+            assert why(dir, "nova", Runs {}, false).starts_with("the nova profile is only partly updated; run this again once the cause is fixed: hermes plugins")
+            assert text("$nova/mine") == "1\n" && !std.sys.Fs.exists("$nova/SOUL.md")?
+
+            // A setting's value may hold a key, so only its name is said.
+            put("$dir/hermes/providers", "{\"x\":{\"api_key\":\"sk-secret\"}}")?
+            put("$dir/hermes/breaks", "-p nova config set --force providers {\"x\":{\"api_key\":\"sk-secret\"}}")?
+            let failed = why(dir, "nova", Runs {}, false)
+            assert failed.contains("hermes config set providers failed:\nit broke") && !failed.contains("sk-secret")
+
+            // What is no profile is only removed when it holds nothing.
+            put("$dir/hermes/profiles/junk/file", "x")?
+            assert why(dir, "junk", Runs {}, false).contains("junk is not a profile") && std.sys.Fs.exists("$dir/hermes/profiles/junk/file")?
+            std.sys.Fs.remove("$dir/hermes/profiles/junk/file")?
+            assert why(dir, "junk", Runs {}, false) == ""
+            // Its provider reads no key, so there is nothing to keep one in.
+            assert !std.sys.Fs.exists("$dir/hermes/profiles/junk/.env")?
+            for name in ["Nova", "", "../nova", "-p", "_x", "a b"] { assert !is_name(name) }
+            assert is_name("a_b-1")
+        }?
+    }
+}
+
+test "the memory is written at the replies' effort unless it has one, and a flag sets both" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            furnish(dir)?
+            let cases: Vec<(str, str, str)> = [
+                // No thinking, both ways it is written.
+                ("\"xhigh\"", "\"\"", "xhigh"), ("\"None\"", "", "false"), ("false", "null", "false"), ("\" low \"", "", "low")
+                ("\"high\"", "\"low\"", "\"low\""), ("null", "", ""), ("", "", ""), ("\"\"", "", ""), ("\"high\"", "false", "false")
+            ]
+            for (replies, memory, then) in cases {
+                let nova = "$dir/hermes/profiles/nova"
+                if std.sys.Fs.exists(nova)? { std.sys.Fs.remove_tree(nova)? }
+                let settings: Vec<(str, str)> = []
+                if !replies.is_empty() { settings.push((EFFORT.clone(), replies.clone())) }
+                if !memory.is_empty() { settings.push((MEMORY_EFFORT.clone(), memory.clone())) }
+                settled(dir, "nova", settings)?
+                assert why(dir, "nova", Runs {}, false) == ""
+                assert "$replies $memory ${clanka.core.text.trim(text("$nova/$MEMORY_EFFORT"))}" == "$replies $memory $then"
+                assert clanka.core.text.trim(text("$nova/$EFFORT")) == replies
+            }
+            settled(dir, "eva", [("model.provider", "\"custom\""), ("model.base_url", "\"http://proxy\""), ("model.default", "\"m.1\""), (EFFORT_BY_MODEL.clone(), "{\"m.1\": \"low\"}")])?
+            assert why(dir, "eva", Runs { provider: .Some("Custom"), effort: .Some(.Max) }, false) == ""
+            let warned = std.sys.Stdio.Capture.stderr_text()?
+            assert warned.contains("sets an effort for m.1 in the eva profile") && !warned.contains("http://proxy")
+        }?
+    }
+}
+
+test "the root's entries win, and the profile keeps its own" {
+    let root = std.json.Value.parse("{\"custom\":{\"glm\":{\"sees\":false}}}")?
+    let mine = std.json.Value.parse("{\"custom\":{\"glm\":{\"sees\":true,\"window\":8192},\"llava\":{\"sees\":true}},\"router\":{\"x\":{}}}")?
+    assert clanka.core.json.encode(merged(mine, root, 3)) == "{\"custom\":{\"glm\":{\"sees\":false,\"window\":8192},\"llava\":{\"sees\":true}},\"router\":{\"x\":{}}}"
+    assert clanka.core.json.encode(merged(mine, root, 1)) == "{\"custom\":{\"glm\":{\"sees\":false}},\"router\":{\"x\":{}}}"
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            furnish(dir)?
+            put("$dir/hermes/providers", "{\"a\":{\"key_env\":\"A\"}}")?
+            put("$dir/hermes/.env", "A=root\n")?
+            put("$dir/hermes/model_overrides", "{\"custom\":{\"glm\":{\"sees\":false}}}")?
+            settled(dir, "nova", [("providers", "{\"a\":{\"key_env\":\"A\"}, \"b\":1}"), ("model_overrides", "{\"custom\":{\"llava\":{\"sees\":true}}}"), ("platform_toolsets", "{\"cli\":[\"clanka\",\"image_gen\"],\"slack\":\"clanka\",\"discord\":[\"stock\"]}")])?
+            put("$dir/hermes/profiles/nova/.env", "# mine\nA=own")?
+            assert why(dir, "nova", Runs {}, false) == ""
+            // Nothing to change is not written, and a toolset beside clanka stays.
+            let calls = text("$dir/hermes/calls")
+            assert !calls.contains("--force providers") && !calls.contains("set $TITLE_BY_MODEL") && text("$dir/hermes/profiles/nova/.env") == "# mine\nA=own"
+            assert text("$dir/hermes/profiles/nova/model_overrides") == "{\"custom\":{\"glm\":{\"sees\":false},\"llava\":{\"sees\":true}}}\n"
+            assert !calls.contains("set platform_toolsets.cli ") && calls.contains("set platform_toolsets.slack [clanka]") && calls.contains("set platform_toolsets.discord [clanka]")
+            put("$dir/hermes/profiles/nova/.env", "B=own")?
+            assert why(dir, "nova", Runs {}, false) == ""
+            assert text("$dir/hermes/profiles/nova/.env") == "B=own\nA=root\n"
+        }?
+    }
+}
+
+test "a refresh does the profiles clanka made, names what fails and restarts what runs them" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            furnish(dir)?
+            assert why(dir, "", Runs {}, true) == "" && std.sys.Stdio.Capture.stdout_text()?.contains("was set up by clanka")
+            // Nothing runs a new build, so nothing is restarted.
+            settled(dir, "gone", [(SOUL.clone(), "\"/nowhere/soul.md\"")])?
+            assert why(dir, "", Runs {}, true) == "could not refresh gone"
+            std.sys.Fs.remove_tree("$dir/hermes/profiles/gone")?
+            settled(dir, "nova", [(SOUL.clone(), "\"$dir/soul.md\"")])?
+            put("$dir/hermes/profiles/nova/plugins/clanka/memory.py", "old")?
+            settled(dir, "other", [("SOUL.md", "mine")])?
+            settled(dir, "scribe", [("SOUL.md", "# Nightshade\nold")])?
+            assert why(dir, "", Runs {}, false) == ""
+            let calls = text("$dir/hermes/calls")
+            assert !calls.contains("gateway restart") && !calls.contains("-p other config set") && !calls.contains("-p scribe config set")
+            assert text("$dir/hermes/profiles/nova/plugins/clanka/memory.py") == "new memory.py"
+            assert text("$dir/hermes/profiles/nova/SOUL.md").starts_with("# Nova")
+            let warned = std.sys.Stdio.Capture.stderr_text()?
+            assert warned.contains("`hermes profile delete scribe`") && !warned.contains("profile other")
+
+            settled(dir, "gone", [(SOUL.clone(), "\"/nowhere/soul.md\"")])?
+            assert why(dir, "", Runs {}, true) == "could not refresh gone"
+            assert text("$dir/hermes/calls").ends_with("\ngateway restart\n")
+            assert std.sys.Stdio.Capture.stderr_text()?.contains("profile gone: cannot read /nowhere/soul.md")
+            assert std.sys.Stdio.Capture.stdout_text()?.ends_with("Profile nova is Nova: hermes -p nova chat\nRestarting hermes gateway\n")
+        }?
+    }
+}
+
+test "the plugin writes memory through the task whose effort is set" {
+    provide { std.sys.Host } {
+        let task = MEMORY_EFFORT.split(".")[1].clone()
+        assert std.sys.Fs.read_text("../hermes/clanka/__init__.py")?.contains("MEMORY_TASK = \"$task\"")
+    }
+}

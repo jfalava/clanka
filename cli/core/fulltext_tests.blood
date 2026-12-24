@@ -1,0 +1,15 @@
+namespace clanka.core.fulltext
+
+test "words lose their case, accents and punctuation" {
+    assert words("Zoë's café: ÉL, e\u{301}t\u{e9} 42!") == ["zoe", "s", "cafe", "el", "ete", "42"]
+    assert words("你好 世界") == ["你好", "世界"] && words(" \n").is_empty()
+}
+
+// The scores are those SQLite's bm25() gives for the same three rows and query.
+test "a rarer word and a shorter text rank higher" {
+    let texts: Vec<(i64, str)> = [(1, "Laura moved to Lisbon"), (2, "Laura Laura and her brother went to see the sea"), (3, "A quiet day")]
+    let found = best(["laura", "lisbon"], texts, 64)
+    assert found.len() == 2 && found[0].0 == 1 && found[1].0 == 2
+    assert std.f64.abs(found[0].1 - 0.580696526713) < 1e-9 && std.f64.abs(found[1].1 - 0.000001131619) < 1e-9
+    assert best(["laura", "lisbon"], texts, 1).len() == 1 && best(["nobody"], texts, 64).is_empty() && best(["laura"], [], 64).is_empty()
+}

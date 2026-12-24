@@ -1,0 +1,93 @@
+namespace clanka.core.text
+
+// Text as the memory engine has always read it: by Unicode's rules. std's trim
+// takes ASCII whitespace only, and a persona's hash depends on the difference.
+
+/// `s` without the whitespace around it, any of Unicode's.
+pub fn trim(s: str) -> str {
+    let from: u64 = s.len()
+    let to: u64 = 0
+    for (at, c) in s.char_indices() {
+        if std.text.is_whitespace(c) { continue }
+        if at < from { from = at }
+        to = at + width(c)
+    }
+    if from >= to { "" } else { s[from..to].clone() }
+}
+
+pub fn trim_start(s: str) -> str {
+    for (at, c) in s.char_indices() { if !std.text.is_whitespace(c) { return s[at..].clone() } }
+    ""
+}
+
+pub fn trim_end(s: str) -> str {
+    let to: u64 = 0
+    for (at, c) in s.char_indices() { if !std.text.is_whitespace(c) { to = at + width(c) } }
+    s[..to].clone()
+}
+
+pub fn is_blank(s: str) -> bool { trim(s).is_empty() }
+
+/// The bytes `c` takes in UTF-8.
+pub fn width(c: std.text.Char) -> u64 { if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 } }
+
+/// A capital letter; one like `ǅ`, a capital only at a word's start, is not.
+pub fn is_upper(c: std.text.Char) -> bool { std.text.lower_char(c) != c && std.text.upper_char(c) == c }
+pub fn is_lower(c: std.text.Char) -> bool { std.text.is_alphabetic(c) && std.text.upper_char(c) != c }
+
+/// How many characters `s` has.
+pub fn length(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+
+/// What stands between whitespace in `s`.
+pub fn words(s: str) -> Vec<str> { split(s, { c => std.text.is_whitespace(c) }) }
+
+/// The parts of `s` between characters that are a `cut`, none of them empty.
+pub fn split(s: str, cut: std.text.Char -> bool) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for (at, c) in s.char_indices() {
+        if !cut(c) { continue }
+        if at > from { out.push(s[from..at].clone()) }
+        from = at + width(c)
+    }
+    if from < s.len() { out.push(s[from..].clone()) }
+    out
+}
+
+/// `s` without the characters at its ends that are a `cut`.
+pub fn trim_where(s: str, cut: std.text.Char -> bool) -> str {
+    let from = s.len()
+    let to: u64 = 0
+    for (at, c) in s.char_indices() {
+        if cut(c) { continue }
+        from = std.num.min(from, at)
+        to = at + width(c)
+    }
+    if from < to { s[from..to].clone() } else { "" }
+}
+
+/// What stands between the `+++` line that `text` starts with and the next one,
+/// and what comes after; none when it is never closed.
+pub fn frontmatter(text: str) -> Option<(str, str)> {
+    let rest = text[4..].clone()
+    if std.text.find_sub_in(rest, 0, rest.len(), "\n+++\n") is .Some(at) {
+        let front = rest[..at].clone()
+        return .Some((front, rest[at + 5..].clone()))
+    }
+    if rest.ends_with("\n+++") { .Some((rest[..rest.len() - 4].clone(), "")) } else { .None }
+}
+
+/// Where the spaces and tabs that `s` ends with start.
+pub fn before_blanks(s: str) -> u64 { s.rskip_bytes(s.len(), { b => b == ' ' || b == '\t' }) }
+/// Where the spaces and tabs that `s` starts with end.
+pub fn after_blanks(s: str) -> u64 { s.skip_bytes(0, { b => b == ' ' || b == '\t' }) }
+
+/// `x` as people write it: 3, where Blood prints 3.0.
+pub fn number(x: f64) -> str {
+    let s = "$x"
+    if s.ends_with(".0") { s[..s.len() - 2].clone() } else { s }
+}

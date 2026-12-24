@@ -1,0 +1,473 @@
+namespace clanka.core
+
+// What a companion adds to the lore: a note, a deed, a stub, or a line of its
+// own taken back, through tools it gets while an entry is open. A line for the
+// ledger is kept in the database first and appended from there, so a lock or a
+// crash only delays it.
+//
+// Lore files are plain text anyone with the directory reads, and what a line
+// claims is checked in code against what was said, never left to the model.
+
+/// Whether a call is one of the tools a reflection gets while an entry is open.
+pub fn is_lore_tool(name: str) -> bool { name == "lore_note" || name == "lore_deed" || name == "lore_retract" || name == "lore_stub" }
+
+/// Lines after the last digest that make the keeper fold an entry.
+pub const KEEPER_AFTER: u64 = 20
+/// Characters in a note or a deed, in a digest and in a stub's title.
+priv const LINE_CHARS: u64 = 500
+priv const DIGEST_CHARS: u64 = 800
+priv const TITLE_CHARS: u64 = 80
+/// Words a deed must quote from the exchange.
+priv const DEED_WORDS: u64 = 3
+
+/// Where a line's evidence comes from: the exchange a reflection is on, or a
+/// whole dream at waking.
+pub struct Heard {
+    pub session: i64
+    /// What the user said that the companion heard.
+    pub user: str
+    pub reply: str
+    pub dream: bool = false
+}
+
+priv fn rule(name: str, why: str) -> Error { .Rule { name: name.clone(), why: why.clone() } }
+
+/// The lore tools and the part of the prompt they need, for a pass over
+/// `session`; none when no entry is open in it. A dream's waking gets only
+/// `lore_note`: nothing done in a dream happened.
+pub fn Companion.lore_tools(c: Companion, session: i64, dream: bool) -> Option<(Vec<Tool>, str)> needs { std.sys.Fs } fails { Error } {
+    let open = c.open_lore(session)?
+    if open.is_empty() { return .None }
+    let listed: Vec<str> = []
+    for entry in open {
+        listed.push("- ${entry.id}: ${entry.title}${if entry.sealed { " (sealed: notes stay private, no deeds)" } else { "" }}")
+        for l in entry.view().lines { if l.by == c.soul.traits.id { listed.push("  your line [${l.short()}] ${if l.kind == .Deed { "Deed" } else { "Note" }}: ${l.text}") } }
+    }
+    let prompt = "Lore open in this conversation, by ID (the world's reference; what you add to it is for every companion who reads it):\n${std.text.join(listed, "\n")}"
+    if !dream { prompt.push("\n\nLore is not kept sparingly like your memories, and has no limit on calls. Whenever this exchange touched an open entry, leave it there: lore_deed for what you did in the story, lore_note for each thing you learned, saw or worked out about it, released unless it is yours alone, lore_retract for a line of yours that is no longer right, and lore_stub for each place or thing they named that has no entry. One line per call, as many calls as the exchange gives you.") }
+    .Some((clanka.core.lore.tools().filter({ t => !dream || t.name == "lore_note" }), prompt))
+}
+
+/// Runs one lore tool call and says what happened, for the model.
+pub fn Companion.run_lore_tool(c: Companion, call: Call, heard: Heard) -> str needs { Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
+    if !is_lore_tool(call.name) || heard.dream && call.name != "lore_note" { fail invalid("there is no tool called ${std.json.encode(call.name)}") }
+    let a = arguments(call)?
+    match call.name {
+        "lore_note" => c.lore_note(a.text("entry", .None)?, a.text("text", .None)?, a.flag("release")?, heard)?
+        "lore_deed" => c.lore_deed(a.text("entry", .None)?, a.text("text", .None)?, a.text("quote", .None)?, heard)?
+        "lore_retract" => c.lore_retract(a.text("line", .None)?, a.text_if_any("text")? ?? "", heard)?
+        _ => c.lore_stub(a.text("title", .None)?, a.text("near", .None)?, heard)?
+    }
+}
+
+/// An entry open in the session, which the companion may write about.
+priv fn Companion.open_for_writing(c: Companion, session: i64, id: str) -> clanka.core.lore.Entry needs { std.sys.Fs } fails { Error } {
+    let wanted = clanka.core.text.trim(id)
+    c.open_lore(session)?.find({ e => e.id == wanted }) ?? fail rule("lore_not_open", "${std.json.encode(id)} is not an entry open in this conversation")
+}
+
+/// A line that holds the user's name, or anything they told the companion about
+/// themselves, stays private.
+priv fn Companion.check_public(c: Companion, line: str) needs { std.sys.Fs } fails { Error } {
+    let private: Vec<str> = []
+    if c.user_name()? is .Some(name) { private.push(name) }
+    for m in c.told()? {
+        for (_, value) in clanka.core.json.fields(std.json.Value.parse(m.facts) ?? std.json.Value.Null) { if value.as_str() is .Some(s) { private.push(s) } }
+    }
+    for value in private {
+        if clanka.core.text.length(clanka.core.text.trim(value)) >= 3 && said_verbatim(line, value) {
+            fail rule("lore_private", "it holds ${std.json.encode(value)}, which they told you about themselves; lore is read by others, so keep it as a private note (release false) or leave it out")
+        }
+    }
+}
+
+/// Refuses a note or deed that mostly says what one of the companion's own
+/// lines on the entry says already, standing or a private note: more of the
+/// same is noise for every reader.
+priv fn Companion.check_new(c: Companion, entry: clanka.core.lore.Entry, line: str) needs { std.sys.Fs } fails { Error } {
+    let name = c.soul.traits.name.clone()
+    for l in entry.view().lines {
+        if l.by == c.soul.traits.id && clanka.core.lore.repeats(line, l.text, name) { fail rule("lore_repeat", "your line [${l.short()}] on ${entry.id} says that already; to add to it, replace it with lore_retract") }
+    }
+    for r in rows(c.db, "SELECT text FROM lore_notes WHERE entry = ? AND released_line IS NULL ORDER BY id", [clanka.db.text(entry.id)])? {
+        let note = text(r, 0)?
+        if clanka.core.lore.repeats(line, note, name) { fail rule("lore_repeat", "your private note on ${entry.id} says that already: ${std.json.encode(note)}") }
+    }
+}
+
+/// A line of the companion's own, as of now.
+priv fn Companion.own_line(c: Companion, kind: clanka.core.lore.Kind, words: str) -> clanka.core.lore.Line needs { Now, Seeds } fails { Error } {
+    let line = clanka.core.lore.line(kind, c.soul.traits.id, c.soul.traits.name)?
+    line.text = words.clone()
+    line
+}
+
+priv fn Companion.lore_note(c: Companion, id: str, words: str, release: bool, heard: Heard) -> str needs { Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
+    let entry = c.open_for_writing(heard.session, id)?
+    let said = clanka.core.lore.one_line(words, LINE_CHARS)?
+    c.check_new(entry, said)?
+    if release && entry.sealed { fail rule("lore_sealed", "${entry.id} is sealed: what you learn there stays yours; call again with release false") }
+    if release { c.check_public(said)? }
+    let told = clanka.core.lore.is_told(said, c.soul.traits.name, [heard.user.clone(), entry.text.clone()])
+    // What it is told in a dream is told only where others can visit one.
+    let from = if heard.dream && !(told && c.soul.traits.shared_dreams) { clanka.core.lore.Provenance.Dreamt } else if told { clanka.core.lore.Provenance.Told } else { clanka.core.lore.Provenance.WorkedOut }
+    let line = c.own_line(.Note, said)?
+    line.provenance = .Some(from)
+    begin(c.db)?
+    defer c.db.settle()
+    ensure_writable(c.db, c.soul.hash, .Writer)?
+    let _ = run(c.db, "INSERT INTO lore_notes (entry, text, provenance, session_id, released_line, created_at) VALUES (?, ?, ?, ?, ?, ?)", [clanka.db.text(entry.id), clanka.db.text(said), clanka.db.text(from.text()), .Int(heard.session), if release { clanka.db.text(line.id) } else { clanka.db.Value.Null }, .Int(line.at)])?
+    if release { queue(c.db, entry.id, line, .Some(heard.session))? }
+    commit(c.db)?
+    if !release { return "private note kept on ${entry.id}, ${from.label()}" }
+    let _ = try c.flush_lore()
+    "note [${line.short()}] released on ${entry.id}, ${from.label()}"
+}
+
+priv fn Companion.lore_deed(c: Companion, id: str, words: str, quote: str, heard: Heard) -> str needs { Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
+    let entry = c.open_for_writing(heard.session, id)?
+    if entry.sealed { fail rule("lore_sealed", "${entry.id} is sealed: nothing about it is shared; keep a private note instead") }
+    let said = clanka.core.lore.one_line(words, LINE_CHARS)?
+    c.check_new(entry, said)?
+    c.check_public(said)?
+    if clanka.core.sleep.words_in(quote) < DEED_WORDS { fail rule("lore_quote", "quote at least $DEED_WORDS words of the exchange that show it happened") }
+    // The user's words narrate it; the companion's own only claim it.
+    let from = if said_verbatim(heard.user, quote) { clanka.core.lore.Provenance.Narrated } else if said_verbatim(heard.reply, quote) { clanka.core.lore.Provenance.Claimed } else {
+        fail rule("lore_quote", "${std.json.encode(quote)} isn't in the exchange; copy the words exactly")
+    }
+    let line = c.own_line(.Deed, said)?
+    line.provenance = .Some(from)
+    c.publish(entry.id, line, .Some(heard.session))?
+    "deed [${line.short()}] recorded on ${entry.id}, ${from.label()}"
+}
+
+/// Takes back a line of the companion's own, or replaces it with `words`.
+priv fn Companion.lore_retract(c: Companion, reference: str, words: str, heard: Heard) -> str needs { Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
+    let found: Option<(clanka.core.lore.Entry, clanka.core.lore.Line)> = .None
+    for entry in c.open_lore(heard.session)? {
+        let named = try entry.line(reference)
+        if named is .Ok(l) { if l.by == c.soul.traits.id && l.kind != .Digest { found = .Some((entry.clone(), l.clone())) } }
+    }
+    let (entry, old) = found ?? fail rule("lore_not_yours", "${std.json.encode(reference)} is no line of yours under an open entry")
+    if clanka.core.text.is_blank(words) {
+        let line = c.own_line(.Retract, "")?
+        line.line = .Some(old.id.clone())
+        c.publish(entry.id, line, .Some(heard.session))?
+        return "line [${old.short()}] withdrawn"
+    }
+    let said = clanka.core.lore.one_line(words, LINE_CHARS)?
+    c.check_public(said)?
+    let line = c.own_line(old.kind, said)?
+    line.replaces = .Some(old.id.clone())
+    // A replaced deed keeps the evidence it had; a note is checked again.
+    line.provenance = if old.kind == .Deed { old.provenance } else if clanka.core.lore.is_told(said, c.soul.traits.name, [heard.user.clone(), entry.text.clone()]) { .Some(.Told) } else { .Some(.WorkedOut) }
+    c.publish(entry.id, line, .Some(heard.session))?
+    "line [${old.short()}] replaced by [${line.short()}]"
+}
+
+/// Starts an entry, beside `near`, for something the user named.
+priv fn Companion.lore_stub(c: Companion, title: str, near: str, heard: Heard) -> str needs { Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
+    let beside = c.open_for_writing(heard.session, near)?
+    let named = clanka.core.lore.one_line(title, TITLE_CHARS)?
+    if !said_verbatim(heard.user, named) { fail rule("lore_stub_unsaid", "${std.json.encode(named)} is not what they called it; use their exact words") }
+    c.check_public(named)?
+    let slug = clanka.core.lore.slug(named)
+    if slug.is_empty() { fail rule("lore_stub_unnamed", "${std.json.encode(named)} has no letters or digits to name an entry by") }
+    let dir = clanka.core.lore.directory(beside.id)
+    let ids = if c.lore is .Some(lore) { lore.ids()? } else { [] }
+    for other in ids {
+        if clanka.core.lore.directory(other) != dir { continue }
+        let last = other[dir.len()..].clone()
+        if clanka.core.lore.distance(last, slug) <= 2 || last.contains(slug) || slug.contains(last) { fail rule("lore_stub_exists", "there is an entry ${std.json.encode(other)} already; that may be it") }
+    }
+    let id = "$dir$slug"
+    let line = c.own_line(.Stub, named)?
+    let _ = run(c.db, "INSERT OR IGNORE INTO lore_earned (entry, via, earned_at) VALUES (?, 'stub', ?)", [clanka.db.text(id), .Int(line.at)])?
+    c.publish(id, line, .Some(heard.session))?
+    "new entry $id: nobody has written it yet"
+}
+
+/// Queues a line for the entry's ledger and appends what is queued.
+priv fn Companion.publish(c: Companion, entry: str, line: clanka.core.lore.Line, session: Option<i64>) needs { Now, std.sys.Fs, std.sys.Process } fails { Error } {
+    begin(c.db)?
+    defer c.db.settle()
+    ensure_writable(c.db, c.soul.hash, .Writer)?
+    queue(c.db, entry, line, session)?
+    commit(c.db)?
+    // The line is kept: one that can't be appended now is the next flush's.
+    let _ = try c.flush_lore()
+}
+
+priv fn queue(db: clanka.db.Db, entry: str, line: clanka.core.lore.Line, session: Option<i64>) needs { std.sys.Fs } fails { Error } {
+    let _ = run(db, "INSERT INTO lore_outbox (entry, kind, line, session_id, created_at) VALUES (?, ?, ?, ?, ?)", [clanka.db.text(entry), clanka.db.text(line.kind.text()), clanka.db.text(line.encode()), clanka.db.int_or_null(session), .Int(line.at)])?
+}
+
+/// Appends the lines the companion queued to their ledgers. A frozen companion
+/// publishes nothing; what is queued waits. Returns how many were queued.
+pub fn Companion.flush_lore(c: Companion) -> u64 needs { Now, std.sys.Fs, std.sys.Process } fails { Error } {
+    let .Some(lore) = c.lore else { return 0 }
+    if c.is_frozen()? { return 0 }
+    let queued: Vec<(i64, str, str)> = []
+    for r in rows(c.db, "SELECT id, entry, line FROM lore_outbox WHERE flushed_at IS NULL ORDER BY entry, id", [])? { queued.push((int(r, 0)?, text(r, 1)?, text(r, 2)?)) }
+    let at: u64 = 0
+    while at < queued.len() {
+        let entry = queued[at].1.clone()
+        let ids: Vec<i64> = []
+        let lines: Vec<clanka.core.lore.Line> = []
+        while at < queued.len() && queued[at].1 == entry {
+            ids.push(queued[at].0)
+            if clanka.core.lore.decode(queued[at].2) is .Some(line) { lines.push(line) }
+            at += 1
+        }
+        lore.append(entry, lines, .Some((c.soul.traits.name.clone(), c.soul.traits.id.clone())))?
+        let now = Now.ms()
+        for id in ids { let _ = run(c.db, "UPDATE lore_outbox SET flushed_at = ? WHERE id = ?", [.Int(now), .Int(id)])? }
+    }
+    queued.len()
+}
+
+/// The lines that wait to be appended.
+pub fn Companion.queued_lore(c: Companion) -> u64 needs { std.sys.Fs } fails { Error } {
+    rows(c.db, "SELECT id FROM lore_outbox WHERE flushed_at IS NULL", [])?.len()
+}
+
+/// Something a companion wrote down about an entry.
+pub struct LoreNote {
+    pub id: i64
+    pub entry: str
+    pub text: str
+    pub provenance: clanka.core.lore.Provenance
+    /// The ledger line that shares it; none for one it keeps to itself.
+    pub released: Option<str>
+    pub created_at: i64
+}
+
+/// The companion's notes, newest first, on one entry or on all of them.
+pub fn Companion.lore_notes(c: Companion, entry: Option<str>) -> Vec<LoreNote> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<LoreNote> = []
+    for r in rows(c.db, "SELECT id, entry, text, provenance, released_line, created_at FROM lore_notes ORDER BY id DESC", [])? {
+        let about = text(r, 1)?
+        if entry is .Some(id) { if about != id { continue } }
+        out.push(LoreNote { id: int(r, 0)?, entry: about, text: text(r, 2)?, provenance: clanka.core.lore.provenance(text(r, 3)?) ?? .WorkedOut, released: opt_text(r, 4)?, created_at: int(r, 5)? })
+    }
+    out
+}
+
+/// Deletes one note for the user, the only way one goes. What it released
+/// stays in the ledger, where they strike it.
+pub fn Companion.forget_lore_note(c: Companion, id: i64) -> LoreNote needs { Now, std.sys.Fs } fails { Error } {
+    begin(c.db)?
+    defer c.db.settle()
+    ensure_writable(c.db, c.soul.hash, .Cli)?
+    let note = c.lore_notes(.None)?.find({ n => n.id == id }) ?? fail Error.Lore("${c.soul.traits.name} has no note $id; `clanka lore notes` lists them")
+    let _ = run(c.db, "DELETE FROM lore_notes WHERE id = ?", [.Int(id)])?
+    log(c.db, "cli", "lore_forget", "lore_note", .Some(id), "{\"entry\":${std.json.encode(note.entry)}}", Now.ms())?
+    commit(c.db)?
+    note
+}
+
+/// The keeper: after a night is slept on, each entry the companion added to in
+/// it and that has more than KEEPER_AFTER lines since its last digest gets a new
+/// one, written without the persona. A refused digest changes nothing.
+pub fn Companion.keep_lore(c: Companion, session: i64) needs { Llm, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
+    let .Some(lore) = c.lore else { return }
+    for r in rows(c.db, "SELECT DISTINCT entry FROM lore_outbox WHERE session_id = ? ORDER BY entry", [.Int(session)])? {
+        let .Some(entry) = lore.entry(text(r, 0)?)? else { continue }
+        if entry.sealed || entry.view().lines.len() <= KEEPER_AFTER { continue }
+        let _ = c.digest(entry, .Some(session))?
+    }
+}
+
+/// Folds an entry's lines into a new digest now, however few they are. Answers
+/// why there is none when none was written.
+pub fn Companion.redigest(c: Companion, id: str) -> Option<str> needs { Llm, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
+    let lore = c.lore ?? fail Error.Lore("no lore is set up here")
+    let entry = lore.entry(id)? ?? fail Error.Lore("there is no entry ${std.json.encode(id)}")
+    if entry.sealed { return .Some("$id is sealed") }
+    if entry.view().lines.is_empty() { return .Some("$id has no lines to fold") }
+    // Before the model is asked for one that could not be kept.
+    ensure_writable(c.db, c.soul.hash, .Writer)?
+    let calls = c.digest(entry, .None)?.calls
+    if calls.any({ o => o.ok }) { return .None }
+    .Some(if calls.is_empty() { "the model wrote none" } else { "the model's was refused: ${calls[calls.len() - 1].result.strip_prefix("error: ") ?? ""}" })
+}
+
+/// Asks the keeper for a digest of the lines after the last one.
+priv fn Companion.digest(c: Companion, entry: clanka.core.lore.Entry, session: Option<i64>) -> Reflection needs { Llm, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
+    let view = entry.view()
+    let earlier = if view.digest is .Some(d) { "\n\nThe digest so far:\n${d.text}" } else { "" }
+    let listed = ["[${l.short()}] ${if l.kind == .Deed { "Deed" } else { "Note" }} by ${l.name} (${l.weight().label()}): ${l.text}" for l in view.lines]
+    let prompt = "The entry ${entry.title} (${entry.id}), as its author wrote it:\n${entry.text}$earlier\n\nLines added since:\n${std.text.join(listed, "\n")}"
+    tool_loop(clanka.core.lore.KEEPER, prompt, [clanka.core.lore.digest_tool()], 1, [], { call => try c.fold(call, entry, view, session) })?
+}
+
+/// Runs the keeper's `digest` call: the lines of `view` folded into one, which
+/// may name nothing that isn't in the entry or in a line it cites.
+priv fn Companion.fold(c: Companion, call: Call, entry: clanka.core.lore.Entry, view: clanka.core.lore.View, session: Option<i64>) -> str needs { Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
+    if call.name != "digest" { fail invalid("there is no tool called ${std.json.encode(call.name)}") }
+    let a = arguments(call)?
+    let cites = a.texts("cites")?
+    let claims: Vec<(str, str)> = []
+    for part in a.parts("anchors")? { claims.push((part.text("line", .None)?, part.text("quote", .None)?)) }
+    let said = clanka.core.lore.one_line(a.text("text", .None)?, DIGEST_CHARS)?
+
+    let cited: Vec<clanka.core.lore.Line> = []
+    let sources: Vec<str> = [entry.text.clone()]
+    for reference in cites {
+        let line = view.lines.find({ l => l.short() == clanka.core.lore.bare(reference) }) ?? fail rule("lore_uncited", "${std.json.encode(reference)} is none of the lines listed")
+        sources.push(line.text.clone())
+        sources.push(line.name.clone())
+        cited.push(line)
+    }
+    if cited.is_empty() { fail rule("lore_uncited", "a digest cites the lines it folds") }
+    if view.digest is .Some(d) { sources.push(d.text.clone()) }
+    let source = std.text.lower(std.text.join(sources, "\n"))
+    let invented = clanka.core.lore.names_in(said, "").filter({ w => !source.contains(std.text.lower(w)) })
+    if !invented.is_empty() { fail rule("lore_invented", "${std.text.join(invented, ", ")} appear in no cited line and not in the entry") }
+    c.check_public(said)?
+
+    let line = c.own_line(.Digest, said)?
+    for (reference, quote) in claims {
+        let deed = cited.find({ l => l.kind == .Deed && l.short() == clanka.core.lore.bare(reference) }) ?? fail rule("lore_anchor", "${std.json.encode(reference)} is no deed this digest cites")
+        if clanka.core.sleep.words_in(quote) < DEED_WORDS || !said_verbatim(entry.text, quote) { fail rule("lore_anchor", "${std.json.encode(quote)} is not a sentence of the entry, quoted exactly") }
+        line.anchors.push(clanka.core.lore.Anchor { line: deed.id.clone(), quote: clanka.core.text.trim(quote) })
+    }
+    // A digest is worth what the weakest line in it is.
+    for l in cited {
+        line.cites.push(l.id.clone())
+        if l.provenance is .Some(p) { if line.provenance is .None || p.rank() > line.weight().rank() { line.provenance = .Some(p) } }
+    }
+    c.publish(entry.id, line, session)?
+    "digest [${line.short()}] written"
+}
+
+namespace clanka.core.lore
+
+/// Common words: as a sentence's first word none is a name, and none says what
+/// a note claims.
+const COMMON: str = " a an the i i'm i've i'd i'll you he she it we they my your his her its our their this that these those there here in on at of to for from with by when where while if but and or so then after before some no not all what who how why once every each now nobody someone everyone only even still yes maybe "
+
+/// The proper names and numbers in a text: capitalised words that aren't common
+/// sentence openers, and words with a digit in them. `own`, the writer's name,
+/// is left out.
+pub fn names_in(text: str, own: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for raw in clanka.core.text.words(text) {
+        // Without the punctuation around it and its possessive.
+        let from = raw.len()
+        let to: u64 = 0
+        for (at, c) in raw.char_indices() {
+            if !std.text.is_alphanumeric(c) { continue }
+            if at < from { from = at }
+            to = at + clanka.core.text.width(c)
+        }
+        if from >= to { continue }
+        let word = raw[from..to].clone()
+        word = word.strip_suffix("'s") ?? word.strip_suffix("\u{2019}s") ?? word
+        if word.is_empty() || word.eq_ignore_ascii_case(own) || out.contains(word) { continue }
+        let capital = false
+        let lower = false
+        let digit = false
+        for (at, c) in word.char_indices() {
+            if at == 0 { capital = clanka.core.text.is_upper(c) }
+            if clanka.core.text.is_lower(c) { lower = true }
+            if c >= '0' && c <= '9' { digit = true }
+        }
+        if digit || capital && lower && !is_common(word) { out.push(word) }
+    }
+    out
+}
+
+priv fn is_common(word: str) -> bool { COMMON.contains(" ${std.text.lower(word)} ") }
+
+/// The longer words of a text, in lower case, without the common ones and the
+/// writer's own name: what says what it claims.
+priv fn content(text: str, own: str) -> Vec<str> {
+    [std.text.lower(w) for w in clanka.core.text.split(text, { c => !std.text.is_alphanumeric(c) }) if clanka.core.text.length(w) >= 4 && !is_common(w) && !w.eq_ignore_ascii_case(own)]
+}
+
+/// Whether a note is told: every name and number in it is in `sources`, and so
+/// are most of its other longer words, so a paraphrase of what was said counts
+/// and a guess dressed in known names doesn't.
+pub fn is_told(note: str, own: str, sources: Vec<str>) -> bool {
+    let source = std.text.lower(std.text.join(sources, "\n"))
+    if names_in(note, own).any({ w => !source.contains(std.text.lower(w)) }) { return false }
+    let words = content(note, own)
+    words.filter({ w => source.contains(w) }).len() * 2 > words.len()
+}
+
+/// Whether `text` mostly says what `earlier` says: more than half of its longer
+/// words are in it, each compared by its first five letters so "sailors" and
+/// "sailor's" match.
+pub fn repeats(text: str, earlier: str, own: str) -> bool {
+    let new = stems(text, own)
+    let old = stems(earlier, own)
+    new.filter({ w => old.contains(w) }).len() * 2 > new.len()
+}
+
+priv fn stems(text: str, own: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for word in content(text, own) {
+        let stem = ""
+        let n: u64 = 0
+        for c in word.chars() {
+            if n < 5 { stem.push_char(c) }
+            n += 1
+        }
+        if !out.contains(stem) { out.push(stem) }
+    }
+    out
+}
+
+/// One line as the ledger takes it: newlines and Markdown headings or
+/// frontmatter fences at its start can't break the file or the prompt.
+pub fn one_line(text: str, most: u64) -> str fails { clanka.core.Error } {
+    let one = std.text.join(clanka.core.text.words(text), " ")
+    one = one[one.skip_bytes(0, { b => b == '#' || b == '+' || b == ' ' })..].clone()
+    if one.is_empty() { fail clanka.core.Error.Rule { name: "lore_empty", why: "the line is empty" } }
+    let long = clanka.core.text.length(one)
+    if long > most { fail clanka.core.Error.Rule { name: "lore_too_long", why: "the line is $long characters; at most $most" } }
+    one
+}
+
+/// A title as the last segment of an entry's ID: `The Old Mill` is
+/// `the-old-mill`.
+pub fn slug(title: str) -> str {
+    let ascii = clanka.core.text.split(title, { c => !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') })
+    std.text.ascii_lower_str(std.text.join(ascii, "-"))
+}
+
+/// The directory an entry is in, with its trailing `/`; nothing at the top.
+pub fn directory(id: str) -> str { id[..(id.rfind("/") ?? return "") + 1].clone() }
+
+/// How many letters must be added, dropped or changed to make `b` of `a`. Both
+/// are entry IDs, so a byte is a letter.
+pub fn distance(a: str, b: str) -> u64 {
+    let (x, y) = (std.bytes.of_str(a), std.bytes.of_str(b))
+    let above: Vec<u64> = [j for j in 0..y.len() + 1]
+    for i in 0..x.len() {
+        let here: Vec<u64> = [i + 1]
+        for j in 0..y.len() {
+            let changed = above[j] + if x[i] == y[j] { 0 } else { 1 }
+            here.push(std.num.min(changed, std.num.min(here[j], above[j + 1]) + 1))
+        }
+        above = here
+    }
+    above[y.len()]
+}
+
+/// What the keeper is told. It writes in no companion's voice.
+pub const KEEPER: str = "You keep a reference document for a shared story world. Below is one entry as its author wrote it and the lines companions added since its last digest. Call digest once: a short paragraph that folds the lines into what is now so, in plain third person, most important first. Use only names and numbers that appear in the entry or in a line you cite, and cite every line you fold, by its ID in brackets. A line marked claimed, worked out or dreamt is someone's word, not a fact: say whose. Never restate the author's text. When a deed makes a sentence of the author's text untrue, add an anchor: the deed's ID and that sentence copied exactly."
+
+pub fn tools() -> Vec<clanka.core.Tool> {
+    [
+        clanka.core.Tool { name: "lore_note", description: "Keep something you now know about an entry of the lore. With release true, every companion who reads the entry sees it under your name; keep it private when it is yours alone. One line.", parameters: r#"{"properties":{"entry":{"description":"The ID of an open entry.","type":"string"},"release":{"type":"boolean"},"text":{"maxLength":500,"type":"string"}},"required":["entry","text","release"],"type":"object"}"# },
+        clanka.core.Tool { name: "lore_deed", description: "Something you did in the story that others in the world would come to know, such as a place you changed or a thing you made. It becomes part of the entry for everyone. Quote the words of this exchange that show it happened.", parameters: r#"{"properties":{"entry":{"description":"The ID of an open entry.","type":"string"},"quote":{"description":"At least three words copied exactly from this exchange.","type":"string"},"text":{"description":"What you did, in the third person, with your name.","maxLength":500,"type":"string"}},"required":["entry","text","quote"],"type":"object"}"# },
+        clanka.core.Tool { name: "lore_retract", description: "Withdraw a line of yours from an entry, or replace it with text that is now right. The old line stays on record.", parameters: r#"{"properties":{"line":{"description":"The line's ID in brackets.","type":"string"},"text":{"maxLength":500,"type":"string"}},"required":["line"],"type":"object"}"# },
+        clanka.core.Tool { name: "lore_stub", description: "Start an entry for a place or thing the user named in the story that has none.", parameters: r#"{"properties":{"near":{"description":"The ID of an open entry.","type":"string"},"title":{"description":"The name, exactly as the user wrote it.","maxLength":80,"type":"string"}},"required":["title","near"],"type":"object"}"# }
+    ]
+}
+
+pub fn digest_tool() -> clanka.core.Tool {
+    clanka.core.Tool { name: "digest", description: "The entry's new digest.", parameters: r#"{"properties":{"anchors":{"items":{"properties":{"line":{"type":"string"},"quote":{"type":"string"}},"required":["line","quote"],"type":"object"},"type":"array"},"cites":{"description":"The IDs of the lines it folds.","items":{"type":"string"},"type":"array"},"text":{"maxLength":800,"type":"string"}},"required":["text","cites"],"type":"object"}"# }
+}

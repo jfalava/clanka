@@ -1,0 +1,73 @@
+namespace clanka.core.wordpiece
+
+// BERT's tokenizer, which the English models read text through.
+
+/// Words and pieces of words, and the number each has.
+pub struct Vocabulary { priv ids: Map<str, i64> }
+
+priv const UNKNOWN: i64 = 100
+pub const START: i64 = 101
+pub const END: i64 = 102
+pub const MARKERS: [(str, i64); 5] = [("[PAD]", 0), ("[UNK]", UNKNOWN), ("[CLS]", START), ("[SEP]", END), ("[MASK]", 103)]
+/// A longer word is unknown as a whole.
+priv const WORD_LIMIT: u64 = 100
+
+/// From the text of a tokenizer.json.
+pub fn read(json: [u8]) -> Vocabulary fails { std.json.Bad } {
+    let ids: Map<str, i64> = Map.with_capacity(32768)
+    let words = std.json.Cursor.new(json).field("model")?.field("vocab")?
+    while words.next_field()? is .Some(word) { ids.insert(word.key_str()?, word.value.as_i64()?) }
+    Vocabulary { ids }
+}
+
+/// Adds the numbers of the tokens in `text`.
+pub fn Vocabulary.push(v: Vocabulary, text: str, mut out: Vec<i64>) {
+    let folded: Vec<u32> = []
+    for c in text.chars() { clanka.core.unicode.push_folded(mut folded, c) }
+    let word: Vec<u32> = []
+    for c in folded {
+        let mark = clanka.core.unicode.is_punctuation(c)
+        if !mark && !std.text.is_whitespace(std.text.Char(c)) {
+            word.push(c)
+            continue
+        }
+        v.word(word, mut out)
+        word.clear()
+        if mark { v.word([c], mut out) }
+    }
+    v.word(word, mut out)
+}
+
+/// The longest piece the vocabulary has from the word's start, then from
+/// there, and so on. A word with a part that no piece begins is unknown.
+priv fn Vocabulary.word(v: Vocabulary, word: Vec<u32>, mut out: Vec<i64>) {
+    if word.is_empty() { return }
+    if word.len() > WORD_LIMIT {
+        out.push(UNKNOWN)
+        return
+    }
+    let before = out.len()
+    let from: u64 = 0
+    while from < word.len() {
+        let piece = if from == 0 { "" } else { "##" }
+        // Where the piece ends after each letter, to cut it shorter.
+        let ends: Vec<u64> = []
+        for c in word[from..] {
+            piece.push_scalar(c)
+            ends.push(piece.len())
+        }
+        let len = ends.len()
+        let id: Option<i64> = .None
+        while len > 0 && id is .None {
+            id = v.ids.lookup_str(piece[..ends[len - 1]])
+            if id is .None { len -= 1 }
+        }
+        let .Some(found) = id else {
+            out.truncate(before)
+            out.push(UNKNOWN)
+            return
+        }
+        out.push(found)
+        from += len
+    }
+}

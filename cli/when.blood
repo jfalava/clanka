@@ -1,0 +1,97 @@
+namespace clanka.when
+
+const SECOND: i64 = 1000
+const MINUTE: i64 = 60_000
+const HOUR: i64 = 3_600_000
+const DAY: i64 = 86_400_000
+
+/// Text that is no time, as it was typed.
+pub struct NotATime { pub text: str }
+
+pub fn NotATime.message(e: NotATime) -> str {
+    "${std.json.encode(e.text)} is not a time: use 2026-03-09T14:30:05, 2026-03-09 or an age like 6h"
+}
+
+priv fn floor_div(a: i64, b: i64) -> i64 {
+    if a % b < 0 { a / b - 1 } else { a / b }
+}
+
+/// The UTC date of `ms` since the epoch: 2026-03-09.
+pub fn date(ms: i64) -> str {
+    std.time.format_date(std.time.civil_from_days(floor_div(ms, DAY)))
+}
+
+/// A timestamp as `clanka doctor log` prints it and `parse` reads it back:
+/// UTC, to the second.
+pub fn date_time(ms: i64) -> str {
+    let of_day = ms - floor_div(ms, DAY) * DAY
+    let s = date(ms)
+    s.push("T")
+    push_two(mut s, of_day / HOUR)
+    s.push(":")
+    push_two(mut s, of_day % HOUR / MINUTE)
+    s.push(":")
+    push_two(mut s, of_day % MINUTE / SECOND)
+    s
+}
+
+priv fn push_two(mut s: str, n: i64) {
+    if n < 10 { s.push("0") }
+    s.push_i64(n)
+}
+
+/// Digits only: `parse_i64` takes a sign, and `-2d` is no age.
+priv fn count(text: str) -> i64 fails { NotATime } {
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < '0' || b > '9' { fail NotATime { text: "" } }
+    }
+    try { std.num.parse_i64(text)? } catch {
+        std.Malformed { .. } => fail NotATime { text: "" }
+        std.Overflow { .. } => fail NotATime { text: "" }
+    }
+}
+
+/// Milliseconds since the epoch for a WHEN argument: `45m`, `6h` or `2d`
+/// before `now`, or a UTC date with an optional time.
+pub fn parse(text: str, now: i64) -> i64 fails { NotATime } {
+    let trimmed = text.trim()
+    try { read(trimmed, now)? } catch {
+        NotATime { .. } => fail NotATime { text: trimmed }
+    }
+}
+
+priv fn read(text: str, now: i64) -> i64 fails { NotATime } {
+    if text.is_empty() { fail NotATime { text: "" } }
+    let last = text.byte(text.len() - 1)
+    let unit: i64 = match last {
+        'm' => MINUTE
+        'h' => HOUR
+        'd' => DAY
+        _ => 0
+    }
+    if unit > 0 {
+        let amount = count(text[..text.len() - 1])?
+        if amount > now / unit { fail NotATime { text: "" } }
+        return now - amount * unit
+    }
+    let at = text.find("T") ?? (text.find(" ") ?? text.len())
+    let days: str = text[..at].clone()
+    let times: str = if at == text.len() { "0:0" } else { text[at + 1..].clone() }
+    let day = days.split("-")
+    let time = times.split(":")
+    if day.len() != 3 || time.len() < 2 || time.len() > 3 { fail NotATime { text: "" } }
+    let year = count(day[0])?
+    let month = count(day[1])?
+    let dom = count(day[2])?
+    let hour = count(time[0])?
+    let minute = count(time[1])?
+    let second = if time.len() == 3 { count(time[2])? } else { 0 }
+    if year > 9999 || month < 1 || month > 12 || dom < 1 || dom > 31 { fail NotATime { text: "" } }
+    if hour > 23 || minute > 59 || second > 59 { fail NotATime { text: "" } }
+    // 2026-02-31 is not a day: `date` refuses it.
+    let d = try { std.time.date(year.to_i32(), std.time.Month(month.to_u8()), std.time.Day(dom.to_u8()))? } catch {
+        std.Malformed { .. } => fail NotATime { text: "" }
+    }
+    std.time.days_from_civil(d) * DAY + hour * HOUR + minute * MINUTE + second * SECOND
+}

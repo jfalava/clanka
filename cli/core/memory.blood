@@ -1,0 +1,558 @@
+namespace clanka.core
+
+// The write path: sessions, the immutable transcript and memories.
+//
+// Every write checks the freeze and the accepted persona inside its own
+// transaction, so a freeze from another process holds for the very next one.
+// Texts are embedded before it opens, so nobody waits on the model.
+
+/// What the writer, or the user, wants remembered.
+pub struct Draft {
+    pub kind: clanka.core.words.Kind
+    pub level: clanka.core.words.Level
+    pub interpretation: str
+    /// Checkable facts (names, dates, places), a JSON object. They never
+    /// change once written.
+    pub facts: str = "{}"
+    /// The turns the facts come from: required when there are any.
+    pub turns: Vec<i64> = []
+    /// When what it is about was said; the last source turn's time if not given.
+    pub occurred_at: Option<i64> = Option.None
+    /// Opinions only: how strongly the companion holds it, 0–1.
+    pub strength: Option<f64> = Option.None
+    /// Open threads only.
+    pub urgency: Option<clanka.core.words.Urgency> = Option.None
+    /// How it feels to the companion, −1 to 1; none is neutral.
+    pub valence: Option<f64> = Option.None
+    pub dreamt: bool = false
+}
+
+pub struct Memory {
+    pub id: i64
+    pub kind: clanka.core.words.Kind
+    pub level: clanka.core.words.Level
+    pub facts: str
+    pub interpretation: str
+    /// Replaced by a newer memory: the past, kept word for word.
+    pub superseded_by: Option<i64>
+    pub occurred_at: Option<i64>
+    pub persona_hash: str
+    pub strength: Option<f64>
+    pub urgency: Option<clanka.core.words.Urgency>
+    pub resolved_at: Option<i64>
+    pub valence: Option<f64>
+    pub dreamt: bool
+    pub recall_count: i64
+    pub last_recalled_session: Option<i64>
+    pub turns: Vec<i64>
+    pub created_at: i64
+    pub updated_at: i64
+}
+
+/// What a hard delete took besides the memory.
+pub struct Deleted {
+    /// Source turns no other memory cited, gone from the transcript.
+    pub turns: Vec<i64>
+    /// The memory this one had replaced, current again.
+    pub restored: Option<i64>
+}
+
+priv fn invalid(why: str) -> Error { .Invalid(why.clone()) }
+
+/// The open session, or a new one. Sessions end only at sleep or by the
+/// doctor, so every process shares the open one.
+pub fn Companion.open_session(c: Companion) -> i64 needs { Now, std.sys.Fs } fails { Error } {
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    ensure_writable(c.db, c.soul.hash, .Writer)?
+    let id = match row(c.db, "SELECT id FROM sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1", [])? {
+        .Some(r) => int(r, 0)?
+        .None => insert(c.db, "INSERT INTO sessions (started_at) VALUES (?)", [.Int(now)])?
+    }
+    commit(c.db)?
+    id
+}
+
+/// The open session if something was said in it: what sleep would end. A host
+/// that sleeps at its own boundaries asks first, so an empty night never
+/// reaches the model.
+pub fn Companion.session_in_progress(c: Companion) -> Option<i64> needs { std.sys.Fs } fails { Error } {
+    match row(c.db, "SELECT id FROM sessions WHERE ended_at IS NULL AND id IN (SELECT session_id FROM kept_turns) ORDER BY id DESC LIMIT 1", [])? {
+        .None => .None
+        .Some(r) => .Some(int(r, 0)?)
+    }
+}
+
+/// When the last message of `session` was said; none when nothing was.
+pub fn Companion.last_turn_at(c: Companion, session: i64) -> Option<i64> needs { std.sys.Fs } fails { Error } {
+    match row(c.db, "SELECT max(created_at) FROM kept_turns WHERE session_id = ?", [.Int(session)])? {
+        .None => .None
+        .Some(r) => opt_int(r, 0)?
+    }
+}
+
+/// Whether the session's last message is the user's: its reply never came.
+pub fn Companion.unanswered(c: Companion, session: i64) -> bool needs { std.sys.Fs } fails { Error } {
+    match row(c.db, "SELECT role FROM kept_turns WHERE session_id = ? ORDER BY id DESC LIMIT 1", [.Int(session)])? {
+        .None => false
+        .Some(r) => text(r, 0)? == "user"
+    }
+}
+
+/// Not held back by the freeze: the doctor ends sessions while it is on. `by`
+/// is `sleep` or `doctor`.
+pub fn Companion.end_session(c: Companion, session: i64, by: str) needs { Now, std.sys.Fs } fails { Error } {
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    ensure_open(c.db, session)?
+    let _ = run(c.db, "UPDATE sessions SET ended_at = ?, ended_by = ? WHERE id = ?", [.Int(now), clanka.db.text(by), .Int(session)])?
+    commit(c.db)?
+}
+
+/// Ends the conversation or the dream at once, to be slept on or woken from
+/// behind it (`consolidate`): the next message starts a new one whether or not
+/// that has run.
+pub fn Companion.close_night(mut c: Companion, session: i64) needs { Now, std.sys.Fs } fails { Error } {
+    c.end_session(session, "sleep")?
+    if c.dream == .Some(session) { c.dream = .None }
+}
+
+/// `close_night` on the conversation or the dream going on, if there is one: in
+/// a dream, sleep is waking up.
+pub fn Companion.close_open(mut c: Companion) -> bool needs { Now, std.sys.Fs } fails { Error } {
+    let open = c.conversation()?
+    if open is .Some(session) { c.close_night(session)? }
+    open is .Some(_)
+}
+
+/// Failed passes over one night before it is left as it is.
+pub const CONSOLIDATION_ATTEMPTS: i64 = 3
+
+/// Nights and dreams that ended and wait for sleep or waking, oldest first.
+pub fn Companion.unconsolidated(c: Companion) -> Vec<i64> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<i64> = []
+    for r in rows(c.db, "SELECT id FROM sessions WHERE ended_by = 'sleep' AND consolidated_at IS NULL AND consolidation_attempts < ? ORDER BY id", [.Int(CONSOLIDATION_ATTEMPTS)])? { out.push(int(r, 0)?) }
+    out
+}
+
+pub enum Consolidated { Slept(SleepReport), Woke(WakeReport) }
+
+/// Sleeps on every night, and wakes from every dream, that waits for it,
+/// oldest first. Slow, since it calls the model. It stops at the first that
+/// fails, which waits for the next call, a few times at most.
+///
+/// Lore rides behind it, and none of it can fail the night: lines a lock kept
+/// back are appended, a night with an entry open gets its goodnight exchange
+/// reflected on for lore first, and the keeper folds each entry the night added
+/// to once it has grown.
+pub fn Companion.consolidate(mut c: Companion) -> Vec<Consolidated> needs { Llm, Embedder, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
+    let _ = try c.flush_lore()
+    let done: Vec<Consolidated> = []
+    for session in c.unconsolidated()? {
+        if is_dream(c.db, session)? {
+            done.push(Consolidated.Woke(c.wake(session)?))
+        } else {
+            let _ = try c.reflect_goodnight(session)
+            done.push(Consolidated.Slept(c.sleep(session)?))
+        }
+        let _ = try c.keep_lore(session)
+    }
+    done
+}
+
+/// For sleep or waking: whether `session` is still open, or closed and waiting
+/// for its pass. One already slept on, dropped or ended by the doctor is
+/// refused.
+priv fn to_consolidate(db: clanka.db.Db, session: i64) -> bool needs { std.sys.Fs } fails { Error } {
+    let .Some(r) = row(db, "SELECT ended_at IS NULL, coalesce(ended_by = 'sleep' AND consolidated_at IS NULL, 0) FROM sessions WHERE id = ?", [.Int(session)])? else { fail invalid("session $session does not exist") }
+    if int(r, 0)? == 1 { return true }
+    if int(r, 1)? == 0 { fail Error.SessionClosed(session) }
+    false
+}
+
+/// Counts a pass the model failed. A freeze or a database error isn't the
+/// night's fault.
+priv fn count_failed_pass(db: clanka.db.Db, session: i64, e: Error) needs { std.sys.Fs } {
+    if e is .Llm(_) { let _ = try run(db, "UPDATE sessions SET consolidation_attempts = consolidation_attempts + 1 WHERE id = ? AND ended_by = 'sleep' AND consolidated_at IS NULL", [.Int(session)]) }
+}
+
+priv fn mark_consolidated(db: clanka.db.Db, session: i64) needs { Now, std.sys.Fs } fails { Error } {
+    let _ = run(db, "UPDATE sessions SET consolidated_at = ? WHERE id = ?", [.Int(Now.ms()), .Int(session)])?
+}
+
+pub fn ensure_open(db: clanka.db.Db, session: i64) needs { std.sys.Fs } fails { Error } {
+    match row(db, "SELECT ended_at FROM sessions WHERE id = ?", [.Int(session)])? {
+        .None => fail invalid("session $session does not exist")
+        .Some(r) => if !r.is_null(0) { fail Error.SessionClosed(session) }
+    }
+}
+
+/// Appends to the transcript, which nothing rewrites.
+pub fn Companion.record_turn(c: Companion, session: i64, speaker: clanka.core.words.Speaker, content: str) -> i64 needs { Now, std.sys.Fs } fails { Error } { turn(c, session, speaker, content, false)? }
+
+/// Appends a message of the user's to a dream as an echo, a scene from the
+/// past: only what one showed outlives the dream.
+pub fn Companion.record_echo(c: Companion, session: i64, content: str) -> i64 needs { Now, std.sys.Fs } fails { Error } { turn(c, session, .User, content, true)? }
+
+priv fn turn(c: Companion, session: i64, speaker: clanka.core.words.Speaker, content: str, echo: bool) -> i64 needs { Now, std.sys.Fs } fails { Error } {
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    ensure_writable(c.db, c.soul.hash, .Writer)?
+    ensure_open(c.db, session)?
+    if echo {
+        let dream = row(c.db, "SELECT 1 FROM sessions WHERE id = ? AND dream = 1", [.Int(session)])?
+        if dream is .None { fail invalid("session $session is no dream; echoes happen only in dreams") }
+    }
+    let id = insert(c.db, "INSERT INTO turns (session_id, role, content, created_at, echo) VALUES (?, ?, ?, ?, ?)", [.Int(session), clanka.db.text(speaker.text()), clanka.db.text(content), .Int(now), .Int(if echo { 1 } else { 0 })])?
+    commit(c.db)?
+    id
+}
+
+priv fn within(x: f64, lo: f64, hi: f64) -> bool { x >= lo && x <= hi }
+
+pub fn validate(d: Draft) fails { Error } {
+    if clanka.core.text.is_blank(d.interpretation) { fail invalid("interpretation is empty") }
+    if d.facts != "{}" && d.turns.is_empty() { fail invalid("facts must cite the turns they come from") }
+    if d.strength is .Some(s) {
+        if d.kind != .Opinion { fail invalid("only opinions have a strength") }
+        if !within(s, 0.0, 1.0) { fail invalid("strength must be 0–1") }
+    } else if d.kind == .Opinion {
+        fail invalid("an opinion needs a strength")
+    }
+    if d.valence is .Some(v) { if !within(v, -1.0, 1.0) { fail invalid("valence must be −1–1") } }
+    if (d.kind == .OpenThread) != (d.urgency is .Some(_)) { fail invalid("open threads, and only open threads, have an urgency") }
+}
+
+/// Writes a memory with its version, sources, vector and log line, all or
+/// nothing. A near-copy of an active memory of its type is refused.
+pub fn Companion.write(c: Companion, actor: clanka.core.words.Actor, d: Draft) -> i64 needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    validate(d)?
+    let embedding = vector(c.db, d.interpretation)?
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    ensure_writable(c.db, c.soul.hash, actor)?
+    ensure_embedder(c.db)?
+    let id = add(c, actor, d, embedding, now, .None)?
+    commit(c.db)?
+    id
+}
+
+/// Replaces an active memory with a new one of its type. The old one keeps
+/// its text and becomes the past. The only way facts change. A seared
+/// memory is never replaced: the model is who calls this, and what replaced it
+/// would be recalled in its place.
+pub fn Companion.supersede(c: Companion, actor: clanka.core.words.Actor, old: i64, d: Draft) -> i64 needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    validate(d)?
+    let embedding = vector(c.db, d.interpretation)?
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    ensure_writable(c.db, c.soul.hash, actor)?
+    ensure_embedder(c.db)?
+    let .Some(was) = row(c.db, "SELECT type, status, level FROM memories WHERE id = ?", [.Int(old)])? else { fail Error.NotFound(old) }
+    if text(was, 1)? == "superseded" { fail invalid("memory $old is already superseded") }
+    if text(was, 2)? == "seared" { fail Error.Seared(old) }
+    let kind = text(was, 0)?
+    if kind != d.kind.text() { fail invalid("memory $old is a $kind, not a ${d.kind.text()}") }
+    let new = add(c, actor, d, embedding, now, .Some(old))?
+    let _ = run(c.db, "UPDATE memories SET status = 'superseded', superseded_by = ?, updated_at = ? WHERE id = ?", [.Int(new), .Int(now), .Int(old)])?
+    log(c.db, actor.text(), "supersede", "memory", .Some(old), "{\"by\":$new}", now)?
+    commit(c.db)?
+    new
+}
+
+/// `replaces` is left out of the copy check: what replaces it is meant to be
+/// like it.
+priv fn add(c: Companion, actor: clanka.core.words.Actor, d: Draft, embedding: clanka.db.Value, now: i64, replaces: Option<i64>) -> i64 needs { std.sys.Fs } fails { Error } {
+    let turns: Vec<i64> = []
+    for t in d.turns { if !turns.contains(t) { turns.push(t) } }
+    // One written late, days after the exchange, still happened when its last
+    // source turn was said.
+    let occurred_at = d.occurred_at
+    for t in turns {
+        let .Some(r) = row(c.db, "SELECT created_at FROM turns WHERE id = ?", [.Int(t)])? else { fail invalid("source turn $t does not exist") }
+        if d.occurred_at is .None {
+            let said = int(r, 0)?
+            occurred_at = .Some(if occurred_at is .Some(so_far) { std.num.max(so_far, said) } else { said })
+        }
+    }
+    // Against every active memory of the type, not the nearest few of all
+    // vectors: old versions and other types can crowd a copy out of those.
+    let (nearest, closest): (i64, f64) = (0, -1.0)
+    for r in rows(c.db, "SELECT m.id, v.embedding FROM memories m JOIN memory_vectors v ON v.memory_id = m.id WHERE m.status = 'active' AND m.type = ? AND m.id IS NOT ?", [clanka.db.text(d.kind.text()), clanka.db.int_or_null(replaces)])? {
+        let like = similarity(r.values[1], embedding)
+        if like > closest {
+            nearest = int(r, 0)?
+            closest = like
+        }
+    }
+    if closest >= c.duplicate_similarity { fail Error.Duplicate { existing: nearest, similarity: closest } }
+    let urgency = if d.urgency is .Some(u) { clanka.db.text(u.text()) } else { clanka.db.Value.Null }
+    let id = insert(c.db, "INSERT INTO memories (type, level, facts, interpretation, occurred_at, persona_hash, strength, urgency, valence, created_at, updated_at, dreamt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [clanka.db.text(d.kind.text()), clanka.db.text(d.level.text()), clanka.db.text(d.facts), clanka.db.text(d.interpretation), clanka.db.int_or_null(occurred_at), clanka.db.text(c.soul.hash), clanka.db.real_or_null(d.strength), urgency, clanka.db.real_or_null(d.valence), .Int(now), .Int(now), .Int(if d.dreamt { 1 } else { 0 })])?
+    for t in turns { let _ = run(c.db, "INSERT INTO memory_sources (memory_id, turn_id) VALUES (?, ?)", [.Int(id), .Int(t)])? }
+    version(c, id, if actor == .Ooc { "ooc" } else { "written" }, .None, now)?
+    let _ = run(c.db, "INSERT INTO memory_vectors (memory_id, embedding) VALUES (?, ?)", [.Int(id), embedding.clone()])?
+    log(c.db, actor.text(), "write", "memory", .Some(id), "{\"level\":\"${d.level.text()}\",\"type\":\"${d.kind.text()}\"}", now)?
+    id
+}
+
+/// Adds how a memory reads now to its history.
+pub fn version(c: Companion, id: i64, reason: str, drift: Option<i64>, now: i64) needs { std.sys.Fs } fails { Error } {
+    let _ = run(c.db, "INSERT INTO memory_versions (memory_id, interpretation, level, persona_hash, reason, drift_event_id, created_at) SELECT id, interpretation, level, ?, ?, ?, ? FROM memories WHERE id = ?", [clanka.db.text(c.soul.hash), clanka.db.text(reason), clanka.db.int_or_null(drift), .Int(now), .Int(id)])?
+}
+
+/// The companion only raises a level; the user sets any. Nobody changes a
+/// seared memory.
+pub fn Companion.set_level(c: Companion, actor: clanka.core.words.Actor, id: i64, level: clanka.core.words.Level) needs { Now, std.sys.Fs } fails { Error } {
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    ensure_writable(c.db, c.soul.hash, actor)?
+    let .Some(r) = row(c.db, "SELECT level FROM memories WHERE id = ?", [.Int(id)])? else { fail Error.NotFound(id) }
+    let current = level_of(text(r, 0)?)?
+    if current == .Seared { fail Error.Seared(id) }
+    if level == current { return }
+    let own = actor == .Writer || actor == .Sleep
+    if own && level.rank() < current.rank() { fail Error.LevelDown { current, requested: level } }
+    let _ = run(c.db, "UPDATE memories SET level = ?, updated_at = ? WHERE id = ?", [clanka.db.text(level.text()), .Int(now), .Int(id)])?
+    version(c, id, if own { "escalated" } else { actor.text() }, .None, now)?
+    log(c.db, actor.text(), "set_level", "memory", .Some(id), "{\"from\":\"${current.text()}\",\"to\":\"${level.text()}\"}", now)?
+    commit(c.db)?
+}
+
+/// Closes an open thread. It stays a memory; it only stops chasing the user.
+pub fn Companion.resolve_thread(c: Companion, actor: clanka.core.words.Actor, id: i64) needs { Now, std.sys.Fs } fails { Error } {
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    ensure_writable(c.db, c.soul.hash, actor)?
+    let .Some(r) = row(c.db, "SELECT type, status, resolved_at FROM memories WHERE id = ?", [.Int(id)])? else { fail Error.NotFound(id) }
+    let kind = text(r, 0)?
+    if kind != "open_thread" { fail invalid("memory $id is a $kind, not an open thread") }
+    if text(r, 1)? == "superseded" || !r.is_null(2) { fail invalid("thread $id is already closed or superseded") }
+    let _ = run(c.db, "UPDATE memories SET resolved_at = ?, updated_at = ? WHERE id = ?", [.Int(now), .Int(now), .Int(id)])?
+    log(c.db, actor.text(), "resolve_thread", "memory", .Some(id), "{}", now)?
+    commit(c.db)?
+}
+
+/// How a memory reads once it has drifted in the companion's sleep, with the
+/// draw that set how far, so the doctor can explain it. Facts never drift and
+/// seared memories never change.
+pub fn Companion.drift_memory(c: Companion, session: i64, interpretation: str, offer: Offer) needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    if clanka.core.text.is_blank(interpretation) { fail invalid("interpretation is empty") }
+    let id = offer.id
+    let embedding = vector(c.db, interpretation)?
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    ensure_writable(c.db, c.soul.hash, .Sleep)?
+    ensure_embedder(c.db)?
+    let .Some(r) = row(c.db, "SELECT level, status FROM memories WHERE id = ?", [.Int(id)])? else { fail Error.NotFound(id) }
+    if text(r, 0)? == "seared" { fail Error.Seared(id) }
+    if text(r, 1)? == "superseded" { fail invalid("memory $id is superseded") }
+    let event = insert(c.db, "INSERT INTO drift_events (session_id, memory_id, seed, magnitude, created_at) VALUES (?, ?, ?, ?, ?)", [.Int(session), .Int(id), clanka.db.text("${offer.seed}"), .Real(offer.magnitude), .Int(now)])?
+    retell(c, id, interpretation, embedding, "drift", .Some(event), now)?
+    log(c.db, "sleep", "drift", "memory", .Some(id), "{\"drift_event\":$event,\"magnitude\":${offer.magnitude}}", now)?
+    commit(c.db)?
+}
+
+/// Puts `words` in place of how a memory reads, with their vector, and adds
+/// them to its history. The schema refuses it for a seared one.
+fn retell(c: Companion, id: i64, words: str, embedding: clanka.db.Value, reason: str, drift: Option<i64>, now: i64) needs { std.sys.Fs } fails { Error } {
+    let _ = run(c.db, "UPDATE memories SET interpretation = ?, persona_hash = ?, updated_at = ? WHERE id = ?", [clanka.db.text(words), clanka.db.text(c.soul.hash), .Int(now), .Int(id)])?
+    version(c, id, reason, drift, now)?
+    set_vector(c.db, id, embedding)?
+}
+
+/// The user's hard delete: the memory, its versions, drift events and vector,
+/// and the turns only it cited. Works on seared memories and under the freeze.
+/// If it had replaced another, that one is current again.
+pub fn Companion.delete(c: Companion, actor: clanka.core.words.Actor, id: i64) -> Deleted needs { Now, std.sys.Fs } fails { Error } {
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    if actor == .Ooc { ensure_writable(c.db, c.soul.hash, actor)? }
+    if row(c.db, "SELECT 1 FROM memories WHERE id = ?", [.Int(id)])? is .None { fail Error.NotFound(id) }
+    let (gone, _) = erase(c.db, actor, id, now)?
+    commit(c.db)?
+    gone
+}
+
+/// `delete`'s work, inside a transaction. Also says when the first of the
+/// turns that went was said.
+fn erase(db: clanka.db.Db, actor: clanka.core.words.Actor, id: i64, now: i64) -> (Deleted, Option<i64>) needs { std.sys.Fs } fails { Error } {
+    let turns: Vec<i64> = []
+    let first: Option<i64> = .None
+    for r in rows(db, "SELECT s.turn_id FROM memory_sources s WHERE s.memory_id = ?1 AND NOT EXISTS (SELECT 1 FROM memory_sources o WHERE o.turn_id = s.turn_id AND o.memory_id != ?1) ORDER BY s.turn_id", [.Int(id)])? { turns.push(int(r, 0)?) }
+    let restored = remove(db, id, now)?
+    for t in turns {
+        if row(db, "SELECT created_at FROM turns WHERE id = ?", [.Int(t)])? is .Some(r) {
+            let said = int(r, 0)?
+            first = .Some(std.num.min(first ?? said, said))
+        }
+        let _ = run(db, "DELETE FROM turns WHERE id = ?", [.Int(t)])?
+    }
+    // The log keeps that a delete happened, never what went.
+    log(db, actor.text(), "delete", "memory", .Some(id), "{\"restored\":${std.json.encode(restored)},\"turns_deleted\":${turns.len()}}", now)?
+    (Deleted { turns, restored }, first)
+}
+
+/// Removes a memory with its vector, versions, sources and drift events, not
+/// its turns. What it had replaced is current again, and is the answer.
+fn remove(db: clanka.db.Db, id: i64, now: i64) -> Option<i64> needs { std.sys.Fs } fails { Error } {
+    let restored: Option<i64> = match row(db, "SELECT id FROM memories WHERE superseded_by = ?", [.Int(id)])? {
+        .Some(r) => .Some(int(r, 0)?)
+        .None => .None
+    }
+    if restored is .Some(old) {
+        let _ = run(db, "UPDATE memories SET status = 'active', superseded_by = NULL, updated_at = ? WHERE id = ?", [.Int(now), .Int(old)])?
+    }
+    let _ = run(db, "DELETE FROM memories WHERE id = ?", [.Int(id)])?
+    restored
+}
+
+/// Stores a memory's vector in place of the one it had.
+fn set_vector(db: clanka.db.Db, id: i64, embedding: clanka.db.Value) needs { std.sys.Fs } fails { Error } {
+    let _ = run(db, "DELETE FROM memory_vectors WHERE memory_id = ?", [.Int(id)])?
+    let _ = run(db, "INSERT INTO memory_vectors (memory_id, embedding) VALUES (?, ?)", [.Int(id), embedding.clone()])?
+}
+
+/// Its facts by name, each value as the text a person said or would.
+pub fn Memory.known(m: Memory) -> Vec<(str, str)> {
+    let facts = std.json.Value.parse(m.facts) ?? std.json.Value.Null
+    let all = clanka.core.json.fields(facts)
+    [(key.clone(), value.as_str() ?? clanka.core.json.encode(value)) for (key, value) in all]
+}
+
+pub fn level_of(s: str) -> clanka.core.words.Level fails { Error } {
+    clanka.core.words.level(s) ?? fail Error.Sqlite(clanka.db.Error { kind: .Mismatch, message: "unknown Level \"$s\"" })
+}
+
+const COLUMNS: str = "id, type, level, facts, interpretation, superseded_by, occurred_at, persona_hash, strength, urgency, resolved_at, valence, dreamt, recall_count, last_recalled_session, created_at, updated_at"
+
+priv fn read(r: clanka.db.Row) -> Memory fails { Error } {
+    let kind = text(r, 1)?
+    let urgency: Option<clanka.core.words.Urgency> = if opt_text(r, 9)? is .Some(u) { clanka.core.words.urgency(u) } else { .None }
+    Memory {
+        id: int(r, 0)?
+        kind: clanka.core.words.kind(kind) ?? fail Error.Sqlite(clanka.db.Error { kind: .Mismatch, message: "unknown MemoryType \"$kind\"" })
+        level: level_of(text(r, 2)?)?
+        facts: text(r, 3)?
+        interpretation: text(r, 4)?
+        superseded_by: opt_int(r, 5)?
+        occurred_at: opt_int(r, 6)?
+        persona_hash: text(r, 7)?
+        strength: opt_real(r, 8)?
+        urgency
+        resolved_at: opt_int(r, 10)?
+        valence: opt_real(r, 11)?
+        dreamt: int(r, 12)? != 0
+        recall_count: int(r, 13)?
+        last_recalled_session: opt_int(r, 14)?
+        turns: []
+        created_at: int(r, 15)?
+        updated_at: int(r, 16)?
+    }
+}
+
+pub fn Companion.memory(c: Companion, id: i64) -> Memory needs { std.sys.Fs } fails { Error } {
+    let .Some(r) = row(c.db, "SELECT $COLUMNS FROM memories WHERE id = ?", [.Int(id)])? else { fail Error.NotFound(id) }
+    let m = read(r)?
+    for t in rows(c.db, "SELECT turn_id FROM memory_sources WHERE memory_id = ? ORDER BY turn_id", [.Int(id)])? { m.turns.push(int(t, 0)?) }
+    m
+}
+
+/// What the turns a memory cites say, a line each. With `ears`, only what the
+/// companion heard, for a model that must not learn the rest; a fact check
+/// reads it all, since an echo can reveal what was said out of earshot.
+pub fn Companion.source_text(c: Companion, id: i64, ears: bool) -> str needs { std.sys.Fs } fails { Error } {
+    let lines: Vec<str> = []
+    for r in rows(c.db, "SELECT t.role, t.content FROM memory_sources s JOIN turns t ON t.id = s.turn_id WHERE s.memory_id = ? ORDER BY t.id", [.Int(id)])? {
+        let said = text(r, 1)?
+        lines.push("(${if text(r, 0)? == "user" { "user" } else { "you" }}) ${if ears { heard(said) } else { said }}")
+    }
+    std.text.join(lines, "\n")
+}
+
+/// Every memory, the past included, oldest first.
+pub fn Companion.memories(c: Companion) -> Vec<Memory> needs { std.sys.Fs } fails { Error } {
+    let all: Vec<Memory> = []
+    for r in rows(c.db, "SELECT $COLUMNS FROM memories ORDER BY id", [])? { all.push(read(r)?) }
+    // Both lists are in ID order, so one pass hands each memory its turns.
+    let at: u64 = 0
+    for r in rows(c.db, "SELECT memory_id, turn_id FROM memory_sources ORDER BY memory_id, turn_id", [])? {
+        let memory = int(r, 0)?
+        while at < all.len() && all[at].id < memory { at += 1 }
+        if at < all.len() && all[at].id == memory { all[at].turns.push(int(r, 1)?) }
+    }
+    all
+}
+
+/// How a memory read once, and what changed it.
+@derive(std.Json)
+pub struct MemoryVersion {
+    pub id: i64
+    pub interpretation: str
+    pub level: str
+    pub persona_hash: str
+    pub reason: str
+    /// How far sleep or a dream moved it, when one did.
+    pub drift_magnitude: Option<f64>
+    pub created_at: i64
+}
+
+/// Oldest first; the last is how it reads now.
+pub fn Companion.memory_versions(c: Companion, id: i64) -> Vec<MemoryVersion> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<MemoryVersion> = []
+    for r in rows(c.db, "SELECT v.id, v.interpretation, v.level, v.persona_hash, v.reason, d.magnitude, v.created_at FROM memory_versions v LEFT JOIN drift_events d ON d.id = v.drift_event_id WHERE v.memory_id = ? ORDER BY v.id", [.Int(id)])? {
+        out.push(MemoryVersion { id: int(r, 0)?, interpretation: text(r, 1)?, level: text(r, 2)?, persona_hash: text(r, 3)?, reason: text(r, 4)?, drift_magnitude: opt_real(r, 5)?, created_at: int(r, 6)? })
+    }
+    out
+}
+
+@derive(std.Json)
+pub struct SourceTurn {
+    pub id: i64
+    pub session: i64
+    pub speaker: str
+    pub content: str
+    pub echo: bool
+    pub created_at: i64
+    /// Taken out of the conversation by a rewind out of character.
+    pub hidden: bool
+}
+
+/// The turns a memory cites, in the order they were said, with everything in
+/// them: what was said out of the companion's earshot too.
+pub fn Companion.source_turns(c: Companion, id: i64) -> Vec<SourceTurn> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<SourceTurn> = []
+    for r in rows(c.db, "SELECT t.id, t.session_id, t.role, t.content, t.echo, t.created_at, t.id IN (SELECT turn_id FROM hidden_turns) FROM memory_sources s JOIN turns t ON t.id = s.turn_id WHERE s.memory_id = ? ORDER BY t.id", [.Int(id)])? {
+        out.push(SourceTurn { id: int(r, 0)?, session: int(r, 1)?, speaker: text(r, 2)?, content: text(r, 3)?, echo: int(r, 4)? != 0, created_at: int(r, 5)?, hidden: int(r, 6)? != 0 })
+    }
+    out
+}
+
+/// What the companion heard of a turn: without the spans said out of its
+/// earshot, each between a pair of `||`. One with no pair is just text. Memory
+/// reads the user's words through this; the transcript keeps them whole.
+pub fn heard(said: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    let cut = false
+    while std.text.find_sub_in(said, at, said.len(), "||") is .Some(start) {
+        let .Some(end) = std.text.find_sub_in(said, start + 2, said.len(), "||") else { break }
+        out = "$out${said[at..start]}"
+        at = end + 2
+        cut = true
+        // One space stays between the words the span stood between.
+        let last: std.text.Char = 'x'
+        for ch in out.chars() { last = ch }
+        if std.text.is_whitespace(last) { at += clanka.core.text.after_blanks(said[at..said.len()]) }
+    }
+    if !cut { return said.clone() }
+    clanka.core.text.trim("$out${said[at..said.len()]}")
+}

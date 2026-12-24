@@ -1,0 +1,99 @@
+namespace clanka.store
+
+// Opening a companion's database: WAL for several processes, and the schema's
+// steps, counted in `PRAGMA user_version`.
+
+/// How long a write waits for another process holding the lock.
+const BUSY_MS: u64 = 5000
+
+pub enum Error {
+    NotADatabase { path: str }
+    SchemaTooNew { path: str, found: i64, supported: i64 }
+    NoWal { path: str, mode: str }
+    Sqlite(clanka.db.Error)
+}
+
+pub fn Error.message(e: Error) -> str {
+    match e {
+        .NotADatabase { path } => "$path is not a companion database this version reads: it may be an encrypted one, which clanka made up to 0.15 and only those versions open"
+        .SchemaTooNew { path, found, supported } => "database $path has schema version $found, newer than this build supports ($supported)"
+        .NoWal { path, mode } => "$path is in journal mode $mode; WAL is required so several processes can share it"
+        .Sqlite(why) => "database error: ${why.message}"
+    }
+}
+
+/// The database at `path`, made when it is not there, with its schema brought
+/// up to date.
+pub fn open(path: str) -> clanka.db.Db needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    make_private(path)
+    let until = std.sys.Clock.now() + BUSY_MS * 1_000_000
+    // A file not yet in WAL belongs to one connection alone, and bsqlite
+    // answers Busy at once to every other. WAL lasts, so only the first opens
+    // of a file ever come round again here.
+    loop {
+        return try { opened(path)? } catch {
+            e => {
+                let busy = if e is .Sqlite(why) { why.kind == .Busy } else { false }
+                if !busy || std.sys.Clock.now() >= until { fail e }
+                std.time.sleep(std.time.millis(10))
+                continue
+            }
+        }
+    }
+}
+
+/// Makes a new database's file, and the log beside it, ones only their owner
+/// can read, since they hold a transcript in the clear.
+priv fn make_private(path: str) needs { std.sys.Fs } {
+    for name in [path.clone(), "$path-wal"] {
+        // One that is there already stays as it is, and one that can't be made
+        // is for the open to report.
+        try { std.sys.Fs.close(std.sys.Fs.open_mode_os(std.path.OsPath.from_str(name), .CreateNew, 0o600)?)? } catch { _ => return }
+    }
+}
+
+priv fn opened(path: str) -> clanka.db.Db needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let db = try { clanka.db.open(path, BUSY_MS)? } catch {
+        e => if e.kind == .NotADatabase { fail Error.NotADatabase { path: path.clone() } } else { fail Error.Sqlite(e) }
+    }
+    try { prepare(db, path)? } catch {
+        e => {
+            clanka.db.Db.close(move db)
+            fail e
+        }
+    }
+    db
+}
+
+priv fn prepare(db: clanka.db.Db, path: str) needs { std.sys.Fs } fails { Error } {
+    let mode = try { wal(db)? } catch { e => fail Error.Sqlite(e) }
+    if mode != "wal" { fail Error.NoWal { path: path.clone(), mode } }
+    let supported = clanka.migrations.ALL.len().to_i64()
+    let found = try {
+        db.exec("PRAGMA foreign_keys = ON")?
+        version(db)?
+    } catch { e => fail Error.Sqlite(e) }
+    if found > supported { fail Error.SchemaTooNew { path: path.clone(), found, supported } }
+    try { for i in found..supported { step(db, i)? } } catch { e => fail Error.Sqlite(e) }
+}
+
+priv fn wal(db: clanka.db.Db) -> str needs { std.sys.Fs } fails { clanka.db.Error } {
+    db.exec("PRAGMA journal_mode = WAL")?
+    let row = db.row("PRAGMA journal_mode", [])?
+    if row is .Some(r) { r.text(0)? } else { "" }
+}
+
+priv fn version(db: clanka.db.Db) -> i64 needs { std.sys.Fs } fails { clanka.db.Error } { db.count("PRAGMA user_version", [])? }
+
+/// Takes the schema from version `from` to the next. The version is read again
+/// under the write lock: a second process opening a new file skips what the
+/// first one did.
+priv fn step(db: clanka.db.Db, from: i64) needs { std.sys.Fs } fails { clanka.db.Error } {
+    db.begin()?
+    defer db.settle()
+    if version(db)? <= from {
+        db.exec(clanka.migrations.ALL[from.to_u64()])?
+        db.exec("PRAGMA user_version = ${from + 1}")?
+    }
+    db.commit()?
+}

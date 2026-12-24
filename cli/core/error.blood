@@ -1,0 +1,64 @@
+namespace clanka.core
+
+/// Why the memory engine refused or failed.
+pub enum Error {
+    Store(clanka.store.Error)
+    Sqlite(clanka.db.Error)
+    Io { path: str, why: str }
+    /// The file at this path is gone, or is another than was opened.
+    DatabaseGone(str)
+    Soul(str)
+    CompanionMismatch { stored: str, soul: str }
+    EmbedderChanged { stored: str, current: str }
+    Frozen
+    NotFrozen
+    NotOutOfCharacter
+    Archived
+    PersonaUnresolved
+    SessionClosed(i64)
+    NotFound(i64)
+    Duplicate { existing: i64, similarity: f64 }
+    LevelDown { current: clanka.core.words.Level, requested: clanka.core.words.Level }
+    Seared(i64)
+    Invalid(str)
+    /// A write refused by a named rule. Diagnostics record the rule, which
+    /// says nothing of what was written.
+    Rule { name: str, why: str }
+    /// An entry or a line of the lore that isn't there or can't be read.
+    Lore(str)
+    /// What is wrong with the lore a companion would read.
+    LoreInvalid(Vec<str>)
+    Embedder(str)
+    Llm(str)
+    /// Whoever asked for it stopped it, and nothing changed.
+    Cancelled
+}
+
+pub fn Error.message(e: Error) -> str {
+    match e {
+        .Store(why) => why.message()
+        .Sqlite(why) => "database error: ${why.message}"
+        .Io { path, why } => "cannot read $path: $why"
+        .DatabaseGone(path) => "$path was replaced or deleted while this companion was open; restart whatever has the companion open to take up the file there now, such as a restored snapshot. If it was deleted, put it back first: a restart without it starts an empty memory"
+        .Soul(why) => "invalid soul: $why"
+        .CompanionMismatch { stored, soul } => "database belongs to companion $stored, but the soul says $soul"
+        .EmbedderChanged { stored, current } => "vectors were built with $stored, but the embedder is $current; run the doctor to re-embed"
+        .Frozen => "memory writes are frozen by the doctor"
+        .NotFrozen => "the doctor works only while writes are frozen; freeze first"
+        .NotOutOfCharacter => "this is done only out of character (`/ooc`), and memory is not out of character"
+        .Archived => "this companion is archived and read-only"
+        .PersonaUnresolved => "the persona changed; resolve it with `clanka soul continue`, `update` or `fork`, then reopen the companion"
+        .SessionClosed(id) => "session $id has ended"
+        .NotFound(id) => "memory $id not found"
+        .Duplicate { existing, similarity } => "near-duplicate of memory $existing (similarity ${std.text.fmt_f64_fixed(similarity, 2)}); supersede it instead, or leave it if it is seared"
+        .LevelDown { current, requested } => "the companion can only raise a level, not lower it from ${current.text()} to ${requested.text()}"
+        .Seared(id) => "memory $id is seared and never changes"
+        .Invalid(why) => "invalid write: $why"
+        .Rule { why, .. } => "invalid write: $why"
+        .Lore(why) => "lore: $why"
+        .LoreInvalid(all) => "the lore this companion reads has errors; fix them (`clanka lore lint` lists them), then reopen the companion:\n${std.text.join(all, "\n")}"
+        .Embedder(why) => "embedder: $why"
+        .Llm(why) => "llm: $why"
+        .Cancelled => "cancelled"
+    }
+}

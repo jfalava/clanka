@@ -1,0 +1,193 @@
+namespace clanka.core
+
+/// The same seed each time: 0.741565 through SplitMix64, computed outside the
+/// code under test, as are the magnitudes the tests expect of it.
+layer Seeds.Same: Seeds { fn next() -> u64 fails { Error } { 42 } }
+
+bundle Bed = { Hands.Turned, Now.Turned, Desk.Kept, Seeds.Same }
+
+const EPISODE: (str, str) = ("write_episode", r#"{"interpretation":"The concert talk made me laugh"}"#)
+priv fn drift(id: i64, words: str) -> (str, str) { ("drift", "{\"memory_id\":$id,\"interpretation\":${std.json.encode(words)}}") }
+priv fn settled(cause: str) -> (str, str) { ("settle_mood", "{\"valence\":-0.6,\"energy\":0.2,\"warmth\":0.4,\"cause\":${std.json.encode(cause)}}") }
+priv fn near(a: f64, b: f64) -> bool { a - b < 0.00001 && b - a < 0.00001 }
+priv fn at(kind: clanka.core.words.Kind, level: clanka.core.words.Level, words: str) -> Draft { Draft { kind, level, interpretation: words.clone() } }
+priv fn thread(urgency: clanka.core.words.Urgency, words: str) -> Draft { Draft { urgency: .Some(urgency), ..at(.OpenThread, .Faint, words) } }
+
+/// Why the night couldn't be slept on, or nothing.
+priv fn sleepless(mut c: Companion, s: i64) -> str needs { Llm, Embedder, Now, Seeds, std.sys.Fs } {
+    try { let _ = c.sleep(s)?; "" } catch { e => e.message() }
+}
+
+test "a night keeps one episode, and only what came up in it drifts" {
+    provide { std.sys.Host, Embedder.Keywords, Bed, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let (said, _) = exchange(c, "My sister Laura called", "How is she?")?
+            let faint = c.write(.Writer, at(.Episode, .Faint, "Laura likes jazz, like dad"))?
+            let normal = c.write(.Writer, Draft { facts: "{\"sister\":\"Laura\"}", turns: [said], ..at(.PersonaNote, .Normal, "Laura is Sam's sister") })?
+            let vivid = c.write(.Writer, at(.Relationship, .Vivid, "Laura scares me a little"))?
+            let seared = c.write(.Writer, at(.Episode, .Seared, "The day Laura left"))?
+            // The user's own word: it came up, but is replaced, never drifted.
+            let told = c.write(.Writer, at(.UserFact, .Normal, "Sam plays in a concert band"))?
+            let unrecalled = c.write(.Writer, at(.PersonaNote, .Normal, "Sam's dad is strict"))?
+            c.end_session(c.open_session()?, "doctor")?
+            Hands.pass(HOUR)
+            let s = c.open_session()?
+            let _ = exchange(c, "Laura called again", "What did she want?")?
+            // It came up only because it was just made.
+            let tonight = c.write(.Writer, at(.Episode, .Normal, "Laura wants Sam at her concert"))?
+            c.mark_recalled(s, [faint, normal, vivid, seared, told, tonight])?
+            let talked = Hands.now()
+            Hands.pass(DAY)
+            Desk.put([round([
+                EPISODE
+                EPISODE
+                settled("A good night")
+                ("write_section", r#"{"section":"about_user","content":"Has a sister, Laura, who calls"}"#)
+                drift(faint, "Laura likes some old music")
+                drift(faint, "Laura hates jazz")
+                drift(normal, "Sam's sister took Sam to a concert once")
+                drift(vivid, "Laura scares me, a bit")
+                drift(seared, "Nothing happened")
+                drift(told, "Sam plays the drums")
+                drift(unrecalled, "Dad is fine")
+                drift(tonight, "The whole evening, retold")
+                ("supersede", "{\"memory_id\":$told,\"interpretation\":\"Sam left the concert band\"}")
+                ("supersede", "{\"memory_id\":$vivid,\"interpretation\":\"Laura is fine now\"}")
+            ])])
+            let r = c.sleep(s)?
+            assert [d.0 for d in r.drifted] == [faint, normal, vivid]
+            assert near(r.drifted[0].1, 0.296626) && near(r.drifted[1].1, 0.177976) && near(r.drifted[2].1, 0.074156)
+
+            let prompt = Desk.asked()[0].messages[0].content.clone()
+            assert prompt.contains("#$faint [faint, drift 0.30] Laura likes jazz") && prompt.contains("(user) Laura called again")
+            assert prompt.contains("Kept tonight, already:\n#$tonight [episode, normal] Laura wants Sam at her concert") && !prompt.contains("My sister Laura called")
+
+            // Slept on a day later, it still happened when it was talked through.
+            let episode = c.memory(r.episode)?
+            assert episode.kind == .Episode && episode.level == .Normal && episode.occurred_at == .Some(talked)
+            assert c.section(.AboutUser)? == .Some("Has a sister, Laura, who calls")
+            let blurred = c.memory(normal)?
+            assert blurred.interpretation == "Sam's sister took Sam to a concert once" && blurred.facts == "{\"sister\":\"Laura\"}"
+            assert ids(c, "concert")?.contains(normal)
+            assert c.memory(faint)?.interpretation == "Laura likes some old music" && c.memory(seared)?.interpretation == "The day Laura left"
+            assert c.memory(unrecalled)?.interpretation == "Sam's dad is strict" && c.memory(tonight)?.interpretation == "Laura wants Sam at her concert"
+            assert c.memory(told)?.superseded_by is .Some(now) && c.memory(now)?.interpretation == "Sam left the concert band"
+            assert c.memory(vivid)?.superseded_by is .None
+            assert tally(c, "memory_versions v JOIN drift_events d ON d.id = v.drift_event_id WHERE v.reason = 'drift' AND d.seed = '42' AND d.session_id = $s")? == 3
+            assert c.open_session()? != s && sleepless(mut c, s) == "session $s has ended"
+        }?
+    }
+}
+
+test "a night with no episode waits for another pass, and nothing drifts twice in it" {
+    provide { std.sys.Host, Embedder.Keywords, Bed, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let id = c.write(.Writer, at(.Episode, .Faint, "Laura likes jazz"))?
+            Hands.pass(HOUR)
+            let s = c.open_session()?
+            c.mark_recalled(s, [id])?
+            Desk.put([round([drift(id, "Laura likes some music")])])
+            assert sleepless(mut c, s).contains("without an episode")
+            // The night is over all the same.
+            assert (try c.record_turn(s, .User, "still awake?")) is .Err(_) && c.unconsolidated()? == [s]
+            Desk.put([round([EPISODE, drift(id, "Laura likes noise")])])
+            let done = c.consolidate()?
+            assert done.len() == 1 && done[0] is .Slept(r) && r.drifted.is_empty()
+            assert c.unconsolidated()?.is_empty() && c.memory(id)?.interpretation == "Laura likes some music"
+
+            // Three passes the model failed, and the night is left.
+            let lost = c.open_session()?
+            Desk.set_trouble(.Down)
+            for _ in 0u64..3 {
+                assert !sleepless(mut c, lost).is_empty()
+            }
+            assert c.unconsolidated()?.is_empty()
+        }?
+    }
+}
+
+test "a thread left open matters more, and a hot one nobody returns to cools" {
+    provide { std.sys.Host, Embedder.Keywords, Bed, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            // Persistence 0.7 raises a thread every 2 conversations; 0 cools a
+            // hot one after 4 and raises it after 5.
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let open = c.write(.Writer, thread(.Simmering, "Why did Sam skip dinner with dad?"))?
+            let closed = c.write(.Writer, thread(.Simmering, "Did Laura call?"))?
+            c.resolve_thread(.Writer, closed)?
+            let nights = ["laura", "concert", "dad", "laura concert", "laura dad", "concert dad", "laura concert dad"]
+            let levels: Vec<str> = []
+            let hot: i64 = 0
+            let cooled: Vec<u64> = []
+            for i in 0..nights.len() {
+                if i == 2 {
+                    c.soul.traits.persistence = 0.0
+                    hot = c.write(.Writer, thread(.Hot, "Who took the concert tickets?"))?
+                }
+                Hands.pass(HOUR)
+                let s = c.open_session()?
+                Desk.put([round([("write_episode", "{\"interpretation\":\"night of ${nights[i]}\"}")])])
+                let r = c.sleep(s)?
+                if i < 2 { levels.push(c.memory(open)?.level.text()) }
+                if r.cooled == [hot] { cooled.push(i) }
+            }
+            assert levels == ["faint", "normal"] && c.memory(closed)?.level == .Faint
+            let left = c.memory(hot)?
+            assert cooled == [5] && left.urgency == .Some(.Simmering) && left.resolved_at is .None
+        }?
+    }
+}
+
+test "what it knows of the user never borrows from its own life" {
+    provide { std.sys.Host, Embedder.Keywords, Bed, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = open(dir, nova("You run a shop with your friend Jonas.")?)?
+            defer Companion.close(move c)
+            let shop = r#"{"section":"about_user","content":"Runs a shop with Jonas"}"#
+            let _ = exchange(c, "I run a shop too. ||Jonas is late||", "No way.")?
+            Desk.put([round([EPISODE, ("write_section", shop.clone()), ("write_section", r#"{"section":"relationship","content":"He'd get on with Jonas"}"#)])])
+            // A refused section stays as it was, and costs no second round.
+            assert c.sleep(c.open_session()?)?.rounds == 1
+            assert c.section(.AboutUser)? is .None && c.section(.Relationship)? == .Some("He'd get on with Jonas")
+            Hands.pass(HOUR)
+            let _ = exchange(c, "my mate jonas says hi", "Another Jonas!")?
+            Desk.put([round([("write_episode", r#"{"interpretation":"Dad has a Jonas too"}"#), ("write_section", shop)])])
+            let _ = c.sleep(c.open_session()?)?
+            assert c.section(.AboutUser)? == .Some("Runs a shop with Jonas")
+        }?
+    }
+}
+
+test "a night too long for the model is told from its latest turns, then from half" {
+    provide { std.sys.Host, Embedder.Keywords, Bed, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            c.session_tokens = 6000
+            let s = c.open_session()?
+            for i in 0u64..12 {
+                let long = "turn $i "
+                for _ in 0u64..300 { long.push("word ") }
+                let _ = c.record_turn(s, .User, long)?
+            }
+            let pasted = ""
+            for _ in 0u64..9000 { pasted.push("é") }
+            let _ = c.record_turn(s, .User, pasted)?
+            Desk.set_trouble(.Once)
+            Desk.put([round([("write_episode", "{\"interpretation\":\"${std.text.join(["word" for _ in 0u64..56], " ")}\"}")]), round([EPISODE])])
+            // The long episode went back to be shortened.
+            assert c.sleep(s)?.rounds == 2
+            // The paste is 2,004 tokens and each turn 505.
+            let whole = Desk.asked()[0].messages[0].content.clone()
+            let half = Desk.asked()[1].messages[0].content.clone()
+            assert whole.contains("(the 5 turns before this are left out") && whole.contains("turn 5 ") && !whole.contains("turn 4 ")
+            assert whole.contains("éé […]") && tokens(whole) < 6500
+            assert half.contains("(the 11 turns before this are left out") && half.contains("turn 11 ") && tokens(half) < 3500
+        }?
+    }
+}

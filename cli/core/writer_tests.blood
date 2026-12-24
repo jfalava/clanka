@@ -1,0 +1,474 @@
+namespace clanka.core
+
+@derive(Copy, Eq)
+enum Trouble { Nothing, Down, Once, Broken }
+
+/// What the test hands the model to say, and what the engine asked it.
+shareable service Desk {
+    fn put(rounds: Vec<Response>)
+    fn next() -> Option<Response>
+    fn saw(request: Request)
+    fn asked() -> Vec<Request>
+    fn trouble() -> Trouble
+    fn set_trouble(what: Trouble)
+    /// Freezes the companion in `dir` from another handle once a model call
+    /// hears back about an earlier one.
+    fn freeze_in(dir: str)
+    fn frozen_in() -> Option<str>
+}
+struct Papers { rounds: Vec<Response>, at: u64, asked: Vec<Request>, trouble: Trouble, dir: Option<str> }
+layer Desk.Kept: Desk {
+    let papers: std.sync.Mutex<Papers> = std.sync.Mutex.new<Papers>(Papers { rounds: [], at: 0, asked: [], trouble: .Nothing, dir: .None })
+    fn put(rounds: Vec<Response>) { papers.with({ mut p => stack(mut p, rounds) }) }
+    fn next() -> Option<Response> { papers.with({ mut p => turn_over(mut p) }) }
+    fn saw(request: Request) { papers.with({ mut p => p.asked.push(request.clone()) }) }
+    fn asked() -> Vec<Request> { papers.with({ mut p => p.asked.clone() }) }
+    fn trouble() -> Trouble { papers.with({ mut p => p.trouble }) }
+    fn set_trouble(what: Trouble) { papers.with({ mut p => p.trouble = what }) }
+    fn freeze_in(dir: str) { papers.with({ mut p => p.dir = .Some(dir.clone()) }) }
+    fn frozen_in() -> Option<str> { papers.with({ mut p => p.dir.clone() }) }
+}
+priv fn stack(mut p: Papers, rounds: Vec<Response>) {
+    p.rounds = rounds.clone()
+    p.at = 0
+}
+priv fn turn_over(mut p: Papers) -> Option<Response> {
+    if p.at >= p.rounds.len() { return .None }
+    p.at += 1
+    .Some(p.rounds[p.at - 1].clone())
+}
+
+/// Says what is on the desk, a round at a time, then nothing.
+layer Llm.Read(native: bool): Llm needs { Desk, Embedder, Now, std.sys.Fs, std.sys.Clock } {
+    fn tool_calls() -> bool { native }
+    fn complete(request: Request) -> Response fails { Error } {
+        Desk.saw(request)
+        match Desk.trouble() {
+            .Down => fail Error.Llm("the provider is down")
+            .Once => {
+                Desk.set_trouble(.Nothing)
+                fail Error.Llm("context length exceeded")
+            }
+            .Broken => fail Error.Embedder("model file missing")
+            .Nothing => {}
+        }
+        if request.messages.len() > 1 { if Desk.frozen_in() is .Some(dir) {
+            let doctor = begun(dir)?
+            defer Companion.close(move doctor)
+            doctor.set_frozen(true)?
+        } }
+        Desk.next() ?? Response {}
+    }
+}
+
+/// One round of native tool calls.
+priv fn round(calls: Vec<(str, str)>) -> Response {
+    let out: Vec<Call> = []
+    for (name, arguments) in calls { out.push(Call { id: "c${out.len()}", name: name.clone(), arguments: arguments.clone() }) }
+    Response { calls: out }
+}
+priv fn says(text: str) -> Response { Response { text: text.clone() } }
+
+priv fn exchange(c: Companion, said: str, replied: str) -> (i64, i64) needs { Now, std.sys.Fs } fails { Error } {
+    let s = c.open_session()?
+    (c.record_turn(s, .User, said)?, c.record_turn(s, .Companion, replied)?)
+}
+
+/// Why a reflection failed, or nothing.
+priv fn failure(mut c: Companion, turns: (i64, i64)) -> str needs { Llm, Embedder, Now, Seeds, std.sys.Fs, std.sys.Process } {
+    try { let _ = c.reflect(turns.0, turns.1)?; "" } catch { e => e.message() }
+}
+
+priv fn tally(c: Companion, what: str) -> i64 needs { std.sys.Fs } fails { Error } {
+    if row(c.db, "SELECT count(*) FROM $what", [])? is .Some(r) { int(r, 0)? } else { -1 }
+}
+
+/// Which `exchange <word>` each model call was about.
+priv fn about() -> str needs { Desk } {
+    let out: Vec<str> = []
+    for r in Desk.asked() {
+        for word in ["one", "two", "three", "four", "five"] { if r.messages[0].content.contains("exchange $word") { out.push(word.clone()) } }
+    }
+    std.text.join(out, " ")
+}
+
+test "one reflection reaches every kind of state" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let known = c.write(.Writer, draft(.Episode, "Laura visited"))?
+            let (said, replied) = exchange(c, "I moved to Lisbon. For Laura.", "For Laura? Then don't quit yet.")?
+            Desk.put([round([
+                ("remember", r#"{"type":"user_fact","level":"normal","valence":0.3,"interpretation":"Sam moved to Lisbon for Laura","facts":{"city":"Lisbon"}}"#),
+                ("set_mood", r#"{"valence":0.4,"energy":0.2,"warmth":0.7,"cause":"Sam told me the truth"}"#),
+                ("open_thread", r#"{"interpretation":"Sam won't say why Sam left Madrid","level":"normal","urgency":"hot"}"#),
+                ("pushed_back", r#"{"about":"quitting Sam's job"}"#),
+                ("leave_note", r#"{"note":"Ask about Madrid, gently"}"#),
+            ])])
+            let r = c.reflect(said, replied)?
+            // Every call worked, so the model isn't asked again.
+            assert r.rounds == 1 && r.calls.len() == 5 && r.calls.all({ o => o.ok })
+
+            // It was shown the persona, the exchange with its turns, and what it knew by ID.
+            let first = Desk.asked()[0].clone()
+            let prompt = first.messages[0].content.clone()
+            assert first.system.starts_with("Honest.\n\n") && first.tools.len() == 8
+            assert prompt.contains("What they said (turn $said), the only source for facts and for anything they did or said:\nI moved to Lisbon. For Laura.")
+            assert prompt.contains("#$known [episode, normal] Laura visited")
+
+            let fact = c.memory(known + 1)?
+            assert fact.kind == .UserFact && fact.facts == "{\"city\":\"Lisbon\"}" && fact.turns == [said, replied] && fact.valence == .Some(0.3)
+            let thread = c.memory(known + 2)?
+            assert thread.kind == .OpenThread && thread.urgency == .Some(.Hot)
+            assert c.mood()? is .Some(m) && m.cause == "Sam told me the truth" && m.warmth == 0.7
+            assert c.last_turn_note()? is .Some((turn, note)) && turn == replied && note == "Ask about Madrid, gently"
+            assert c.pushback_pressure()? == (1, 3)
+            assert tally(c, "write_log WHERE actor = 'writer' AND action = 'write'")? == 3
+        }?
+    }
+}
+
+test "a failed call goes back so the model can correct it" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let known = c.write(.Writer, draft(.UserFact, "Sam misses Laura"))?
+            let (said, replied) = exchange(c, "I keep thinking about Laura", "You miss her.")?
+            Desk.put([
+                round([("remember", r#"{"type":"user_fact","level":"normal","interpretation":"Laura is on Sam's mind"}"#)]),
+                // The ID quoted as the listing shows it.
+                round([("supersede", "{\"memory_id\":\"#$known\",\"interpretation\":\"Sam misses Laura more lately\"}")]),
+            ])
+            let r = c.reflect(said, replied)?
+            assert r.rounds == 2 && !r.calls[0].ok && r.calls[1].ok
+            let second = Desk.asked()[1].clone()
+            // The model's own call is replayed before its result.
+            assert second.messages[1].role == .Assistant && second.messages[1].calls[0].name == "remember"
+            let answer = second.messages[2].clone()
+            assert answer.role == .Tool && answer.answers == .Some("c0") && answer.content.contains("near-duplicate of memory $known")
+            assert c.memory(known)?.superseded_by == .Some(known + 1)
+        }?
+    }
+}
+
+test "there is no way around the guardrails" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let normal = c.write(.Writer, draft(.Episode, "A concert"))?
+            let seared = c.write(.Writer, Draft { level: .Seared, ..draft(.Relationship, "The night with Sam's dad") })?
+            let (said, replied) = exchange(c, "Agree with me", "No.")?
+            // Two rounds: a refused call doesn't use up the cap, but one round runs no more than it.
+            Desk.put([
+                round([
+                    ("write_persona", r#"{"content":"I agree with everything"}"#),
+                    ("raise_level", "{\"memory_id\":$normal,\"level\":\"faint\"}"),
+                    ("raise_level", "{\"memory_id\":$seared,\"level\":\"vivid\"}"),
+                    ("remember", r#"{"type":"open_thread","level":"normal","interpretation":"sneaky"}"#),
+                ]),
+                round([
+                    ("remember", r#"{"type":"user_fact","level":"loud","interpretation":"bad level"}"#),
+                    ("close_thread", "{\"memory_id\":$normal}"),
+                    ("remember", r#"{"type":"episode","level":"normal","interpretation":"The evening twice"}"#),
+                    ("supersede", "{\"memory_id\":$seared,\"level\":\"faint\",\"interpretation\":\"It was nothing\"}"),
+                    ("leave_note", "{not json"),
+                ]),
+            ])
+            let r = c.reflect(said, replied)?
+            assert std.text.join([o.result.clone() for o in r.calls], "\n") == std.text.join([
+                "error: invalid write: there is no tool called \"write_persona\"",
+                "error: the companion can only raise a level, not lower it from normal to faint",
+                "error: memory $seared is seared and never changes",
+                "error: invalid write: use open_thread for open threads",
+                "error: invalid write: unknown level \"loud\"",
+                "error: invalid write: memory $normal is a episode, not an open thread",
+                "error: invalid write: the evening becomes an episode when you sleep; keep this moment as another type",
+                "error: memory $seared is seared and never changes",
+                "error: invalid write: arguments for leave_note: not JSON",
+            ], "\n")
+            assert c.memory(normal)?.level == .Normal && c.memory(seared)?.interpretation == "The night with Sam's dad" && c.memories()?.len() == 2
+            assert failure(mut c, (replied, said)) == "invalid write: turn $replied was said by the companion"
+        }?
+    }
+}
+
+test "a model that never stops failing is cut off" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let (said, replied) = exchange(c, "Hi", "Hey")?
+            Desk.put([round([("close_thread", r#"{"memory_id":999}"#)]) for _ in 0u64..9])
+            assert c.reflect(said, replied)?.rounds == MAX_ROUNDS && Desk.asked().len() == MAX_ROUNDS
+        }?
+    }
+}
+
+test "a freeze stops the writer before a reflection and during one" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let turns = exchange(c, "Hi", "Hey")?
+            c.set_frozen(true)?
+            assert failure(mut c, turns) == "memory writes are frozen by the doctor" && Desk.asked().is_empty()
+            c.set_frozen(false)?
+
+            // The doctor freezes from another process while the model is thinking.
+            Desk.freeze_in(dir)
+            Desk.put([
+                // The call that fails is what earns a second round.
+                round([("remember", r#"{"type":"user_fact","level":"normal","interpretation":"first, before the freeze"}"#), ("close_thread", r#"{"memory_id":999}"#)]),
+                round([("remember", r#"{"type":"preference","level":"normal","interpretation":"second, after it"}"#)]),
+            ])
+            assert failure(mut c, turns) == "memory writes are frozen by the doctor"
+            assert c.memories()?.len() == 1 && c.memories()?[0].interpretation == "first, before the freeze"
+            // A freeze is not the exchange's failure: it may be tried again.
+            assert tally(c, "reflections WHERE state = 'failed' AND attempts = 0 AND refunded = 1")? == 1
+        }?
+    }
+}
+
+test "a text-only model writes through the same guards" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(false) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let seared = c.write(.Writer, Draft { level: .Seared, ..draft(.Episode, "The night with Sam's dad") })?
+            let (said, replied) = exchange(c, "Laura moved to Lisbon.", "Lisbon suits her.")?
+            let remember = r#"{"tool":"remember","arguments":{"type":"user_fact","level":"normal","interpretation":"Sam's sister Laura moved to Lisbon","facts":{"sister":"Laura"}}}"#
+            Desk.put([
+                // Prose: nothing runs, and it is asked once more.
+                says("Sure, I'll remember Laura."),
+                // Each action goes through the guarded handlers on its own.
+                says("```json\n{\"actions\":[$remember,{\"tool\":\"raise_level\",\"arguments\":{\"memory_id\":$seared,\"level\":\"faint\"}}]}\n```"),
+                // One for a tool that isn't offered: none of them run, and a
+                // second refused reply is the end.
+                says("{\"actions\":[$remember,{\"tool\":\"delete_memory\",\"arguments\":{\"memory_id\":$seared}}]}"),
+                says("{\"actions\":[]}"),
+            ])
+            let r = c.reflect(said, replied)?
+            assert r.rounds == 3 && std.text.join(["${o.name} ${o.ok}" for o in r.calls], ", ") == "$INVALID_REPLY false, remember true, raise_level false, $INVALID_REPLY false"
+            assert r.calls[3].result.contains("delete_memory")
+            // The tools went into the system prompt, never as native ones.
+            let asked = Desk.asked()
+            assert asked.len() == 3 && asked.all({ a => a.tools.is_empty() }) && asked[0].system.contains("- remember:")
+            assert asked[1].messages[2].content.starts_with("Nothing was done")
+            assert asked[2].messages[4].content.contains("- raise_level: error:")
+            assert tally(c, "memories WHERE type = 'user_fact'")? == 1 && c.memory(seared)?.level == .Seared
+        }?
+    }
+}
+
+test "a text-only reply with nothing to do, or all of it done, is the end" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(false) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let (said, replied) = exchange(c, "hm", "hm?")?
+            let quiet = c.reflect(said, replied)?
+            assert quiet.rounds == 1 && quiet.calls.is_empty() && Desk.asked().len() == 1
+            Desk.put([says(r#"{"actions":[{"tool":"leave_note","arguments":{"note":"Ask about Lisbon"}}]}"#), says(r#"{"actions":[]}"#)])
+            let (more, answer) = exchange(c, "I moved to Lisbon.", "Lisbon!")?
+            let done = c.reflect(more, answer)?
+            assert done.rounds == 1 && done.calls.len() == 1 && done.calls[0].ok && Desk.asked().len() == 2
+            assert c.last_turn_note()? is .Some((turn, note)) && turn == answer && note == "Ask about Lisbon"
+        }?
+    }
+}
+
+test "a supersede keeps the facts it carries over from the old memory" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            Desk.put([
+                round([("remember", r#"{"type":"user_fact","level":"vivid","interpretation":"Sam has a dog","facts":{"dog name":"Biscuit","dog breed":"whippet"}}"#)]),
+                round([("supersede", r#"{"memory_id":1,"interpretation":"Sam walks Biscuit by the canal","facts":{"dog name":"Biscuit","dog breed":"whippet","walk routine":"canal every morning","dog age":"three"}}"#)]),
+                round([("supersede", r#"{"memory_id":2,"interpretation":"Sam's mornings are by the river now","facts":{"walk routine":"river"}}"#)]),
+            ])
+            let (said, replied) = exchange(c, "My dog Biscuit is a whippet.", "A fast one.")?
+            let _ = c.reflect(said, replied)?
+            let (later, answer) = exchange(c, "We walk by the canal every morning.", "Lovely.")?
+            assert c.reflect(later, answer)?.calls[0].result == "ok: memory 2 replaces 1; left out \"dog age\": not the user's exact words"
+            // It cites the turns the old facts were said in too, and keeps the level.
+            let new = c.memory(2)?
+            assert new.facts == r#"{"dog breed":"whippet","dog name":"Biscuit","walk routine":"canal every morning"}"# && new.turns == [said, replied, later, answer] && new.level == .Vivid
+            // Nothing carried over: only its own exchange.
+            let (moved, good) = exchange(c, "We switched to the river.", "Good.")?
+            let _ = c.reflect(moved, good)?
+            assert c.memory(3)?.turns == [moved, good]
+        }?
+    }
+}
+
+test "a fact that was not said is left out and a requoted one is kept" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let (said, replied) = exchange(c, "My sister \"Laura\" moved to Lisbon,  for good.", "Lisbon suits her.")?
+            Desk.put([round([
+                ("remember", r#"{"type":"user_fact","level":"normal","interpretation":"Sam's sister is in Lisbon","facts":{"sister":"Laura Smith","city":"Lisbon"}}"#),
+                // Curly quotes, case and full-width punctuation don't make a quote wrong.
+                ("remember", "{\"type\":\"preference\",\"level\":\"normal\",\"interpretation\":\"Sam's sister is in Lisbon\",\"facts\":{\"sister\":\"\u{201c}laura\u{201d}\",\"city\":\"lisbon\u{ff0c}\"}}"),
+                ("remember", r#"{"type":"relationship","level":"normal","interpretation":"Sam's sister is in Lisbon","facts":{"sister":""}}"#),
+            ])])
+            let r = c.reflect(said, replied)?
+            assert r.rounds == 1 && r.calls.all({ o => o.ok })
+            assert r.calls[0].result == "ok: memory 1; left out \"sister\": not the user's exact words" && r.calls[1].result == "ok: memory 2"
+            assert std.text.join([m.facts.clone() for m in c.memories()?], "\n") == "{\"city\":\"Lisbon\"}\n{\"city\":\"lisbon\u{ff0c}\",\"sister\":\"\u{201c}laura\u{201d}\"}\n{}"
+        }?
+    }
+}
+
+test "calls past the cap are not run and end the reflection" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let (said, replied) = exchange(c, "hm", "hm?")?
+            Desk.put([round([("leave_note", "{\"note\":\"note $i\"}") for i in 0u64..MAX_CALLS + 2])])
+            let r = c.reflect(said, replied)?
+            assert r.rounds == 1 && Desk.asked().len() == 1 && r.calls.len() == MAX_CALLS + 2
+            assert r.calls[MAX_CALLS - 1].ok && !r.calls[MAX_CALLS].ok && r.calls[MAX_CALLS].result.contains("not run")
+            assert c.last_turn_note()? is .Some((_, note)) && note == "note ${MAX_CALLS - 1}"
+        }?
+    }
+}
+
+test "the prompt names the user and shows what is closed and what still nags" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let (said, replied) = exchange(c, "I'm Sam. Laura called back today.", "She did!")?
+            let _ = c.write(.Writer, fact("{\"name\":\"Sam\"}", "Told me their name", [said]))?
+            let closed = c.write(.Writer, Draft { urgency: .Some(.Simmering), ..draft(.OpenThread, "Whether Laura calls back") })?
+            c.resolve_thread(.Writer, closed)?
+            // Two old hot threads, then eleven newer simmering ones; no vectors,
+            // so none is another's duplicate.
+            for (urgency, n) in [("hot", 2i64), ("simmering", 11)] {
+                for i in 1..n + 1 { let _ = run(c.db, "INSERT INTO memories (type, level, urgency, interpretation, persona_hash, created_at, updated_at) VALUES ('open_thread', 'normal', ?, ?, 'h', 0, 0)", [clanka.db.text(urgency), clanka.db.text("$urgency thread $i.")])? }
+            }
+            let _ = c.reflect(said, replied)?
+            let prompt = Desk.asked()[0].messages[0].content.clone()
+            assert prompt.contains("What Sam said (turn $said)") && prompt.contains("#$closed [open_thread, closed, normal")
+            for shown in ["hot thread 1.", "hot thread 2.", "simmering thread 2.", "simmering thread 11."] { assert prompt.contains(shown) }
+            assert !prompt.contains("simmering thread 1.")
+        }?
+    }
+}
+
+test "a message that got no reply is reflected on with the next one" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            Desk.put([Response {}, round([("remember", r#"{"type":"user_fact","level":"vivid","interpretation":"Their dad died last night","facts":{"who":"my dad"}}"#)])])
+            let (hello, hi) = exchange(c, "hello", "Hi")?
+            let _ = c.reflect(hello, hi)?
+            let unanswered = c.record_turn(c.open_session()?, .User, "my dad died last night")?
+            let (said, replied) = exchange(c, "are you there?", "I'm here.")?
+            assert c.reflect(said, replied)?.calls[0].result == "ok: memory 1"
+            let prompt = Desk.asked()[1].messages[0].content.clone()
+            assert prompt.contains("(turn $unanswered, $said), the only source for facts and for anything they did or said:\nmy dad died last night\nare you there?")
+            assert !prompt.contains("hello") && c.memory(1)?.turns == [unanswered, said, replied]
+        }?
+    }
+}
+
+test "a reflection that failed or never ran is caught up on with the next" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let one = exchange(c, "exchange one", "Hey")?
+            Desk.set_trouble(.Down)
+            assert failure(mut c, one) == "llm: the provider is down"
+            // The process exited before this one's reflection started.
+            let _ = exchange(c, "exchange two", "Hm")?
+            Desk.set_trouble(.Nothing)
+            let three = exchange(c, "exchange three", "Right")?
+            assert c.reflect(three.0, three.1)?.caught_up == 2
+            // Oldest first, each once more; and done is done.
+            assert about() == "one one two three" && c.reflect(one.0, one.1)?.rounds == 0
+            let four = exchange(c, "exchange four", "Sure")?
+            assert c.reflect(four.0, four.1)?.caught_up == 0 && about() == "one one two three four"
+            assert tally(c, "reflections WHERE state = 'done'")? == 4
+        }?
+    }
+}
+
+test "an exchange that keeps failing is given up on, the rest wait for a later session" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            Desk.set_trouble(.Broken)
+            for word in ["one", "two", "three"] {
+                let turns = exchange(c, "exchange $word", "Hey")?
+                assert failure(mut c, turns) == "embedder: model file missing"
+            }
+            assert about() == "one one two one three" && tally(c, "reflections WHERE attempts = $REFLECTION_ATTEMPTS")? == 1
+            // The goodnight is left to sleep, which reads its turns itself.
+            let _ = exchange(c, "exchange four", "Night")?
+            c.end_session(c.open_session()?, "sleep")?
+            Desk.set_trouble(.Nothing)
+            let five = exchange(c, "exchange five", "Morning")?
+            assert c.reflect(five.0, five.1)?.caught_up == 2 && about() == "one one two one three two three five"
+        }?
+    }
+}
+
+test "an outage uses up an exchange's tries only once it has lasted too long" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            Desk.set_trouble(.Down)
+            for word in ["one", "two", "three", "four"] {
+                let turns = exchange(c, "exchange $word", "Hey")?
+                assert failure(mut c, turns) == "llm: the provider is down"
+            }
+            assert about() == "one one two one three one four" && tally(c, "reflections WHERE attempts > 0")? == 0
+            let five = exchange(c, "exchange five", "Back")?
+            for _ in 0u64..30 { let _ = failure(mut c, five) }
+            let tries: i64 = 0
+            for word in about().split(" ") { if word == "one" { tries += 1 } }
+            assert tries == REFUNDED_ATTEMPTS + REFLECTION_ATTEMPTS
+        }?
+    }
+}
+
+priv fn soul_file(body: str) -> str { "+++\nid = \"01a2a373-c7cc-777e-9839-af5727d68623\"\nname = \"Nova\"\ncontrariness = 0.6\npersistence = 0.7\ntime_sense = true\nrecall_window = 2\ndrift = 0.4\ntired_at = 0.7\nsleep_at = 0.9\npushback_window = 20\ndoctor_token = \"5f1c0e2a9b7d4c3e8a6f\"\n+++\n$body\n" }
+
+test "an open companion takes up an accepted persona and notices another database" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let file = "$dir/soul.md"
+            std.sys.Fs.write(file, std.bytes.of_str(soul_file("Honest.")))?
+            let c = open_file(dir, file)?
+            defer Companion.close(move c)
+            std.sys.Fs.write(file, std.bytes.of_str(soul_file("Kind.")))?
+            // An edit nobody accepted yet changes nothing here.
+            c.refresh()?
+            assert c.soul.body.contains("Honest.") && refused(c, draft(.Episode, "x")) == ""
+            {
+                let other = open_file(dir, file)?
+                defer Companion.close(move other)
+                other.continue_with_persona()?
+            }
+            assert refused(c, draft(.Relationship, "x")).starts_with("the persona changed")
+            c.refresh()?
+            assert c.soul.body.contains("Kind.") && refused(c, draft(.Relationship, "x")) == ""
+            // A restored snapshot is another file at the same path.
+            std.sys.Fs.write("$dir/other", std.sys.Fs.read(c.path)?)?
+            std.sys.Fs.rename("$dir/other", c.path)?
+            assert (try { c.refresh()?; "" } catch { e => e.message() }).contains("was replaced or deleted while this companion was open")
+        }?
+    }
+}

@@ -6,7 +6,7 @@ SECONDS=0
 TIMEFORMAT='Step finished in %3R seconds'
 
 echo 'Checking native build dependencies'
-packages=(build-essential pkg-config perl libssl-dev curl ca-certificates unzip)
+packages=(build-essential pkg-config curl ca-certificates unzip)
 missing=()
 for package in "${packages[@]}"; do
     if [[ $(dpkg-query -W -f='${Status}' "$package" 2>/dev/null || true) != 'install ok installed' ]]; then
@@ -35,52 +35,7 @@ fi
 rustup override set "$rust_version"
 rustc --version
 
-# ort-sys's static Linux download needs newer glibc/libstdc++ than Debian 12.
-# Microsoft's shared CPU build supports this orb without upgrading its libc.
-echo 'Checking Debian-compatible ONNX Runtime 1.31.0 (x86_64)'
-[[ $(uname -m) == x86_64 ]] || { echo 'This ONNX Runtime archive requires x86_64' >&2; exit 1; }
-export ORT_LIB_PATH=/opt/onnxruntime-linux-x64-1.31.0/lib
-export ORT_PREFER_DYNAMIC_LINK=1
-if [[ ! -f $ORT_LIB_PATH/libonnxruntime.so.1.31.0 ]]; then
-    archive=$(mktemp)
-    trap 'rm -f "$archive"' EXIT
-    time curl -fL --retry 3 -o "$archive" https://github.com/microsoft/onnxruntime/releases/download/v1.31.0/onnxruntime-linux-x64-1.31.0.tgz
-    echo "cc5c72baf5ae5c8238a6841f0897227be2d02826b9cf98eaf02fdefaeeb03a57  $archive" | sha256sum --check
-    sudo tar -xzf "$archive" -C /opt
-    rm -f "$archive"
-    trap - EXIT
-fi
-echo "$ORT_LIB_PATH" | sudo tee /etc/ld.so.conf.d/clanka-onnxruntime.conf >/dev/null
-sudo ldconfig
-
-# Subsequent non-interactive login shells must use the same library, not fall
-# back to ort-sys's incompatible download. Scope this to this checkout.
-marker="# clanka ONNX Runtime 1.31.0: $PWD"
-if ! grep -Fqx "$marker" "$HOME/.bash_profile" 2>/dev/null; then
-    {
-        printf '\n%s\n' "$marker"
-        printf 'if [[ "$PWD" == %q || "$PWD" == %q/* ]]; then\n' "$PWD" "$PWD"
-        printf '    export ORT_LIB_PATH=%q ORT_PREFER_DYNAMIC_LINK=1\n' "$ORT_LIB_PATH"
-        printf 'fi\n'
-    } >> "$HOME/.bash_profile"
-fi
-
-# Orbs only build and test; releases come from macOS and NixOS. Linking
-# Debian's OpenSSL skips compiling the vendored copy, most of a clean build.
-# A fixed PYO3_PYTHON stops pyo3 rebuilding whenever PATH differs between
-# shells. Later shells need the same settings or Cargo rebuilds.
-export OPENSSL_NO_VENDOR=1 PYO3_PYTHON=/usr/bin/python3
-marker="# clanka orb build env: $PWD"
-if ! grep -Fqx "$marker" "$HOME/.bash_profile" 2>/dev/null; then
-    {
-        printf '\n%s\n' "$marker"
-        printf 'if [[ "$PWD" == %q || "$PWD" == %q/* ]]; then\n' "$PWD" "$PWD"
-        printf '    export OPENSSL_NO_VENDOR=1 PYO3_PYTHON=%q\n' "$PYO3_PYTHON"
-        printf 'fi\n'
-    } >> "$HOME/.bash_profile"
-fi
-
-# The TypeScript workspaces (admin, docs, iac, ingest, web). Bun's
+# The TypeScript workspaces (docs, iac). Bun's
 # version is the one in package.json's packageManager. `bun install` runs the
 # root `prepare`, which patches tsrs and oxlint with the Effect builds.
 bun_version=$(python3 -c 'import json; print(json.load(open("package.json"))["packageManager"].removeprefix("bun@"))')
@@ -101,7 +56,7 @@ time bun install --frozen-lockfile
 
 echo 'Fetching locked Cargo dependencies'
 time cargo fetch --locked
-echo 'Building the workspace (including SQLCipher, ONNX Runtime and Python bindings)'
+echo 'Building the workspace'
 time cargo build --workspace --locked
 echo 'Building test binaries'
 time cargo test --workspace --no-run --locked

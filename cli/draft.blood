@@ -1,0 +1,94 @@
+namespace clanka.draft
+
+// `clanka soul draft`: a model writes the persona of a new companion from a
+// brief, and hears the lint's warnings back until there are none.
+
+/// Where a draft is.
+pub enum Round {
+    /// The model writes round `round` of at most `of`.
+    Writing { round: u64, of: u64 }
+    /// Round `round` came back.
+    Written { round: u64, words: u64, warnings: u64 }
+}
+
+pub fn Round.said(r: Round, name: str) -> str {
+    match r {
+        .Writing { round, of } => "Writing $name, round $round of at most $of"
+        .Written { round, words, warnings } => "Round $round: $words words, $warnings warnings"
+    }
+}
+
+const TEMPERATURE: f64 = 0.8
+
+/// The body written from `brief`, after at most `rounds` corrections: the last
+/// one is kept whatever the lint still says of it.
+pub fn write(name: str, brief: str, rounds: u64, told: Round -> ()) -> str needs { clanka.core.Llm } fails { clanka.core.Error } {
+    let system = "${clanka.core.text.trim(clanka.guide.TEXT)}\n\nYou are writing the soul.md body for a new companion named $name. Reply with the Markdown body only: it starts with the line `# $name`, has no frontmatter and no code fence, and follows the guide above."
+    let messages: Vec<clanka.core.Message> = [clanka.core.Message { role: .User, content: "The brief: $brief" }]
+    // The most a person can ask for must not wrap around.
+    let last = if rounds == std.u64.MAX { rounds } else { rounds + 1 }
+    let round: u64 = 0
+    loop {
+        round += 1
+        told(.Writing { round, of: last })
+        let body = clanka.soul.unfenced(clanka.core.Llm.complete(clanka.core.Request { system: system.clone(), messages: messages.clone(), tools: [], temperature: TEMPERATURE })?.text)
+        let warnings = lint(name, body).warnings
+        told(.Written { round, words: clanka.core.text.words(body).len(), warnings: warnings.len() })
+        if warnings.is_empty() || round == last { return body }
+        messages.push(clanka.core.Message { role: .Assistant, content: body })
+        messages.push(clanka.core.Message { role: .User, content: "`clanka soul lint` says:\n- ${std.text.join(warnings, "\n- ")}\n\nReply with the whole corrected body." })
+    }
+}
+
+/// The lint of the soul a body would make. The placeholders pass the same
+/// checks as real ones, or every round would hear of something it can't mend.
+pub fn lint(name: str, body: str) -> clanka.wire.Lint {
+    let text = clanka.soul.file_text("01a2a373-c7cc-777e-9839-af5727d68623", name, "0".repeat(32), body)
+    try { clanka.lint.lint(clanka.core.soul.parse(text)?) } catch {
+        e => clanka.wire.Lint { valid: false, core_values: 0, chat_tokens: 0, memory_tokens: 0, warnings: ["not a valid soul.md: ${e.message()}"], notes: [] }
+    }
+}
+
+/// A model with a command line of its own, `--writer`: the command, as the
+/// shell reads it, gets the whole request on stdin and prints the reply.
+pub layer Llm.Command(command: str): clanka.core.Llm needs { std.sys.Process } {
+    fn tool_calls() -> bool { false }
+    fn complete(request: clanka.core.Request) -> clanka.core.Response fails { clanka.core.Error } { clanka.core.Response { text: through(command, request)? } }
+}
+
+priv fn through(command: str, request: clanka.core.Request) -> str needs { std.sys.Process } fails { clanka.core.Error } {
+    let prompt = request.system.clone()
+    for m in request.messages { prompt.push("\n\n${if m.role == .Assistant { "Your previous draft:\n\n" } else { "" }}${m.content}") }
+    let cmd = std.sys.command("sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, command)
+    // Ctrl-C reaches it as well, and what it says on stderr is the person's.
+    let child = try { std.sys.spawn_io(cmd, std.sys.SpawnOptions { stderr: .Inherit, own_group: false, ..std.sys.SpawnOptions.piped() })? } catch { e => fail wrong(command, "did not start: ${e.kind.message()}") }
+    // One that takes no input is as good, as long as it prints a persona.
+    let _ = try child.write_all(prompt)
+    child.close_stdin()
+    let heard = std.bytes.Bytes.new()
+    let cut = false
+    loop {
+        let got = try { child.read_stdout_some(mut heard)? } catch {
+            _ => {
+                cut = true
+                0
+            }
+        }
+        if got == 0 { break }
+    }
+    let exit = try { std.sys.IoChild.wait(move child)? } catch { e => fail wrong(command, "failed: ${e.kind.message()}") }
+    match exit {
+        .Code(0) => {}
+        .Code(status) => fail wrong(command, "failed (exit status $status)")
+        .Signal(number) => fail wrong(command, "was ended by signal $number")
+        .Unknown => fail wrong(command, "failed")
+    }
+    if cut { fail wrong(command, "could not be read to its end") }
+    let text = try { heard.to_str()? } catch { _ => fail wrong(command, "printed invalid UTF-8") }
+    if clanka.core.text.is_blank(text) { fail wrong(command, "printed nothing") }
+    text
+}
+
+priv fn wrong(command: str, why: str) -> clanka.core.Error { .Llm("the writer command ${clanka.quoted(command)} $why") }

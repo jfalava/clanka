@@ -1,0 +1,84 @@
+namespace clanka.core.words
+
+// Vocabulary shared by storage and the memory lifecycle. Each word is stored
+// as the text the schema's CHECK constraints expect.
+
+/// How deeply a memory is burned in, from weakest to strongest.
+@derive(Copy, Eq)
+pub enum Level { Faint, Normal, Vivid, Seared }
+
+pub fn Level.text(l: Level) -> str {
+    match l { .Faint => "faint", .Normal => "normal", .Vivid => "vivid", .Seared => "seared" }
+}
+pub fn Level.rank(l: Level) -> u64 {
+    match l { .Faint => 0, .Normal => 1, .Vivid => 2, .Seared => 3 }
+}
+pub fn level(s: str) -> Option<Level> {
+    match s { "faint" => .Some(.Faint), "normal" => .Some(.Normal), "vivid" => .Some(.Vivid), "seared" => .Some(.Seared), _ => .None }
+}
+
+/// One step up for an escalation the companion didn't choose (an unresolved
+/// thread, a broken promise). It stops at vivid: only the companion's own
+/// judgment when writing, or the user, sears a memory.
+pub fn Level.escalated(l: Level) -> Level {
+    match l { .Faint => .Normal, .Normal => .Vivid, .Vivid => .Vivid, .Seared => .Seared }
+}
+
+@derive(Copy, Eq)
+pub enum Kind { UserFact, Preference, Episode, Relationship, Promise, Opinion, OpenThread, PersonaNote }
+
+pub fn Kind.text(k: Kind) -> str {
+    match k {
+        .UserFact => "user_fact"
+        .Preference => "preference"
+        .Episode => "episode"
+        .Relationship => "relationship"
+        .Promise => "promise"
+        .Opinion => "opinion"
+        .OpenThread => "open_thread"
+        .PersonaNote => "persona_note"
+    }
+}
+pub fn kind(s: str) -> Option<Kind> {
+    match s {
+        "user_fact" => .Some(.UserFact)
+        "preference" => .Some(.Preference)
+        "episode" => .Some(.Episode)
+        "relationship" => .Some(.Relationship)
+        "promise" => .Some(.Promise)
+        "opinion" => .Some(.Opinion)
+        "open_thread" => .Some(.OpenThread)
+        "persona_note" => .Some(.PersonaNote)
+        _ => .None
+    }
+}
+
+/// How urgently an open thread wants resolving.
+@derive(Copy, Eq)
+pub enum Urgency { Simmering, Hot }
+
+pub fn Urgency.text(u: Urgency) -> str { match u { .Simmering => "simmering", .Hot => "hot" } }
+pub fn urgency(s: str) -> Option<Urgency> { match s { "simmering" => .Some(.Simmering), "hot" => .Some(.Hot), _ => .None } }
+
+/// Who said a turn.
+@derive(Copy, Eq)
+pub enum Speaker { User, Companion }
+
+pub fn Speaker.text(s: Speaker) -> str { match s { .User => "user", .Companion => "companion" } }
+pub fn speaker(s: str) -> Option<Speaker> { match s { "user" => .Some(.User), "companion" => .Some(.Companion), _ => .None } }
+
+/// Who made a write. The companion (through the writer or in its sleep) only
+/// raises levels; the user, from the command line or out of character, sets
+/// any level except on a seared memory.
+@derive(Copy, Eq)
+pub enum Actor { Writer, Sleep, Cli, Ooc }
+
+pub fn Actor.text(a: Actor) -> str { match a { .Writer => "writer", .Sleep => "sleep", .Cli => "cli", .Ooc => "ooc" } }
+
+/// The soul.md sections the companion may edit. The persona itself is a file
+/// it never writes.
+@derive(Copy, Eq)
+pub enum Section { AboutUser, Relationship }
+
+pub fn Section.text(s: Section) -> str { match s { .AboutUser => "about_user", .Relationship => "relationship" } }
+pub fn section(s: str) -> Option<Section> { match s { "about_user" => .Some(.AboutUser), "relationship" => .Some(.Relationship), _ => .None } }
