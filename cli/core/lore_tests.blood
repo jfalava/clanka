@@ -135,9 +135,12 @@ test "an entry is started once, under a stub's own name, and written only when i
             assert (try l.start("mill", .Some("Again"))) is .Err(e) && e.message().contains("lore edit mill")
             assert (try l.start("Mill", .None)) is .Err(_) && (try l.write("../x", MOONROT)) is .Err(_) && (try l.file("../lore/mill")) is .Err(_)
 
+            // Git commits nothing for a person it has no name for.
+            let _ = git(l.dir, ["config", "user.name", "Sam"])?
+            let _ = git(l.dir, ["config", "user.email", "sam@example.com"])?
             l.write("mill", MOONROT)?
             assert (try l.write("mill", "no frontmatter")) is .Err(_) && l.file("mill")? == .Some(MOONROT)
-            assert git(l.dir, ["log", "--format=%s", "--name-only", "-n", "1"])? == "mill: text\n\nmill.md\n"
+            assert git(l.dir, ["log", "--format=%an %s", "--name-only", "-n", "1"])? == "Sam mill: text\n\nmill.md\n"
             // One that doesn't parse can still be read, to be mended.
             put(l, "mill.md", "+++\nbroken")?
             assert l.file("mill")? == .Some("+++\nbroken") && (try l.entry("mill")) is .Err(e) && e.message().contains("mill.md: ")
