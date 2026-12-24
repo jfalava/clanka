@@ -94,7 +94,7 @@ done < "$script"
 since() { tail -n +"$((mark + 1))" "$log"; }
 waited=0
 while :; do
-    since | grep -qE 'clanka: (Asleep|Already asleep|sleep failed)' && break
+    since | grep -qE 'clanka: (.* is asleep|.* wakes:|sleep failed)' && break
     if [ "$(since | grep -cE 'clanka: (reflected on|reflection on .* failed)')" -ge "$n" ] || [ $waited -ge 180 ]; then
         echo "the companion didn't ask to sleep; resetting the session" >&2
         # A hermes process of its own doesn't read the profile's .env, where its model key is.
@@ -126,11 +126,12 @@ done
             ', output ' || output_tokens || ', cache read ' || cache_read_tokens || ', cache write ' ||
             cache_write_tokens || ', est. \$' || round(estimated_cost_usd, 5) FROM sessions WHERE id = '$sid'"
     fi
-    echo "memory writer (reflections and sleep, uncached input only where the provider hides cache reads):"
+    # Characters: Hermes tells a plugin no token counts.
+    echo "memory writer (reflections and sleep):"
     { since; cat "$out/sleep.log" 2>/dev/null; } | grep -h 'clanka: memory model call' |
-        sed -E 's/.*; ([0-9]+) tokens in, ([0-9]+) out.*/\1 \2/' |
-        awk '{i += $1; o += $2; n++} END { printf "  %d calls, %d tokens in, %d out\n", n, i, o }'
-    { since; cat "$out/sleep.log" 2>/dev/null; } | grep -hE 'clanka: (reflected on|Asleep|sleep failed)' | sed 's/^.*clanka: /  /'
+        sed -E 's/.*call: ([0-9]+) chars in .*; ([0-9]+) chars back.*/\1 \2/' |
+        awk '{i += $1; o += $2; n++} END { printf "  %d calls, %d characters in, %d out\n", n, i, o }'
+    { since; cat "$out/sleep.log" 2>/dev/null; } | grep -hE 'clanka: (reflected on|.* is asleep|.* wakes:|sleep failed)' | sed 's/^.*clanka: /  /'
     # What the writer got wrong, by kind: a reply that wasn't the JSON protocol, more
     # calls than one exchange earns, or facts that weren't the user's words (written
     # without them). Each is a line to fix in the protocol or the model, so they get

@@ -1,0 +1,154 @@
+namespace clanka.core
+
+// Retrieval on the hot path: full-text and vector search together, ranked by
+// relevance, level, burial, reinforcement and mood. It only reads, so it never
+// waits on another process's write; `mark_recalled` comes after the reply.
+
+/// How recall ranks, tunable in config.toml.
+pub struct Ranking {
+    /// Most memories per turn.
+    pub limit: u64 = 8
+    /// Most seared ones, so the same moments don't come up forever.
+    pub seared_limit: u64 = 2
+    /// Below this relevance a memory never comes up, seared or not.
+    pub min_relevance: f64 = 0.25
+    /// Below this score a memory has faded out of reach.
+    pub min_score: f64 = 0.05
+    /// Added to the cosine for the best full-text match, less for weaker
+    /// ones: it lets names and places in the facts count.
+    pub fts_weight: f64 = 0.15
+    /// How far the mood pulls memories that feel the same up, others down.
+    pub mood_weight: f64 = 0.15
+    /// For open threads not yet resolved.
+    pub thread_boost: f64 = 1.2
+    /// Newer memories after which a faint one's rank halves.
+    pub faint_half_life: f64 = 40.0
+    /// The same for normal and vivid ones.
+    pub normal_half_life: f64 = 400.0
+    /// Vivid memories never sink below this.
+    pub vivid_floor: f64 = 0.35
+    /// Faint, normal, vivid, seared.
+    pub level_weights: [f64; 4] = [0.8, 1.0, 1.15, 1.3]
+}
+
+/// Refuses what would make recall fail or rank nonsense.
+pub fn Ranking.check(r: Ranking) fails { Error } {
+    for (name, value) in [("min_relevance", r.min_relevance), ("min_score", r.min_score)] {
+        if !value.is_finite() { fail invalid("recall $name is ${clanka.core.text.number(value)}") }
+    }
+    for (name, value) in [("fts_weight", r.fts_weight), ("mood_weight", r.mood_weight), ("thread_boost", r.thread_boost), ("vivid_floor", r.vivid_floor), ("level_weights[0]", r.level_weights[0]), ("level_weights[1]", r.level_weights[1]), ("level_weights[2]", r.level_weights[2]), ("level_weights[3]", r.level_weights[3])] {
+        if !value.is_finite() || value < 0.0 { fail invalid("recall $name is ${clanka.core.text.number(value)}; it must be 0 or more") }
+    }
+    for (name, value) in [("faint_half_life", r.faint_half_life), ("normal_half_life", r.normal_half_life)] {
+        if !value.is_finite() || value <= 0.0 { fail invalid("recall $name is ${clanka.core.text.number(value)}; it must be above 0") }
+    }
+}
+
+pub struct Recalled {
+    pub memory: Memory
+    /// The cosine similarity and the full-text bonus.
+    pub relevance: f64
+    pub score: f64
+}
+
+priv struct Scored { id: i64, seared: bool, relevance: f64, score: f64 }
+
+/// Memories for the turn about to happen. The query is `message`, not yet
+/// recorded, and the user's turns before it in the open session, up to the
+/// soul's `recall_window` in all, without what was said out of earshot.
+pub fn Companion.recall(c: Companion, message: str, ranking: Ranking) -> Vec<Recalled> needs { Embedder, std.sys.Fs } fails { Error } { c.recall_without(message, ranking, [])? }
+
+/// `recall` without the memories in `skip`, which neither come back nor take
+/// a place of the limit.
+pub fn Companion.recall_without(c: Companion, message: str, ranking: Ranking, skip: Vec<i64>) -> Vec<Recalled> needs { Embedder, std.sys.Fs } fails { Error } {
+    let query = heard(message)
+    for r in rows(c.db, "SELECT content FROM kept_turns WHERE role = 'user' AND session_id = (SELECT id FROM sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1) ORDER BY id DESC LIMIT ?", [.Int(c.soul.traits.recall_window - 1)])? {
+        query = "${heard(text(r, 0)?)}\n$query"
+    }
+    searched(c, query, ranking, skip)?
+}
+
+/// What `query` alone brings up, whatever was said in the open session.
+pub fn Companion.search(c: Companion, query: str, ranking: Ranking) -> Vec<Recalled> needs { Embedder, std.sys.Fs } fails { Error } { searched(c, query, ranking, [])? }
+
+priv fn searched(c: Companion, query: str, ranking: Ranking, skip: Vec<i64>) -> Vec<Recalled> needs { Embedder, std.sys.Fs } fails { Error } {
+    ranking.check()?
+    let embedding = vector(c.db, query)?
+    let mood: Option<f64> = if c.mood()? is .Some(m) { .Some(m.valence) } else { .None }
+    // A dream's fragments come up only in another dream.
+    let dreaming = c.dreaming()? is .Some(_)
+    let newest = if row(c.db, "SELECT coalesce(max(id), 0) FROM memories", [])? is .Some(r) { int(r, 0)? } else { 0 }
+    let texts: Vec<(i64, str)> = []
+    for r in rows(c.db, "SELECT id, interpretation, facts FROM memories", [])? { texts.push((int(r, 0)?, "${text(r, 1)?}\n${text(r, 2)?}")) }
+    let matches: Map<i64, f64> = Map.new()
+    for (id, score) in clanka.core.fulltext.best(asked_for(query), texts, 64) { matches.insert(id, score) }
+    // Every active memory is scored: a nearest-neighbour search runs before
+    // any filter, so old versions took its places and a full-text match
+    // outside them was lost.
+    let found = rows(c.db, "SELECT m.id, m.type, m.level, m.valence, m.recall_count, m.resolved_at, v.embedding FROM memories m JOIN memory_vectors v ON v.memory_id = m.id WHERE m.status = 'active' AND (? OR m.dreamt = 0 OR m.level = 'seared')", [.Int(if dreaming { 1 } else { 0 })])?
+
+    // Each match is scaled against the best of those that can come up.
+    let best = 0.0
+    for r in found { best = std.num.max(best, matches.lookup(int(r, 0)?) ?? 0.0) }
+    let scored: Vec<Scored> = []
+    for r in found {
+        let relevance = std.num.max(similarity(r.values[6], embedding), 0.0) + ranking.fts_weight * (if matches.lookup(int(r, 0)?) is .Some(score) { score / best } else { 0.0 })
+        if relevance < ranking.min_relevance { continue }
+        let level = level_of(text(r, 2)?)?
+        let age = (newest - int(r, 0)?).to_f64() / (1.0 + int(r, 4)?.to_f64())
+        let score = relevance * ranking.level_weights[level.rank()] * burial(level, age, ranking)
+        if mood is .Some(now) { if opt_real(r, 3)? is .Some(then) { score = score * (1.0 + ranking.mood_weight * now * then) } }
+        if text(r, 1)? == "open_thread" && r.is_null(5) { score = score * ranking.thread_boost }
+        if score >= ranking.min_score { scored.push(Scored { id: int(r, 0)?, seared: level == .Seared, relevance, score }) }
+    }
+    scored.sort_by({ a, b => if a.score > b.score { .Less } else if a.score < b.score { .Greater } else { .Equal } })
+
+    let seared: u64 = 0
+    let out: Vec<Recalled> = []
+    for s in scored {
+        if out.len() == ranking.limit { break }
+        if skip.contains(s.id) { continue }
+        if s.seared {
+            if seared == ranking.seared_limit { continue }
+            seared += 1
+        }
+        out.push(Recalled { memory: c.memory(s.id)?, relevance: s.relevance, score: s.score })
+    }
+    out
+}
+
+/// How far a memory has sunk under those that came after it. `age` counts
+/// them, fewer for one that came up often.
+priv fn burial(level: clanka.core.words.Level, age: f64, r: Ranking) -> f64 {
+    match level {
+        .Faint => std.f64.pow(0.5, age / r.faint_half_life)
+        .Normal => std.f64.pow(0.5, age / r.normal_half_life)
+        .Vivid => std.num.max(std.f64.pow(0.5, age / r.normal_half_life), r.vivid_floor)
+        .Seared => 1.0
+    }
+}
+
+/// Records that these came up in a session. Each session one comes up in
+/// slows its burial, however many turns of it, and sleep drifts only those.
+pub fn Companion.mark_recalled(c: Companion, session: i64, ids: Vec<i64>) needs { Now, std.sys.Fs } fails { Error } {
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    ensure_writable(c.db, c.soul.hash, .Writer)?
+    for id in ids {
+        let _ = run(c.db, "UPDATE memories SET recall_count = recall_count + (last_recalled_session IS NOT ?1), last_recalled_session = ?1 WHERE id = ?2", [.Int(session), .Int(id)])?
+    }
+    log(c.db, "writer", "recalled", "memory", .None, "{\"ids\":${std.json.encode(ids)}}", now)?
+    commit(c.db)?
+}
+
+/// The words of the message to look for. Those under 3 letters are left out.
+priv fn asked_for(message: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for word in clanka.core.fulltext.words(message) {
+        if std.text.char_count(word) >= 3 && !out.contains(word) { out.push(word.clone()) }
+    }
+    out.sort()
+    out.truncate(32)
+    out
+}

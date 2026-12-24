@@ -1,10 +1,10 @@
 """Extractor for the "app-parity" projection: which CLI commands the app runs.
 
-The test `every_command_is_in_the_app_or_says_why_not` in crates/cli/src/main.rs
-holds every `clanka` command to one of three lists: IN_THE_APP (with the
-`clanka rpc` method the app calls for it), LATER (with the app release that
-brings it) and CLI_ONLY. This reads those lists and the methods `methods!`
-declares in crates/protocol/src/lib.rs, with the PROTOCOL they are versioned by.
+A test in cli/rpc_tests.blood holds every `clanka` command to one of three
+lists: IN_THE_APP (with the `clanka rpc` method the app calls for it), LATER
+(with the app release that brings it) and CLI_ONLY. This reads those lists and
+the methods `methods!` declares in crates/protocol/src/lib.rs, with the PROTOCOL
+they are versioned by.
 """
 
 import re
@@ -13,7 +13,7 @@ import sys
 from projections import request, result
 
 PROTOCOL = "crates/protocol/src/lib.rs"
-MAIN = "crates/cli/src/main.rs"
+MAIN = "cli/rpc_tests.blood"
 
 if not request.subject_exists(PROTOCOL):
     result(entities={})
@@ -45,7 +45,7 @@ if not methods:
 
 
 def const_list(name):
-    m = re.search(rf"const {name}: &\[[^\]]*\] = &\[(.*?)\];", main, re.DOTALL)
+    m = re.search(rf"const {name}: \[[^\]]*\] = \[(.*?)\]\n", main, re.DOTALL)
     if not m:
         sys.exit(f"{MAIN}: no {name} list")
     return m.group(1)

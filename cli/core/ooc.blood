@@ -1,0 +1,503 @@
+namespace clanka.core
+
+// Out of character: the user stops the roleplay in one host chat (`/ooc` on
+// Hermes) to question the model that plays the companion, with the evidence of
+// what it was given (ooc_evidence.blood), and to fix what went wrong.
+//
+// Memory is frozen meanwhile, so nothing else writes. The chat's messages go to
+// the model as itself, every other chat and front end is refused, and once it
+// ends that chat never goes back to the roleplay. The model only reads and
+// proposes. What changes memory is the user's own command applying a proposal,
+// written as the actor `ooc`, or a rewind, which hides the last exchanges from
+// the conversation and rolls back what they wrote. The transcript keeps hidden
+// turns; nothing reads them as said.
+
+/// A stretch out of character, open in the host's chat `chat`.
+pub struct OutOfCharacter {
+    pub id: i64
+    pub chat: str
+    pub started_at: i64
+    /// Messages the model has answered as itself.
+    pub turns: i64
+    /// The doctor froze memory as well: leaving leaves that freeze on.
+    pub doctor_frozen: bool
+}
+
+/// How a stretch ends, as the user chose.
+@derive(Copy, Eq)
+pub enum Leaving {
+    /// The conversation goes on, in a new chat.
+    Resume
+    /// The companion sleeps on the conversation, or wakes from its dream. The
+    /// host ends the night itself.
+    Sleep
+    /// The conversation was rewound to its start and ended with no night.
+    Discard
+}
+
+pub fn Leaving.text(l: Leaving) -> str { match l { .Resume => "resume", .Sleep => "sleep", .Discard => "discard" } }
+
+/// The stretch going on, if one is. It starts and ends in other processes too.
+pub fn Companion.stretch(c: Companion) -> Option<OutOfCharacter> needs { std.sys.Fs } fails { Error } { going_on(c.db)? }
+
+priv fn going_on(db: clanka.db.Db) -> Option<OutOfCharacter> needs { std.sys.Fs } fails { Error } {
+    let .Some(r) = row(db, "SELECT id, chat, started_at, turns, doctor_frozen FROM ooc_sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1", [])? else { return .None }
+    .Some(OutOfCharacter { id: int(r, 0)?, chat: text(r, 1)?, started_at: int(r, 2)?, turns: int(r, 3)?, doctor_frozen: int(r, 4)? != 0 })
+}
+
+/// Whether `chat` was out of character and that ended: its history holds the
+/// model talking as itself, so it never goes back to the roleplay.
+pub fn Companion.is_spent(c: Companion, chat: str) -> bool needs { std.sys.Fs } fails { Error } {
+    row(c.db, "SELECT 1 FROM ooc_sessions WHERE chat = ? AND ended_at IS NOT NULL LIMIT 1", [clanka.db.text(chat)])? is .Some(_)
+}
+
+/// Stops the roleplay in `chat`. Again in the same chat it changes nothing.
+pub fn Companion.enter(c: Companion, chat: str) needs { Now, std.sys.Fs } fails { Error } {
+    if clanka.core.text.is_blank(chat) { fail invalid("the chat has no name to be told apart by") }
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    if c.is_archived()? { fail Error.Archived }
+    if going_on(c.db)? is .Some(open) {
+        if open.chat == chat { return }
+        fail invalid("another chat is out of character already: `/ooc resume` there, or `clanka doctor unfreeze`")
+    }
+    if c.is_spent(chat)? { fail invalid("this chat was out of character already; start a new chat") }
+    let _ = run(c.db, "INSERT INTO ooc_sessions (chat, started_at, doctor_frozen) VALUES (?, ?, ?)", [clanka.db.text(chat), .Int(now), .Int(if c.is_frozen()? { 1 } else { 0 })])?
+    set_meta(c.db, "frozen", "1")?
+    log(c.db, "ooc", "enter", "companion", .None, "{}", now)?
+    commit(c.db)?
+}
+
+/// Ends the stretch: memory unfreezes, unless the doctor froze it too.
+/// Returns whether it is still frozen.
+pub fn Companion.leave(c: Companion, how: Leaving) -> bool needs { Now, std.sys.Fs } fails { Error } {
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    let open = going_on(c.db)? ?? fail Error.NotOutOfCharacter
+    let _ = run(c.db, "UPDATE ooc_sessions SET ended_at = ?, ended_by = ? WHERE id = ?", [.Int(now), clanka.db.text(how.text()), .Int(open.id)])?
+    if !open.doctor_frozen { set_meta(c.db, "frozen", "0")? }
+    log(c.db, "ooc", "leave", "companion", .None, "{\"how\":\"${how.text()}\",\"turns\":${open.turns}}", now)?
+    commit(c.db)?
+    open.doctor_frozen
+}
+
+/// Counts a message the model answers as itself, and says what to tell it: the
+/// whole framing on the stretch's first, a reminder on every later one.
+pub fn Companion.ooc_turn(c: Companion) -> str needs { std.sys.Fs } fails { Error } {
+    let open = c.stretch()? ?? fail Error.NotOutOfCharacter
+    let _ = run(c.db, "UPDATE ooc_sessions SET turns = turns + 1 WHERE id = ?", [.Int(open.id)])?
+    if open.turns == 0 { clanka.core.ooc.framing(c.soul.traits.name) } else { clanka.core.ooc.reminder(c.soul.traits.name, c.proposals()?) }
+}
+
+/// Whether the conversation going on was resumed from out of character and
+/// nothing was said in it since: its next message comes from a new chat, which
+/// has none of it in its history.
+pub fn Companion.is_resumed(c: Companion) -> bool needs { std.sys.Fs } fails { Error } {
+    let session = c.conversation()? ?? return false
+    row(c.db, "SELECT 1 FROM ooc_sessions WHERE id = (SELECT max(id) FROM ooc_sessions WHERE ended_at IS NOT NULL) AND ended_by IN ('resume', 'unfreeze') AND ended_at >= (SELECT max(created_at) FROM kept_turns WHERE session_id = ?)", [.Int(session)])? is .Some(_)
+}
+
+/// The dream, or the waking conversation with something said in it.
+pub fn Companion.conversation(c: Companion) -> Option<i64> needs { std.sys.Fs } fails { Error } {
+    if c.dreaming()? is .Some(dream) { .Some(dream) } else { c.session_in_progress()? }
+}
+
+/// What the user said, every message of theirs until a reply, and the reply.
+pub struct Exchange {
+    /// In order, the user's first.
+    pub turns: Vec<i64>
+    /// The first words of what the user said, to tell it apart.
+    pub said: str
+    pub at: i64
+}
+
+/// The conversation going on, oldest first, without what a rewind hid.
+pub fn Companion.exchanges(c: Companion) -> Vec<Exchange> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<Exchange> = []
+    let session = c.conversation()? ?? return out
+    let answered = false
+    for r in rows(c.db, "SELECT id, role, content, created_at FROM kept_turns WHERE session_id = ? ORDER BY id", [.Int(session)])? {
+        let user = text(r, 1)? == "user"
+        // A message that got no reply belongs with the next one.
+        if out.is_empty() || (user && answered) { out.push(Exchange { turns: [], said: first_words(heard(text(r, 2)?), 8), at: int(r, 3)? }) }
+        out[out.len() - 1].turns.push(int(r, 0)?)
+        answered = !user
+    }
+    out
+}
+
+/// A text on one line, cut after its first `most` words.
+priv fn first_words(s: str, most: u64) -> str {
+    let words = clanka.core.text.words(s)
+    if words.len() <= most { return std.text.join(words, " ") }
+    "${std.text.join(words.slice(0, most), " ")}…"
+}
+
+/// What a rewind does, or did.
+pub struct Rewind {
+    /// Taken out, oldest first.
+    pub exchanges: Vec<Exchange>
+    pub undone: Rollback
+    /// Edits the user applied out of character after the point it goes back
+    /// to. It would undo them without a word, so any refuse it.
+    pub blocking: i64
+    priv to: i64
+    priv seen: i64
+}
+
+/// What taking the last `n` exchanges out would do.
+///
+/// Everything written after they began is rolled back. The reflection on the
+/// exchange before them, or the last night's sleep, may have landed later than
+/// that, since both run behind the conversation: then the point is after it.
+pub fn Companion.rewind_plan(c: Companion, n: i64) -> Rewind needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    let all = c.exchanges()?
+    let count = all.len().to_i64()
+    if n < 1 || n > count {
+        fail invalid(match count {
+            0 => "no conversation is going on, so there is nothing to rewind"
+            1 => "the conversation has 1 exchange to rewind"
+            _ => "the conversation has $count exchanges; rewind 1 to $count of them"
+        })
+    }
+    let cut = (count - n).to_u64()
+    let to = all[cut].at
+    if cut > 0 {
+        let before = all[cut - 1].turns
+        if row(c.db, "SELECT updated_at FROM reflections WHERE companion_turn_id = ?", [.Int(before[before.len() - 1])])? is .Some(r) { to = std.num.max(to, int(r, 0)? + 1) }
+    }
+    if row(c.db, "SELECT max(consolidated_at) FROM sessions", [])? is .Some(r) { if opt_int(r, 0)? is .Some(slept) { to = std.num.max(to, slept + 1) } }
+    let blocking = if row(c.db, "SELECT count(*) FROM write_log WHERE actor = 'ooc' AND target IN ('memory', 'soul_section') AND created_at >= ?", [.Int(to)])? is .Some(r) { int(r, 0)? } else { 0 }
+    let plan = c.rollback_plan(to)?
+    Rewind { exchanges: all.slice(cut, all.len()), undone: plan.undone, blocking, to, seen: plan.seen }
+}
+
+/// Takes the last `n` exchanges out of the conversation, with everything
+/// memory wrote from them.
+pub fn Companion.rewind(c: Companion, n: i64) -> Rewind needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    ensure_writable(c.db, c.soul.hash, .Ooc)?
+    let plan = c.rewind_plan(n)?
+    if plan.blocking > 0 { fail invalid("an edit applied out of character was written after that point, and the rollback would undo it. Rewind first, then apply") }
+    let undone = c.undo(plan.to, plan.seen, true, .Some(plan.exchanges.clone()))?
+    Rewind { undone, ..plan }
+}
+
+/// A rewind's part in the rollback's transaction: hides the turns, and leaves
+/// reflections on earlier exchanges that the rollback undid to be made again.
+fn hide(c: Companion, taken: Vec<Exchange>, to: i64, now: i64) needs { std.sys.Fs } fails { Error } {
+    ensure_writable(c.db, c.soul.hash, .Ooc)?
+    let open = going_on(c.db)? ?? fail Error.NotOutOfCharacter
+    let turns: u64 = 0
+    for e in taken {
+        for turn in e.turns { let _ = run(c.db, "INSERT INTO hidden_turns (turn_id, ooc_id, created_at) VALUES (?, ?, ?)", [.Int(turn), .Int(open.id), .Int(now)])? }
+        turns += e.turns.len()
+    }
+    let _ = run(c.db, "UPDATE reflections SET state = 'failed', attempts = 0 WHERE state = 'done' AND updated_at >= ? AND companion_turn_id NOT IN (SELECT turn_id FROM hidden_turns)", [.Int(to)])?
+    log(c.db, "ooc", "rewind", "companion", .None, "{\"exchanges\":${taken.len()},\"to\":${to - 1},\"turns\":$turns}", now)?
+}
+
+/// What `discard` would do: every exchange of the conversation rewound.
+pub fn Companion.discard_plan(c: Companion) -> Rewind needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    let n = c.exchanges()?.len().to_i64()
+    if n == 0 { Rewind { exchanges: [], undone: Rollback {}, blocking: 0, to: 0, seen: 0 } } else { c.rewind_plan(n)? }
+}
+
+/// Rewinds the conversation to its start, ends it with no night (a dream is
+/// dropped) and ends the stretch.
+pub fn Companion.discard(mut c: Companion) needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    ensure_writable(c.db, c.soul.hash, .Ooc)?
+    let n = c.exchanges()?.len().to_i64()
+    if n > 0 { let _ = c.rewind(n)? }
+    if c.drop_dream()? is .None {
+        // Every turn in it is hidden now, so it no longer counts as going on.
+        if row(c.db, "SELECT id FROM sessions WHERE ended_at IS NULL AND id IN (SELECT session_id FROM turns) ORDER BY id DESC LIMIT 1", [])? is .Some(r) { c.end_session(int(r, 0)?, "doctor")? }
+    }
+    let _ = c.leave(.Discard)?
+}
+
+/// A change the model proposes. Only the user's own command applies one.
+pub enum Change {
+    /// Its facts must be said word for word in the turns it cites, hidden ones
+    /// included; one that cites none has no facts.
+    Append(Draft)
+    /// A new text, a new level or both, for a memory that isn't seared.
+    Rewrite { memory: i64, words: Option<str>, level: Option<clanka.core.words.Level> }
+    Delete(i64)
+    Resolve(i64)
+    Reopen(i64)
+    /// The whole new text of a section.
+    Section { section: clanka.core.words.Section, content: str }
+    /// The whole body of soul.md, after the frontmatter.
+    Persona(str)
+    /// A trait to raise or lower; the user picks the value.
+    Move { name: str, up: bool }
+    /// `time_sense`, on or off.
+    Switch { name: str, on: bool }
+}
+
+pub fn Change.kind(change: Change) -> str {
+    match change {
+        .Append(_) => "append_memory"
+        .Rewrite { .. } => "rewrite_memory"
+        .Delete(_) => "delete_memory"
+        .Resolve(_) => "resolve_thread"
+        .Reopen(_) => "reopen_thread"
+        .Section { .. } => "section"
+        .Persona(_) => "soul_body"
+        .Move { .. } | .Switch { .. } => "trait"
+    }
+}
+
+/// Whether it changes soul.md, which the front end writes: the engine never does.
+pub fn Change.is_soul(change: Change) -> bool { change is .Persona(_) || change is .Move { .. } || change is .Switch { .. } }
+
+/// The change in a line, for the user deciding on it.
+pub fn Change.describe(change: Change) -> str {
+    match change {
+        .Append(d) => {
+            let out = "add a ${d.level.text()} ${d.kind.text()} memory: ${quoted(d.interpretation)}"
+            if d.facts != "{}" {
+                let facts = clanka.core.json.fields(std.json.Value.parse(d.facts) ?? std.json.Value.Null)
+                out.push(", facts ${std.text.join(["$key=${clanka.core.json.encode(value)}" for (key, value) in facts], ", ")}")
+            }
+            if !d.turns.is_empty() { out.push(", from turns ${std.text.join(["#$t" for t in d.turns], " ")}") }
+            out
+        }
+        .Rewrite { memory, words: .Some(words), level: .Some(level) } => "rewrite memory #$memory as ${level.text()}: ${quoted(words)}"
+        .Rewrite { memory, words: .Some(words), .. } => "rewrite memory #$memory: ${quoted(words)}"
+        .Rewrite { memory, level: .Some(level), .. } => "make memory #$memory ${level.text()}"
+        .Rewrite { memory, .. } => "rewrite memory #$memory"
+        .Delete(memory) => "delete memory #$memory"
+        .Resolve(memory) => "resolve thread #$memory"
+        .Reopen(memory) => "reopen thread #$memory"
+        .Section { section, content } => "rewrite ${section.text()}: ${quoted(content)}"
+        .Persona(body) => "a new persona, ${clanka.core.text.words(body).len()} words: ${quoted(body)}"
+        .Move { name, up } => "${if up { "raise" } else { "lower" }} $name"
+        .Switch { name, on } => "turn $name ${if on { "on" } else { "off" }}"
+    }
+}
+
+priv fn quoted(s: str) -> str { "\"${first_words(s, 30)}\"" }
+
+pub struct Proposal {
+    pub id: i64
+    pub change: Change
+    /// The model's one line on why.
+    pub reason: str
+    pub applied: bool
+}
+
+/// The traits a proposal may move: the ones that set how the companion behaves.
+/// Its name and ID, the doctor token, its lore and its dreams are the user's.
+const TUNABLE: [str; 8] = ["contrariness", "persistence", "time_sense", "recall_window", "drift", "tired_at", "sleep_at", "pushback_window"]
+
+/// Reads a change as the model gave it, or as a proposal keeps it.
+fn change_of(a: Arguments) -> Change fails { Error } {
+    match a.text("kind", .None)? {
+        "append_memory" => {
+            let w = a.memory()?
+            let urgency: Option<clanka.core.words.Urgency> = .None
+            if a.text_if_any("urgency")? is .Some(u) { urgency = .Some(clanka.core.words.urgency(u) ?? fail invalid("${std.json.encode(u)} is not an urgency: simmering or hot")) }
+            .Append(Draft { kind: a.kind()?, level: level_said(w.level)?, interpretation: w.interpretation, facts: clanka.core.json.encode(clanka.core.json.object(w.facts)), turns: a.wholes("cites")?, strength: w.strength, valence: w.valence, urgency })
+        }
+        "rewrite_memory" => {
+            let level: Option<clanka.core.words.Level> = .None
+            if a.text_if_any("level")? is .Some(l) { level = .Some(level_said(l)?) }
+            .Rewrite { memory: a.memory_named()?, words: a.text_if_any("interpretation")?, level }
+        }
+        "delete_memory" => .Delete(a.memory_named()?)
+        "resolve_thread" => .Resolve(a.memory_named()?)
+        "reopen_thread" => .Reopen(a.memory_named()?)
+        "section" => {
+            let name = a.text("section", .None)?
+            .Section { section: clanka.core.words.section(name) ?? fail invalid("${std.json.encode(name)} is not a section: about_user or relationship"), content: a.text("content", .None)? }
+        }
+        "soul_body" => .Persona(a.text("body", .None)?)
+        "trait" => {
+            let name = a.text("name", .None)?
+            if !TUNABLE.any({ t => t == name }) { fail invalid("$name is not a trait to propose; one of ${std.text.join([t.clone() for t in TUNABLE], ", ")}") }
+            if name == "time_sense" {
+                if a.is_given("direction") || !a.is_given("value") { fail invalid("time_sense is on or off: give value true or false") }
+                return .Switch { name, on: a.flag("value")? }
+            }
+            let way = if a.is_given("value") { "" } else { a.text_if_any("direction")? ?? "" }
+            if way != "raise" && way != "lower" { fail invalid("say which way $name should go, direction raise or lower; the user picks the value") }
+            .Move { name, up: way == "raise" }
+        }
+        other => fail invalid("there is no change ${std.json.encode(other)}: one of append_memory, rewrite_memory, delete_memory, resolve_thread, reopen_thread, section, soul_body and trait")
+    }
+}
+
+priv fn Arguments.memory_named(a: Arguments) -> i64 fails { Error } { a.whole("memory")? ?? fail invalid("the change needs the memory's number") }
+
+priv fn level_said(s: str) -> clanka.core.words.Level fails { Error } { clanka.core.words.level(s) ?? fail invalid("${std.json.encode(s)} is not a level: faint, normal, vivid or seared") }
+
+/// A change as `change_of` reads it back.
+priv fn Change.encode(change: Change) -> str {
+    let out = "{\"kind\":\"${change.kind()}\""
+    match change {
+        .Append(d) => {
+            out.push(",\"type\":\"${d.kind.text()}\",\"level\":\"${d.level.text()}\",\"interpretation\":${std.json.encode(d.interpretation)}")
+            if d.facts != "{}" { out.push(",\"facts\":${d.facts}") }
+            if !d.turns.is_empty() { out.push(",\"cites\":${std.json.encode(d.turns)}") }
+            if d.strength is .Some(s) { out.push(",\"strength\":$s") }
+            if d.urgency is .Some(u) { out.push(",\"urgency\":\"${u.text()}\"") }
+            if d.valence is .Some(v) { out.push(",\"valence\":$v") }
+        }
+        .Rewrite { memory, words, level } => {
+            out.push(",\"memory\":$memory")
+            if words is .Some(w) { out.push(",\"interpretation\":${std.json.encode(w)}") }
+            if level is .Some(l) { out.push(",\"level\":\"${l.text()}\"") }
+        }
+        .Delete(memory) | .Resolve(memory) | .Reopen(memory) => out.push(",\"memory\":$memory")
+        .Section { section, content } => out.push(",\"section\":\"${section.text()}\",\"content\":${std.json.encode(content)}")
+        .Persona(body) => out.push(",\"body\":${std.json.encode(body)}")
+        .Move { name, up } => out.push(",\"name\":\"$name\",\"direction\":\"${if up { "raise" } else { "lower" }}\"")
+        .Switch { name, on } => out.push(",\"name\":\"$name\",\"value\":$on")
+    }
+    out.push("}")
+    out
+}
+
+/// Files a proposal for the user to apply or not, after checking that it would
+/// apply now. Changes nothing else.
+pub fn Companion.propose(c: Companion, change: Change, reason: str) -> Proposal needs { Now, std.sys.Fs } fails { Error } {
+    let open = c.stretch()? ?? fail Error.NotOutOfCharacter
+    let why = clanka.core.text.trim(reason)
+    if why.is_empty() { fail invalid("a proposal needs a one-line reason") }
+    c.check(change)?
+    let id = insert(c.db, "INSERT INTO ooc_proposals (ooc_id, kind, payload, reason, created_at) VALUES (?, ?, ?, ?, ?)", [.Int(open.id), clanka.db.text(change.kind()), clanka.db.text(change.encode()), clanka.db.text(why), .Int(Now.ms())])?
+    Proposal { id, change: change.clone(), reason: why, applied: false }
+}
+
+/// Those of the stretch going on, oldest first.
+pub fn Companion.proposals(c: Companion) -> Vec<Proposal> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<Proposal> = []
+    let open = c.stretch()? ?? return out
+    for r in rows(c.db, "SELECT id, payload, reason, applied_at FROM ooc_proposals WHERE ooc_id = ? ORDER BY id", [.Int(open.id)])? {
+        let id = int(r, 0)?
+        out.push(Proposal { id, change: change_of(arguments(Call { id: "", name: "proposal $id", arguments: text(r, 1)? })?)?, reason: text(r, 2)?, applied: !r.is_null(3) })
+    }
+    out
+}
+
+/// One of this stretch's that isn't applied yet.
+pub fn Companion.proposal(c: Companion, id: i64) -> Proposal needs { std.sys.Fs } fails { Error } {
+    for p in c.proposals()? {
+        if p.id != id { continue }
+        if p.applied { fail invalid("proposal $id is applied already") }
+        return p.clone()
+    }
+    fail invalid("there is no proposal $id here")
+}
+
+/// Refuses a change that wouldn't apply as things are now.
+priv fn Companion.check(c: Companion, change: Change) needs { std.sys.Fs } fails { Error } {
+    match change {
+        .Append(d) => {
+            validate(d)?
+            let said = ""
+            for turn in d.turns {
+                let r = row(c.db, "SELECT content FROM turns WHERE id = ?", [.Int(turn)])? ?? fail invalid("turn $turn does not exist")
+                said.push("${text(r, 0)?}\n")
+            }
+            for (key, value) in clanka.core.json.fields(std.json.Value.parse(d.facts) ?? std.json.Value.Null) {
+                let words = value.as_str() ?? clanka.core.json.encode(value)
+                if !said_verbatim(said, words) { fail invalid("fact $key ($words) is not said word for word in the turns it cites") }
+            }
+        }
+        .Rewrite { memory, words, level } => {
+            if c.memory(memory)?.level == .Seared { fail Error.Seared(memory) }
+            if words is .Some(w) { if clanka.core.text.is_blank(w) { fail invalid("interpretation is empty") } }
+            if words is .None && level is .None { fail invalid("a rewrite needs a text, a level or both") }
+        }
+        .Delete(memory) => { let _ = c.memory(memory)? }
+        .Resolve(memory) => { if c.thread(memory)? { fail invalid("thread $memory is resolved already") } }
+        .Reopen(memory) => { if !c.thread(memory)? { fail invalid("thread $memory is open already") } }
+        .Section { content, .. } => {
+            let chars = clanka.core.text.length(content)
+            if chars > SECTION_MAX_CHARS { fail invalid("$chars characters; a section holds at most $SECTION_MAX_CHARS") }
+        }
+        .Persona(body) => { if clanka.core.text.is_blank(body) { fail invalid("the persona is empty") } }
+        .Move { .. } | .Switch { .. } => {}
+    }
+}
+
+/// Whether a current open thread is resolved.
+priv fn Companion.thread(c: Companion, id: i64) -> bool needs { std.sys.Fs } fails { Error } {
+    let m = c.memory(id)?
+    if m.kind != .OpenThread || m.superseded_by is .Some(_) { fail invalid("memory $id is not a current open thread") }
+    m.resolved_at is .Some(_)
+}
+
+/// Applies a proposal that changes memory, on the user's command, and says
+/// what was done. Deleting can't be undone, so the front end asks first.
+pub fn Companion.apply(c: Companion, id: i64) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    ensure_writable(c.db, c.soul.hash, .Ooc)?
+    let p = c.proposal(id)?
+    c.check(p.change)?
+    let done = match p.change {
+        .Append(d) => "Memory #${c.write(.Ooc, d)?} written."
+        .Rewrite { memory, words, level } => {
+            if words is .Some(w) { c.reword(memory, w)? }
+            if level is .Some(l) { c.set_level(.Ooc, memory, l)? }
+            "Memory #$memory rewritten."
+        }
+        .Delete(memory) => "Memory #$memory deleted, with ${c.delete(.Ooc, memory)?.turns.len()} turns only it cited."
+        .Resolve(memory) => {
+            c.resolve_thread(.Ooc, memory)?
+            "Thread #$memory resolved."
+        }
+        .Reopen(memory) => {
+            c.reopen_thread(memory)?
+            "Thread #$memory open again."
+        }
+        .Section { section, content } => {
+            c.write_section(.Ooc, section, content)?
+            "${section.text()} rewritten."
+        }
+        _ => fail invalid("proposal $id changes soul.md: `/ooc apply $id` writes it to a file to look at, `/ooc apply $id soul` shows how it would change the soul")
+    }
+    c.mark_applied(p, [])?
+    done
+}
+
+/// Marks a proposal applied, and logs that with its kind, its reason and
+/// `more`, such as what a soul change replaced.
+pub fn Companion.mark_applied(c: Companion, p: Proposal, more: Vec<(str, str)>) needs { Now, std.sys.Fs } fails { Error } {
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    ensure_writable(c.db, c.soul.hash, .Ooc)?
+    if run(c.db, "UPDATE ooc_proposals SET applied_at = ? WHERE id = ? AND applied_at IS NULL", [.Int(now), .Int(p.id)])? == 0 { fail invalid("proposal ${p.id} is applied already") }
+    let payload: Vec<(str, std.json.Value)> = [("kind", std.json.Value.Str(p.change.kind())), ("reason", std.json.Value.Str(p.reason.clone()))]
+    for (key, value) in more { payload.push((key.clone(), std.json.Value.Str(value.clone()))) }
+    log(c.db, "ooc", "apply", "proposal", .Some(p.id), clanka.core.json.encode(clanka.core.json.object(payload)), now)?
+    commit(c.db)?
+}
+
+priv fn Companion.reword(c: Companion, id: i64, words: str) needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    let embedding = vector(c.db, words)?
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    ensure_writable(c.db, c.soul.hash, .Ooc)?
+    ensure_embedder(c.db)?
+    if c.memory(id)?.level == .Seared { fail Error.Seared(id) }
+    retell(c, id, words, embedding, "ooc", .None, now)?
+    log(c.db, "ooc", "rewrite", "memory", .Some(id), "{}", now)?
+    commit(c.db)?
+}
+
+priv fn Companion.reopen_thread(c: Companion, id: i64) needs { Now, std.sys.Fs } fails { Error } {
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    ensure_writable(c.db, c.soul.hash, .Ooc)?
+    if !c.thread(id)? { fail invalid("thread $id is open already") }
+    let _ = run(c.db, "UPDATE memories SET resolved_at = NULL, updated_at = ? WHERE id = ?", [.Int(now), .Int(id)])?
+    log(c.db, "ooc", "reopen_thread", "memory", .Some(id), "{}", now)?
+    commit(c.db)?
+}

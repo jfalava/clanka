@@ -100,9 +100,6 @@
     "/cli/debug",
     "/cli/debug/index.md",
     "/cli/debug/index.mdx",
-    "/cli/diagnostics",
-    "/cli/diagnostics/index.md",
-    "/cli/diagnostics/index.mdx",
     "/cli/doctor",
     "/cli/doctor/index.md",
     "/cli/doctor/index.mdx",
@@ -118,6 +115,9 @@
     "/cli/hermes",
     "/cli/hermes/index.md",
     "/cli/hermes/index.mdx",
+    "/cli/host",
+    "/cli/host/index.md",
+    "/cli/host/index.mdx",
     "/cli/import",
     "/cli/import/index.md",
     "/cli/import/index.mdx",
@@ -180,7 +180,6 @@
     "/getting-started/index.md",
     "/getting-started/index.mdx",
     "/index.md",
-    "/install.ps1",
     "/install.sh",
     "/licenses",
     "/licenses/index.md",
@@ -220,12 +219,12 @@
     "/og/cli.jpg",
     "/og/cli/chat.jpg",
     "/og/cli/debug.jpg",
-    "/og/cli/diagnostics.jpg",
     "/og/cli/doctor.jpg",
     "/og/cli/embedding.jpg",
     "/og/cli/eval.jpg",
     "/og/cli/export.jpg",
     "/og/cli/hermes.jpg",
+    "/og/cli/host.jpg",
     "/og/cli/import.jpg",
     "/og/cli/init.jpg",
     "/og/cli/list.jpg",
@@ -256,7 +255,6 @@
     "/og/souls/creating-a-soul.jpg",
     "/og/souls/traits.jpg",
     "/og/souls/writing-a-persona.jpg",
-    "/og/windows.jpg",
     "/plugins/hermes",
     "/plugins/hermes/index.md",
     "/plugins/hermes/index.mdx",
@@ -275,10 +273,7 @@
     "/souls/traits/index.mdx",
     "/souls/writing-a-persona",
     "/souls/writing-a-persona/index.md",
-    "/souls/writing-a-persona/index.mdx",
-    "/windows",
-    "/windows/index.md",
-    "/windows/index.mdx"
+    "/souls/writing-a-persona/index.mdx"
   ],
   "redirects": [],
   "redirectPages": [],
@@ -287,5 +282,5 @@
     "docs": ""
   },
   "opaqueNamespaces": [],
-  "builtAt": "2026-12-22T09:12:20.083Z"
+  "builtAt": "2026-12-24T11:27:46.901Z"
 }

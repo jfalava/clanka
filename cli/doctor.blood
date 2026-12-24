@@ -1,0 +1,185 @@
+namespace clanka.doctor
+
+pub fn freeze(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
+    let c = clanka.opened(soul)?
+    defer clanka.core.Companion.close(move c)
+    clanka.done(try c.set_frozen(true))?
+    t.success("Frozen $soul. Nothing writes to its memory until you unfreeze.")
+}
+
+pub fn unfreeze(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
+    let c = clanka.opened(soul)?
+    defer clanka.core.Companion.close(move c)
+    let was_ooc = clanka.done(try c.is_out_of_character())?
+    clanka.done(try c.set_frozen(false))?
+    let ooc = if was_ooc { " That ended the stretch out of character: its Hermes chat never goes back to the roleplay." } else { "" }
+    t.success("Unfrozen $soul. Writes go through again.$ooc")
+}
+
+pub fn end_session(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
+    let c = clanka.opened(soul)?
+    defer clanka.core.Companion.close(move c)
+    match clanka.done(try c.end_open())? {
+        .Dream => t.success("Dropped the open dream of $soul; nothing of it is kept.")
+        .Conversation => t.success("Ended the open conversation of $soul. The next message starts a new one.")
+        .Nothing => t.print("$soul has no conversation open.")
+    }
+}
+
+pub fn log(mut t: clanka.term.Term, soul: str, since: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
+    let from = clanka.since(since)?
+    let c = clanka.opened(soul)?
+    defer clanka.core.Companion.close(move c)
+    let entries = clanka.done(try c.writes(from))?
+    for e in entries {
+        let target = if e.target_id is .Some(id) { "${e.target} #$id" } else { e.target.clone() }
+        t.print("${clanka.when.date_time(e.created_at)}  ${e.actor}  ${e.action}  $target  ${e.payload}")
+    }
+    t.print("${entries.len()} writes since ${clanka.when.date_time(from)} UTC.")
+}
+
+pub fn rollback(mut t: clanka.term.Term, soul: str, to: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
+    let to = clanka.since(to)?
+    let c = clanka.opened(soul)?
+    defer clanka.core.Companion.close(move c)
+    let done = clanka.done(try c.rollback(to, .None))?
+    t.success("Rolled $soul back to ${clanka.when.date_time(to)} UTC: ${done.removed.len()} memories removed, ${done.restored.len()} restored to their earlier text, ${done.reopened.len()} threads reopened or made hot again, ${done.state_rows} mood, note and section entries dropped.")
+    if !done.kept_seared.is_empty() {
+        t.print("Seared memories are never rolled back; left as they are: ${clanka.numbered(done.kept_seared)}.")
+    }
+}
+
+pub fn check_facts(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
+    let c = clanka.opened(soul)?
+    defer clanka.core.Companion.close(move c)
+    let issues = clanka.done(try c.check_facts())?
+    for issue in issues {
+        if issue.fact is .Some((name, value)) {
+            t.print("#${issue.memory}: $name = ${clanka.quoted(value)} was not said in the turns it cites")
+        } else {
+            t.print("#${issue.memory}: has facts but cites no turns")
+        }
+    }
+    if issues.is_empty() { t.print("Every fact was said in the turns its memory cites.") }
+}
+
+priv fn rereading(client: clanka.llm.Client) -> str { "${client.model.model} is re-reading what was said" }
+
+priv fn reread(client: clanka.llm.Client, c: clanka.core.Companion, ids: Vec<i64>) -> clanka.core.Reflection needs { clanka.chat.Screen, clanka.Memory, clanka.chat.Online, std.sys.Clock, std.sys.Fs, std.sys.Signals, std.tasks.Tasks } fails { clanka.Failed } {
+    provide { clanka.chat.Retries.Told, clanka.core.Llm.Endpoint(client) } {
+        clanka.chat.watched({ => try c.reinterpret(ids, { at, total => clanka.chat.Screen.phase(rereading(client), at, total) }) })?
+    }
+}
+
+pub fn reinterpret(mut t: clanka.term.Term, soul: str, ids: Vec<i64>) needs { clanka.term.Machine, clanka.Memory, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
+    let config = try { clanka.config.load()? } catch { e => fail clanka.failed(e.message) }
+    let client = clanka.chat.model_of(config, clanka.done(try clanka.core.soul.load(soul))?)?
+    let c = clanka.opened(soul)?
+    defer clanka.core.Companion.close(move c)
+    let some: Vec<i64> = []
+    for id in ids { if !some.contains(id) { some.push(id) } }
+    if t.err.marks { let _ = t.set() }
+    t.working(rereading(client), 0, some.len(), false)
+    let read = provide { clanka.chat.Screen.Terminal(t) } { reread(client, c, some)? }
+    let done = read.calls.filter({ o => o.ok }).len()
+    for o in read.calls { if !o.ok { t.print("  ${o.name}: ${o.result}") } }
+    t.print("Re-read $done of ${some.len()} memories in ${read.rounds} model calls.")
+    t.summary = "Re-read $done of ${some.len()} memories"
+    if done < some.len() {
+        fail clanka.failed("${some.len() - done} memories were not rewritten (${read.calls.len() - done} refused calls); run it again for those")
+    }
+}
+
+/// After a delete: the snapshots that still hold what it deleted.
+pub fn still_held(snapshots: Vec<str>) -> str {
+    if snapshots.len() == 1 {
+        return "A snapshot taken since still holds it: ${snapshots[0]}. `clanka doctor delete-snapshot` deletes it for good."
+    }
+    "Snapshots taken since still hold it: ${std.text.join(snapshots, ", ")}. `clanka doctor delete-snapshot` deletes each for good."
+}
+
+pub fn delete(mut t: clanka.term.Term, soul: str, ids: Vec<i64>) needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
+    let c = clanka.opened(soul)?
+    defer clanka.core.Companion.close(move c)
+    let gone = clanka.done(try c.delete_memories(ids))?
+    let restored = if gone.restored.is_empty() {
+        ""
+    } else if gone.restored.len() == 1 {
+        "; #${gone.restored[0]}, which one of them had replaced, is current again"
+    } else {
+        "; ${clanka.numbered(gone.restored)}, which they had replaced, are current again"
+    }
+    t.success("Deleted ${clanka.numbered(ids)} and ${gone.turns.len()} turns only they cited$restored.")
+    if !gone.snapshots.is_empty() { t.warning(still_held(gone.snapshots)) }
+}
+
+pub fn delete_all(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
+    let c = clanka.opened(soul)?
+    defer clanka.core.Companion.close(move c)
+    let had = clanka.done(try c.delete_all())?
+    t.success("Deleted ${had.memories} memories, ${had.turns} turns, ${had.sessions} sessions and ${had.snapshots} snapshots of $soul. It stays frozen.")
+    // Gone for clanka, but still there to read in the file until it is rewritten.
+    if (try c.db.compact()) is .Err(e) {
+        t.warning("What was deleted can still be read in ${c.path} by whoever opens that file with another program: rewriting it failed (${e.message}). Stop what has the companion open, such as the Hermes gateway, and run this again.")
+    }
+}
+
+pub fn reembed(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine, clanka.Memory, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
+    let place = clanka.placed(soul)?
+    let who = clanka.done(try clanka.core.soul.load(soul))?
+    let label = "Embedding the memories of ${place.name}"
+    if t.err.marks { let _ = t.set() }
+    t.working(label, 0, 0, false)
+    let rebuilt = provide { clanka.chat.Screen.Terminal(t) } {
+        clanka.chat.watched({ => try clanka.core.reembed(place.data, who) { at, total =>
+            clanka.chat.Screen.phase(label, at, total)
+            true
+        } })?
+    }
+    t.summary = "Rebuilt the vectors"
+    t.success("Rebuilt the vectors of $soul with ${rebuilt.model}.")
+    if rebuilt.changed {
+        t.print("Restart anything that has it open, such as the Hermes gateway (`clanka hermes restart`): until then its turns fail instead of mixing the two models.")
+    }
+}
+
+/// Whose snapshots they are. The companion is not opened: a copy of one whose
+/// persona or embedding model changed is as good.
+priv fn id_of(soul: str) -> str needs { std.sys.Fs } fails { clanka.Failed } { clanka.done(try clanka.core.soul.load(soul))?.traits.id }
+
+pub fn snapshot(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
+    let place = clanka.placed(soul)?
+    let id = id_of(soul)?
+    let taken = clanka.done(try clanka.core.snapshot.take(place.data, id, .Manual))?
+    clanka.done(try clanka.core.snapshot.prune(place.data, id, place.snapshots_kept))?
+    t.success("Took snapshot ${taken.name} of $soul (${clanka.mb(taken.bytes)} MB). `clanka doctor restore $soul ${taken.name}` goes back to it.")
+}
+
+pub fn snapshots(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine } fails { clanka.Failed } {
+    let listed = clanka.done(try clanka.core.snapshot.list(clanka.config.data(), id_of(soul)?))?
+    for s in listed {
+        let line = "${s.name}  ${clanka.when.date_time(s.taken_at)}  "
+        std.text.push_pad_end(mut line, s.reason.text(), 7, std.text.Char(' '))
+        t.print("$line  ${clanka.mb(s.bytes)} MB")
+    }
+    t.print("${listed.len()} snapshots of $soul.")
+}
+
+pub fn delete_snapshot(mut t: clanka.term.Term, soul: str, name: str) needs { clanka.term.Machine } fails { clanka.Failed } {
+    clanka.done(try clanka.core.snapshot.remove(clanka.config.data(), id_of(soul)?, name))?
+    t.success("Deleted snapshot $name of $soul.")
+}
+
+pub fn restore(mut t: clanka.term.Term, soul: str, name: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
+    let place = clanka.placed(soul)?
+    let c = clanka.open_at(place)?
+    let plan = try { c.restore_plan(name)? } catch {
+        e => {
+            clanka.core.Companion.close(move c)
+            fail clanka.failed(e.message())
+        }
+    }
+    let done = clanka.done(try clanka.core.Companion.restore(move c, name, place.snapshots_kept))?
+    t.success("Restored $soul to snapshot ${done.from.name}, taken ${clanka.when.date_time(done.from.taken_at)} UTC: ${plan.memories} memories, ${plan.turns} turns and ${plan.writes} writes since are gone. What it replaced is snapshot ${done.kept.name}. It stays frozen.")
+    t.print("Restart anything that has it open, such as the Hermes gateway (`clanka hermes restart`): until then it answers nothing from it.")
+}

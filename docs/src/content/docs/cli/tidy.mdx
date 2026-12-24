@@ -70,7 +70,7 @@ Nothing else in `tidy` strikes. Without it, each repeat is listed with the
 
 ### `--unattended`
 
-For a scheduler such as cron, launchd or Windows's Task Scheduler. It does only
+For a scheduler such as cron or launchd. It does only
 the chores a running host doesn't notice: it writes queued lore lines and
 compacts databases. It never rebuilds vectors, because a host still on the old
 embedding model fails every turn until it restarts, so run
@@ -92,11 +92,6 @@ clanka installs, so a bare `clanka` is not found. `which clanka` prints it.
 Read the last report with `cat ~/.local/share/clanka/tidy.log` on Linux, or
 `~/Library/Application Support/clanka/tidy.log` on macOS.
 
-On Windows, make a Task Scheduler task that runs `clanka.exe` by its full
-path (`%LOCALAPPDATA%\clanka\bin\clanka.exe` where the installer puts it)
-with the argument `tidy --unattended`. The report is in
-`%LOCALAPPDATA%\clanka\data\tidy.log`.
-
 ## A snapshot first
 
 Before it rebuilds a companion's vectors or sleeps on its nights, `tidy`
@@ -105,14 +100,10 @@ and notes its name with the
 [`clanka doctor restore`](/cli/doctor/#restore) command that goes back to it.
 These count against [`[snapshots] keep`](/configuration/#snapshots), and with
 `keep = 0` none is taken. When the snapshot can't be taken, the rebuild or
-the sleep is skipped and reported, and nothing is changed.
-
-## Diagnostics
-
-Each chore that runs is a `chore` event in the
-[diagnostics log](/cli/diagnostics/): which chore, how long it took, how much
-it did and whether `--unattended` ran it. `tidy` sends nothing itself; the
-events go with the next upload, when sending is on.
+the sleep is skipped and reported, and nothing is changed. None is taken
+either when the chore couldn't run anyway: a sleep without the model's API
+key, or a rebuild before [`clanka embedding`](/cli/embedding/) has fetched
+the embedding model.
 
 ## While Hermes is running
 
@@ -131,10 +122,3 @@ when the companion is idle.
   words clanka spells out, never names, paths or anything said, because it
   is pasted into chats and bug reports. The report holds entry IDs, paths
   and lint quotes, so read `tidy.log` yourself.
-- **A scheduled run may not reach a companion's key.** A job from cron or
-  launchd runs outside your desktop session, where the Secret Service (the
-  login keychain on macOS) may not answer. On Windows, a task set to run
-  whether you are logged on or not may not reach Credential Manager. A
-  companion whose key is kept there is then reported as not opening. With
-  [`[keys] store = "file"`](/configuration/#keys), its key file is read
-  instead.

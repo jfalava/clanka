@@ -10,47 +10,37 @@ Documentation: <https://clanka.jfa.dev>
 
 | Path                 | What it is                                                                                                         |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `crates/core`        | The memory engine: storage (SQLCipher, sqlite-vec), souls, recall, reflection, sleep and the doctor. No transport. |
-| `crates/cli`         | The `clanka` command: set up companions, chat, serve one over MCP, move and repair them.                           |
+| `cli`                | The `clanka` command, in Blood: set up companions, move and repair them, and chat, on its own memory engine.       |
 | `crates/protocol`    | The messages `clanka rpc` and the app exchange: JSON-RPC 2.0 over stdio.                                           |
 | `crates/app`         | The macOS app, on [Rune](https://github.com/anomalyco/rune): companions here and on other machines over SSH.       |
-| `crates/py`          | Python bindings (`_clanka`) for host plugins.                                                                      |
-| `hermes/`            | The Hermes Agent plugin and its installer.                                                                         |
+| `hermes/`            | The Hermes Agent plugin, Python on Hermes's SDK that runs `clanka host`, and its installer.                        |
 | `skills/clanka-soul-writer` | An agent skill that interviews you and writes a soul.md.                                                                              |
 | `docs/`              | The documentation site (Nimbus, Astro), served at `clanka.jfa.dev`.                                                |
 | `iac/`               | The Alchemy stack that builds and deploys `docs/` to Cloudflare.                                                   |
 
 ## Install
 
-Releases are built for Linux (x86_64, arm64), macOS (Apple Silicon) and Windows
-(x86_64):
+Releases are built for Linux (x86_64, arm64) and macOS (Apple Silicon):
 
 ```sh
 curl -fsSL https://clanka.jfa.dev/install.sh | sh
 clanka upgrade                      # later: the latest release
 ```
 
-On Windows, in PowerShell:
-
-```powershell
-irm https://clanka.jfa.dev/install.ps1 | iex
-```
-
-The installers and `clanka upgrade` check the archive against the release's
+The installer and `clanka upgrade` check the archive against the release's
 `SHA256SUMS` before installing anything. The installer puts `clanka` in
 `~/.local/bin`, the Hermes plugin in `~/.hermes/plugins/clanka` and, on a Mac,
-the app in `~/Applications/Clanka.app`. On Windows it puts `clanka.exe` in
-`%LOCALAPPDATA%\clanka\bin`, which it adds to your `PATH`, and the plugin in
-`%LOCALAPPDATA%\hermes\plugins\clanka`; it needs Windows 10 2004 or later and the
-Visual C++ runtime.
+the app in `~/Applications/Clanka.app`.
 
 ## Build
 
-Needs Rust 1.95, a C toolchain, `perl` (for the vendored OpenSSL) and Python
-3.11 or newer (for `crates/py`).
+The `clanka` command and its memory engine are written in
+[Blood](https://github.com/anomalyco/blood) (`cli/`). It needs Clang 16 or
+newer; `cli/blood.sh` installs the Blood it needs under `~/.blood`. Only the
+macOS app is in Rust.
 
 ```sh
-cargo build --release -p clanka     # target/release/clanka
+cli/blood.sh build --release -o ../target/release/clanka
 ```
 
 ## Try it
@@ -72,9 +62,9 @@ model = "some-model"
 api_key_env = "CLANKA_MODEL_API_KEY" # the environment variable holding the key
 ```
 
-The database key goes in the Secret Service (the login keychain on macOS,
-Windows Credential Manager on Windows). On a machine without one, add `[keys]`
-with `store = "file"` before `clanka init`.
+A companion's database is a plain SQLite file that only you can read. It is not
+encrypted, and this version cannot open the encrypted databases clanka made up to
+0.15.
 
 Every command explains itself: `clanka help <command>`.
 
@@ -115,7 +105,7 @@ every change is a commit.
 
 `hermes/install.sh` installs the plugin from the latest release under
 `~/.hermes/plugins/clanka` (`hermes/install.sh --source` builds the checkout
-instead; on Windows, `hermes\install.ps1` and `-Source`). Then `clanka hermes profile <profile> <soul.md>`
+instead). Then `clanka hermes profile <profile> <soul.md>`
 makes a Hermes profile that is that companion. The `clanka-soul-writer` skill
 in `skills/` has an agent interview you and write a soul.
 
@@ -126,15 +116,18 @@ gives every profile clanka made the new plugin and restarts the gateway;
 ## Development
 
 ```sh
+cli/blood.sh check
+cli/blood.sh test
+cli/blood.sh build -o ../target/debug/clanka
+cli/smoke.sh target/debug/clanka
 cargo fmt --all
 cargo clippy --workspace --exclude clanka-app --all-targets -- -D warnings
 cargo test --workspace --exclude clanka-app
 ```
 
-The tests need no model provider, keyring, Hermes or network. CI's `rust` job
-runs the same three commands on Linux, its `macos` job the lint and tests on
-macOS, and its `windows` job the lint and tests on Windows (`windows-2025`),
-in PowerShell. What each system needs to build is in the docs'
+The tests need no model provider, Hermes or network. CI's `rust` job
+runs the same commands on Linux, and its `macos` job all but the format check
+on macOS. What each system needs to build is in the docs'
 [Building from source](https://clanka.jfa.dev/building/).
 
 CI runs on pushes to `main` and `stable` and on pull requests into them. A
@@ -146,7 +139,8 @@ The app is macOS only. Build `clanka` beside it, which it runs as `clanka rpc`
 for the companions on this Mac:
 
 ```sh
-cargo build -p clanka -p clanka-app
+cargo build -p clanka-app
+cli/blood.sh build -o ../target/debug/clanka
 target/debug/clanka-app
 cargo clippy -p clanka-app --all-targets -- -D warnings
 cargo test -p clanka-app            # headless: no window, no clanka rpc

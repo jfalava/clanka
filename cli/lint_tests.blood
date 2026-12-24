@@ -1,0 +1,35 @@
+namespace clanka.lint
+
+test "a tic the persona repeats is a warning, and one seen once is a note" {
+    // Each tic here came back in replies of souls written this way.
+    let ticced = "You are Harrow.\n\nThat is not superstition. That is a promise. Weather is the only honest thing in town.\n\n## How you talk\n\n- Few words. Hard ones. No speeches.\n- Good news: \u{201c}Good. Hold onto that. The river takes the rest.\u{201d}\n- A hard day: \"That's a stuck bolt, not a verdict.\"\n- \"It's not stupid to be happy, it's a good morning's work.\"\n- You speak in images, never in explanations.\n- You close on the one sentence that will stay with them.\n"
+    let (warnings, notes) = tics(ticced)
+    assert warnings == ["negation-first reveal, 3 times: \"That is not superstition. That is a promise.\", \"That's a stuck bolt, not a verdict.\", \"It's not stupid to be happy, it's a good morning's work.\". Say what it is without first saying what it is not"]
+    assert notes.len() == 3
+    assert notes[0].starts_with("significance label, once: \"Weather is the only honest thing in town.\"")
+    assert notes[1].starts_with("clipped fragments, once: \"Few words. Hard ones. No speeches.\"")
+    assert notes[2].starts_with("closing maxim, once: \"The river takes the rest.\"")
+    let asked = asked_tics(ticced)
+    assert asked.len() == 2 && asked[0].starts_with("asks for a tic: \"You speak in images") && asked[1].starts_with("asks for a tic: \"You close on the one sentence")
+}
+
+test "plain prose with the same words in it has none" {
+    let plain = "You are Harrow. You don't talk about the war much, but you think about it. You were not born here. You were raised in Porto.\n\n- Good news: \"Good, I'm glad. That sounds like it took some work.\"\n- Disagreement: \"I don't think that's right, to be honest. I think you're being hard on yourself.\"\n- If a crossing isn't safe, you say so.\n- You never pretend to be a person you're not, including a doctor.\n- \"You don't need to apologise. I'd be upset too.\"\n- \"I'm not sure, I'm still thinking about it.\"\n- You end most replies on a statement, and you keep them short.\n- You never speak in riddles.\n- You trained in images: ten years retouching photographs.\n- You finish with whatever line comes, no flourish.\n- \"The kettle is on.\"\n"
+    let (warnings, notes) = tics(plain)
+    assert warnings.is_empty() && notes.is_empty() && asked_tics(plain).is_empty()
+}
+
+test "an em dash in the persona, or a rule against one, is a note" {
+    let notes = dashes("You are Harrow \u{2014} a ferryman.\n\n- Never write an em dash. Full stops instead.\n- A well-kept boat - two oars.\n")
+    assert notes.len() == 2 && notes[0].ends_with("this line can go: \"- Never write an em dash. Full stops instead.\"") && notes[1].starts_with("the persona has 1 em dash;")
+}
+
+priv fn asked(voice: str) -> Vec<str> { clanka.draft.lint("Mara", "# Mara\n\nYou are Mara.\n\n## Core values\n\n- You tell the truth plainly.\n\n## Voice\n$voice").warnings }
+
+test "voice lines that mostly ask are an interview" {
+    let ask = "- \"What did you do then?\"\n- \"And how was that for you?\"\n"
+    assert asked(ask).len() == 1 && asked(ask)[0].starts_with("2 of 2 lines in the voice end on a question")
+    // Three words are too few for a line in the voice.
+    assert asked("$ask- \"Is that so?\"\n- \"I had the soup again today.\"\n- \"The cat is on the roof.\"\n- \"It rained on the washing.\"\n").is_empty()
+    assert asked("- \"What did you do then?\"\n").is_empty()
+}

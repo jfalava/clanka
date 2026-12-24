@@ -1,0 +1,113 @@
+namespace clanka.core.tics
+
+test "em dashes leave a reply and the rest of it stays, however it arrives" {
+    let cases: Vec<(str, str)> = [
+        ("He roars \u{2014} more surprise than pain.", "He roars, more surprise than pain.")
+        ("and I would never \u{2014} never \u{2014} keep a letter", "and I would never, never, keep a letter")
+        // No spaces, an en dash used as one, two together.
+        ("Sit down\u{2014}the good chair's free.", "Sit down, the good chair's free.")
+        ("Sit down \u{2013} the chair's free.", "Sit down, the chair's free.")
+        ("Sit down \u{2014}\u{2014} the chair's free.", "Sit down, the chair's free.")
+        // Speech that breaks off.
+        ("I would never\u{2014}", "I would never...")
+        ("\"Wait \u{2014}\" she said.", "\"Wait...\" she said.")
+        ("Wait\u{2014}\nNo.", "Wait...\nNo.")
+        // Punctuation already there is enough.
+        ("Fine. \u{2014} Sit down.", "Fine. Sit down.")
+        ("Fine \u{2014}, sit down.", "Fine, sit down.")
+        ("Really?\u{2014}", "Really?")
+        ("(\u{2014} quietly)", "(quietly)")
+        // A line that opens on one.
+        ("Good.\n\n\u{2014} Kestrel", "Good.\n\nKestrel")
+        // Ranges, hyphens and plain text.
+        ("1914\u{2014}1918", "1914-1918")
+        ("It was 1914\u{2014}she left.", "It was 1914, she left.")
+        ("1914\u{2013}1918, pages 3\u{2013}5", "1914\u{2013}1918, pages 3\u{2013}5")
+        ("A well-kept hall - swept twice.  Two spaces. ", "A well-kept hall - swept twice.  Two spaces. ")
+        ("", "")
+    ]
+    for (said, kept) in cases {
+        assert without_dashes(said) == kept
+        for (cut, _) in said.char_indices() {
+            let d = dashless()
+            let out = d.push(said[..cut])
+            out.push(d.push(said[cut..]))
+            out.push(d.finish())
+            assert out == kept
+        }
+    }
+}
+
+priv fn kinds(text: str) -> Vec<Kind> {
+    let found = [t.kind for t in in_prose(text)]
+    if closing_maxim(text) is .Some(t) { found.push(t.kind) }
+    found
+}
+
+test "each shape is found where it came back in replies" {
+    let cases: Vec<(str, Kind)> = [
+        ("That is not superstition. That is a promise.", .Negation)
+        ("Asking again isn't foolish. It's keeping a furnace lit.", .Negation)
+        ("That's a stuck bolt, not a verdict.", .Negation)
+        ("Third time is a pattern, not an accident.", .Negation)
+        ("It's not stupid to be happy, it's a good morning's work.", .Negation)
+        ("That is not uselessness, but the cost of wanting people.", .Negation)
+        ("It does not give a reason. It gives a fact and leaves.", .Negation)
+        ("Jobs like mine don't get loved \u{2014} they get kept.", .Negation)
+        ("Notice that. Not the result. The part of you that kept going.", .Negation)
+        ("That is the comfortable answer. It is not the true one.", .Negation)
+        ("Not as news. As a statement of account.", .Negation)
+        ("Work's a crossing, not a home.", .Negation)
+        ("Work's a crossing, not a small dark old home.", .Negation)
+        ("It isn't luck -- it's work.", .Negation)
+        ("Weather is the only honest thing in town.", .Label)
+        ("Getting it out was hard. That's the whole trade.", .Label)
+        ("Few words. Hard ones. No speeches.", .Fragments)
+        ("Good. Hold onto that. The river takes the rest.", .Maxim)
+    ]
+    let missed = [text.clone() for (text, kind) in cases if kinds(text) != [kind]]
+    assert missed == []
+}
+
+test "plain talk with the same words in it is no tic" {
+    let cases: Vec<str> = [
+        "Work's a crossing, not a small dark old empty home."
+        "I'm not sure, I'm still thinking about it."
+        "That's not what I meant. I'm sorry."
+        "It's not a problem, you're allowed to be tired."
+        "It isn't easy, but you manage to be kind about it."
+        "You were not born here. You were raised in Porto."
+        "You are not a person. You are an AI companion."
+        "You're a nurse, not a doctor."
+        "Once a conversation, not in every reply."
+        "It is quiet tonight, not that I mind."
+        "You don't talk about the war much, but you think about it."
+        "Not yet. It's still in the oven."
+        "Not stupid. Two hours against a seized thread, and you won."
+        "You are 34. You live alone. You work nights."
+        "Wait, what? No way. Tell me everything."
+        "I don't agree with that. I think you're being hard on yourself."
+        "If a crossing isn't safe, you say so."
+        "The furnace is never allowed to go out. That is a promise."
+        "Good, I'm glad. That sounds like it took some work."
+        "The kettle's on."
+        "That's great. \u{1f389}"
+        "It is done. ..."
+        "It's fine. :)"
+        "It is. \"\""
+        "It's okay. It's not your fault."
+        "It's not your fault. It's okay."
+        "I'm not sure. It's hard to say."
+        "You're not wrong. It's a mess."
+        "Not a problem. Happy to help."
+        "Not for me. Thanks though."
+        "When it's not raining, it's lovely out there."
+        "Take Anna's car, not mine."
+        "Is the job that bad?"
+        "1. Preheat the oven. 2. Mix the flour. 3. Bake it."
+        "Well... maybe... okay."
+        "```\nRun it. Check it. Ship it.\n```"
+    ]
+    let wrong = [text.clone() for text in cases if !kinds(text).is_empty()]
+    assert wrong == []
+}

@@ -1,0 +1,351 @@
+namespace clanka.core
+
+// The doctor: the user's tools for when a companion's memory goes wrong.
+//
+// What writes here needs the freeze on, so nothing else changes the memory
+// meanwhile. Seared memories never change, not even here: a rollback leaves
+// them and says which. Only a delete removes one.
+
+/// One line of the write log.
+@derive(std.Json)
+pub struct WriteEntry {
+    pub id: i64
+    pub actor: str
+    pub action: str
+    pub target: str
+    pub target_id: Option<i64>
+    /// JSON.
+    @std.Json(raw: true)
+    pub payload: str
+    pub created_at: i64
+}
+
+/// Every write at or after `from`, oldest first.
+pub fn Companion.writes(c: Companion, from: i64) -> Vec<WriteEntry> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<WriteEntry> = []
+    for r in rows(c.db, "SELECT id, actor, action, target, target_id, payload, created_at FROM write_log WHERE created_at >= ? ORDER BY id", [.Int(from)])? {
+        out.push(WriteEntry { id: int(r, 0)?, actor: text(r, 1)?, action: text(r, 2)?, target: text(r, 3)?, target_id: opt_int(r, 4)?, payload: text(r, 5)?, created_at: int(r, 6)? })
+    }
+    out
+}
+
+/// The newest line of the write log, or 0: whether anything was written since.
+priv fn head(db: clanka.db.Db) -> i64 needs { std.sys.Fs } fails { Error } {
+    if row(db, "SELECT coalesce(max(id), 0) FROM write_log", [])? is .Some(r) { int(r, 0)? } else { 0 }
+}
+
+/// A fact its memory's turns don't back up; none when the memory has facts and
+/// cites no turns.
+pub struct FactIssue { pub memory: i64, pub fact: Option<(str, str)> }
+
+/// Checks the facts of every active memory: each value must appear in what was
+/// said in the turns the memory cites.
+pub fn Companion.check_facts(c: Companion) -> Vec<FactIssue> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<FactIssue> = []
+    for m in c.memories()? {
+        if m.superseded_by is .Some(_) || m.facts == "{}" { continue }
+        if m.turns.is_empty() {
+            out.push(FactIssue { memory: m.id, fact: .None })
+            continue
+        }
+        let said = c.source_text(m.id, false)?
+        for (key, value) in m.known() {
+            if !said_verbatim(said, value) { out.push(FactIssue { memory: m.id, fact: .Some((key.clone(), value.clone())) }) }
+        }
+    }
+    out
+}
+
+/// Ends the open dream, dropped, or the open conversation, without a night.
+pub enum Ended { Dream, Conversation, Nothing }
+
+pub fn Companion.end_open(mut c: Companion) -> Ended needs { Now, std.sys.Fs } fails { Error } {
+    if c.drop_dream()? is .Some(_) { return .Dream }
+    let .Some(session) = c.session_in_progress()? else { return .Nothing }
+    c.end_session(session, "doctor")?
+    .Conversation
+}
+
+@derive(std.Json)
+pub struct Rollback {
+    /// Written since, now gone.
+    pub removed: Vec<i64> = []
+    /// Changed since, now as they were.
+    pub restored: Vec<i64> = []
+    /// Threads closed since, open again, and hot ones cooled since, hot again.
+    pub reopened: Vec<i64> = []
+    /// Seared ones written or seared since: they never change.
+    pub kept_seared: Vec<i64> = []
+    /// Mood, note, section and pushback rows removed.
+    pub state_rows: i64 = 0
+}
+
+/// A memory from before the point of a rollback that changed after it: its
+/// text and level in its last version from before.
+priv struct Changed { id: i64, was: str, now: str, level: str }
+
+/// Undoes every write at or after `to`. The transcript and the write log are
+/// never touched. With the `seen` of a plan, nothing may have been written
+/// since that plan.
+pub fn Companion.rollback(c: Companion, to: i64, seen: Option<i64>) -> Rollback needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    ensure_doctor(c.db)?
+    c.undo(to, seen ?? head(c.db)?, true, .None)?
+}
+
+/// What a rollback would undo, and the newest line of the write log it was
+/// worked out against.
+pub struct RollbackPlan { pub undone: Rollback, pub seen: i64 }
+
+/// The rollback itself, taken back before anyone sees it, so the plan can't
+/// differ from what is then done. It needs no freeze.
+pub fn Companion.rollback_plan(c: Companion, to: i64) -> RollbackPlan needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    let seen = head(c.db)?
+    RollbackPlan { undone: c.undo(to, seen, false, .None)?, seen }
+}
+
+/// Rolls back to `to`, for good or, without `keep`, only to say what it does.
+/// With a rewind, its exchanges go in the same transaction.
+fn Companion.undo(c: Companion, to: i64, seen: i64, keep: bool, rewind: Option<Vec<Exchange>>) -> Rollback needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    let done = Rollback {}
+    for r in rows(c.db, "SELECT id, level FROM memories WHERE created_at >= ? ORDER BY id DESC", [.Int(to)])? {
+        if text(r, 1)? == "seared" { done.kept_seared.push(int(r, 0)?) } else { done.removed.push(int(r, 0)?) }
+    }
+    let changed: Vec<(Changed, Option<clanka.db.Value>)> = []
+    for r in rows(c.db, "SELECT id, level, interpretation FROM memories WHERE created_at < ?1 AND id IN (SELECT memory_id FROM memory_versions WHERE created_at >= ?1) ORDER BY id", [.Int(to)])? {
+        let id = int(r, 0)?
+        let .Some(old) = row(c.db, "SELECT interpretation, level FROM memory_versions WHERE memory_id = ? AND created_at < ? ORDER BY id DESC LIMIT 1", [.Int(id), .Int(to)])? else { continue }
+        if text(r, 1)? == "seared" {
+            done.kept_seared.push(id)
+            continue
+        }
+        done.restored.push(id)
+        let one = Changed { id, was: text(old, 0)?, now: text(r, 2)?, level: text(old, 1)? }
+        // Embedded before the write lock, so nobody waits on the model.
+        let embedding: Option<clanka.db.Value> = if !keep || one.was == one.now { .None } else { .Some(vector(c.db, one.was)?) }
+        changed.push((one, embedding))
+    }
+    done.kept_seared.sort()
+
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    if keep {
+        ensure_doctor(c.db)?
+        ensure_embedder(c.db)?
+    }
+    if head(c.db)? != seen { fail Error.Rule { name: "written_since", why: "the memory was written to while the rollback was worked out; run it again" } }
+    for id in done.removed { let _ = remove(c.db, id, now)? }
+    for (one, embedding) in changed {
+        let _ = run(c.db, "DELETE FROM memory_versions WHERE memory_id = ? AND created_at >= ?", [.Int(one.id), .Int(to)])?
+        let _ = run(c.db, "DELETE FROM drift_events WHERE memory_id = ? AND created_at >= ?", [.Int(one.id), .Int(to)])?
+        let _ = run(c.db, "UPDATE memories SET interpretation = ?, level = ?, updated_at = ? WHERE id = ?", [clanka.db.text(one.was), clanka.db.text(one.level), .Int(now), .Int(one.id)])?
+        if embedding is .Some(v) { set_vector(c.db, one.id, v)? }
+    }
+    done.reopened = reopen(c.db, to, now)?
+    for table in ["mood_states", "turn_notes", "soul_section_versions", "pushbacks"] {
+        done.state_rows += run(c.db, "DELETE FROM $table WHERE created_at >= ?", [.Int(to)])?
+    }
+    // `to` as the log has always had it: the last millisecond that stays.
+    log(c.db, "doctor", "rollback", "companion", .None, "{\"kept_seared\":${std.json.encode(done.kept_seared)},\"removed\":${done.removed.len()},\"reopened\":${done.reopened.len()},\"restored\":${done.restored.len()},\"to\":${to - 1}}", now)?
+    if rewind is .Some(taken) { hide(c, taken, to, now)? }
+    if keep { commit(c.db)? }
+    done
+}
+
+/// Opens the threads closed since `to`, and heats the hot ones cooled since.
+priv fn reopen(db: clanka.db.Db, to: i64, now: i64) -> Vec<i64> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<i64> = []
+    for r in rows(db, "SELECT id FROM memories WHERE resolved_at >= ?", [.Int(to)])? { out.push(int(r, 0)?) }
+    let _ = run(db, "UPDATE memories SET resolved_at = NULL, updated_at = ? WHERE resolved_at >= ?", [.Int(now), .Int(to)])?
+    // Cooling is logged and has no version, so the log says which. A removed
+    // memory's ID may be a newer one's now: only a thread that was there when
+    // it was cooled counts.
+    for r in rows(db, "SELECT DISTINCT m.id FROM write_log w JOIN memories m ON m.id = w.target_id WHERE w.action = 'cool_thread' AND w.created_at >= ? AND m.type = 'open_thread' AND m.created_at <= w.created_at", [.Int(to)])? {
+        let id = int(r, 0)?
+        let _ = run(db, "UPDATE memories SET urgency = 'hot', updated_at = ? WHERE id = ?", [.Int(now), .Int(id)])?
+        if !out.contains(id) { out.push(id) }
+    }
+    out.sort()
+    out
+}
+
+/// What the user's delete took, and where a copy of it still is.
+@derive(std.Json)
+pub struct Deletion {
+    /// Turns only those memories cited.
+    pub turns: Vec<i64> = []
+    /// What they had replaced, current again.
+    pub restored: Vec<i64> = []
+    /// The snapshots taken since the first of what went was written.
+    pub snapshots: Vec<str> = []
+}
+
+/// Deletes several memories, seared ones too: all of them, or none when one is
+/// not there.
+pub fn Companion.delete_memories(c: Companion, ids: Vec<i64>) -> Deletion needs { Now, std.sys.Fs } fails { Error } { c.take_out(ids, true)? }
+
+/// What deleting them would take: the delete itself, taken back.
+pub fn Companion.delete_plan(c: Companion, ids: Vec<i64>) -> Deletion needs { Now, std.sys.Fs } fails { Error } { c.take_out(ids, false)? }
+
+priv fn Companion.take_out(c: Companion, ids: Vec<i64>, keep: bool) -> Deletion needs { Now, std.sys.Fs } fails { Error } {
+    // Newest first, so a memory goes before the one it had replaced.
+    let doomed = ids.clone()
+    doomed.sort_by({ a, b => b.cmp(a) })
+    doomed.dedup()
+    let kept = clanka.core.snapshot.list(std.path.parent(c.path) ?? ".", c.soul.traits.id)?
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    let out = Deletion {}
+    let first = now
+    for id in ids {
+        let .Some(r) = row(c.db, "SELECT created_at FROM memories WHERE id = ?", [.Int(id)])? else { fail Error.NotFound(id) }
+        first = std.num.min(first, int(r, 0)?)
+    }
+    for id in doomed {
+        let (gone, said) = erase(c.db, .Cli, id, now)?
+        if said is .Some(at) { first = std.num.min(first, at) }
+        for t in gone.turns { out.turns.push(t) }
+        // One restored on the way and then deleted itself is not current.
+        if gone.restored is .Some(old) { if !doomed.contains(old) { out.restored.push(old) } }
+    }
+    if keep { commit(c.db)? }
+    out.turns.sort()
+    out.restored.sort()
+    for s in kept { if s.taken_at >= first { out.snapshots.push(s.name.clone()) } }
+    out
+}
+
+/// What a companion had.
+pub struct Emptied { pub memories: i64, pub turns: i64, pub sessions: i64, pub snapshots: u64 }
+
+/// Every table of what a companion lived and learned, each before those it
+/// refers to. What is not here stays: `meta`, the write log and, since a chat
+/// that went out of character never goes back to the roleplay, `ooc_sessions`.
+const LIVED: [str; 18] = [
+    "memory_vectors", "memory_versions", "memory_sources", "drift_events", "memories"
+    "ooc_proposals", "hidden_turns", "reflections", "pushbacks", "turn_notes", "turns"
+    "mood_states", "soul_section_versions", "lore_notes", "lore_open", "lore_reads", "lore_earned"
+    "sessions"
+]
+
+/// Deletes everything the companion lived and learned, seared memories too,
+/// and then its snapshots, which hold it as well: all of it, or nothing when
+/// something is in the way. Lines it wrote for the lore that are not in the
+/// lore's files yet still go there, since they are the world's.
+pub fn Companion.delete_all(c: Companion) -> Emptied needs { Now, std.sys.Fs } fails { Error } {
+    let now = Now.ms()
+    let had = Emptied { memories: 0, turns: 0, sessions: 0, snapshots: 0 }
+    {
+        begin(c.db)?
+        defer c.db.settle()
+        ensure_doctor(c.db)?
+        let _ = run(c.db, "DELETE FROM lore_outbox WHERE flushed_at IS NOT NULL", [])?
+        let _ = run(c.db, "UPDATE lore_outbox SET session_id = NULL", [])?
+        for table in LIVED {
+            let gone = run(c.db, "DELETE FROM $table", [])?
+            match table { "memories" => had.memories = gone, "turns" => had.turns = gone, "sessions" => had.sessions = gone, _ => {} }
+        }
+        // The search index keeps the words of what was deleted from it, so it
+        // is made again.
+        if row(c.db, "SELECT sql FROM sqlite_schema WHERE name = 'memories_fts'", [])? is .Some(r) {
+            let _ = run(c.db, "DROP TABLE memories_fts", [])?
+            let _ = run(c.db, text(r, 0)?, [])?
+        }
+        log(c.db, "doctor", "delete_all", "companion", .None, "{\"memories\":${had.memories},\"sessions\":${had.sessions},\"turns\":${had.turns}}", now)?
+        commit(c.db)?
+    }
+    had.snapshots = clanka.core.snapshot.clear(std.path.parent(c.path) ?? ".", c.soul.traits.id)?
+    had
+}
+
+/// Most memories one request asks the companion to re-read.
+const REREAD_AT_ONCE: u64 = 20
+
+/// Has the companion re-read what was said and write how it sees each of these
+/// memories now, under its current persona. All of them are checked before the
+/// model is asked anything: a seared one never changes, and one that cites no
+/// turns has nothing to re-read. `told` hears how many were gone through, of
+/// how many, before the first request and after each.
+pub fn Companion.reinterpret(c: Companion, ids: Vec<i64>, told: (u64, u64) -> ()) -> Reflection needs { Llm, Embedder, Now, std.sys.Fs } fails { Error } {
+    ensure_doctor(c.db)?
+    if (meta(c.db, "persona_hash")? ?? "") != c.soul.hash { fail Error.PersonaUnresolved }
+    let listed: Vec<str> = []
+    for id in ids {
+        let m = c.memory(id)?
+        if m.level == .Seared { fail Error.Seared(id) }
+        if m.turns.is_empty() { fail invalid("memory $id cites no turns to re-read") }
+        listed.push("#$id [${m.kind.text()}, ${m.level.text()}] ${m.interpretation}\nWhat was said:\n${c.source_text(id, true)?}")
+    }
+    let system = "${clanka.core.text.trim(c.soul.body)}\n\n${rereading(c.soul.traits.name)}"
+    let whole = Reflection {}
+    let at: u64 = 0
+    told(at, ids.len())
+    while at < ids.len() {
+        let end = std.num.min(at + REREAD_AT_ONCE, ids.len())
+        let some = ids.slice(at, end)
+        let done: Vec<i64> = []
+        let part = tool_loop(system, std.text.join(listed.slice(at, end), "\n\n"), [REINTERPRET], clanka.core.sleep.MAX_ACTIONS, [], { call => try c.reread(call, some, mut done) })?
+        whole.rounds += part.rounds
+        for o in part.calls { whole.calls.push(o.clone()) }
+        at = end
+        told(at, ids.len())
+    }
+    whole
+}
+
+/// "Update" after a persona change: the new persona is accepted and the
+/// companion re-reads every memory it can under it. Writes are frozen
+/// meanwhile and until it worked, so a failed update stays frozen for someone
+/// to look; a freeze that was on before stays on.
+pub fn Companion.update_persona(mut c: Companion, told: (u64, u64) -> ()) -> Reflection needs { Llm, Embedder, Now, std.sys.Fs } fails { Error } {
+    let was_frozen = c.is_frozen()?
+    if !was_frozen { c.set_frozen(true)? }
+    c.continue_with_persona()?
+    let ids: Vec<i64> = []
+    for r in rows(c.db, "SELECT id FROM memories m WHERE status = 'active' AND level != 'seared' AND EXISTS (SELECT 1 FROM memory_sources s WHERE s.memory_id = m.id) ORDER BY id", [])? { ids.push(int(r, 0)?) }
+    let read = c.reinterpret(ids, told)?
+    if !was_frozen { c.set_frozen(false)? }
+    read
+}
+
+pub fn Companion.is_archived(c: Companion) -> bool needs { std.sys.Fs } fails { Error } { flag(c.db, "archived")? }
+
+/// The first half of a fork: this companion is read-only for good. Once its
+/// soul.md has a new ID, the next open starts another; nothing here is deleted.
+pub fn Companion.archive(c: Companion) needs { Now, std.sys.Fs } fails { Error } {
+    begin(c.db)?
+    defer c.db.settle()
+    set_meta(c.db, "archived", "1")?
+    log(c.db, "cli", "archive", "companion", .None, "{}", Now.ms())?
+    commit(c.db)?
+}
+
+/// Runs one call of a re-reading, of the memories `some`, and notes in `done`
+/// which one it rewrote.
+priv fn Companion.reread(c: Companion, call: Call, some: Vec<i64>, mut done: Vec<i64>) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    if call.name != "reinterpret" { fail invalid("there is no tool called ${std.json.encode(call.name)}") }
+    let a = arguments(call)?
+    let id = a.memory_id()?
+    let words = a.text("interpretation", .None)?
+    if !some.contains(id) { fail invalid("memory $id isn't one of the memories to re-read") }
+    if clanka.core.text.is_blank(words) { fail invalid("interpretation is empty") }
+    if done.contains(id) { fail invalid("memory $id is already re-interpreted") }
+    let embedding = vector(c.db, words)?
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    ensure_doctor(c.db)?
+    ensure_embedder(c.db)?
+    let .Some(r) = row(c.db, "SELECT level FROM memories WHERE id = ?", [.Int(id)])? else { fail Error.NotFound(id) }
+    if text(r, 0)? == "seared" { fail Error.Seared(id) }
+    retell(c, id, words, embedding, "reinterpreted", .None, now)?
+    log(c.db, "doctor", "reinterpret", "memory", .Some(id), "{}", now)?
+    commit(c.db)?
+    done.push(id)
+    "memory $id re-interpreted"
+}
+
+const REINTERPRET: Tool = Tool { name: "reinterpret", description: "How you see one of the listed memories now.", parameters: r#"{"properties":{"interpretation":{"type":"string"},"memory_id":{"type":"integer"}},"required":["memory_id","interpretation"],"type":"object"}"# }
+
+priv fn rereading(name: str) -> str { "You are $name. Something went wrong with how you remember some things, so you are re-reading what was really said. For each memory listed, call reinterpret with the memory as you would keep it now: in first person, in one or two plain sentences, what happened or what they told you and how you felt about it in a few words. Keep to what was said: their feelings and reasons are the ones they said, and the memory doesn't say what it meant. Make every call in this one reply; you hear back only if one fails." }

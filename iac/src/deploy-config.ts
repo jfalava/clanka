@@ -1,15 +1,13 @@
-// What a deployment of this stack is: the names of its Workers and database,
-// its hostname, whether it serves the docs, and the Cloudflare Access
-// application in front of the telemetry console. Everything lives in the
-// deploying account, so a clone in another account deploys its own copy; a
-// second deployment in the same account needs a `name` of its own, or it takes
-// over the first one's Workers and database.
+// What a deployment of this stack is: the names of its Workers and its
+// hostname. Everything lives in the deploying account, so a clone in another
+// account deploys its own copy; a second deployment in the same account needs a
+// `name` of its own, or it takes over the first one's Workers.
 //
 // CLANKA_DEPLOY_CONFIG holds the config itself (JSON, starting with `{`) or
 // names its file; unset, the file is clanka.deploy.json in the directory
-// Alchemy runs from (iac/, gitignored), else there is none: the endpoint on the
-// router's workers.dev URL, without the docs or the console. This repository's
-// own deployment is not in it: the package scripts take it from
+// Alchemy runs from (iac/, gitignored), else there is none: the site on the
+// router's workers.dev URL. This repository's own deployment is not in it: the
+// package scripts take it from
 // CLANKA_DEPLOY_CONFIG, which Workers Builds sets, else from the gitignored
 // clanka.production.deploy.json.
 import { existsSync, readFileSync } from "node:fs";
@@ -17,29 +15,23 @@ import { resolve } from "node:path";
 
 import { Schema } from "effect";
 
-const Access = Schema.Struct({
-  /** The Access team's domain, `<team>.cloudflareaccess.com`. */
-  teamDomain: Schema.String.check(Schema.isPattern(/^[a-z0-9-]+\.cloudflareaccess\.com$/)),
-  /** The audience tag of the Access application on `<domain>/admin`. */
-  aud: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
-});
-
 const DeployFile = Schema.Struct({
-  /** What every Worker and the database are named after: `<name>-router` and so on. */
+  /** What every Worker is named after: `<name>-router` and so on. */
   name: Schema.optional(Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9-]{0,30}$/))),
   /** The router's hostname, in a zone of the account. None: its workers.dev URL. */
   domain: Schema.optional(Schema.String.check(Schema.isMinLength(1))),
-  /** Serve the docs site (docs/) at the root. clanka.jfa.dev's; off by default. */
-  docs: Schema.optional(Schema.Boolean),
-  /** Deploy the telemetry console at /admin, behind this Access application. */
-  access: Schema.optional(Access),
+  /**
+   * Read by the stack `stable` had up to 0.15, and by nothing here. Workers Builds has one
+   * CLANKA_DEPLOY_CONFIG for whatever commit it builds, so the value that stack needs must not
+   * fail this one. Both go once the variable no longer sets them.
+   */
+  docs: Schema.optional(Schema.Unknown),
+  access: Schema.optional(Schema.Unknown),
 });
 
 export interface DeployConfig {
   readonly name: string;
   readonly domain: string | undefined;
-  readonly docs: boolean;
-  readonly access: typeof Access.Type | undefined;
   /** The file read, `CLANKA_DEPLOY_CONFIG` when the variable held the config, or undefined when there was none. */
   readonly source: string | undefined;
 }
@@ -62,8 +54,6 @@ export function loadDeployConfig(
     return {
       name: DEFAULT_NAME,
       domain: undefined,
-      docs: false,
-      access: undefined,
       source: undefined,
     };
   }
@@ -83,8 +73,6 @@ function fromJson(json: string, source: string): DeployConfig {
   return {
     name: file.name ?? DEFAULT_NAME,
     domain: file.domain,
-    docs: file.docs ?? false,
-    access: file.access,
     source,
   };
 }

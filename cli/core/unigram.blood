@@ -1,0 +1,153 @@
+namespace clanka.core.unigram
+
+// SentencePiece's unigram tokenizer, which the multilingual model reads text
+// through: of all the ways to cut a word into known pieces, the likeliest.
+
+pub struct Vocabulary {
+    priv ids: Map<str, i64>
+    /// How likely each piece is, by its number.
+    priv scores: Vec<f64>
+    priv unknown_score: f64
+    /// Bytes in the longest piece.
+    priv longest: u64
+    /// What characters are rewritten to before anything is looked up: a trie of
+    /// their bytes, whose leaves say where in `rewrites` the answer starts. A
+    /// zero ends it.
+    priv trie: Vec<u32>
+    priv rewrites: str
+}
+
+priv const UNKNOWN: i64 = 3
+pub const START: i64 = 0
+pub const END: i64 = 2
+pub const MARKERS: [(str, i64); 5] = [("<s>", START), ("<pad>", 1), ("</s>", END), ("<unk>", UNKNOWN), ("<mask>", 250001)]
+/// Stands for the space before a word.
+priv const SPACE: str = "▁"
+
+/// From the text of a tokenizer.json.
+pub fn read(json: [u8]) -> Vocabulary fails { std.json.Bad } {
+    let top = std.json.Cursor.new(json)
+    let ids: Map<str, i64> = Map.with_capacity(262144)
+    let scores: Vec<f64> = []
+    let least: f64 = 0.0
+    let longest: u64 = 0
+    let pieces = top.field("model")?.field("vocab")?
+    while pieces.next_elem()? is .Some(piece) {
+        let word = piece.index(0)?.as_str()?
+        let score = piece.index(1)?.as_f64()?
+        longest = std.num.max(longest, word.len())
+        least = std.f64.min(least, score)
+        ids.insert(word, scores.len().to_i64())
+        scores.push(score)
+    }
+    let map = top.field("normalizer")?.field("precompiled_charsmap")?.as_str()?
+    let raw = std.bytes.Bytes.zeroed(map.len())
+    let coded = std.bytes.of_str(map)
+    let len = std.enc.base64_decode_into(coded.view_of(), .Standard, mut raw.slice_mut(0, map.len())) ?? 0
+    let trie: Vec<u32> = []
+    let rewrites = ""
+    if len >= 4 {
+        let end = 4 + word_at(raw.view_of(), 0).to_u64()
+        for at in 1..end / 4 { trie.push(word_at(raw.view_of(), at * 4)) }
+        rewrites = raw.to_str_range(end, len) ?? ""
+    }
+    Vocabulary { ids, scores, unknown_score: least - 10.0, longest, trie, rewrites }
+}
+
+priv fn word_at(raw: [u8], at: u64) -> u32 { raw[at].to_u32() | raw[at + 1].to_u32() << 8 | raw[at + 2].to_u32() << 16 | raw[at + 3].to_u32() << 24 }
+
+/// What `chars` is rewritten to. The shortest of its beginnings that the trie
+/// knows decides for all of it: SentencePiece's own way, odd as it is.
+priv fn Vocabulary.rewritten(v: Vocabulary, chars: str) -> Option<str> {
+    if v.trie.is_empty() { return .None }
+    let node = offset(v.trie[0])
+    for at in 0..chars.len() {
+        let byte = chars.byte(at).to_u64()
+        if byte == 0 { return .None }
+        node = node ^ byte
+        let unit = v.trie[node]
+        if (unit & 0x800000ff).to_u64() != byte { return .None }
+        node = node ^ offset(unit)
+        if unit >> 8 & 1 == 1 {
+            let from = (v.trie[node] & 0x7fffffff).to_u64()
+            let to = from
+            while to < v.rewrites.len() && v.rewrites.byte(to) != 0 { to += 1 }
+            return .Some(v.rewrites[from..to].clone())
+        }
+    }
+    .None
+}
+
+priv fn offset(unit: u32) -> u64 { ((unit >> 10) << ((unit & 512) >> 6)).to_u64() }
+
+/// Adds the numbers of the tokens in `text`.
+pub fn Vocabulary.push(v: Vocabulary, text: str, mut out: Vec<i64>) {
+    let clean = ""
+    let at: u64 = 0
+    while at < text.len() {
+        let next = std.text.next_grapheme(text, at)
+        let whole: Option<str> = if next - at < 6 { v.rewritten(text[at..next]) } else { .None }
+        if whole is .Some(s) { clean.push(s) } else {
+            for c in text[at..next].chars() {
+                let one = std.text.from_scalar(c)
+                if v.rewritten(one) is .Some(s) { clean.push(s) } else { clean.push(one) }
+            }
+        }
+        at = next
+    }
+    // Each word with the space before it, one written out in the text included.
+    let word = ""
+    for c in clean.chars() {
+        if std.text.is_whitespace(c) || c == 0x2581 {
+            v.word(word, mut out)
+            word.clear()
+        } else if word.is_empty() { word.push(SPACE) }
+        if !std.text.is_whitespace(c) { word.push_scalar(c) }
+    }
+    v.word(word, mut out)
+}
+
+/// The likeliest way to cut `word`. Letters next to each other that no piece
+/// holds are one unknown.
+priv fn Vocabulary.word(v: Vocabulary, word: str, mut out: Vec<i64>) {
+    let size = word.len()
+    // The best way to reach each place: its score, where its last piece starts, and that piece.
+    let scores: Vec<f64> = []
+    let from: Vec<Option<u64>> = []
+    let ids: Vec<i64> = []
+    for _ in 0..size + 1 {
+        scores.push(0.0)
+        from.push(.None)
+        ids.push(0)
+    }
+    for (at, c) in word.char_indices() {
+        let next = at + clanka.core.text.width(c)
+        let known = false
+        for end in next..std.num.min(size, at + v.longest) + 1 {
+            if !word.is_char_boundary(end) { continue }
+            if v.ids.lookup_str(word[at..end]) is .Some(id) {
+                if end == next { known = true }
+                let score = v.scores[id.to_u64()] + scores[at]
+                if from[end] is .None || score > scores[end] {
+                    scores[end] = score
+                    from[end] = .Some(at)
+                    ids[end] = id
+                }
+            }
+        }
+        let score = v.unknown_score + scores[at]
+        if !known && (from[next] is .None || score > scores[next]) {
+            scores[next] = score
+            from[next] = .Some(at)
+            ids[next] = UNKNOWN
+        }
+    }
+    let found: Vec<i64> = []
+    let at = size
+    while from[at] is .Some(start) {
+        let fused = ids[at] == UNKNOWN && !found.is_empty() && found[found.len() - 1] == UNKNOWN
+        if !fused { found.push(ids[at]) }
+        at = start
+    }
+    for i in 0..found.len() { out.push(found[found.len() - 1 - i]) }
+}

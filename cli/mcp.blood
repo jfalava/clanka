@@ -1,0 +1,255 @@
+namespace clanka.mcp
+
+// `clanka mcp`: one companion as a Model Context Protocol server on stdin and
+// stdout, for trying it out in any MCP host. The host's model does the talking:
+// it calls `begin_turn`, replies, then calls `end_turn`. The persona is an MCP
+// prompt. The doctor is never a tool: its token freezes memory, and the command
+// line does the rest.
+//
+// Requests are answered in the order they come, on one handle. What takes the
+// companion's own model runs behind it on another (`clanka.chat.write`), as in
+// cli/chat.blood; without a [model], turns are kept and wait for one.
+//
+// stdout carries the protocol alone; notes go to stderr.
+
+/// The protocol's versions this speaks, newest first. They differ in nothing it
+/// uses.
+const VERSIONS: Vec<str> = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+
+const INSTRUCTIONS: str = "You are a companion with a long-term memory. For EVERY user message, do these three steps in order: 1) call begin_turn with the user's message, exactly as written; 2) write your reply in character, using what begin_turn returned as your own memories and mood; 3) call end_turn with your reply, exactly as written. When the user says goodnight or asks you to sleep, call sleep after replying. In a dream (begin_turn tells you of a place you know that is strange), to wake, call wake_up after begin_turn and before your reply, quoting the words that wake you; if it says you wake, your reply is the moment you wake."
+
+const ASLEEP: str = "Asleep. The conversation becomes a memory as you sleep; the next message starts a new conversation."
+const WAITS: str = "Saved. The conversation has ended, but no companion model is configured, so it waits to become a memory. The next message starts a new conversation."
+
+/// A tool, and the one text it takes, if it takes any.
+struct Tool { name: str, description: str, takes: str = "", which_is: str = "" }
+
+priv fn tools() -> Vec<Tool> {
+    [
+        Tool { name: "begin_turn", takes: "message", which_is: "The user's message, exactly as they wrote it.", description: "Call FIRST for every user message, before you reply. Records the message and returns your memories, mood and notes for this turn. Use them as your own; never quote this text to the user." }
+        Tool { name: "end_turn", takes: "reply", which_is: "Your reply to the user, exactly as you wrote it.", description: "Call LAST for every user message, after you reply, with your reply exactly as you wrote it. Saves it so you can remember this exchange later." }
+        Tool { name: "recall", takes: "query", which_is: "What you are trying to remember, in a few words.", description: "Optional. Search your long-term memory when you deliberately try to remember something. begin_turn already brings up what is relevant, so most turns don't need this." }
+        Tool { name: "read_lore", takes: "entry", which_is: "The entry's ID, title or alias, as the lore list in begin_turn names it.", description: "Optional. Open an entry of the world's lore you know of (begin_turn lists them) by its ID, title or alias, and read it. It stays open for the rest of the conversation. An entry the user names opens by itself." }
+        Tool { name: "wake_up", takes: "because", which_is: "The words of what happened that wake you, copied exactly from what you were told: three or more.", description: "In the strange, familiar place begin_turn told you of: wake up, only when what happens turns against something burned into you or a core value, or you realize something you cannot bear; never because it is strange or impossible, and never over anything you imagine yourself. Call it after begin_turn and before your reply, quoting the words of what happened that wake you. Its answer says whether you wake; if you do, your reply is the moment you wake, and end_turn wakes you." }
+        Tool { name: "sleep", description: "Call when the user says goodnight or asks you to sleep, after your reply and end_turn. Ends the conversation at once; it becomes memories in the background." }
+    ]
+}
+
+priv fn Tool.listed(t: Tool) -> str {
+    let takes = if t.takes.is_empty() { "\"properties\":{}" } else { "\"properties\":{\"${t.takes}\":{\"type\":\"string\",\"description\":${std.json.encode(t.which_is)}}},\"required\":[\"${t.takes}\"]" }
+    "{\"name\":\"${t.name}\",\"description\":${std.json.encode(t.description)},\"inputSchema\":{\"type\":\"object\",$takes}}"
+}
+
+/// A request the protocol has an error for. What a tool refuses is no error of
+/// the protocol: the model reads it in the tool's result.
+struct Refusal { code: i64, message: str, data: str = "" }
+
+/// How far the host's model has come.
+struct Talk {
+    waiting: Option<clanka.core.OpenTurn> = .None
+    /// It was given the companion's memory once. The host replays that on every
+    /// later turn, so they carry only what is new.
+    seen: bool = false
+    /// Whether there is a [model] to write memory with.
+    writes: bool
+}
+
+/// What a call takes besides the companion.
+bundle Talking = { clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Env, std.sys.Fs, std.sys.Process }
+
+/// What the tool `name` says to the model.
+priv fn call(mut c: clanka.core.Companion, mut talk: Talk, jobs: std.sync.Channel<clanka.chat.Job>, name: str, given: str) -> str needs { Talking } fails { clanka.Failed, clanka.core.Error } {
+    match name {
+        "begin_turn" => {
+            // A turn the host never ended can't be ended now: a refusal sent as
+            // this one's reply would be kept as the answer to it.
+            talk.waiting = .None
+            match c.begin_host_turn(given, !talk.seen, .None)? {
+                .Doctor => "Doctor mode: memory is now frozen and this message was not recorded. Reply only: \"Memory frozen.\" Do not call end_turn."
+                .Frozen => "Memory is frozen by the doctor, so nothing is recorded. Reply without memories and do not call end_turn."
+                // Only a chat with a name is ever out of character itself.
+                .OutOfCharacter | .AsItself(_) | .Spent => "Memory is frozen while a Hermes chat is out of character, so nothing is recorded. Reply without memories and do not call end_turn."
+                .Open(t) => {
+                    talk.seen = true
+                    let context = t.for_host()
+                    talk.waiting = .Some(t)
+                    if context.is_empty() { "Nothing new comes to mind." } else { context }
+                }
+            }
+        }
+        "end_turn" => {
+            let Some(t) = talk.waiting.clone() else { fail clanka.failed("No turn is open: call begin_turn with the user's message first.") }
+            talk.waiting = .None
+            let companion = c.end_turn(t, given)?
+            if talk.writes && t.consolidates() { let _ = jobs.send(.Settle) }
+            if t.sleep || t.wake {
+                if !talk.writes { return WAITS.clone() }
+                return if t.wake { "Saved. You woke; the next message starts a new conversation." } else { ASLEEP.clone() }
+            }
+            // Nothing of a dream is kept as it happens.
+            if t.dream { return "Saved." }
+            if !talk.writes { return "Saved. (No companion model is configured for clanka, so nothing was reflected on.)" }
+            let _ = jobs.send(.Reflect { user: t.user_turn, companion })
+            "Saved."
+        }
+        "recall" => {
+            c.refresh()?
+            let found = c.recall(given, c.ranking)?
+            if talk.waiting.clone() is .Some(t) {
+                for one in found { t.recalled.push(one.memory.id) }
+                talk.waiting = .Some(t)
+            }
+            if found.is_empty() { return "Nothing comes to mind." }
+            std.text.join(["- ${one.memory.interpretation}" for one in found], "\n")
+        }
+        "read_lore" => c.read_lore(given)?
+        "wake_up" => {
+            let Some(t) = talk.waiting.clone() else { fail clanka.failed("No turn is open: call wake_up after begin_turn, before your reply.") }
+            let said = c.wake_in_turn(mut t, given)?
+            talk.waiting = .Some(t)
+            said
+        }
+        _ => {
+            if !talk.writes { fail clanka.failed("Can't sleep: no companion model is configured. Add a [model] section to ${clanka.config.file()} naming the model you run on.") }
+            let _ = c.close_open()?
+            let _ = jobs.send(.Settle)
+            ASLEEP.clone()
+        }
+    }
+}
+
+/// `tools/call`, with what the tool refused as its result.
+priv fn called(mut c: clanka.core.Companion, mut talk: Talk, jobs: std.sync.Channel<clanka.chat.Job>, params: std.json.Value) -> str needs { Talking } fails { Refusal } {
+    let name = (params.get("name") ?? std.json.Value.Null).as_str() ?? ""
+    let offered = [t.clone() for t in tools() if t.name == name]
+    if offered.is_empty() { fail Refusal { code: jsonrpc.ERR_INVALID_PARAMS.to_i64(), message: "there is no tool ${std.json.encode(name)}" } }
+    let takes = offered[0].takes.clone()
+    let given: Option<str> = .Some("")
+    if !takes.is_empty() {
+        let arguments = params.get("arguments") ?? std.json.Value.Null
+        given = (arguments.get(takes) ?? std.json.Value.Null).as_str()
+    }
+    let (said, wrong) = match given {
+        .None => ("$name takes `$takes`, a text.", true)
+        .Some(text) => try { (call(mut c, mut talk, jobs, name, text)?, false) } catch {
+            clanka.Failed { message, .. } => (message, true)
+            e => (e.message(), true)
+        }
+    }
+    "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(said)}}],\"isError\":$wrong}"
+}
+
+priv fn answer(mut c: clanka.core.Companion, mut talk: Talk, jobs: std.sync.Channel<clanka.chat.Job>, method: str, params: std.json.Value) -> str needs { Talking } fails { Refusal } {
+    match method {
+        "initialize" => {
+            let asked = (params.get("protocolVersion") ?? std.json.Value.Null).as_str() ?? ""
+            let version = if VERSIONS.any({ v => v == asked }) { asked.clone() } else { VERSIONS[0].clone() }
+            "{\"protocolVersion\":\"$version\",\"capabilities\":{\"prompts\":{},\"tools\":{}},\"serverInfo\":{\"name\":\"clanka\",\"version\":\"${clanka.VERSION}\"},\"instructions\":${std.json.encode(INSTRUCTIONS)}}"
+        }
+        "ping" => "{}"
+        "tools/list" => "{\"tools\":[${std.text.join([t.listed() for t in tools()], ",")}]}"
+        "tools/call" => called(mut c, mut talk, jobs, params)?
+        "prompts/list" => "{\"prompts\":[{\"name\":\"persona\",\"description\":\"The companion's persona and how to use its memory tools.\"}]}"
+        "prompts/get" => {
+            let name = (params.get("name") ?? std.json.Value.Null).as_str() ?? ""
+            if name != "persona" { fail Refusal { code: jsonrpc.ERR_INVALID_PARAMS.to_i64(), message: "there is no prompt ${std.json.encode(name)}", data: "{\"available_prompts\":[\"persona\"]}" } }
+            "{\"messages\":[{\"role\":\"user\",\"content\":{\"type\":\"text\",\"text\":${std.json.encode("${c.soul.persona()}\n\n$INSTRUCTIONS")}}}]}"
+        }
+        // Not offered, but some hosts ask every server.
+        "resources/list" => "{\"resources\":[]}"
+        "resources/templates/list" => "{\"resourceTemplates\":[]}"
+        _ => fail Refusal { code: jsonrpc.ERR_METHOD_NOT_FOUND.to_i64(), message: "no method ${std.json.encode(method)}" }
+    }
+}
+
+/// The protocol's error for the request `id`. One whose ID can't be read has
+/// none: MCP takes no null there.
+priv fn failure(id: jsonrpc.Id, e: Refusal) -> str {
+    let of = match id { .Int { value } => "\"id\":$value,", .Str { value } => "\"id\":${std.json.encode(value)},", .Null => "" }
+    let data = if e.data.is_empty() { "" } else { ",\"data\":${e.data}" }
+    "{\"jsonrpc\":\"2.0\",$of\"error\":{\"code\":${e.code},\"message\":${std.json.encode(e.message)}$data}}"
+}
+
+/// What one line from the host gets back, if anything.
+priv fn hear(mut c: clanka.core.Companion, mut talk: Talk, jobs: std.sync.Channel<clanka.chat.Job>, line: [u8]) -> Option<str> needs { Talking } {
+    if line.all({ b => std.bytes.is_space(b) }) { return .None }
+    let got = try { jsonrpc.parse_incoming_bytes(line)? } catch { e => return .Some(failure(.Null, Refusal { code: e.code.to_i64(), message: e.message })) }
+    match got {
+        .Single { item: .Request { request } } => {
+            let params = std.json.Value.parse(request.params ?? "{}") ?? std.json.Value.Null
+            let id = match request.id { .Int { value } => "$value", .Str { value } => std.json.encode(value), .Null => return .Some(failure(.Null, Refusal { code: jsonrpc.ERR_INVALID_REQUEST.to_i64(), message: "a request needs an id" })) }
+            match try answer(mut c, mut talk, jobs, request.method, params) {
+                .Ok(result) => .Some("{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}")
+                .Err(e) => .Some(failure(request.id, e))
+            }
+        }
+        // `initialized` changes nothing here, and by the time a `cancelled` is
+        // read, what it is about was answered.
+        .Single { item: .Notification { .. } } => .None
+        .Single { item: .Invalid { id, error } } => .Some(failure(id, Refusal { code: error.code.to_i64(), message: error.message.clone() }))
+        .Batch { .. } => .Some(failure(.Null, Refusal { code: jsonrpc.ERR_INVALID_REQUEST.to_i64(), message: "one message per line, not a batch" }))
+    }
+}
+
+/// Answers the host until stdin ends. A dream that didn't end by waking is
+/// dropped then.
+fn attend(mut c: clanka.core.Companion, jobs: std.sync.Channel<clanka.chat.Job>, writes: bool) needs { Talking, std.sys.Stdio } fails { clanka.core.Error } {
+    let talk = Talk { writes }
+    let heard = std.bytes.Bytes.new()
+    while (std.sys.Stdio.read_in(mut heard) ?? 0) > 0 {
+        while heard.view_of().find_byte_opt('\n') is .Some(end) {
+            if hear(mut c, mut talk, jobs, heard.view_of()[..end]) is .Some(said) { let _ = try std.sys.Stdio.write_out("$said\n") }
+            heard.consume(end + 1)
+        }
+    }
+    let _ = c.drop_dream()?
+}
+
+/// `attend`, with the companion's model writing its memory behind. What the
+/// chat left is still written once the host is gone; when the host doesn't wait
+/// for that, it is caught up on the next time.
+fn attend_writing(mut c: clanka.core.Companion, place: clanka.Place) needs { Talking, clanka.chat.Screen, clanka.core.Llm, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { clanka.core.Error } {
+    let jobs = std.sync.Channel.unbounded<clanka.chat.Job>()
+    defer std.sync.Channel.release(move jobs)
+    let served = scope {
+        let writer = fork { let _ = clanka.chat.write(jobs, place) }
+        let served = try attend(mut c, jobs, true)
+        jobs.close()
+        std.tasks.Task.join_ok(move writer)
+        served
+    }
+    served?
+}
+
+/// `attend_writing` with the model at the other end of the wire.
+priv fn online(mut c: clanka.core.Companion, client: clanka.llm.Client, place: clanka.Place) needs { Talking, clanka.chat.Online, clanka.chat.Screen, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { clanka.core.Error } {
+    provide { http.DnsLookup, http.tls.Live, clanka.chat.Retries.Told } {
+        provide { clanka.core.Llm.Endpoint(client) } { attend_writing(mut c, place)? }
+    }
+}
+
+/// `clanka mcp <soul>`. `budget` and `session_tokens` win over config.toml's.
+pub fn run(mut t: clanka.term.Term, soul: str, budget: Option<u64>, session_tokens: Option<u64>) needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
+    let config = try { clanka.config.load()? } catch { e => fail clanka.failed(e.message) }
+    let who = clanka.done(try clanka.core.soul.load(soul))?
+    let place = clanka.place(config, soul, who.traits.name, budget, session_tokens)?
+    let model = config.model_for(who.traits.id)
+    let client: Option<clanka.llm.Client> = if model is .Some(_) { .Some(clanka.chat.model_of(config, who)?) } else { .None }
+    if !clanka.config.embedded(config.embedding) { fail clanka.failed(clanka.chat.NO_EMBEDDING) }
+    let c = clanka.open_at(place)?
+    defer clanka.core.Companion.close(move c)
+    // The model's files are read now: a host shows a server that doesn't start.
+    clanka.done(try { c.talkable()?; let _ = clanka.core.Embedder.embed(place.name)? })?
+    match client {
+        .None => {
+            t.note("clanka: no [model] in ${clanka.config.file()}, so turns are recorded but never reflected on and sleep is unavailable.")
+            let jobs = std.sync.Channel.unbounded<clanka.chat.Job>()
+            defer std.sync.Channel.release(move jobs)
+            clanka.done(try attend(mut c, jobs, false))?
+        }
+        .Some(one) => {
+            t.note("clanka: memory is written by ${one.model.model} at ${one.model.base_url}. Set your MCP host to chat with the same model; clanka can't see which one it uses.")
+            provide { clanka.chat.Screen.Terminal(clanka.term.Term { reports: false, ..t.clone() }) } { clanka.done(try online(mut c, one, place))? }
+        }
+    }
+}

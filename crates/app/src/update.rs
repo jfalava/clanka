@@ -1,7 +1,7 @@
 //! The app's own updates. At launch an app running from its bundle asks
 //! GitHub for the latest release; when it is newer, a badge offers it.
 //! Update runs the bundle's own `clanka upgrade`, which replaces the bundle
-//! and the CLI in ~/.local/bin (see `crates/cli/src/upgrade.rs`), and
+//! and the CLI in ~/.local/bin (see `cli/upgrade.blood`), and
 //! Relaunch opens the new bundle and quits this one. A development build is
 //! not in a bundle and never asks.
 //!
@@ -59,8 +59,8 @@ pub enum Step {
 
 impl Step {
     /// The step a line `clanka upgrade` printed begins, from the lines
-    /// `crates/cli/src/upgrade.rs` and `restart_gateway` in
-    /// `crates/cli/src/hermes.rs` print to a pipe: `clanka 0.8.3 is now
+    /// `cli/upgrade.blood` and `Gateway.restart_here` in
+    /// `cli/hermes.blood` print to a pipe: `clanka 0.8.3 is now
     /// 0.9.0: <path>` once installed, then `Restarting …`.
     pub fn after(line: &str) -> Option<Step> {
         if line.starts_with("Restarting ") {
@@ -182,9 +182,8 @@ pub(crate) fn upgrade(
 }
 
 /// Whether `clanka upgrade` will replace the Hermes plugin and restart the
-/// gateway: the test `install()` in `crates/cli/src/upgrade.rs` makes, the
-/// plugin's `_clanka.abi3.so` (`hermes::EXTENSION`) being a file under
-/// Hermes's root. That root is `hermes::home()` in `crates/cli/src/hermes.rs`:
+/// gateway: `has_plugin` in `cli/hermes.blood`, the plugin's `memory.py` being
+/// a file under Hermes's root. That root is the one `here` finds there:
 /// `$HERMES_HOME` with a `profiles/<name>` suffix stripped, or `~/.hermes`.
 /// The app has no dependency on the CLI, so this repeats it; keep the two in
 /// step.
@@ -201,10 +200,10 @@ pub fn hermes_plugin() -> bool {
 
 /// Whether Hermes at `home` has clanka's plugin installed.
 pub fn has_plugin(home: &Path) -> bool {
-    home.join("plugins/clanka/_clanka.abi3.so").is_file()
+    home.join("plugins/clanka/memory.py").is_file()
 }
 
-/// `root()` in `crates/cli/src/hermes.rs`: a profile's directory's root.
+/// A profile's directory's root, as `here` in `cli/hermes.blood` finds it.
 pub fn hermes_root(home: PathBuf) -> PathBuf {
     let mut dir = home.as_path();
     while let Some(parent) = dir.parent() {

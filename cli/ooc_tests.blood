@@ -1,0 +1,175 @@
+namespace clanka.ooc
+
+priv bundle Bench = { std.sys.Host, clanka.core.Embedder.Keywords, clanka.core.Now.Ticks }
+
+const BODY: str = "# Nova\n\nYou are soft.\nYou are brief.\n\n## Core values\n- never lies to the user\n"
+
+/// Nova, with her soul.md beside her database.
+priv fn begun(dir: str) -> clanka.core.Companion needs { clanka.core.Embedder, clanka.core.Now, std.sys.Clock, std.sys.Fs } fails { clanka.core.Error, std.sys.IoError } {
+    std.sys.Fs.write("$dir/soul.md", std.bytes.of_str("+++\nid = \"01a2a373-c7cc-777e-9839-af5727d68623\"\nname = \"Nova\"\ncontrariness = 0.6\npersistence = 0.5       # 0 forget … 1 chase\ntime_sense = true\nrecall_window = 2\ndrift = 0.4\ntired_at = 0.7\nsleep_at = 0.9\npushback_window = 20\ndoctor_token = \"5f1c0e2a9b7d4c3e8a6f\"\n+++\n$BODY"))?
+    clanka.core.open_file(dir, "$dir/soul.md")?
+}
+
+/// What `/ooc <args>` in the chat `a` answers, or `no: ` and why not.
+priv fn said(mut c: clanka.core.Companion, args: str) -> str needs { clanka.core.Embedder, clanka.core.Now, std.sys.Fs } { try { run(mut c, "a", args)?.text } catch { e => "no: ${e.message}" } }
+
+priv fn filed(c: clanka.core.Companion, change: clanka.core.Change) -> i64 needs { clanka.core.Now, std.sys.Fs } fails { clanka.core.Error } { c.propose(change, "it let\n+++ go")?.id }
+
+/// The files next to soul.md that are named after it.
+priv fn others(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = [e.name.clone() for e in std.sys.Fs.list(dir)? if e.name.starts_with("soul.") && e.name != "soul.md"]
+    out.sort()
+    out
+}
+
+test "only the chat that is out of character has the commands, and leaving says how memory is" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer clanka.core.Companion.close(move c)
+            assert said(mut c, "help") == help("Nova") && !c.is_frozen()?
+            assert said(mut c, "proposals").contains("`/ooc` alone stops the roleplay")
+            assert said(mut c, "").starts_with("Out of character. Memory is frozen") && said(mut c, " ") == help("Nova")
+            assert (try run(mut c, "b", "resume")) is .Err(e) && e.message.contains("another chat")
+            assert (try run(mut c, "b", "")) is .Err(_)
+            for bad in ["dance", "resume now", "rewind 1 sure", "rewind x", "apply", "apply 9", "discard it"] { assert said(mut c, bad).starts_with("no: ") }
+            assert said(mut c, "rewind") == "No conversation is going on, so there is nothing to rewind." && said(mut c, "discard").starts_with("Nothing was said") && said(mut c, "proposals") == "No proposals yet."
+            assert said(mut c, "resume").contains("Memory is unfrozen and Nova remembers again.")
+            assert said(mut c, "").contains("start a new chat")
+            assert run(mut c, "b", "")?.then == .Nothing && run(mut c, "b", "sleep")?.then == .Sleep
+            // With the doctor's freeze on nobody sleeps yet.
+            // The soul.md is read again for each command.
+            std.sys.Fs.write("$dir/soul.md", std.bytes.of_str(std.sys.Fs.read_text("$dir/soul.md")?.replace("name = \"Nova\"", "name = \"Vega\"")))?
+            assert said(mut c, "help") == help("Vega")
+            let _ = run(mut c, "c", "")?
+            c.set_frozen(true)?
+            let kept = run(mut c, "c", "sleep")?
+            assert kept.then == .Nothing && kept.text.contains("doctor's freeze is still on")
+        }?
+    }
+}
+
+test "what can't be undone shows its plan and waits for confirm" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer clanka.core.Companion.close(move c)
+            let walk = c.write(.Writer, clanka.core.Draft { kind: .Episode, level: .Normal, interpretation: "A walk" })?
+            let longer = c.supersede(.Writer, walk, clanka.core.Draft { kind: .Episode, level: .Normal, interpretation: "A long walk" })?
+            let s = c.open_session()?
+            for (user, reply) in [("Laura left", "When?"), ("Dad knows", "How?")] {
+                let _ = c.record_turn(s, .User, user)?
+                let _ = c.record_turn(s, .Companion, reply)?
+            }
+            let burned = c.write(.Writer, clanka.core.Draft { kind: .Episode, level: .Seared, interpretation: "Dad knows" })?
+            let _ = said(mut c, "")
+            assert said(mut c, "rewind").contains("newest first:\n1: \"Dad knows\"\n2: \"Laura left\"\n")
+            let plan = said(mut c, "rewind 1")
+            assert plan.starts_with("1 exchange comes out of the conversation (the transcript keeps it, hidden):\n- \"Dad knows\"\nRolled back with it: 0 memories removed") && plan.contains("so #$burned stays; the model can propose deleting it.") && plan.ends_with("`/ooc rewind 1 confirm` does it.")
+            assert c.exchanges()?.len() == 2 && said(mut c, "rewind #1 confirm").starts_with("Rewound. 1 exchange comes") && c.exchanges()?.len() == 1
+
+            // What a delete brings back, and what still holds what it takes.
+            let snapshot = clanka.core.snapshot.take(dir, c.soul.traits.id, .Manual)?.name
+            assert said(mut c, "apply ${filed(c, .Delete(longer))?}").contains("transcript, and makes #$walk current again; the snapshots $snapshot still hold it. ")
+            clanka.core.snapshot.remove(dir, c.soul.traits.id, snapshot)?
+
+            let id = filed(c, .Delete(burned))?
+            assert said(mut c, "apply $id") == "Deleting memory #$burned can't be undone. It takes 0 turns only it cites out of the transcript. `/ooc apply $id confirm` deletes it." && c.memory(burned)?.id == burned
+            assert said(mut c, "apply $id soul").starts_with("no: ") && said(mut c, "apply $id confirm") == "Memory #$burned deleted, with 0 turns only it cited."
+            assert said(mut c, "proposals").ends_with("$id: delete memory #$burned (applied)\n   why: it let\n+++ go")
+
+            // The delete came after the conversation began: neither may undo it.
+            for back in ["rewind 1", "discard"] {
+                let refused = said(mut c, back)
+                assert refused.contains("so this") && refused.contains("is refused") && !refused.contains("confirm` does it")
+                assert said(mut c, "$back confirm").starts_with("no: ") && c.exchanges()?.len() == 1 && c.is_frozen()?
+            }
+        }?
+    }
+}
+
+test "a discard shows its plan, then ends the conversation with no night" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer clanka.core.Companion.close(move c)
+            let s = c.open_session()?
+            let _ = c.record_turn(s, .User, "Dad knows")?
+            let _ = c.record_turn(s, .Companion, "How?")?
+            let _ = said(mut c, "")
+            let plan = said(mut c, "discard")
+            assert plan.starts_with("1 exchange comes") && plan.ends_with("`/ooc discard confirm` does it.") && c.exchanges()?.len() == 1 && c.is_frozen()?
+            assert said(mut c, "discard confirm").starts_with("Discarded") && c.conversation()? is .None && !c.is_frozen()?
+        }?
+    }
+}
+
+test "a trait goes into soul.md only when confirmed, that line alone, with a backup" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer clanka.core.Companion.close(move c)
+            let path = "$dir/soul.md"
+            let before = std.sys.Fs.read_text(path)?
+            let _ = said(mut c, "")
+            let id = filed(c, .Move { name: "persistence", up: true })?
+            // The model's reason stays in the comment, whatever it holds.
+            assert said(mut c, "apply $id").starts_with("Wrote $dir/soul.proposed.md") && std.sys.Fs.read_text("$dir/soul.proposed.md")? == before.replace("1 chase\n", "1 chase\n# proposal $id: raise it. it let +++ go\n")
+            assert said(mut c, "apply $id soul").starts_with("persistence is 0.5; proposal $id says raise it.")
+            for bad in ["soul 0.4", "soul 0.5", "soul 1.5", "soul high", "soul 0.7 confirm update", "soul 0.7 sure", "confirm"] { assert said(mut c, "apply $id $bad").starts_with("no: ") }
+            assert said(mut c, "apply $id soul 0.7") == "persistence: 0.5 → 0.7\n\n`/ooc apply $id soul 0.7 confirm` writes it to soul.md"
+            assert std.sys.Fs.read_text(path)? == before && others(dir)? == ["soul.proposed.md"]
+
+            let done = run(mut c, "a", "apply $id soul 0.7 confirm")?
+            assert done.then == .Nothing && done.persona is .None && c.soul.traits.persistence == 0.7
+            assert std.sys.Fs.read_text(path)? == before.replace("= 0.5  ", "= 0.7  ")
+            let kept = others(dir)?
+            assert kept.len() == 2 && kept[0].starts_with("soul.2023-11-14T") && std.sys.Fs.read_text("$dir/${kept[0]}")? == before
+            assert c.proposals()?[0].applied && said(mut c, "apply $id soul 0.8 confirm").starts_with("no: ")
+            assert c.writes(0)?.any({ w => w.action == "apply" && w.payload == "{\"backup\":\"${kept[0]}\",\"kind\":\"trait\",\"new\":\"0.7\",\"old\":\"0.5\",\"reason\":\"it let\\n+++ go\",\"settled\":\"continue\",\"trait\":\"persistence\"}" })
+
+            let lower = filed(c, .Move { name: "tired_at", up: false })?
+            assert said(mut c, "apply $lower soul 0.8").starts_with("no: ") && said(mut c, "apply $lower soul 0.7").contains("not below 0.7") && said(mut c, "apply $lower soul 0.6 confirm").starts_with("Written")
+            let off = filed(c, .Switch { name: "time_sense", on: false })?
+            assert said(mut c, "apply $off soul false").starts_with("no: ") && said(mut c, "apply $off soul confirm").starts_with("Written") && !c.soul.traits.time_sense
+        }?
+    }
+}
+
+test "a new persona is linted, settled as the user says, and never over one edited by hand" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer clanka.core.Companion.close(move c)
+            let path = "$dir/soul.md"
+            let before = std.sys.Fs.read_text(path)?
+            let _ = said(mut c, "")
+            let bare = filed(c, .Persona("# Nova\n\nYou are blunt."))?
+            assert said(mut c, "apply $bare soul").contains("clanka soul lint warns:\n- ") && said(mut c, "apply $bare soul confirm").ends_with("Nothing was written.")
+            assert std.sys.Fs.read_text(path)? == before && others(dir)?.is_empty()
+
+            let id = filed(c, .Persona(BODY.replace("soft", "blunt")))?
+            let shown = said(mut c, "apply $id soul")
+            assert shown.starts_with("What changes in the persona:\n- You are soft.\n+ You are blunt.\n\nclanka soul lint: no warnings.") && shown.contains("`confirm update` has the companion re-read them")
+            assert said(mut c, "apply $id soul 0.7 confirm").starts_with("no: ")
+
+            std.sys.Fs.write(path, std.bytes.of_str("${before}You hum.\n"))?
+            assert said(mut c, "apply $id soul confirm").contains("Settle that first") && std.sys.Fs.read_text(path)? == "${before}You hum.\n"
+            std.sys.Fs.write(path, std.bytes.of_str(before))?
+
+            let old = c.soul.persona()
+            let done = run(mut c, "a", "apply $id soul confirm update")?
+            assert done.then == .Update && done.persona is .Some((was, now)) && was == old && now.contains("You are blunt.") && !now.contains("soft")
+            assert std.sys.Fs.read_text(path)? == before.replace("soft", "blunt") && c.persona is .Unchanged
+            // Taken up: what is written now is written under it.
+            assert (try c.write(.Ooc, clanka.core.Draft { kind: .Episode, level: .Normal, interpretation: "A concert" })) is .Ok(_)
+            assert c.writes(0)?.any({ w => w.action == "apply" && w.payload.contains("\"old_body\":\"# Nova\\n\\nYou are soft.") && w.payload.contains("\"settled\":\"update\"") })
+        }?
+    }
+}
+
+test "the diff shows the lines that change and no others" {
+    assert diff("a\nb\nc\nd", "a\nx\nc\nd\ne") == "What changes in the persona:\n- b\n+ x\n+ e" && diff("a\nb\n", "\na\nb") == "The persona is the same."
+    let long = std.text.join(["$n" for n in 0u64..50], "\n")
+    assert diff("", long).ends_with("\n+ 39\n… and 10 more changed lines")
+}

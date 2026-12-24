@@ -1,0 +1,123 @@
+namespace clanka.eval
+
+// `clanka eval`: recall measured over a file of queries and what each should
+// bring up.
+
+pub struct Case {
+    /// What the user would say.
+    pub query: str
+    /// Texts that should come up: each must be, in any letter case, in a
+    /// recalled memory's interpretation or the value of one of its facts.
+    pub expect: Vec<str>
+    /// Texts that should not come up at all.
+    pub reject: Vec<str>
+}
+
+/// A cases file, refused when it would pass whatever recall does: no case, a
+/// case that expects and rejects nothing, or an empty text, which every memory
+/// holds.
+pub fn cases(file: str) -> Vec<Case> fails { clanka.config.Error } {
+    let read = try { toml.parse(file)? } catch {
+        toml.Error { line, msg, .. } => fail clanka.config.Error { message: "line ${line + 1}: $msg" }
+    }
+    let top = clanka.config.Part { name: "", table: .Some(read) }
+    top.only(["case"])?
+    let .Some(listed) = top.value("case") else { fail clanka.config.Error { message: "no cases" } }
+    let toml.Value.Array { items } = listed else { fail top.wrong("case", "a list of tables: write each as [[case]]") }
+    if items.is_empty() { fail clanka.config.Error { message: "no cases" } }
+    let out: Vec<Case> = []
+    for item in items {
+        if !(item is .Table { .. }) { fail top.wrong("case", "a list of tables: write each as [[case]]") }
+        let part = clanka.config.Part { name: "case", table: .Some(item.clone()) }
+        part.only(["query", "expect", "reject"])?
+        let one = Case { query: part.needed("query")?, expect: texts(part, "expect")?, reject: texts(part, "reject")? }
+        let which = "the case ${clanka.quoted(one.query)}"
+        if one.expect.is_empty() && one.reject.is_empty() { fail clanka.config.Error { message: "$which has neither `expect` nor `reject`" } }
+        if one.expect.any({ text => clanka.core.text.is_blank(text) }) || one.reject.any({ text => clanka.core.text.is_blank(text) }) {
+            fail clanka.config.Error { message: "$which has an empty text in `expect` or `reject`" }
+        }
+        out.push(one)
+    }
+    out
+}
+
+priv fn texts(part: clanka.config.Part, key: str) -> Vec<str> fails { clanka.config.Error } {
+    let .Some(listed) = part.value(key) else { return [] }
+    let toml.Value.Array { items } = listed else { fail part.wrong(key, "a list of texts") }
+    let out: Vec<str> = []
+    for item in items { if item is .Str { v } { out.push(v.clone()) } else { fail part.wrong(key, "a list of texts") } }
+    out
+}
+
+/// What marks a text that came up, one that didn't and one that shouldn't have.
+pub const PLAIN: (str, str, str) = ("ok   ", "MISS ", "NOISE")
+
+/// A case over what its query recalled, best first.
+pub fn scored(case: Case, recalled: Vec<clanka.core.Memory>) -> clanka.wire.EvalCase {
+    // A fact's value only: as JSON, a brace or its name would match too.
+    let texts = [lower("${m.interpretation}\n${std.text.join([value.clone() for (_, value) in m.known()], "\n")}") for m in recalled]
+    clanka.wire.EvalCase { query: case.query.clone(), recalled: recalled.len(), expected: ranked(case.expect, texts), unwanted: ranked(case.reject, texts).filter({ t => t.rank is .Some(_) }) }
+}
+
+priv fn ranked(all: Vec<str>, texts: Vec<str>) -> Vec<clanka.wire.EvalText> { [clanka.wire.EvalText { text: text.clone(), rank: rank(texts, text) } for text in all] }
+
+pub fn lines(of: clanka.wire.EvalCase, marks: (str, str, str)) -> Vec<str> {
+    let out: Vec<str> = ["${clanka.quoted(of.query)}: ${of.recalled} recalled"]
+    for t in of.expected { out.push(if t.rank is .Some(at) { "  ${marks.0} ${clanka.quoted(t.text)} at $at" } else { "  ${marks.1} ${clanka.quoted(t.text)}" }) }
+    for t in of.unwanted { out.push("  ${marks.2} ${clanka.quoted(t.text)} at ${t.rank ?? 0}") }
+    out
+}
+
+/// İ is the one letter that is two in lower case, which `std.text` makes one.
+priv fn lower(s: str) -> str { std.text.lower(s.replace("\u{130}", "i\u{307}")) }
+
+/// Where `text` first is in `texts`, from 1.
+priv fn rank(texts: Vec<str>, text: str) -> Option<u64> {
+    let lower = lower(text)
+    for i in 0..texts.len() { if texts[i].contains(lower) { return .Some(i + 1) } }
+    .None
+}
+
+pub fn report(cases: Vec<clanka.wire.EvalCase>) -> clanka.wire.EvalReport {
+    let out = clanka.wire.EvalReport { cases: cases.clone(), found: 0, expected: 0, mean_rank: 0.0, unwanted: 0 }
+    let reciprocal = 0.0
+    for case in cases {
+        out.expected += case.expected.len()
+        out.unwanted += case.unwanted.len()
+        for t in case.expected {
+            let .Some(at) = t.rank else { continue }
+            out.found += 1
+            reciprocal += 1.0 / at.to_f64()
+        }
+    }
+    if out.expected > 0 { out.mean_rank = reciprocal / out.expected.to_f64() }
+    out
+}
+
+pub fn summary(r: clanka.wire.EvalReport) -> str {
+    "\n${r.found} of ${r.expected} expected memories came up (mean reciprocal rank ${clanka.fixed(r.mean_rank, 2)}); ${r.unwanted} unwanted."
+}
+
+/// False on a miss or on noise, which the exit status passes on.
+pub fn run(mut t: clanka.term.Term, soul: str, file: str) -> bool needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
+    let cases = try { cases(clanka.read_file(file)?)? } catch {
+        clanka.config.Error { message } => fail clanka.failed("$file: $message")
+        clanka.Failed { message, .. } => fail clanka.failed(message)
+    }
+    let marks = PLAIN
+    if t.out.marks {
+        let g = t.set()
+        marks = (t.out.with("32", g.success()), t.out.with("31", g.error()), t.out.with("33", g.warning()))
+    }
+    let c = clanka.opened(soul)?
+    defer clanka.core.Companion.close(move c)
+    let done: Vec<clanka.wire.EvalCase> = []
+    for case in cases {
+        let one = scored(case, [r.memory.clone() for r in clanka.done(try c.search(case.query, c.ranking))?])
+        for line in lines(one, marks) { t.print(line) }
+        done.push(one)
+    }
+    let report = report(done)
+    t.print(summary(report))
+    report.found == report.expected && report.unwanted == 0
+}

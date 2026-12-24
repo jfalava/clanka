@@ -236,7 +236,7 @@ pub fn new_companion(s: &App, k: &Kit, layer: &mut Vec<El>) {
     ]));
     Dialog::new("creating", format!("New companion on {}", c.machine))
         .description(
-            "A soul.md and a key for its memory. The embedding model is downloaded first when it \
+            "A soul.md for you to edit. The embedding model is downloaded first when it \
              is not on the machine, and nothing is made until it is.",
         )
         .width(560.0)
@@ -350,12 +350,12 @@ pub fn export(s: &App, k: &Kit, layer: &mut Vec<El>) {
                 .child(said(
                     k,
                     Tone::Warning,
-                    "It will hold the database key in plain text beside the database. Anyone who \
-                     can read the directory can read every memory: keep it where only you can, \
-                     and delete it once it is imported.",
+                    "The database in it is not encrypted. Anyone who can read the directory can \
+                     read every memory: keep it where only you can, and delete it once it is \
+                     imported.",
                 ))
                 .build(k)
-                .key("export-key-warning"),
+                .key("export-warning"),
         );
     if let Some(id) = e.running {
         body = body.child(working(s, k, &e.key.machine, id, "Writing the export…"));
@@ -383,8 +383,8 @@ pub fn export(s: &App, k: &Kit, layer: &mut Vec<El>) {
     ]));
     Dialog::new("exporting", format!("Export {}", e.name))
         .description(
-            "Its soul.md, a copy of its memory and its key, in a new directory, to import on \
-             another machine. The lore is not in it.",
+            "Its soul.md and a copy of its memory, in a new directory, to import on another \
+             machine. The lore is not in it.",
         )
         .width(560.0)
         .fit()
@@ -659,7 +659,7 @@ fn leftovers_ask(k: &Kit, m: &crate::state::Moving) -> El {
             k,
             Tone::Warning,
             format!(
-                "Delete {}? In each, the soul.md, companion.db and key go, then the directory if \
+                "Delete {}? In each, the soul.md and companion.db go, then the directory if \
                  nothing else is in it. The databases are not kept as snapshots: {} on {} is \
                  whole without them.",
                 left.join(" and "),
@@ -757,8 +757,8 @@ fn move_outcome(k: &Kit, m: &crate::state::Moving) -> El {
         .collect();
     let left_says = |left: &[String]| {
         format!(
-            "Left in place: {}. Each holds the database key in plain text: delete it once you no \
-                longer need it.",
+            "Left in place: {}. Whoever can read one can read every memory: delete it once you \
+                no longer need it.",
             left.join(" and ")
         )
     };
@@ -989,10 +989,7 @@ fn imported(s: &App, k: &Kit, i: &crate::state::Importing) -> El {
     let (tone, says) = match &done.check {
         Check::Opened => (
             Tone::Success,
-            format!(
-                "Imported {} and opened it: the key fits and the copy is whole.",
-                done.name
-            ),
+            format!("Imported {} and opened it: the copy is whole.", done.name),
         ),
         Check::Unchecked { why } => (
             Tone::Warning,
@@ -1056,7 +1053,7 @@ fn imported(s: &App, k: &Kit, i: &crate::state::Importing) -> El {
                     .child(para(
                         k,
                         format!(
-                            "Delete {}? Its soul.md, companion.db and key go, then the \
+                            "Delete {}? Its soul.md and companion.db go, then the \
                              directory if nothing else is in it. The imported companion stays, \
                              and the export's database is kept as one of its snapshots on {}, \
                              to go back to from its Doctor tab, unless config.toml's \

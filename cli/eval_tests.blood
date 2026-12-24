@@ -1,0 +1,26 @@
+namespace clanka.eval
+
+priv fn refusal(file: str) -> str { try { let _ = cases(file)?; "" } catch { e => e.message } }
+
+priv fn memory(text: str, facts: str) -> clanka.core.Memory {
+    clanka.core.Memory { id: 1, kind: .Episode, level: .Normal, facts: facts.clone(), interpretation: text.clone(), superseded_by: .None, occurred_at: .None, persona_hash: "", strength: .None, urgency: .None, resolved_at: .None, valence: .None, dreamt: false, recall_count: 0, last_recalled_session: .None, turns: [], created_at: 0, updated_at: 0 }
+}
+
+test "a cases file that would pass whatever recall does is refused" {
+    assert refusal("") == "no cases" && refusal("case = []") == "no cases"
+    assert refusal("[[case]]\nquery = \"hi\"") == "the case \"hi\" has neither `expect` nor `reject`"
+    assert refusal("[[case]]\nquery = \"hi\"\nreject = [\" \"]").contains("empty text")
+    assert refusal("[[case]]\nquery = \"hi\"\nexpcet = [\"a\"]").contains("unknown setting case.expcet")
+    assert refusal("[[case]]\nexpect = [\"a\"]") == "[case] needs query"
+    assert cases("[[case]]\nquery = \"hi\"\nexpect = [\"a\"]\n[[case]]\nquery = \"yo\"\nreject = [\"b\"]")?.len() == 2
+}
+
+test "a case is matched in any letter case, over what a memory says and its facts' values" {
+    let found: Vec<clanka.core.Memory> = [memory("Work was long", "{}"), memory("A night out", "{\"dad\":\"Émile\",\"year\":1999}")]
+    let concert = scored(Case { query: "the concert", expect: ["ÉMILE", "1999", "dad"], reject: ["work", "rain"] }, found)
+    // `dad` is only a fact's name.
+    assert lines(concert, PLAIN) == ["\"the concert\": 2 recalled", "  ok    \"ÉMILE\" at 2", "  ok    \"1999\" at 2", "  MISS  \"dad\"", "  NOISE \"work\" at 1"]
+    assert summary(report([concert, scored(Case { query: "x", expect: ["long"], reject: [] }, found)])) == "\n3 of 4 expected memories came up (mean reciprocal rank 0.50); 1 unwanted."
+    assert summary(report([])).contains("rank 0.00")
+    assert scored(Case { query: "x", expect: ["i\u{307}stanbul"], reject: [] }, [memory("\u{130}stanbul", "{}")]).expected[0].rank == .Some(1)
+}

@@ -1,0 +1,241 @@
+namespace clanka.core.actions
+
+// Tool calls for a model that only returns text, such as a host's plugin model
+// with no function calling. It answers with one JSON object of actions; each
+// becomes the call a native one would be and runs through the same handlers.
+//
+// The reader forgives the wrapping and not the contents. Small models put
+// prose, a code fence or a `<think>` block around the JSON, leave a trailing
+// comma, break a string over a raw newline, or call the fields `name` and
+// `args`; none of that changes what was asked for. An action for a tool that
+// isn't offered, or no JSON object at all, refuses the whole reply: a
+// malformed reply runs nothing.
+
+/// Why a whole reply was refused.
+pub struct Refused { pub why: str }
+
+priv struct Action { tool: str, arguments: std.json.Value }
+
+/// What the system prompt adds so the model knows the tools and the reply's
+/// format. The format comes last, where a small model weighs it most.
+pub fn protocol(tools: Vec<clanka.core.Tool>) -> str {
+    let out = "You have no function-calling interface here; you use tools by replying with one JSON object of actions, described at the end.\n\nTools, with their arguments as `name: type`. A `?` marks an optional argument; a field described once means the same wherever it appears."
+    let described: Vec<(str, str)> = []
+    for t in tools {
+        out.push("\n- ${t.name}: ${t.description}")
+        let schema = std.json.Value.parse(t.parameters) ?? std.json.Value.Null
+        let required = strings(schema.get("required") ?? std.json.Value.Null)
+        let properties = clanka.core.json.fields(schema.get("properties") ?? std.json.Value.Null)
+        // Required ones first, so the model sees what it can't leave out.
+        for needed in [true, false] {
+            for (name, property) in properties {
+                if required.contains(name) != needed { continue }
+                out.push("\n  $name${if needed { "" } else { "?" }}: ${type_of(property)}")
+                if word(property, "description") is .Some(what) {
+                    let known = false
+                    for (n, d) in described { if n == name && d == what { known = true } }
+                    if !known {
+                        out.push(" — $what")
+                        described.push((name.clone(), what))
+                    }
+                }
+            }
+        }
+    }
+    "$out$FORMAT"
+}
+
+const FORMAT: str = "\n\nReply with ONLY this JSON object, no words before or after it and no code fence:\n{\"actions\": [{\"tool\": \"<tool name>\", \"arguments\": {<arguments>}}, ...]}\nEvery action you want goes in this one reply; they run in order. You hear back only if one fails, so you can fix it. Nothing to do: {\"actions\": []}"
+
+priv fn word(v: std.json.Value, key: str) -> Option<str> { if v.get_view(key) is .Some(found) { found.as_str() } else { .None } }
+
+priv fn strings(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in clanka.core.json.items(v) { if item.as_str() is .Some(s) { out.push(s) } }
+    out
+}
+
+/// A property's JSON Schema in short: `string ≤300 chars`, `"a"|"b"`,
+/// `number -1..1`, `{"<key>": string, ...}`.
+priv fn type_of(p: std.json.Value) -> str {
+    let choices = p.get("enum") ?? std.json.Value.Null
+    if choices.is_array() { return std.text.join([std.json.encode(s) for s in strings(choices)], "|") }
+    let kind = word(p, "type") ?? "any"
+    match kind {
+        "string" => if p.get_view("maxLength") is .Some(n) { "string ≤${n.encode()} chars" } else { kind }
+        "object" => {
+            let inner = p.get("additionalProperties") ?? std.json.Value.Null
+            if inner.is_object() { "{\"<key>\": ${type_of(inner)}, ...}" } else { kind }
+        }
+        "array" => "[${type_of(p.get("items") ?? std.json.Value.Null)}]"
+        "number" | "integer" => {
+            let least = p.get("minimum") ?? std.json.Value.Null
+            let most = p.get("maximum") ?? std.json.Value.Null
+            if least.is_number() && most.is_number() { "$kind ${least.encode()}..${most.encode()}" } else { kind }
+        }
+        _ => kind
+    }
+}
+
+/// The reply's actions as tool calls. An empty reply is nothing to do, not a
+/// reply to correct.
+pub fn parse(text: str, tools: Vec<clanka.core.Tool>) -> Vec<clanka.core.Call> fails { Refused } {
+    if clanka.core.text.is_blank(text) { return [] }
+    let calls: Vec<clanka.core.Call> = []
+    for a in find_reply(without_thinking(text))? {
+        if !tools.any({ t => t.name == a.tool }) { fail Refused { why: "there is no tool called ${std.json.encode(a.tool)}" } }
+        calls.push(clanka.core.Call { id: "action-${calls.len()}", name: a.tool.clone(), arguments: clanka.core.json.encode(a.arguments) })
+    }
+    calls
+}
+
+/// The reply without its `<think>…</think>` blocks. One that never closes is
+/// kept: the reply is likelier after it than inside it.
+priv fn without_thinking(text: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    while std.text.find_sub_in(text, from, text.len(), "<think>") is .Some(start) {
+        let .Some(end) = std.text.find_sub_in(text, start, text.len(), "</think>") else { break }
+        out.push(text[from..start])
+        from = end + "</think>".len()
+    }
+    out.push(text[from..])
+    out
+}
+
+/// The actions of the first JSON value in the text that is a reply:
+/// `{"actions": [...]}`, a bare `[...]` of actions, or one `{"tool": ...}`.
+priv fn find_reply(text: str) -> Vec<Action> fails { Refused } {
+    let first: Option<str> = .None
+    for (at, c) in text.char_indices() {
+        if c != '{' && c != '[' { continue }
+        // Always repaired: a second "tool" key is valid JSON that would
+        // otherwise read as the last action alone.
+        let .Some(value) = first_value(repair(text[at..])) else { continue }
+        // A stray bracket in prose reads as something else: keep looking, but
+        // if nothing fits, say what was wrong with the first likely one.
+        let likely = c == '{' || value.at_view(0) is .Some(v) && v.is_object()
+        try { return actions(value)? } catch {
+            Refused { why } => if likely && first is .None { first = .Some(why) }
+        }
+    }
+    fail Refused { why: if first is .Some(why) { "the reply must be {\"actions\": [...]} ($why)" } else { "the reply has no JSON object in it" } }
+}
+
+/// The JSON value `text` starts with, whatever follows it.
+priv fn first_value(text: str) -> Option<std.json.Value> {
+    let raw = std.bytes.of_str(text)
+    let at: u64 = 0
+    try { .Some(std.json.Value.parse(std.json.raw_value_at(raw.view_of(), mut at, 0)?)?) } catch { std.json.Bad { .. } => .None }
+}
+
+priv fn actions(v: std.json.Value) -> Vec<Action> fails { Refused } {
+    if v.is_array() {
+        let out: Vec<Action> = []
+        for item in clanka.core.json.items(v) { out.push(action(item)?) }
+        return out
+    }
+    let fields = clanka.core.json.fields(v)
+    if fields.any({ f => f.0 == "tool" || f.0 == "name" }) { return [action(v)?] }
+    let .Some(list) = only(fields, ["actions", "tool_calls", "calls"])? else { fail Refused { why: "missing field `actions`" } }
+    if !list.is_array() { fail Refused { why: "`actions` is not a list" } }
+    actions(list)?
+}
+
+/// The one field that goes by any of `names`.
+priv fn only(fields: Vec<(str, std.json.Value)>, names: Vec<str>) -> Option<std.json.Value> fails { Refused } {
+    let found: Option<std.json.Value> = .None
+    for (key, value) in fields {
+        if !names.contains(key) { continue }
+        if found is .Some(_) { fail Refused { why: "duplicate field `${names[0]}`" } }
+        found = .Some(value.clone())
+    }
+    found
+}
+
+priv fn action(v: std.json.Value) -> Action fails { Refused } {
+    if !v.is_object() { fail Refused { why: "an action is not an object" } }
+    let named: Vec<str> = ["tool", "name"]
+    let wrapped: Vec<str> = ["arguments", "args", "parameters", "input"]
+    let fields = clanka.core.json.fields(v)
+    let .Some(name) = only(fields, named)? else { fail Refused { why: "missing field `tool`" } }
+    let .Some(tool) = name.as_str() else { fail Refused { why: "`tool` is not a string" } }
+    let arguments = only(fields, wrapped)? ?? std.json.Value.Null
+    if arguments.as_str() is .Some(text) {
+        // Wrapped in a string as well.
+        arguments = std.json.Value.parse(repair(text)) ?? std.json.Value.Bool(false)
+    }
+    if !arguments.is_null() && !arguments.is_object() { fail Refused { why: "arguments must be a JSON object" } }
+    if arguments.len() == 0 {
+        // GLM and DeepSeek often skip the wrapper and put them on the action.
+        arguments = clanka.core.json.object([f.clone() for f in fields if !named.contains(f.0) && !wrapped.contains(f.0)])
+    }
+    Action { tool, arguments }
+}
+
+/// JSON with the slips small models make fixed: a comma before `}` or `]`, a
+/// raw newline or tab in a string, and a closing bracket too many (`}}}]}`
+/// where `}}]}` was meant), which would end the reply after its first action.
+priv fn repair(text: str) -> str {
+    let out = ""
+    let quoted = false
+    let escaped = false
+    // Each open container, and whether that object has a "tool" key already.
+    let open: Vec<(std.text.Char, bool)> = []
+    for (at, c) in text.char_indices() {
+        let next = at + clanka.core.text.width(c)
+        if quoted {
+            if escaped { escaped = false } else if c == '\\' { escaped = true } else if c == '"' { quoted = false } else if c == '\n' {
+                out.push("\\n")
+                continue
+            } else if c == '\t' {
+                out.push("\\t")
+                continue
+            } else if c == '\r' { continue }
+            out.push_char(c)
+            continue
+        }
+        match c {
+            '"' => {
+                quoted = true
+                // A second "tool" key is a second action whose first was never
+                // closed. JSON would silently keep only the last: split them.
+                if !open.is_empty() && is_key(text, next, "tool") {
+                    let last = open.len() - 1
+                    if open[last].1 {
+                        let kept = std.text.trim_end(out)
+                        while kept.ends_with(",") { kept = kept[..kept.len() - 1].clone() }
+                        out = "$kept}, {"
+                    }
+                    open[last].1 = true
+                }
+            }
+            '{' | '[' => open.push((c, false))
+            '}' | ']' => {
+                // One that doesn't close the innermost container is dropped.
+                let opener: std.text.Char = if c == '}' { '{' } else { '[' }
+                if open.is_empty() || open[open.len() - 1].0 != opener { continue }
+                open.truncate(open.len() - 1)
+            }
+            ',' => {
+                let after = past_space(text, next)
+                if after < text.len() && (text.byte(after) == '}' || text.byte(after) == ']') { continue }
+            }
+            _ => {}
+        }
+        out.push_char(c)
+    }
+    out
+}
+
+/// Whether the string whose quote opened before `at` is the key `name`.
+priv fn is_key(text: str, at: u64, name: str) -> bool {
+    if !text[at..].starts_with("$name\"") { return false }
+    let colon = past_space(text, at + name.len() + 1)
+    colon < text.len() && text.byte(colon) == ':'
+}
+
+priv fn past_space(text: str, at: u64) -> u64 {
+    for (i, c) in text[at..].char_indices() { if !std.text.is_whitespace(c) { return at + i } }
+    text.len()
+}

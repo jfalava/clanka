@@ -1,0 +1,68 @@
+namespace clanka.core.actions
+
+priv fn tools() -> Vec<clanka.core.Tool> { [clanka.core.Tool { name: "leave_note", description: "d", parameters: "{}" }] }
+
+/// Each call as `tool arguments`, or why the reply was refused.
+priv fn read(text: str) -> str {
+    try { std.text.join(["${c.name} ${c.arguments}" for c in parse(text, tools())?], "; ") } catch { Refused { why } => "refused: $why" }
+}
+
+test "the wrapping is forgiven" {
+    let ok = r#"{"actions": [{"tool": "leave_note", "arguments": {"note": "hi"}}]}"#
+    for sloppy in [
+        ok,
+        "```json\n$ok\n```",
+        "Sure! Here is what I'll keep:\n$ok\nLet me know if that works.",
+        "<think>He mentioned Lisbon {twice}.</think>\n$ok",
+        "<think>unterminated thinking that runs on $ok",
+        r#"{"actions": [{"tool": "leave_note", "arguments": {"note": "hi",},},]}"#,
+        r#"[{"tool": "leave_note", "arguments": {"note": "hi"}}]"#,
+        r#"{"tool": "leave_note", "arguments": {"note": "hi"}}"#,
+        r#"{"actions": [{"name": "leave_note", "args": {"note": "hi"}}]}"#,
+        r#"{"tool_calls": [{"tool": "leave_note", "parameters": {"note": "hi"}}]}"#,
+        r#"{"actions": [{"tool": "leave_note", "arguments": "{\"note\": \"hi\"}"}]}"#,
+        r#"{"reasoning": "a note", "actions": [{"tool": "leave_note", "arguments": {"note": "hi"}, "why": "x"}]}"#,
+        // GLM and DeepSeek: the arguments on the action, no wrapper.
+        r#"{"actions": [{"tool": "leave_note", "note": "hi"}]}"#,
+        r#"{"actions": [{"tool": "leave_note", "arguments": {}, "note": "hi"}]}"#,
+        // GLM: one closing brace too many.
+        r#"{"actions": [{"tool": "leave_note", "arguments": {"note": "hi"}}}]}"#,
+    ] { assert read(sloppy) == r#"leave_note {"note":"hi"}"# }
+    // Two actions survive a brace too many after the first, and being written
+    // into one object.
+    for two in [
+        r#"{"actions": [{"tool": "leave_note", "arguments": {"note": "a"}}}, {"tool": "leave_note", "arguments": {"note": "b"}}]}"#,
+        r#"{"actions": [{"tool": "leave_note", "arguments": {"note": "a"}, "tool": "leave_note", "arguments": {"note": "b"}}]}"#,
+        r#"{"actions": [{"tool": "leave_note", "note": "a", "tool" : "leave_note", "note": "b"}]}"#,
+    ] { assert read(two) == r#"leave_note {"note":"a"}; leave_note {"note":"b"}"# }
+    // A raw newline in a string stays a newline.
+    assert read("{\"actions\": [{\"tool\": \"leave_note\", \"arguments\": {\"note\": \"hi\nthere\"}}]}") == r#"leave_note {"note":"hi\nthere"}"#
+    // No arguments is an empty object; an action that forgot its list is one action.
+    for bare in [r#"{"actions": [{"tool": "leave_note"}]}"#, r#"{"actions": {"tool": "leave_note"}}"#] { assert read(bare) == "leave_note {}" }
+    for nothing in [r#"{"actions": []}"#, "  \n"] { assert read(nothing) == "" }
+}
+
+test "the contents are not" {
+    for bad in [
+        "Sure, I'll remember that.",
+        "<think>only thinking</think>",
+        r#"{"actions": [{"tool": "leave_note", "arguments": "note=hi"}]}"#,
+        r#"{"actions": [{"tool": 3, "arguments": {}}]}"#,
+        r#"{"note": "hi"}"#,
+    ] { assert read(bad).starts_with("refused: ") }
+    assert read(r#"{"actions": [{"tool": "delete_all", "arguments": {}}]}"#) == "refused: there is no tool called \"delete_all\""
+}
+
+test "repair leaves well formed JSON alone" {
+    // "tool" as a nested key or as a value is not a second action.
+    for fine in [r#"{"a": "x, }", "b": [1, 2], "c": "q\"]", "d": "\\"}"#, r#"{"tool": "remember", "arguments": {"facts": {"tool": "hammer"}, "note": "tool"}}"#] { assert repair(fine) == fine }
+    assert repair(r#"{"a": [1, 2, ], }"#) == r#"{"a": [1, 2 ] }"#
+}
+
+test "the protocol keeps every constraint and describes a shared field once" {
+    let level = r#"{"type":"string","enum":["faint","seared"],"description":"How deep."}"#
+    let remember = "{\"type\":\"object\",\"properties\":{\"valence\":{\"type\":\"number\",\"minimum\":-1,\"maximum\":1},\"level\":$level,\"facts\":{\"type\":\"object\",\"additionalProperties\":{\"type\":\"string\"}},\"interpretation\":{\"type\":\"string\",\"maxLength\":300}},\"required\":[\"interpretation\",\"level\"]}"
+    let raise = "{\"type\":\"object\",\"properties\":{\"memory_id\":{\"type\":\"integer\"},\"level\":$level},\"required\":[\"memory_id\",\"level\"]}"
+    let p = protocol([clanka.core.Tool { name: "remember", description: "remember it.", parameters: remember }, clanka.core.Tool { name: "raise_level", description: "raise_level it.", parameters: raise }])
+    assert p.ends_with("\n- remember: remember it.\n  interpretation: string ≤300 chars\n  level: \"faint\"|\"seared\" — How deep.\n  facts?: {\"<key>\": string, ...}\n  valence?: number -1..1\n- raise_level: raise_level it.\n  level: \"faint\"|\"seared\"\n  memory_id: integer$FORMAT")
+}

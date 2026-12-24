@@ -1,11 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/cli", "crates/protocol", "crates/py", "crates/app"]
+members = ["crates/protocol", "crates/app"]
 
 [workspace.package]
 # One version for the workspace and hermes/clanka/plugin.yaml; a release is the
 # tag v<version> (AGENTS.md, Releases).
-version = "0.15.0"
+version = "0.16.0"
 edition = "2024"
 rust-version = "1.99"
 license = "AGPL-3.0-only"
@@ -14,9 +14,6 @@ license = "AGPL-3.0-only"
 [workspace.dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.11.1"
-tempfile = "3"
-toml = "1.2.0"
 uuid = { version = "1.29.0", features = ["v7"] }
 
 # The app (crates/app) is built on Rune, pinned to a rev of its `dev` branch,

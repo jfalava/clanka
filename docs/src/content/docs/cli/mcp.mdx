@@ -16,7 +16,10 @@ them.
 
 Memory is written by the [`[model]`](/configuration/#model) in
 `config.toml`, so set the host to the same model. Without one, turns are
-recorded but never turned into memories, and `sleep` is unavailable.
+recorded but never turned into memories, and `sleep` is unavailable. With
+one, it refuses to start until the variable `api_key_env` names is set. Many
+hosts start a server without your shell's environment;
+[MCP](/plugins/mcp/#add-it-to-a-host) shows how to hand it over.
 
 Like [`clanka chat`](/cli/chat/), it refuses to start when the persona
 changed and isn't settled, or when the lore the companion reads has an error

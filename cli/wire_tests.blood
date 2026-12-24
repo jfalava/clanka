@@ -1,0 +1,8 @@
+namespace clanka.wire
+
+test "a chore has only the fields its kind has" {
+    let c: Chore = std.json.decode("{\"chore\":\"skipped\",\"step\":\"opening\",\"error\":null}")?
+    assert c is .Skipped { step, error } && step == "opening" && error is .None
+    let head: TidyHead = std.json.decode("{\"kind\":\"lore\",\"dir\":\"/l\"}")?
+    assert head is .Lore { dir } && dir == "/l"
+}

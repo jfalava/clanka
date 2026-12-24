@@ -175,11 +175,11 @@ connected.
 
 Give the **Directory**, a new one: a whole path, starting with `/` or with
 `~/`. On This Mac, **Choose…** puts it in a folder you pick. It gets the
-companion's `soul.md`, a copy of its memory and its key, as
+companion's `soul.md` and a copy of its memory, as
 [`clanka export`](/cli/export/) writes them. The lore is not in it.
 
-The directory holds the database key in plain text beside the database:
-anyone who can read it can read every memory. Keep it where only you can,
+The database in it is not encrypted: anyone who can read the directory can
+read every memory. Keep it where only you can,
 and delete it once it is imported.
 
 ![After an export](/app/exported.png)
@@ -223,13 +223,13 @@ unfreezing it undoes the move. Removing it is left to you, in a terminal.
 
 **Cancel** stops it at any step until the import, and a step that already
 went through is counted first. A move that stops before the import unfreezes
-the companion where it was, if Move froze it. Once the import has stored the
-key nothing unfreezes it there, even when a later step could not reach the
+the companion where it was, if Move froze it. Once the import has placed the
+companion nothing unfreezes it there, even when a later step could not reach the
 other machine: the result says what was not done.
 
 Whenever a move leaves an export directory behind, **Delete what it left…**
 asks first, naming each directory and its machine, then deletes them. Each
-holds the database key in plain text.
+holds every memory, not encrypted.
 
 ## Import
 
@@ -243,7 +243,7 @@ folder.
 
 Then the app opens it to check it, and says what came of it:
 
-- It opened: the key fits and the copy is whole.
+- It opened: the copy is whole.
 - It was not opened, and why, such as a missing embedding model. It is
   checked the first time it opens.
 - Its vectors were made by another embedding model: its page offers to
@@ -251,7 +251,7 @@ Then the app opens it to check it, and says what came of it:
 
 It also names the lore entries the companion is granted that are not on
 the machine. After an import that opened, **Delete the export…** asks
-before it deletes the directory's `soul.md`, `companion.db` and `key`, and
+before it deletes the directory's `soul.md` and `companion.db`, and
 the directory if nothing else is in it. The database is kept as one of the companion's
 [snapshots](/app/doctor/#snapshots) on that machine, unless
 `[snapshots] keep` is 0.

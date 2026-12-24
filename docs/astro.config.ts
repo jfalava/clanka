@@ -9,7 +9,7 @@ const nimbusConfig = defineNimbusConfig({
   site: "https://clanka.jfa.dev",
   title: "CLANKA by JFA",
   description:
-    "Long-term memory for chat companions: a soul.md persona plus an encrypted database of what the companion remembers.",
+    "Long-term memory for chat companions: a soul.md persona plus a database of what the companion remembers.",
   locale: "en",
   homeLabel: "Clanka",
   github: "https://github.com/jfalava/clanka",
@@ -48,7 +48,6 @@ const nimbusConfig = defineNimbusConfig({
         items: ["plugins/hermes", "plugins/mcp"],
       },
       "configuration",
-      "windows",
       {
         label: "App",
         items: [
@@ -85,8 +84,8 @@ const nimbusConfig = defineNimbusConfig({
           "cli/embedding",
           "cli/upgrade",
           "cli/tics",
-          "cli/diagnostics",
           "cli/rpc",
+          "cli/host",
           "cli/debug",
         ],
       },

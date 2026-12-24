@@ -1,0 +1,283 @@
+namespace clanka.upgrade
+
+// `clanka upgrade`: this clanka, and the Hermes plugin, the soul-writer skill
+// and the app where they are installed, replaced by the latest GitHub release
+// once its archive matches the release's SHA256SUMS. The archive's names and
+// layout are `.github/workflows/release.yml`'s and `hermes/install.sh`'s too.
+
+const REPO: str = "jfalava/clanka"
+/// Most the archive may be. The app makes the Mac's the largest, about 100 MB.
+const MAX_ARCHIVE: u64 = 1024 * 1024 * 1024
+
+/// Where releases are: what names the latest one, and their files by tag.
+struct Source { latest: str, files: str, config: http.StreamConfig }
+
+priv fn github() -> Source {
+    Source {
+        latest: "https://api.github.com/repos/$REPO/releases/latest"
+        files: "https://github.com/$REPO/releases/download"
+        // Whatever a network's DNS answers with, TLS says who it is.
+        config: http.StreamConfig { allow_private_ips: true, max_body_bytes: .Some(MAX_ARCHIVE) }
+    }
+}
+
+/// What this machine's archive is named after. Releases are for these alone.
+priv fn target() -> Option<str> needs { std.sys.Env } {
+    let arch = std.os.host_arch() ?? return .None
+    match std.os.target() {
+        .Linux => .Some(if arch is .X86_64 { "x86_64-unknown-linux-gnu" } else { "aarch64-unknown-linux-gnu" })
+        .MacOs => if arch is .Aarch64 { .Some("aarch64-apple-darwin") } else { .None }
+        _ => .None
+    }
+}
+
+/// Where what isn't at clanka's own path is, as hermes/install.sh puts it.
+struct Places {
+    /// The installed clanka's directory, for the app's own to replace.
+    bin: str
+    /// Where Clanka.app is installed.
+    apps: str
+    plugin: str
+    /// Where agent skills are installed.
+    skills: str
+    /// Where Hermes reads skills.
+    hermes_skills: str
+}
+
+priv fn places() -> Places needs { std.sys.Env, std.sys.Fs } {
+    let person = std.sys.Env.var("HOME") ?? ""
+    let hermes = clanka.hermes.here()
+    Places {
+        bin: std.sys.Env.var_non_empty("CLANKA_BIN_DIR") ?? std.path.join(person, ".local/bin")
+        apps: std.sys.Env.var_non_empty("CLANKA_APP_DIR") ?? std.path.join(person, "Applications")
+        plugin: hermes.plugin()
+        skills: std.sys.Env.var_non_empty("AGENT_SKILLS_HOME") ?? std.path.join(person, ".agents/skills")
+        hermes_skills: std.path.join(hermes.home, "skills")
+    }
+}
+
+/// What asking for the latest release came to.
+enum Got {
+    /// It is this one.
+    Same
+    /// It is older than this one.
+    Older(str)
+    /// This newer one, whose files are unpacked.
+    New(str)
+}
+
+/// Asks for the latest release and, when it is newer than `current`, unpacks
+/// its files into `staging`/release.
+fn get(from: Source, target: str, current: str, staging: str) -> Got needs { clanka.chat.Screen, clanka.llm.Online, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { clanka.Failed } {
+    let said = try { clanka.download.text(from.latest, from.config)? } catch { e => fail clanka.failed("asking GitHub for the latest clanka release: ${e.message}") }
+    let release = std.json.Value.parse(said) ?? std.json.Value.Null
+    let tag = (release.get("tag_name") ?? std.json.Value.Null).as_str() ?? fail clanka.failed("GitHub's latest clanka release has no tag")
+    let latest = if tag.starts_with("v") { tag[1..].clone() } else { tag.clone() }
+    if latest == current { return .Same }
+    if !newer(latest, current)? { return .Older(latest) }
+
+    let name = "clanka-$target.tgz"
+    let sums = clanka.download.text("${from.files}/$tag/SHA256SUMS", from.config)?
+    let sha256 = checksum(sums, name) ?? fail clanka.failed("the SHA256SUMS of $tag lists no $name")
+    let url = "${from.files}/$tag/$name"
+    clanka.chat.Screen.say("Downloading $url")
+    let archive = std.path.join(staging, name)
+    let _ = clanka.download.fetch(clanka.download.File { url, name: name.clone(), sha256 }, archive, from.config, { step =>
+        clanka.chat.Screen.bytes(step.said, step.done, step.total)
+        true
+    })?
+    let files = std.path.join(staging, "release")
+    try { std.sys.Fs.make_dir_all(files)? } catch { e => fail clanka.failed("making $files: ${e.kind.message()}") }
+    does(["tar", "-xf", archive, "-C", files], "unpacking $name")?
+    .New(latest)
+}
+
+/// Runs a program that has nothing to say when it works.
+priv fn does(argv: Vec<str>, doing: str) needs { std.sys.Process } fails { clanka.Failed } {
+    let out = try { clanka.hermes.ran(argv)? } catch { e => fail clanka.failed("$doing: ${e.kind.message()}") }
+    if clanka.hermes.ended(out.status) is .Some(how) { fail clanka.failed("$doing: $how\n${clanka.core.text.trim("${out.stdout}${out.stderr}")}") }
+}
+
+priv fn numbers(version: str) -> Vec<u64> fails { clanka.Failed } {
+    [std.num.parse_u64(part) ?? fail clanka.failed("$version is not a version") for part in version.split(".")]
+}
+
+/// Whether `latest` is a later version than `current`, both `x.y.z`.
+priv fn newer(latest: str, current: str) -> bool fails { clanka.Failed } {
+    let (a, b) = (numbers(latest)?, numbers(current)?)
+    for i in 0..std.num.min(a.len(), b.len()) { if a[i] != b[i] { return a[i] > b[i] } }
+    a.len() > b.len()
+}
+
+/// The SHA-256 that `sums`, as `sha256sum` writes them, lists for `file`.
+priv fn checksum(sums: str, file: str) -> Option<str> {
+    for line in sums.lines() {
+        let cut = line.find(" ") ?? continue
+        let name = clanka.core.text.trim(line[cut..].clone())
+        // `*` marks a file hashed in binary mode.
+        if name == file || name == "*$file" { return .Some(line[..cut].clone()) }
+    }
+    .None
+}
+
+priv fn is_file(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.stat(path)) is .Ok(s) && s.kind is .File }
+priv fn is_dir(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.stat(path)) is .Ok(s) && s.kind is .Dir }
+
+/// Beside `path`, where nothing looks for it.
+priv fn beside(path: str, what: str) -> str {
+    std.path.join(std.path.parent(path) ?? "/", ".${std.path.file_name(path) ?? ""}.$what")
+}
+
+/// A copy of `new` beside `path`, to be renamed over it.
+priv fn staged(new: str, path: str) -> str needs { std.sys.Fs } fails { clanka.Failed } {
+    let copy = beside(path, "new")
+    try { let _ = std.sys.Fs.copy_file(new, copy)? } catch { e => fail clanka.failed("writing $copy: ${e.kind.message()}") }
+    copy
+}
+
+priv fn renamed(from: str, to: str) needs { std.sys.Fs } fails { clanka.Failed } {
+    try { std.sys.Fs.rename(from, to)? } catch { e => fail clanka.failed("replacing $to: ${e.kind.message()}") }
+}
+
+/// Puts a copy of `new` at `path` by renaming it over the old file. Whatever
+/// runs the old one keeps it: a program rewritten in place crashes what has it
+/// mapped, and on macOS fails its code signature.
+priv fn replace(new: str, path: str) needs { std.sys.Fs } fails { clanka.Failed } { renamed(staged(new, path)?, path)? }
+
+/// Refuses a clanka that doesn't run here, such as one that wants a newer
+/// glibc, or that is another version than was promised.
+priv fn runs(program: str, version: str) needs { std.sys.Process } fails { clanka.Failed } {
+    let out = try { clanka.hermes.ran([program.clone(), "--version"])? } catch { e => fail clanka.failed("the release's clanka does not run on this machine, so it was not installed: ${e.kind.message()}") }
+    let said = clanka.core.text.trim("${out.stdout}${out.stderr}")
+    if clanka.hermes.ended(out.status) is .Some(how) { fail clanka.failed("the release's clanka does not run on this machine, so it was not installed: $how\n$said") }
+    if said != "clanka $version" { fail clanka.failed("the release's clanka says it is \"$said\", not clanka $version, so it was not installed") }
+}
+
+/// `replace`, once the new clanka has shown that it runs where it goes.
+priv fn replace_clanka(new: str, path: str, version: str) needs { std.sys.Fs, std.sys.Process } fails { clanka.Failed } {
+    let copy = staged(new, path)?
+    try { runs(copy, version)? } catch {
+        e => {
+            let _ = try std.sys.Fs.remove(copy)
+            fail e
+        }
+    }
+    renamed(copy, path)?
+}
+
+/// The app `own` is in, when it is `<app>.app/Contents/MacOS/<own>`.
+priv fn bundle_of(own: str) -> Option<str> {
+    let dir = std.path.parent(own) ?? return .None
+    let inside = "/Contents/MacOS"
+    if dir.ends_with(".app$inside") { .Some(dir[..dir.len() - inside.len()].clone()) } else { .None }
+}
+
+/// Replaces the app at `app` with the one at `new`, when the archive has one,
+/// as only the Mac's does, and the app is there: one deleted on purpose stays
+/// deleted.
+priv fn replace_app(new: str, app: str, version: str) -> bool needs { std.sys.Fs, std.sys.Process } fails { clanka.Failed } {
+    if !is_dir(new) || !is_dir(app) { return false }
+    let (copy, old) = (beside(app, "new"), beside(app, "old"))
+    for left in [copy.clone(), old.clone()] {
+        if is_dir(left) {
+            try { std.sys.Fs.remove_tree(left)? } catch { e => fail clanka.failed("removing $left: ${e.kind.message()}") }
+        }
+    }
+    // `cp -R` keeps the bundle as it is, signature included.
+    does(["cp", "-R", new.clone(), copy.clone()], "copying the clanka app to $copy")?
+    try { runs("$copy/Contents/MacOS/clanka", version)? } catch {
+        e => {
+            let _ = try std.sys.Fs.remove_tree(copy)
+            fail e
+        }
+    }
+    renamed(app, old)?
+    try { renamed(copy, app)? } catch {
+        e => {
+            let _ = try std.sys.Fs.rename(old, app)
+            fail e
+        }
+    }
+    // The old one stays until nothing runs from it: deleted under a running
+    // app, it cuts that app off from accessibility, and so from VoiceOver. The
+    // app removes it when it next starts.
+    true
+}
+
+/// Puts the unpacked release in `files` in place: the clanka at `own`, then
+/// what is installed of the app, the plugin and the skill. Says whether the
+/// plugin was.
+fn place(mut t: clanka.term.Term, files: str, own: str, at: Places, version: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { clanka.Failed } {
+    let (clanka_file, app_dir) = (std.path.join(files, "clanka"), std.path.join(files, "Clanka.app"))
+    let app = bundle_of(own) ?? ""
+    if !app.is_empty() && replace_app(app_dir, app, version)? {
+        // The clanka the app runs, for its Update too. The one people type
+        // goes with it, so one upgrade leaves no older clanka.
+        new_app(mut t, app)
+        let typed = std.path.join(at.bin, "clanka")
+        if is_file(typed) {
+            replace_clanka(clanka_file, typed, version)?
+            t.success("$typed is new")
+        }
+    } else {
+        try { replace_clanka(clanka_file, own, version)? } catch { e => fail clanka.failed("${e.message}\nIf something else installed the clanka at $own, upgrade it that way") }
+        let app = std.path.join(at.apps, "Clanka.app")
+        if replace_app(app_dir, app, version)? { new_app(mut t, app) }
+    }
+
+    let has_plugin = clanka.hermes.has_plugin(at.plugin)
+    if has_plugin {
+        for file in clanka.profiles.PLUGIN { replace(std.path.join(files, "hermes/clanka/$file"), std.path.join(at.plugin, file))? }
+        t.success("The Hermes plugin in ${at.plugin} is new")
+    }
+    let skill = std.path.join(at.skills, "clanka-soul-writer")
+    if is_file(std.path.join(skill, "SKILL.md")) {
+        replace(std.path.join(files, "skills/soul-writer/SKILL.md"), std.path.join(skill, "SKILL.md"))?
+        // Hermes reads skills only from its own `skills`, so it gets a link to
+        // this one copy. What is there already, someone's own, is left alone.
+        let link = std.path.join(at.hermes_skills, "clanka-soul-writer")
+        let free = (try std.sys.Fs.lstat(link)) is .Err(e) && e.kind is .NotFound
+        if has_plugin && free {
+            try {
+                std.sys.Fs.make_dir_all(at.hermes_skills)?
+                std.sys.Fs.symlink(skill, link)?
+            } catch { e => fail clanka.failed("linking $link to $skill: ${e.kind.message()}") }
+            t.success("Hermes reads the soul-writer skill through $link")
+        }
+    }
+    has_plugin
+}
+
+priv fn new_app(mut t: clanka.term.Term, app: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { t.success("The clanka app in $app is new; reopen it if it is running") }
+
+/// `clanka upgrade`.
+pub fn run(mut t: clanka.term.Term, restart: bool) needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
+    let target = target() ?? fail clanka.refused("clanka is released for Linux on x86_64 or arm64 and macOS on Apple Silicon only; build it from source here")
+    let own = try { std.path.resolve(std.sys.Process.self_path()?)? } catch { e => fail clanka.failed("finding clanka's own path: ${e.kind.message()}") }
+    let staging = try { std.os.temp_dir(std.sys.temp_dir(), "clanka-upgrade")? } catch { std.os.Errno { code } => fail clanka.failed("making a directory to download to: ${std.sys.io_of(code, "").kind.message()}") }
+    defer { let _ = try std.sys.Fs.remove_tree(staging) }
+    if t.err.marks { let _ = t.set() }
+    // Named here as well, so the last report says how the command went.
+    t.working(LOOKING, 0, 0, false)
+    let got: Result<Got, clanka.Failed> = provide { clanka.chat.Screen.Terminal(t) } {
+        clanka.chat.watched({ => Result.Ok(try get(github(), target, clanka.VERSION, staging)) })?
+    }
+    t.quiet()
+    let latest = match got? {
+        .Same => return t.print("clanka ${clanka.VERSION} is the latest release.")
+        .Older(latest) => return t.print("clanka ${clanka.VERSION} is newer than the latest release, $latest.")
+        .New(latest) => latest.clone()
+    }
+    let has_plugin = place(mut t, std.path.join(staging, "release"), own, places(), latest)?
+    // The app's update badge reads this line (crates/app/src/update.rs).
+    t.success("clanka ${clanka.VERSION} is now $latest: $own")
+    t.summary = "Upgraded to $latest"
+    if !has_plugin { return }
+    // The new build does it: what a profile gets may have changed with it.
+    let argv: Vec<str> = [own.clone(), "hermes", "refresh"]
+    if !restart { argv.push("--no-restart") }
+    let exit = try { clanka.hermes.on_terminal(argv)? } catch { e => fail clanka.failed("running $own: ${e.kind.message()}") }
+    if clanka.hermes.ended(exit) is .Some(_) { fail clanka.failed("`clanka hermes refresh` failed, so profiles may run the old plugin; run it again once the cause is fixed") }
+}
+
+const LOOKING: str = "Looking for a new release"
