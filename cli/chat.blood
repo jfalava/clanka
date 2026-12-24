@@ -401,8 +401,12 @@ pub fn left_by(name: str, one: clanka.core.Consolidated) -> str {
     }
 }
 
-/// `/triage`: what the companion is at now. Only yes or no and numbers, never
-/// anything said or remembered: it is meant to be pasted where anyone reads it.
+/// Most events `/triage` shows: about the last three exchanges.
+const TRIAGE_EVENTS: u64 = 15
+
+/// `/triage`: what the companion is at now, and what the diagnostics log has of
+/// it lately. Never anything said or remembered, or a path: it is meant to be
+/// pasted where anyone reads it.
 pub fn triage(c: clanka.core.Companion) -> str needs { std.sys.Fs } fails { clanka.core.Error } {
     let ooc = clanka.core.row(c.db, "SELECT doctor_frozen FROM ooc_sessions WHERE ended_at IS NULL LIMIT 1", [])?
     let state = if ooc is .Some(r) {
@@ -417,7 +421,14 @@ pub fn triage(c: clanka.core.Companion) -> str needs { std.sys.Fs } fails { clan
         "no conversation open"
     }
     let waiting = match c.unconsolidated()?.len() { 0 => "", 1 => "; 1 night waits to be slept on", n => "; $n nights wait to be slept on" }
-    "clanka ${clanka.VERSION} triage for ${c.soul.traits.name}\nNow: $state$waiting."
+    "clanka ${clanka.VERSION} triage for ${c.soul.traits.name}\nNow: $state$waiting.\n${lately(c)}"
+}
+
+priv fn lately(c: clanka.core.Companion) -> str needs { std.sys.Fs } {
+    let .Some(file) = c.log.file else { return "Diagnostics are off ([diagnostics] enabled = false), so there are no events." }
+    let events = try { clanka.diagnostics.latest(file, c.soul.traits.id, TRIAGE_EVENTS)? } catch { e => return "The diagnostics log can't be read: ${e.kind.message()}." }
+    if events.is_empty() { return "No events yet." }
+    "Its last events, oldest first (UTC):\n${std.text.join(events, "\n")}"
 }
 
 /// What a chat needs of the machine beyond what every command does.

@@ -50,6 +50,14 @@ priv fn Tally.add(mut t: Tally, field: str, value: std.json.Value) {
 
 priv fn word(event: std.json.Value, key: str) -> str { (event.get(key) ?? std.json.Value.Null).as_str() ?? "" }
 
+/// What an event is counted as, each pass, chore, tool and command on its own,
+/// and the field that told them apart.
+priv fn named(event: std.json.Value) -> (str, str) {
+    let split = if word(event, "name").is_empty() { "pass" } else { "name" }
+    let kind = word(event, "event")
+    (if word(event, split).is_empty() { kind } else { "$kind.${word(event, split)}" }, split)
+}
+
 priv fn Report.take(mut r: Report, line: str, since: i64) {
     let event = std.json.Value.parse(line) ?? std.json.Value.Null
     let at = (event.get("at") ?? std.json.Value.Null).as_i64()
@@ -63,9 +71,7 @@ priv fn Report.take(mut r: Report, line: str, since: i64) {
     if !word(event, "error").is_empty() { r.failed += 1 }
     if !word(event, "companion").is_empty() { let _ = r.companions.insert(word(event, "companion")) }
     let _ = r.builds.insert("${word(event, "host")} ${word(event, "version")}")
-    // Each pass, chore, tool and command on its own.
-    let split = if word(event, "name").is_empty() { "pass" } else { "name" }
-    let name = if word(event, split).is_empty() { kind } else { "$kind.${word(event, split)}" }
+    let (name, split) = named(event)
     let tally = r.kinds.remove(name) ?? Tally {}
     tally.count += 1
     bump(mut tally.hosts, word(event, "host"), 1)
@@ -81,12 +87,53 @@ priv fn many(n: u64, what: str) -> str { "$n $what${if n == 1 { "" } else { "s" 
 fn read(file: str, since: i64) -> Report needs { std.sys.Fs } fails { clanka.Failed } {
     let r = Report {}
     for path in [clanka.core.full_log(file), file.clone()] {
-        let text = try { std.text.from_utf8_lossy(std.sys.Fs.read(path)?) } catch {
-            e => if e.kind is .NotFound { continue } else { fail clanka.failed("reading $path: ${e.kind.message()}") }
-        }
+        let text = try { held(path)? } catch { e => fail clanka.failed("reading $path: ${e.kind.message()}") }
         for line in text.split("\n") { if !clanka.core.text.is_blank(line) { r.take(line, since) } }
     }
     r
+}
+
+/// What a log holds; nothing when it isn't there.
+priv fn held(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { std.text.from_utf8_lossy(std.sys.Fs.read(path)?) } catch { e => if e.kind is .NotFound { "" } else { fail e } }
+}
+
+/// The last `most` events about the companion `id` in the log at `file` and the
+/// full one before it, a line each, the oldest first. For `/triage`, which is
+/// read in group chats: it says no more than the log does.
+pub fn latest(file: str, id: str, most: u64) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let short = id[std.num.max(id.len(), 8) - 8..].clone()
+    let found: Vec<str> = []
+    for path in [file.clone(), clanka.core.full_log(file)] {
+        let lines = held(path)?.split("\n")
+        for i in 0..lines.len() {
+            if found.len() == most { break }
+            let line = lines[lines.len() - 1 - i]
+            // Only what may be about this one is parsed: a full log is long.
+            if !line.contains(short) { continue }
+            let event = std.json.Value.parse(line) ?? std.json.Value.Null
+            if word(event, "companion") == short { found.push(row(event)) }
+        }
+    }
+    [found[found.len() - 1 - i].clone() for i in 0..found.len()]
+}
+
+/// `12-24 21:03:25 memory_pass.sleep host=chat ms=900`: a yes by its name alone;
+/// a no, a 0 and an empty list left out.
+priv fn row(event: std.json.Value) -> str {
+    let (kind, split) = named(event)
+    let when = clanka.when.date_time((event.get("at") ?? std.json.Value.Null).as_i64() ?? 0).replace("T", " ")
+    let out = "${when[5..]} $kind"
+    for (field, value) in clanka.core.json.fields(event) {
+        if field == split || field != "host" && EVERY_LINE.any({ f => f == field }) { continue }
+        if value.as_bool() is .Some(yes) {
+            if yes { out.push(" $field") }
+            continue
+        }
+        let said = if value.as_f64() is .Some(n) { if n == 0.0 { "" } else { clanka.core.text.number(n) } } else { value.as_str() ?? std.text.join([item.as_str() ?? "" for item in clanka.core.json.items(value)], ",") }
+        if !said.is_empty() { out.push(" $field=$said") }
+    }
+    out
 }
 
 /// The smallest of the sorted `values` that `percent` in 100 are at or below.

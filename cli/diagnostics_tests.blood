@@ -25,6 +25,14 @@ test "the report counts each kind of event by what its fields hold" {
                 "  first  1 of 4"
                 "  ms     p50 20, p95 40, max 40"
             ]
+            // The latest of one companion, over both files and never of the other.
+            let night = "12-25 00:00:00 memory_pass.sleep error=cut_off host=chat ms=100 refused=drift/invalid,sear/invalid,sear/invalid"
+            assert latest(file, "0da7e000-0000-7000-8000-0000bbbbbbbb", 3)? == ["12-24 00:00:00 turn_begin first host=host ms=30", "12-24 00:00:00 turn_begin host=host ms=20", night]
+            assert latest(file, "0da7e000-0000-7000-8000-0000bbbbbbbb", 15)?.len() == 5
+            assert latest(file, "0da7e000-0000-7000-8000-0000aaaaaaaa", 15)? == ["12-10 16:12:18 memory_pass.sleep host=hermes ms=900"]
+            std.sys.Fs.write(file, std.bytes.of_str("{\"at\":1798156800000,\"event\":\"turn_end\",\"companion\":\"aaaaaaaa\"}\n"))?
+            assert latest(file, "0da7e000-0000-7000-8000-0000aaaaaaaa", 15)? == ["12-10 16:12:18 memory_pass.sleep host=hermes ms=900", "12-25 00:00:00 turn_end"]
+            std.sys.Fs.write(file, std.bytes.of_str("${std.text.join(lines, "\n")}\n\n"))?
             assert read(file, 1_798_156_800_000)?.lines()[0] == "1 event from 2026-12-25 to 2026-12-25, 1 failed, 1 companion."
         }?
     }

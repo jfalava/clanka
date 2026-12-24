@@ -98,6 +98,8 @@ test "a turn is opened, answered and remembered with the host's model" {
             }
             let found = served(dir, "${opens(dir)}${turn(2, "zz night", false, "a")}${call(3, "recall", "{\"query\":\"dad\"}")}${call(4, "close", "{\"wake_dream\":false}")}${call(5, "close", "{\"wake_dream\":false}")}${call(6, "triage", "{}")}")?
             assert to(found, 2).starts_with("\"result\":{\"kind\":\"goodnight\",") && to(found, 3) == "\"result\":[\"Dad called\"]" && to(found, 4) == "\"result\":true" && to(found, 5) == "\"result\":false" && to(found, 6).contains("1 night waits")
+            let lately = to(found, 6)
+            assert lately.contains(" marks=goodnight ") && lately.contains(" turn_end ") && !lately.contains("Dad") && !lately.contains(dir)
 
             // The model failed, first over the goodbye and then over the night, or the host left while it was asked: the night waits.
             let busy = "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":1,\"message\":\"busy\"}}\n"

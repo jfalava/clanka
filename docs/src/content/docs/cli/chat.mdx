@@ -73,15 +73,28 @@ Ends the conversation and turns it into memories. See
 ### `/triage`
 
 Prints the companion's state now: in a conversation, dreaming, frozen or none
-open, and how many nights wait to be slept on. It holds no conversation text,
-so you can paste it into a bug report. It isn't a turn: nothing is recorded and
-no model is called.
+open, and how many nights wait to be slept on. Then its last 15
+[diagnostics events](/cli/diagnostics/#what-is-kept), such as which markers a
+message used, whether a reply failed and how each pass over memory went. A yes
+is there by its name alone; a no, a 0 and an empty list are left out.
+
+It holds no conversation text, only counts and fixed words, so you can paste it
+into a bug report. It isn't a turn: nothing is recorded and no model is called.
+Below, the goodnight was answered, and the night after it was slept on.
 
 ```text
 you> /triage
 clanka 0.16.2 triage for Nova
-Now: awake, in a conversation; 1 night waits to be slept on.
+Now: no conversation open.
+Its last events, oldest first (UTC):
+12-24 21:03:25 turn_begin context_tokens=499 conversation_tokens=812 host=chat marks=goodnight memories=3 message_tokens=4 ms=41 outcome=open
+12-24 21:03:31 reply host=chat ms=5120
+12-24 21:03:31 turn_end host=chat ms=3 reply_tokens=38
+12-24 21:03:58 memory_pass.sleep host=chat ms=26810 ok=4 prompt_tokens=2350 rounds=2
+12-24 21:03:58 night.sleep host=chat ms=26811
 ```
+
+With [diagnostics off](/configuration/#diagnostics), it shows the state only.
 
 ### `/lore`
 

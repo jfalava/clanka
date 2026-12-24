@@ -128,7 +128,7 @@ test "the doctor token ends the chat, and frozen memory or a changed persona ref
                     assert converse(place)? is .Left
                     assert Stage.asked().len() == 1
                     let notes = std.sys.Stdio.Capture.stderr_text()?
-                    assert notes.contains("triage for Nova\nNow: no conversation open.\n") && notes.contains("Nova knows of no lore") && notes.contains("Memory frozen for the doctor")
+                    assert notes.contains("triage for Nova\nNow: no conversation open.\nDiagnostics are off ([diagnostics] enabled = false), so there are no events.\n") && notes.contains("Nova knows of no lore") && notes.contains("Memory frozen for the doctor")
                     // Before anything is asked.
                     std.sys.Stdio.Capture.clear_stderr()
                     assert converse(place)? is .Refused(why) && why.contains("frozen") && std.sys.Stdio.Capture.stderr_text()?.is_empty()
