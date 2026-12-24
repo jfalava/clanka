@@ -4,8 +4,11 @@
 
 - `clanka-ingest` (`ingest/`): the diagnostics endpoint `clanka diagnostics send` posts to, and
   the `clanka-diagnostics` D1 database it keeps events in for 90 days.
-- `clanka-router` (`router/`): the only Worker with a hostname. `/ingest` goes to the endpoint,
+- `clanka-router` ([`@jfalava/router`](https://www.npmjs.com/package/@jfalava/router), with the
+  routes in `src/routes.ts`): the only Worker with a hostname. `/ingest` goes to the endpoint,
   `/admin` to the console, everything else to the docs.
+- `clanka-router-blocklist`: the KV namespace with the countries and crawlers the router turns
+  away. See [Blocking visitors](#blocking-visitors).
 - `clanka-admin` (`admin/`), optional: a read-only telemetry console behind Cloudflare Access.
 - `clanka-docs` (`docs/`), optional: the documentation site, clanka.jfa.dev's.
 
@@ -26,7 +29,7 @@ config with an unknown key, is an error.
 
 Everything lives in the account that deploys it, so a deployment in another account does not
 touch this repository's. A second deployment in the same account needs its own `name`: with the
-same one it takes over the first one's Workers and database.
+same one it takes over the first one's Workers, database and blocklists.
 
 `bun run deploy`, `plan`, `destroy` and `ci:deploy` run stage `live_jfalava`, clanka.jfa.dev with
 everything. Its config is not in the repository: they take `CLANKA_DEPLOY_CONFIG`, which the
@@ -37,7 +40,8 @@ deployment.
 ## Deploying your own
 
 1. `bun install` at the repository root, then connect your Cloudflare account with
-   `bunx alchemy profile edit` in `iac/`. It needs to edit Workers, D1 and, with a domain, DNS.
+   `bunx alchemy profile edit` in `iac/`. It needs to edit Workers, Workers KV, D1 and,
+   with a domain, DNS.
 2. Copy `clanka.deploy.example.json` to `iac/clanka.deploy.json`. Set `domain` to a hostname in a
    zone of your account, or remove it to use the `workers.dev` URL.
 3. For the console, add a Cloudflare Access self-hosted application on `<domain>/admin` (Zero
@@ -55,6 +59,21 @@ bunx wrangler d1 execute <name>-diagnostics --remote --command \
 ```
 
 Revoke it with `UPDATE tokens SET revoked_at = unixepoch() * 1000 WHERE label = '<label>'`.
+
+## Blocking visitors
+
+The router answers 403 to the visitors listed in the `<name>-router-blocklist` KV namespace. Each
+key holds a JSON array, and a missing key blocks nobody:
+
+| Key                 | Example               | Matches                                                 |
+| ------------------- | --------------------- | ------------------------------------------------------- |
+| `blocked-countries` | `["AQ", "T1"]`        | Cloudflare's country code for the visitor; `T1` is Tor. |
+| `blocked-crawlers`  | `["GPTBot", "CCBot"]` | A whole name in the `User-Agent`, in any letter case.   |
+
+Edit them in the Cloudflare dashboard; a change takes about a minute to spread. **A malformed
+list answers 503 to everyone**, `/ingest` included, until it is fixed; clanka installs keep their
+events and send them again later. A deploy never changes the lists, and `destroy` leaves the
+namespace in the account.
 
 The code is AGPL-3.0: if you change the Workers and run them for others, offer those users the
 changed source.

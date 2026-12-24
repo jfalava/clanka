@@ -1,6 +1,6 @@
 // The endpoint `clanka diagnostics send` posts to: it checks the sender's
 // token, refuses anything that is not a diagnostics event, and keeps the rest
-// in D1 for RETENTION_DAYS. The router (router/) mounts it at
+// in D1 for RETENTION_DAYS. The router (iac/src/routes.ts) mounts it at
 // clanka.jfa.dev/ingest; it has no hostname of its own.
 //
 // A sender makes its own token (`clanka diagnostics token --new`) and gives

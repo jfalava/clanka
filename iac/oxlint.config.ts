@@ -1,1 +1,1 @@
-export { effectWorkspaceConfig as default } from "../oxlint.config.ts";
+export { workspaceConfig as default } from "../oxlint.config.ts";

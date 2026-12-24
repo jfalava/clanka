@@ -1,4 +1,4 @@
-// clanka-admin: the telemetry console at clanka.jfa.dev/admin. The router (router/) sends it
+// clanka-admin: the telemetry console at clanka.jfa.dev/admin. The router (iac/src/routes.ts) sends it
 // every /admin request over a service binding, which skips the platform's asset routing, so this
 // Worker serves the page's files from ASSETS itself and answers /admin/api with the reads in
 // src/api.ts, after checking the request came through Cloudflare Access.
@@ -30,7 +30,6 @@ const ServerError = Schema.TaggedStruct("ServerError", { error: Schema.String })
 
 /** A read that fails says the database is out of reach; what went wrong goes to the logs. */
 const read = <A>(query: (db: D1Database) => Effect.Effect<A, Telemetry.StoreError>) =>
-  // oxlint-disable-next-line react-hooks/rules-of-hooks -- Bindings.use is an Effect service accessor, not a React hook.
   Bindings.use((env) => query(env.DB)).pipe(
     Effect.tapError((error) => Effect.logError("Telemetry read failed", error.cause)),
     Effect.mapError(() =>

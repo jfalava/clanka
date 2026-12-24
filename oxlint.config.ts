@@ -1,5 +1,4 @@
 import cloudflare from "@cloudflare/oxlint-config";
-import { recommended } from "@effect/tsgo/oxlint-presets";
 import { defineConfig } from "oxlint";
 import type { DummyRule, DummyRuleMap, OxlintConfig } from "oxlint";
 
@@ -58,21 +57,6 @@ const antiSlopRules: DummyRuleMap = {
   "anti-slop/require-safety-comment-for-type-assertion": "error",
 };
 
-// Workspaces with a direct `effect` dependency add this plugin and its rules.
-const antiSlopEffect = {
-  jsPlugin: {
-    name: "anti-slop-effect",
-    specifier: new URL(import.meta.resolve("@jfalava/ts-standard/oxlint/effect")).pathname,
-  },
-  rules: {
-    "anti-slop-effect/no-manual-effect-error-tag": "error",
-    "anti-slop-effect/no-manual-tag-comparison": "error",
-    "anti-slop-effect/no-manual-tagged-construction": "error",
-    "anti-slop-effect/no-service-constructor-imports": "error",
-    "anti-slop-effect/prefer-effect-match": "error",
-  } satisfies DummyRuleMap,
-};
-
 // Preset rules left as this repo had them, or turned off for good.
 const policyRules: DummyRuleMap = {
   // Off as before the preset; not widened yet.
@@ -86,6 +70,8 @@ const policyRules: DummyRuleMap = {
   "@nkzw/no-instanceof": "off",
   "unicorn/consistent-function-scoping": "off",
   "array-callback-return": "off",
+  // Off with the `react` plugin below: oxlint's version reads only React's `htmlFor`.
+  "jsx-a11y/label-has-associated-control": "off",
 };
 
 // @cloudflare/oxlint-config rules that fail today, with their finding counts.
@@ -94,7 +80,6 @@ const pendingRules: DummyRuleMap = {};
 
 const rules: DummyRuleMap = {
   ...preset.rules,
-  ...recommended.rules,
   ...builtinRules,
   ...antiSlopRules,
   ...policyRules,
@@ -113,7 +98,6 @@ const testStrictRules = [
 
 const plugins: NonNullable<OxlintConfig["plugins"]> = [
   ...(preset.plugins ?? []),
-  ...(recommended.plugins ?? []),
   "eslint",
   "typescript",
   "unicorn",
@@ -122,14 +106,21 @@ const plugins: NonNullable<OxlintConfig["plugins"]> = [
   "promise",
 ];
 
-// Shared base for every workspace config: @cloudflare/oxlint-config, the @effect/tsgo
-// recommended preset, the anti-slop plugins and this repo's rules, which win where
-// they overlap. Options-free because oxlint accepts `options` only in the root config;
-// workspaces spread this and pass `--type-aware --type-check` on the command line. Object
-// spread, not oxlint `extends`, which drops env, globals and overrides from the parent.
+// Shared base for every workspace config: @cloudflare/oxlint-config, the anti-slop plugin and
+// this repo's rules, which win where they overlap. Effect's own diagnostics run in typecheck
+// and `--type-check` through the base tsconfig's `@effect/language-service` entry.
+// Options-free because oxlint accepts `options` only in the root config; workspaces spread
+// this and pass `--type-aware --type-check` on the command line. Object spread, not oxlint
+// `extends`, which drops env, globals and overrides from the parent.
+//
+// The preset turns on oxlint's `react` plugin, hooks included. Its rules assume React (any
+// `use(...)` call is a hook, so Effect's `Tag.use(...)` is reported) and no package here
+// depends on React, so the base leaves it out.
 export const base = defineConfig({
   ...preset,
-  plugins: plugins.filter((plugin, index) => plugins.indexOf(plugin) === index),
+  plugins: plugins.filter(
+    (plugin, index) => plugin !== "react" && plugins.indexOf(plugin) === index,
+  ),
   jsPlugins: [...(preset.jsPlugins ?? []), { name: "anti-slop", specifier: antiSlop }],
   categories: {
     correctness: "error",
@@ -158,13 +149,6 @@ export const base = defineConfig({
 export const workspaceConfig = defineConfig({
   ...base,
   ignorePatterns: [...agentIgnores, "dist/**", "*.d.ts", "**/*.d.ts"],
-});
-
-// workspaceConfig plus the Effect rules, for workspaces with a direct `effect` dependency.
-export const effectWorkspaceConfig = defineConfig({
-  ...workspaceConfig,
-  jsPlugins: [...(base.jsPlugins ?? []), antiSlopEffect.jsPlugin],
-  rules: { ...rules, ...antiSlopEffect.rules },
 });
 
 export default defineConfig({

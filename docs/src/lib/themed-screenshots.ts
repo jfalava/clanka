@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+
 import type { HastPluginDefinition } from "@cloudflare/nimbus-docs/markdown";
 
 /**
@@ -17,11 +18,7 @@ export function themedScreenshots(): HastPluginDefinition {
       filter: ["img"],
       visit(node, ctx) {
         const src = node.properties?.src;
-        if (
-          typeof src !== "string" ||
-          !src.startsWith("/app/") ||
-          !src.endsWith(".png")
-        ) {
+        if (typeof src !== "string" || !src.startsWith("/app/") || !src.endsWith(".png")) {
           return;
         }
         // Each image this inserts has its class, so it is not taken again.
