@@ -44,6 +44,15 @@ pub enum Embedding {
     Nomic,
 }
 
+/// The files fastembed reads of each model, which `clanka embedding` fetches.
+const MODEL_FILES: [&str; 5] = [
+    "model.onnx",
+    "tokenizer.json",
+    "config.json",
+    "special_tokens_map.json",
+    "tokenizer_config.json",
+];
+
 impl Embedding {
     /// The setting's value in config.toml.
     pub fn setting(self) -> &'static str {
@@ -86,111 +95,6 @@ impl Embedding {
         match self {
             Self::English | Self::Multilingual => clanka_core::memory::DUPLICATE_SIMILARITY,
             Self::Nomic => NOMIC_DUPLICATE_SIMILARITY,
-        }
-    }
-
-    /// Where the files are downloaded from: one fixed revision, so the files
-    /// are the ones the checksums in [`Self::files`] are for.
-    pub fn repo(self) -> &'static str {
-        match self {
-            Self::English => {
-                "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/751bff37182d3f1213fa05d7196b954e230abad9"
-            }
-            Self::Multilingual => {
-                "https://huggingface.co/Qdrant/paraphrase-multilingual-MiniLM-L12-v2-onnx-Q/resolve/faf4aa4225822f3bc6376869cb1164e8e3feedd0"
-            }
-            Self::Nomic => {
-                "https://huggingface.co/nomic-ai/nomic-embed-text-v1.5/resolve/e9b6763023c676ca8431644204f50c2b100d9aab"
-            }
-        }
-    }
-
-    /// The files fastembed uses for the model, as (local name, path in the
-    /// repo, SHA-256). A changed vector model would silently stop matching
-    /// every stored vector, so a file that isn't the expected one is refused.
-    pub fn files(self) -> [(&'static str, &'static str, &'static str); 5] {
-        match self {
-            Self::English => [
-                (
-                    "model.onnx",
-                    "onnx/model_quantized.onnx",
-                    "afdb6f1a0e45b715d0bb9b11772f032c399babd23bfc31fed1c170afc848bdb1",
-                ),
-                (
-                    "tokenizer.json",
-                    "tokenizer.json",
-                    "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0",
-                ),
-                (
-                    "config.json",
-                    "config.json",
-                    "7135149f7cffa1a573466c6e4d8423ed73b62fd2332c575bf738a0d033f70df7",
-                ),
-                (
-                    "special_tokens_map.json",
-                    "special_tokens_map.json",
-                    "b6d346be366a7d1d48332dbc9fdf3bf8960b5d879522b7799ddba59e76237ee3",
-                ),
-                (
-                    "tokenizer_config.json",
-                    "tokenizer_config.json",
-                    "9261e7d79b44c8195c1cada2b453e55b00aeb81e907a6664974b4d7776172ab3",
-                ),
-            ],
-            Self::Multilingual => [
-                (
-                    "model.onnx",
-                    "model_optimized.onnx",
-                    "634d0f66c29dc934c8fa72b8a4fe91dd4d420a22f1d82a241058d4316e659a99",
-                ),
-                (
-                    "tokenizer.json",
-                    "tokenizer.json",
-                    "fa685fc160bbdbab64058d4fc91b60e62d207e8dc60b9af5c002c5ab946ded00",
-                ),
-                (
-                    "config.json",
-                    "config.json",
-                    "c8ec081fdad2df991bf5abbf18418fec7a5cdaa421f60ffb060a30040b8c376f",
-                ),
-                (
-                    "special_tokens_map.json",
-                    "special_tokens_map.json",
-                    "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835",
-                ),
-                (
-                    "tokenizer_config.json",
-                    "tokenizer_config.json",
-                    "0666eebf692422757e1dddf3c9fb1ded73ba3dc726c5828671fc89e45bf3609f",
-                ),
-            ],
-            Self::Nomic => [
-                (
-                    "model.onnx",
-                    "onnx/model.onnx",
-                    "147d5aa88c2101237358e17796cf3a227cead1ec304ec34b465bb08e9d952965",
-                ),
-                (
-                    "tokenizer.json",
-                    "tokenizer.json",
-                    "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
-                ),
-                (
-                    "config.json",
-                    "config.json",
-                    "9ab00bd92cee80a569f708140b7b6c1661a65891ff3765b1519e181ba2f2c92b",
-                ),
-                (
-                    "special_tokens_map.json",
-                    "special_tokens_map.json",
-                    "5d5b662e421ea9fac075174bb0688ee0d9431699900b90662acd44b2a350503a",
-                ),
-                (
-                    "tokenizer_config.json",
-                    "tokenizer_config.json",
-                    "d7e0000bcc80134debd2222220427e6bf5fa20a669f40a0d0d1409cc18e0a9bc",
-                ),
-            ],
         }
     }
 
@@ -243,24 +147,6 @@ impl Paths {
 
     pub fn config_file(&self) -> PathBuf {
         self.config.join("config.toml")
-    }
-
-    /// The soul.md of every companion set up here, sorted by path.
-    pub fn soul_files(&self) -> Result<Vec<PathBuf>> {
-        let entries = match std::fs::read_dir(&self.souls) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(e).with_context(|| format!("reading {}", self.souls.display())),
-        };
-        let mut souls = Vec::new();
-        for entry in entries {
-            let path = entry?.path();
-            if path.extension().is_some_and(|e| e == "md") {
-                souls.push(path);
-            }
-        }
-        souls.sort();
-        Ok(souls)
     }
 }
 
@@ -1332,11 +1218,7 @@ impl SharedEmbedder {
     pub fn of(paths: &Paths, embedding: Embedding) -> Result<Self> {
         let dir = embedding.dir(paths);
         // Every file, not only the model: an interrupted download leaves some.
-        if let Some((missing, ..)) = embedding
-            .files()
-            .iter()
-            .find(|(local, ..)| !dir.join(local).exists())
-        {
+        if let Some(missing) = MODEL_FILES.iter().find(|file| !dir.join(file).exists()) {
             bail!(
                 "embedding model file {} is missing; run `clanka embedding`",
                 dir.join(missing).display()
@@ -1471,19 +1353,6 @@ fn open_as(
 pub fn companion_id(soul: &Path) -> Option<Uuid> {
     let named = || soul.file_stem()?.to_str()?.parse().ok();
     Soul::load(soul).map_or_else(|_| named(), |soul| Some(soul.traits.id))
-}
-
-/// The doctor's re-embed: opens a companion whose vectors came from another
-/// embedding model and rebuilds every one with `embedder`. `progress` hears how
-/// many memories are embedded, of how many, and answers whether to go on.
-pub fn reembed(
-    paths: &Paths,
-    soul: &Path,
-    embedder: SharedEmbedder,
-    progress: &mut dyn FnMut(usize, usize) -> bool,
-) -> Result<Companion> {
-    let deps = deps(paths, &Config::load(paths)?, embedder, Box::new(NoModel))?;
-    Ok(Companion::reembed(&paths.data, soul, deps, progress)?)
 }
 
 fn deps(

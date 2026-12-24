@@ -1,7 +1,6 @@
 namespace clanka.tidy
 
-// Every chore, as crates/cli/src/tidy.rs prints it.
-test "the report prints as tidy always has" {
+test "every chore has its words" {
     let report: clanka.wire.TidyReport = std.json.decode("{\"sections\":[{\"head\":{\"kind\":\"unloaded\",\"soul\":\"/s/bad.md\"},\"chores\":[{\"chore\":\"does_not_load\",\"error\":\"no frontmatter\"}]},{\"head\":{\"kind\":\"companion\",\"id\":\"0\",\"name\":\"Nova\",\"soul\":\"/s/nova.md\"},\"chores\":[{\"chore\":\"soul_lint\",\"warning\":\"too short\"},{\"chore\":\"missing_grant\",\"grant\":\"places\"},{\"chore\":\"never_opened\"},{\"chore\":\"stale_vectors\"},{\"chore\":\"rebuilt\",\"memories\":3},{\"chore\":\"skipped\",\"step\":\"rebuilding\",\"error\":null},{\"chore\":\"skipped\",\"step\":\"rebuilding\",\"error\":\"disk full\"},{\"chore\":\"skipped\",\"step\":\"opening\",\"error\":null},{\"chore\":\"skipped\",\"step\":\"opening\",\"error\":\"disk full\"},{\"chore\":\"skipped\",\"step\":\"compacting\",\"error\":null},{\"chore\":\"skipped\",\"step\":\"compacting\",\"error\":\"disk full\"},{\"chore\":\"does_not_open\",\"error\":\"not a database\"},{\"chore\":\"persona_changed\"},{\"chore\":\"frozen\"},{\"chore\":\"unsaid_facts\",\"facts\":2},{\"chore\":\"open_conversation\",\"days\":4},{\"chore\":\"slept\",\"nights\":2},{\"chore\":\"sleep_failed\",\"error\":\"offline\"},{\"chore\":\"no_model_to_sleep\",\"nights\":2},{\"chore\":\"unslept\",\"nights\":2},{\"chore\":\"flushed\",\"lines\":5},{\"chore\":\"flush_failed\",\"lines\":5,\"error\":\"read-only\"},{\"chore\":\"queued_lore\",\"lines\":5},{\"chore\":\"size\",\"bytes\":1572864},{\"chore\":\"free_space\",\"bytes\":2097152},{\"chore\":\"compacted\",\"before\":3145728,\"after\":1048576}]},{\"head\":{\"kind\":\"lore\",\"dir\":\"/lore\"},\"chores\":[{\"chore\":\"lore_lint\",\"problem\":\"bad id\"},{\"chore\":\"struck_repeats\",\"lines\":2},{\"chore\":\"repeated\",\"entry\":\"harbor\",\"name\":\"Ada\",\"line\":\"0a1b2c3d\",\"earlier\":\"4e5f6a7b\"},{\"chore\":\"stub\",\"entry\":\"lighthouse\"},{\"chore\":\"digest_due\",\"entry\":\"harbor\",\"lines\":41},{\"chore\":\"strangers\",\"entry\":\"harbor\",\"name\":\"Zed\",\"lines\":1}]}],\"left\":30,\"stopped\":false}")?
     let expected = [
         "/s/bad.md",
@@ -96,6 +95,7 @@ priv fn name(c: clanka.wire.Chore) -> str {
     let from = text.find("\"chore\":\"") ?? return text
     let rest = text[from + 9..].clone()
     if c is .Skipped { step, error } { return "$step:${error is .Some(_)}" }
+    if c is .Compacted { before, after } { assert before > 3_000_000 && after > 0 && after < 1_000_000 }
     rest[..rest.find("\"") ?? rest.len()].clone()
 }
 
@@ -129,7 +129,16 @@ test "tidy only looks unless told to, and unattended does what no host notices" 
                 settle_in("$dir/other", "")?
                 assert tidied("$dir/other", false, false, false, true)? == "unslept flushed compacted| 1"
                 assert std.sys.Fs.read_text("$dir/other/config/lore/rot.ledger.jsonl")?.contains("Silver cured it.")
+                {
+                    let small = begun("$dir/other")?
+                    defer clanka.core.Companion.close(move small)
+                    small.db.exec("CREATE TABLE spare (b BLOB)")?
+                    let _ = small.db.run("INSERT INTO spare VALUES (zeroblob(500000))", [])?
+                    small.db.exec("DROP TABLE spare")?
+                }
                 assert tidied("$dir/other", true, false, false, false)? == "unslept size| 1" && snapshots("$dir/other")? == 0
+                let alone = provide { std.sys.Env.Fixed(vars(dir)) } { order(.Some("$dir/config/souls/nova.md"), false, false, false)? }
+                assert told(alone.report()?) == "unslept queued_lore size"
             }?
         }
     }
@@ -211,7 +220,8 @@ test "the lore's chores: repeats are struck once, stubs and strangers told" {
                 let first = clanka.core.lore.Line { at: 1, text: "Barges carry grain at dawn.", ..clanka.core.lore.line(.Deed, NOVA, "Nova")? }
                 let again = clanka.core.lore.Line { at: 2, text: "Barges carried grain.", ..clanka.core.lore.line(.Deed, NOVA, "Nova")? }
                 let other = clanka.core.lore.Line { at: 3, text: "Barges carry grain at dawn.", ..clanka.core.lore.line(.Deed, "zed", "Zed")? }
-                all.append("mill", [first.clone(), again.clone(), other], .None)?
+                let mine = clanka.core.lore.Line { at: 4, text: "Nobody rows there.", ..clanka.core.lore.line(.Note, clanka.core.lore.USER, "")? }
+                all.append("mill", [first.clone(), again.clone(), other, mine], .None)?
                 all.append("ferry", [clanka.core.lore.Line { text: "The Ferry", ..clanka.core.lore.line(.Stub, NOVA, "Nova")? }], .None)?
                 assert tidied(dir, false, false, false, false)? == "unslept queued_lore free_space|repeated stub strangers 5"
                 assert tidied(dir, false, false, true, false)?.contains("|struck_repeats stub strangers ")

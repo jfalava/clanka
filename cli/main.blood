@@ -1,8 +1,7 @@
 namespace clanka
 
-// `clanka`: the commands a person types. Most run on `clanka.core`; the rest ask
-// `clanka-engine rpc`, as the clanka app does, and print the answer. Those in
-// `engine_runs` the engine runs itself, in this process's place.
+// `clanka`: the commands a person types. They run on `clanka.core`, but those
+// in `engine_runs`, which `clanka-engine` runs in this process's place.
 
 pub const VERSION: str = "0.15.0"
 
@@ -280,8 +279,6 @@ priv fn first_word(args: Vec<str>) -> str { if args.is_empty() { "" } else { arg
 
 /// The exit status a usage error has, as clap's.
 const USAGE: u8 = 2
-/// 128 and SIGINT, what a shell reports for a command Ctrl-C ended.
-const INTERRUPTED: u8 = 130
 
 pub fn main() -> u8 needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc } {
     let args = std.os.args()
@@ -317,10 +314,6 @@ pub fn main() -> u8 needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc
         if well { 0 } else { 1 }
     } catch {
         e => {
-            if e.interrupted {
-                t.close("idle", "")
-                return INTERRUPTED
-            }
             t.close("error", e.message)
             t.failure(e.message)
             1

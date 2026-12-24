@@ -418,54 +418,38 @@ fn lore_with_an_error_it_reads_refuses_the_companion() {
     to_talk().unwrap();
 }
 
-/// `CLANKA_HOME` is where clanka reads and writes, on every platform: `list`
-/// over `clanka rpc` finds the soul.md under it, and the run is noted in the
-/// diagnostics log under it. Harmless if the override broke: `list` changes
-/// nothing.
+/// `CLANKA_HOME` is where the engine reads and writes, on every platform:
+/// `mcp` looks for config.toml and the embedding model under it, and notes the
+/// run in the diagnostics log under it. With no model there it stops at that,
+/// so it changes nothing if the override broke.
 #[test]
 fn clanka_home_is_where_clanka_reads_and_writes() {
     let home = tempfile::tempdir().unwrap();
-    let souls = home.path().join("config").join("souls");
-    std::fs::create_dir_all(&souls).unwrap();
-    let id = uuid::Uuid::now_v7();
+    let (config, data) = (home.path().join("config"), home.path().join("data"));
+    let soul = config.join("souls").join("nova.md");
+    std::fs::create_dir_all(soul.parent().unwrap()).unwrap();
     std::fs::write(
-        souls.join(format!("{id}.md")),
+        &soul,
         format!(
-            "+++\nid = \"{id}\"\nname = \"Nova\"\ncontrariness = 0.5\npersistence = 0.5\n\
+            "+++\nid = \"{}\"\nname = \"Nova\"\ncontrariness = 0.5\npersistence = 0.5\n\
              time_sense = false\nrecall_window = 2\ndrift = 0.3\ntired_at = 0.7\n\
              sleep_at = 0.9\npushback_window = 20\ndoctor_token = \"0123456789abcdef0123\"\n\
-             +++\n# Nova\n"
+             +++\n# Nova\n",
+            uuid::Uuid::now_v7()
         ),
     )
     .unwrap();
 
-    let mut engine = std::process::Command::new(env!("CARGO_BIN_EXE_clanka-engine"))
-        .args(["rpc", "--cli=list"])
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_clanka-engine"))
+        .arg("mcp")
+        .arg(&soul)
         .env("CLANKA_HOME", home.path())
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
+        .stdin(std::process::Stdio::null())
+        .output()
         .unwrap();
-    // Closed once written, which is what ends the engine.
-    let mut ask = engine.stdin.take().unwrap();
-    std::io::Write::write_all(
-        &mut ask,
-        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"list\",\"params\":{}}\n",
-    )
-    .unwrap();
-    drop(ask);
-    let out = engine.wait_with_output().unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let listed = String::from_utf8(out.stdout).unwrap();
-    assert!(
-        listed.contains("Nova") && listed.contains(&id.to_string()),
-        "{listed}"
-    );
-    let log = lines(&home.path().join("data").join("diagnostics.jsonl"));
-    assert_eq!(log.len(), 1, "{log:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    for path in [config.join("config.toml"), data.join("models")] {
+        assert!(said.contains(&path.display().to_string()), "{said}");
+    }
+    assert_eq!(lines(&data.join("diagnostics.jsonl")).len(), 1, "{said}");
 }

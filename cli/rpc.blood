@@ -10,13 +10,12 @@ namespace clanka.rpc
 // A companion is opened for each request and closed after it: opening takes
 // milliseconds, and what another process did meanwhile, to its soul.md, its
 // vectors or its whole database, is then simply how things are.
-//
-// Methods that don't run here yet are passed on to `clanka-engine rpc`.
 
 /// Requests that run at once; more wait their turn. The slow ones wait on a
 /// model or a download, not on this machine.
 const WORKERS: u64 = 16
 
+const NO_METHOD: i64 = -32601
 const INTERNAL: i64 = -32603
 const INVALID_PARAMS: i64 = -32602
 /// Cancelled before it changed anything (LSP's code).
@@ -348,7 +347,7 @@ pub fn answer(r: Asked) -> str needs { Desk } fails { Refusal, clanka.core.Error
             std.json.encode(clanka.wire.GatewayRestarted { restarted: did(try found.restart())? })
         }
         "tidy" => std.json.encode(tidied(r, r.of<clanka.wire.TidyOrder>()?)?)
-        _ => relayed(r)?
+        method => fail Refusal { code: NO_METHOD, message: "no method \"$method\"" }
     }
 }
 
@@ -651,47 +650,6 @@ priv fn reembed(r: Asked, companion: str) -> clanka.core.Reembedded needs { Desk
         r.progress("Embedding the memories of ${place.name}", at, total)
         !App.cancelled(r.id)
     }?
-}
-
-/// Has an engine of its own answer the request, and passes on its progress.
-priv fn relayed(r: Asked) -> str needs { App, std.sys.Fs, std.sys.Process } fails { Refusal } {
-    let program = try { clanka.engine.path()? } catch { e => fail internal(e.message) }
-    let cmd = std.sys.command(program)
-    std.sys.arg(mut cmd, "rpc")
-    let child = try { std.sys.spawn_io(cmd, std.sys.SpawnOptions { stderr: .Inherit, ..std.sys.SpawnOptions.piped() })? } catch { e => fail internal("starting $program: ${e.kind.message()}") }
-    let got = try hear(mut child, r)
-    child.close_stdin()
-    let _ = try std.sys.IoChild.wait(move child)
-    match got { .Ok(result) => result, .Err(e) => fail e }
-}
-
-priv fn hear(mut child: std.sys.IoChild, r: Asked) -> str needs { App } fails { Refusal } {
-    let ask = "{\"jsonrpc\":\"2.0\",\"id\":${r.id},\"method\":${std.json.encode(r.method)},\"params\":${r.params}}\n"
-    try { child.write_all(ask)? } catch { e => fail internal("asking clanka-engine: ${e.kind.message()}") }
-    let heard = std.bytes.Bytes.new()
-    let told = false
-    loop {
-        if heard.view_of().find_byte_opt('\n') is .Some(end) {
-            let text = heard.to_str_range(0, end) ?? fail internal("clanka-engine answered with invalid UTF-8")
-            heard.consume(end + 1)
-            let line = try { std.json.decode<clanka.wire.Line>(text)? } catch { bad => fail internal("clanka-engine answered what this clanka can't read (${bad.format()})") }
-            if line.params is .Some(_) {
-                App.send(text)
-                continue
-            }
-            if line.error is .Some(e) { fail Refusal { code: e.code, message: e.message.clone() } }
-            return line.result
-        }
-        if !told && App.cancelled(r.id) {
-            told = true
-            let _ = try child.write_all("{\"jsonrpc\":\"2.0\",\"method\":\"$$/cancelRequest\",\"params\":{\"id\":${r.id}}}\n")
-        }
-        let got = try { child.read_stdout_within(mut heard, 100_000_000)? } catch {
-            std.sys.IoError { kind: .TimedOut, .. } => continue
-            e => fail internal("reading from clanka-engine: ${e.kind.message()}")
-        }
-        if got == 0 { fail internal("clanka-engine stopped before it answered") }
-    }
 }
 
 /// Answers requests until there are no more.

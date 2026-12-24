@@ -54,8 +54,6 @@ macro_rules! methods {
                 type Result = $result;
             }
         )+
-        /// Every method's name, in the order they are declared.
-        pub const METHODS: &[&str] = &[$($wire),+];
     };
 }
 

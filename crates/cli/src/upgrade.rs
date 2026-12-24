@@ -99,12 +99,55 @@ fn install(tag: &str, target: &str, staging: &Path, exe: &Path) -> Result<bool> 
         bail!("the SHA256SUMS of {tag} lists no {name}");
     };
     let archive = staging.join(&name);
-    crate::download(&format!("{base}/{name}"), &archive, sha256)?;
+    download(&format!("{base}/{name}"), &archive, sha256)?;
     status::quiet();
     let files = staging.join("release");
     std::fs::create_dir(&files)?;
     unpack(&archive, &files)?;
     place(&files, exe, &Places::here()?)
+}
+
+/// Downloads `url` to `path` and keeps it only if its SHA-256 is `sha256`.
+fn download(url: &str, path: &Path, sha256: &str) -> Result<()> {
+    use std::io::{Read, Write};
+    clanka::ui::note(&format!("Downloading {url}"));
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    status::phase(&format!("Downloading {name}"));
+    let mut response = ureq::get(url).call().with_context(|| url.to_owned())?;
+    // 0 when the server doesn't say: then there is no percentage.
+    let size = response
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let mut body = response
+        .body_mut()
+        .with_config()
+        .limit(1024 * 1024 * 1024)
+        .reader();
+    // Written whole, checked and renamed, so a download that was
+    // interrupted or answered with something else never looks complete.
+    let partial = path.with_extension("part");
+    let mut file = std::fs::File::create(&partial)?;
+    let (mut chunk, mut read) = (vec![0; 64 * 1024], 0);
+    loop {
+        status::bytes(read, size);
+        let n = body.read(&mut chunk).with_context(|| url.to_owned())?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&chunk[..n])?;
+        read += n;
+    }
+    drop(file);
+    let found = clanka::setup::sha256_file(&partial)?;
+    if found != sha256 {
+        std::fs::remove_file(&partial)?;
+        anyhow::bail!("{url} is not the expected file: its SHA-256 is {found}, not {sha256}");
+    }
+    std::fs::rename(&partial, path)?;
+    Ok(())
 }
 
 /// Unpacks the `.tar.gz` at `archive` into `into`. On Windows `tar` is

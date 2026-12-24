@@ -12,13 +12,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-mod actions;
 mod debug;
 mod hermes;
-mod lore;
-mod rpc;
-mod soul;
-mod tidy;
 mod upgrade;
 mod when;
 
@@ -80,23 +75,6 @@ enum Command {
         budget: Option<usize>,
         #[arg(long, help = SESSION_TOKENS_HELP)]
         session_tokens: Option<usize>,
-    },
-    /// Serve this machine's companions to the clanka app, on stdin and stdout.
-    ///
-    /// The app starts it: as a child process for the companions on its own Mac, and as
-    /// `ssh <machine> clanka rpc` for those on another machine, so it needs nothing but SSH
-    /// and this binary there. It speaks JSON-RPC 2.0, one message per line, and runs until
-    /// stdin closes. Nothing listens on a port: whoever can run it can already run every
-    /// other clanka command as you. Not for typing at.
-    #[command(after_long_help = "Example, as the app runs it:\n  ssh oci-box clanka rpc")]
-    Rpc {
-        /// The command of the Blood `clanka` (cli/) this serves: the run is noted as that
-        /// command, once, and not as an `rpc`.
-        #[arg(long, hide = true, value_name = "COMMAND")]
-        cli: Option<String>,
-        /// Serve the companion of this soul.md alone, wherever the file is.
-        #[arg(long, hide = true, requires = "cli")]
-        soul: Option<PathBuf>,
     },
     /// Run companions on Hermes, a profile per companion.
     ///
@@ -187,17 +165,6 @@ enum Command {
     Debug {
         #[command(subcommand)]
         command: DebugCommand,
-    },
-    /// Do the chores a running host doesn't notice, for a scheduler. `clanka help tidy` is
-    /// cli/help.blood's.
-    Tidy {
-        /// Only this companion, and not the lore.
-        #[arg(help = SOUL_HELP)]
-        soul: Option<PathBuf>,
-        /// For cron or launchd: write queued lore lines and compact, nothing else; write
-        /// the report to tidy.log in the data directory and exit 0 whatever it found.
-        #[arg(long, required = true)]
-        unattended: bool,
     },
 }
 
@@ -300,7 +267,6 @@ impl Command {
     fn name(&self) -> &'static str {
         match self {
             Self::Mcp { .. } => "mcp",
-            Self::Rpc { .. } => "rpc",
             Self::Hermes { command } => match command {
                 HermesCommand::Profile { .. } => "hermes profile",
                 HermesCommand::Refresh { .. } => "hermes refresh",
@@ -316,7 +282,6 @@ impl Command {
             } => "diagnostics token",
             Self::Diagnostics { .. } => "diagnostics",
             Self::Debug { .. } => "debug status",
-            Self::Tidy { .. } => "tidy",
         }
     }
 }
@@ -436,18 +401,13 @@ fn main() -> ExitCode {
     if session.on_terminal() {
         stop_on_interrupt(session.clone());
     }
-    let served = match &cli.command {
-        Command::Rpc { cli, .. } => cli.clone().map(|command| &*command.leak()),
-        _ => None,
-    };
-    let name = served.unwrap_or_else(|| cli.command.name());
+    let name = cli.command.name();
     let started = std::time::Instant::now();
     let ran = run(cli.command);
     // Reading the log, or sending it, is not something to find in it.
     if !name.starts_with("diagnostics") {
         let (outcome, error) = match &ran {
-            Ok(true) => ("ok", None),
-            Ok(false) => ("found", None),
+            Ok(()) => ("ok", None),
             Err(error) => ("error", Some(error_code(error))),
         };
         log.record(
@@ -460,18 +420,10 @@ fn main() -> ExitCode {
             },
         );
     }
-    // The Blood `clanka` was told already, and says it.
-    if served.is_some() {
-        return ExitCode::SUCCESS;
-    }
     match ran {
-        Ok(true) => {
+        Ok(()) => {
             session.close(Outcome::Done);
             ExitCode::SUCCESS
-        }
-        Ok(false) => {
-            session.close(Outcome::Error(String::new()));
-            ExitCode::FAILURE
         }
         Err(error) => {
             let why = format!("{error:#}");
@@ -501,16 +453,9 @@ fn stop_on_interrupt(session: status::Session) {
     });
 }
 
-/// Runs the command. `false` is one that worked and found something wrong: its
-/// report is already printed and the exit status says the rest.
-fn run(command: Command) -> Result<bool> {
+fn run(command: Command) -> Result<()> {
     let paths = Paths::get()?;
     match command {
-        Command::Tidy { soul, .. } => {
-            return tidy::run(&paths, soul);
-        }
-        Command::Rpc { cli: None, .. } => rpc::serve(paths),
-        Command::Rpc { soul, .. } => return rpc::serve_command(paths, soul),
         Command::Hermes {
             command:
                 HermesCommand::Profile {
@@ -590,8 +535,7 @@ fn run(command: Command) -> Result<bool> {
             let out = clanka::ui::Above(std::io::stdout().lock());
             debug::status(&session, sample, end, delay, out)
         }
-    }?;
-    Ok(true)
+    }
 }
 
 /// Two handles to one companion on the same model: one for the hot path and
@@ -754,93 +698,10 @@ fn send_quietly(paths: &Paths, config: &Config) {
     }
 }
 
-/// Downloads `url` to `path` and keeps it only if its SHA-256 is `sha256`.
-fn download(url: &str, path: &Path, sha256: &str) -> Result<()> {
-    announced(url, path, sha256, &mut |read, size| {
-        status::bytes(read, size);
-        true
-    })
-}
-
-/// [`actions::fetch`], said in the terminal.
-fn announced(
-    url: &str,
-    path: &Path,
-    sha256: &str,
-    progress: &mut dyn FnMut(usize, usize) -> bool,
-) -> Result<()> {
-    clanka::ui::note(&format!("Downloading {url}"));
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    status::phase(&format!("Downloading {name}"));
-    actions::fetch(url, path, sha256, progress)
-}
-
 #[cfg(test)]
 mod tests {
     use clap::Parser;
     use clap::error::ErrorKind;
-
-    /// The commands the app runs too, each as the `clanka rpc` method that does
-    /// what it does. Those of the Blood `clanka` are not here: it has no way to
-    /// do anything but over such a method.
-    const IN_THE_APP: &[(&str, &str)] = &[("tidy", "tidy")];
-
-    /// The commands that stay in the terminal, with everything under them.
-    const CLI_ONLY: &[&str] = &["mcp", "debug", "diagnostics", "rpc"];
-
-    /// The commands a later release brings to the app, with that release.
-    /// Each leaves this list for `IN_THE_APP` with its rpc method.
-    const LATER: &[(&str, u8)] = &[("upgrade", 4), ("hermes profile", 5), ("hermes refresh", 5)];
-
-    /// Every command that runs something, as `parent child`.
-    fn leaves(command: &clap::Command, prefix: &str, into: &mut Vec<String>) {
-        let mut children = command
-            .get_subcommands()
-            .filter(|c| c.get_name() != "help")
-            .peekable();
-        if children.peek().is_none() {
-            into.push(prefix.to_owned());
-        }
-        for child in children {
-            let name = match prefix {
-                "" => child.get_name().to_owned(),
-                _ => format!("{prefix} {}", child.get_name()),
-            };
-            leaves(child, &name, into);
-        }
-    }
-
-    #[test]
-    fn every_command_is_in_the_app_or_says_why_not() {
-        use clap::CommandFactory;
-        let mut commands = Vec::new();
-        leaves(&super::Cli::command(), "", &mut commands);
-        let under =
-            |command: &str, list: &str| command == list || command.starts_with(&format!("{list} "));
-        for command in &commands {
-            let homes = [
-                IN_THE_APP.iter().any(|(c, _)| c == command),
-                CLI_ONLY.iter().any(|c| under(command, c)),
-                LATER.iter().any(|(c, _)| under(command, c)),
-            ];
-            assert_eq!(
-                homes.iter().filter(|h| **h).count(),
-                1,
-                "`clanka {command}` needs a `clanka rpc` method in IN_THE_APP, or a place in \
-                 CLI_ONLY or LATER, and only one"
-            );
-        }
-        for (command, method) in IN_THE_APP {
-            assert!(
-                commands.contains(&command.to_string()),
-                "no `clanka {command}`"
-            );
-            assert!(
-                clanka_protocol::METHODS.contains(method),
-                "`clanka {command}` has no `clanka rpc` method {method}"
-            );
-        }
-    }
 
     #[test]
     fn a_trailing_help_explains_every_command() {
@@ -850,7 +711,6 @@ mod tests {
         };
         for line in [
             "clanka mcp help",
-            "clanka rpc help",
             "clanka upgrade help",
             "clanka diagnostics help",
             "clanka hermes help",
@@ -859,11 +719,6 @@ mod tests {
             let err = parse(line).expect_err(line);
             assert_eq!(err.kind(), ErrorKind::DisplayHelp, "{line}");
         }
-        assert!(parse("clanka tidy --unattended").is_ok());
-        assert!(
-            parse("clanka tidy").is_err(),
-            "the engine tidies only for a scheduler"
-        );
         assert!(parse("clanka diagnostics --since 2d --json").is_ok());
         assert!(parse("clanka diagnostics send").is_ok());
         assert!(parse("clanka diagnostics token --clear").is_ok());

@@ -1,4 +1,4 @@
-//! Times as the command line writes and reads them.
+//! Times as the command line reads them.
 
 use anyhow::{Context, Result, bail};
 use clanka_core::context::date;
@@ -12,18 +12,6 @@ const SECOND: i64 = 1000;
 const MINUTE: i64 = 60 * SECOND;
 const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
-
-/// A timestamp as the log prints it and `when` reads it back: UTC, to the second.
-pub fn date_time(ms: i64) -> String {
-    let of_day = ms.rem_euclid(DAY);
-    format!(
-        "{}T{:02}:{:02}:{:02}",
-        date(ms),
-        of_day / HOUR,
-        of_day % HOUR / MINUTE,
-        of_day % MINUTE / SECOND
-    )
-}
 
 /// Milliseconds since the epoch for a `WHEN` argument: `45m`, `6h` or `2d`
 /// before `now`, or a UTC date with an optional time.
@@ -95,10 +83,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_time_the_log_prints_reads_back_as_itself() {
+    fn a_time_is_a_date_or_so_long_ago() {
         let now = 1_794_268_800_000 + 14 * HOUR + 30 * MINUTE + 5 * SECOND + 123;
-        assert_eq!(date_time(now), "2026-11-10T14:30:05");
-        assert_eq!(when(&date_time(now), 0).unwrap(), now - 123);
+        assert_eq!(when("2026-11-10T14:30:05", 0).unwrap(), now - 123);
         assert_eq!(when("2026-11-10", 0).unwrap(), 1_794_268_800_000);
         assert_eq!(
             when("2026-11-10 14:30", 0).unwrap(),

@@ -1,39 +1,14 @@
 namespace clanka.wire
 
 // The messages of `clanka rpc`, as crates/protocol/src/model.rs has them: what
-// `clanka-engine rpc` answers a command, without the fields no command prints,
-// and what `clanka rpc` itself takes from the app and answers it with. The app
-// refuses a field it doesn't know. Those that are the engine's own types are
-// not here. Raise PROTOCOL with that crate's.
+// it takes from the app and answers it with. The app refuses a field it doesn't
+// know. Those that are types of `clanka.core` are not here. Raise PROTOCOL with that crate's.
 
 pub const PROTOCOL: u32 = 4
-
-@derive(std.Json)
-pub struct Greeting { pub protocol: u32, pub clanka: str }
 
 /// `hello`, answered.
 @derive(std.Json)
 pub struct Hello { pub protocol: u32, pub clanka: str, pub os: str, pub arch: str, pub hermes: bool }
-
-@derive(std.Json)
-pub struct RpcError { pub code: i64, pub message: str }
-
-@derive(std.Json)
-pub struct Progress {
-    pub message: str
-    pub done: Option<u64> = .None
-    pub total: Option<u64> = .None
-}
-
-/// One line from the engine: an answer, or progress about the request.
-@derive(std.Json)
-pub struct Line {
-    pub method: Option<str> = .None
-    @std.Json(raw: true)
-    pub result: str = "null"
-    pub error: Option<RpcError> = .None
-    pub params: Option<Progress> = .None
-}
 
 @derive(std.Json)
 pub struct Listed {

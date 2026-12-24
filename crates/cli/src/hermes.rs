@@ -719,18 +719,6 @@ fn is_nightshade(dir: &Path) -> bool {
         .is_ok_and(|soul| soul.lines().next() == Some("# Nightshade"))
 }
 
-/// Whether the clanka plugin is installed for Hermes on this machine: the
-/// extension under the root's `plugins/clanka`, where `hermes/install.sh`
-/// puts it and every profile copies it from.
-pub fn plugin_installed() -> bool {
-    home().is_ok_and(|home| {
-        home.join("plugins")
-            .join("clanka")
-            .join(EXTENSION)
-            .is_file()
-    })
-}
-
 /// The running `hermes-gateway*` and `hermes-serve*` systemd user units, the
 /// backend included since it loads the plugin too. None where systemd does
 /// not run them.
@@ -756,18 +744,14 @@ fn gateway_units() -> Vec<String> {
 /// Under systemd, the units themselves: `hermes gateway restart` there also
 /// rewrites the unit file, which a unit Hermes did not install, such as Home
 /// Manager's, must be spared. Anywhere else, launchd included, `hermes
-/// gateway restart`, with `asked_first` its `--yes --detach`: it then cuts
-/// live sessions without asking and starts the gateway in the background.
-fn restart_command(home: &Path, asked_first: bool) -> (Command, Vec<String>) {
+/// gateway restart`.
+fn restart_command(home: &Path) -> (Command, Vec<String>) {
     let units = gateway_units();
     if units.is_empty() {
         let mut command = Command::new(program());
         command
             .args(["gateway", "restart"])
             .env("HERMES_HOME", home);
-        if asked_first {
-            command.args(["--yes", "--detach"]);
-        }
         return (command, vec!["hermes gateway".to_owned()]);
     }
     let mut command = Command::new("systemctl");
@@ -778,7 +762,7 @@ fn restart_command(home: &Path, asked_first: bool) -> (Command, Vec<String>) {
 /// `clanka hermes refresh`'s restart: on the terminal, where `hermes gateway
 /// restart` asks first while a session is live.
 fn restart_gateway(home: &Path) -> Result<()> {
-    let (mut command, restarting) = restart_command(home, false);
+    let (mut command, restarting) = restart_command(home);
     status::phase("Restarting the gateway");
     // `hermes gateway restart` has the terminal, and may ask before it goes on.
     status::quiet();
@@ -788,28 +772,6 @@ fn restart_gateway(home: &Path) -> Result<()> {
         bail!("the gateway was not restarted ({status}); it still runs the old build");
     }
     Ok(())
-}
-
-/// `clanka hermes restart` and `hermes.restart`: restarts what has the plugin
-/// loaded, already asked for, so no terminal is needed and nothing is
-/// printed; a live session is cut. Answers what it restarted, or Hermes's
-/// own words on why it did not.
-pub fn restart() -> Result<Vec<String>> {
-    let (mut command, restarted) = restart_command(&home()?, true);
-    let output = command
-        .stdin(Stdio::null())
-        .output()
-        .context("restarting the gateway; is hermes on PATH?")?;
-    if !output.status.success() {
-        bail!(
-            "{} was not restarted ({}):\n{}{}",
-            restarted.join(" and "),
-            output.status,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-    Ok(restarted)
 }
 
 #[cfg(test)]

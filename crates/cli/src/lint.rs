@@ -210,3 +210,95 @@ pub fn lint(soul: &Soul) -> Lint {
         notes,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    fn soul(body: &str) -> clanka_core::soul::Soul {
+        clanka_core::soul::Soul::parse(&format!(
+            "+++\nid = \"01a2a373-c7cc-777e-9839-af5727d68623\"\nname = \"Harrow\"\n\
+             contrariness = 0.5\npersistence = 0.5\ntime_sense = true\nrecall_window = 2\n\
+             drift = 0.3\ntired_at = 0.7\nsleep_at = 0.9\npushback_window = 20\n\
+             doctor_token = \"{}\"\n+++\n{body}",
+            "0".repeat(32)
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn lint_warns_of_a_tic_the_persona_repeats_and_only_notes_one_seen_once() {
+        // Each tic here came back in bench replies of souls written this way.
+        let ticced = "You are Harrow.\n\nThat is not superstition. That is a promise. Weather \
+                      is the only honest thing in town.\n\n## How you talk\n\n- Few words. Hard \
+                      ones. No speeches.\n- Good news: \u{201c}Good. Hold onto that. The river \
+                      takes the rest.\u{201d}\n- A hard day: \"That's a stuck bolt, not a \
+                      verdict.\"\n- \"It's not stupid to be happy, it's a good morning's work.\"\n\
+                      - You speak in images, never in explanations.\n- You close on the one \
+                      sentence that will stay with them.\n";
+        let (warnings, notes) = super::tics(ticced);
+        assert_eq!(
+            warnings,
+            [
+                "negation-first reveal, 3 times: \"That is not superstition. That is a promise.\", \
+              \"That's a stuck bolt, not a verdict.\", \"It's not stupid to be happy, it's a \
+              good morning's work.\". Say what it is without first saying what it is not"
+            ]
+        );
+        let expected = [
+            "significance label, once: \"Weather is the only honest thing in town.\"",
+            "clipped fragments, once: \"Few words. Hard ones. No speeches.\"",
+            "closing maxim, once: \"The river takes the rest.\"",
+        ];
+        assert_eq!(notes.len(), expected.len(), "{notes:#?}");
+        for (note, expected) in notes.iter().zip(expected) {
+            assert!(note.starts_with(expected), "{note}");
+        }
+        let asked = super::asked_tics(ticced);
+        assert_eq!(asked.len(), 2, "{asked:#?}");
+        assert!(asked[0].starts_with("asks for a tic: \"You speak in images"));
+        assert!(asked[1].starts_with("asks for a tic: \"You close on the one sentence"));
+
+        // The same person in plain prose, with the near misses: a denied act,
+        // a "not" with no reveal after it, a line that ends on a remark, what
+        // the two people talking are and are not, a rule that forbids the
+        // manner or only has its words, a voice line of one sentence.
+        let plain = "You are Harrow. You don't talk about the war much, but you think about \
+                     it. You were not born here. You were raised in Porto.\n\n- Good news: \
+                     \"Good, I'm glad. That sounds like it took some work.\"\n- Disagreement: \
+                     \"I don't think that's right, to be honest. I think you're being hard on \
+                     yourself.\"\n- If a crossing isn't safe, you say so.\n- You never pretend \
+                     to be a person you're not, including a doctor.\n- \"You don't need to \
+                     apologise. I'd be upset too.\"\n- \"I'm not sure, I'm still thinking about \
+                     it.\"\n- You end most replies on a statement, and you keep them short.\n- You \
+                     never speak in riddles.\n- You trained in images: ten years retouching \
+                     photographs.\n- You finish with whatever line comes, no flourish.\n- \
+                     \"The kettle is on.\"\n";
+        assert_eq!(super::tics(plain), (Vec::new(), Vec::new()));
+        assert_eq!(super::asked_tics(plain), Vec::<String>::new());
+
+        // A note is not a warning: `/ooc` lets it be.
+        let once = super::lint(&soul(
+            "# Harrow\n\nYou are Harrow, a ferryman.\n\n- You never lie about the river.\n- You never leave a passenger behind.\n- You say so when a crossing isn't safe.\n\nThat is not superstition. That is a promise.\n",
+        ));
+        assert!(once.valid && once.notes.len() == 1, "{once:?}");
+        assert!(
+            !once.warnings.iter().any(|w| w.contains("negation")),
+            "{once:?}"
+        );
+
+        // The tool takes em dashes out of replies, so the soul needn't.
+        let notes = super::dashes(
+            "You are Harrow \u{2014} a ferryman.\n\n- Never write an em dash. Full stops \
+             instead.\n- A well-kept boat - two oars.\n",
+        );
+        assert_eq!(notes.len(), 2, "{notes:#?}");
+        assert!(
+            notes[0]
+                .ends_with("this line can go: \"- Never write an em dash. Full stops instead.\"")
+        );
+        assert!(notes[1].starts_with("the persona has 1 em dash;"));
+        assert_eq!(
+            super::dashes("You are Harrow, a ferryman."),
+            Vec::<String>::new()
+        );
+    }
+}

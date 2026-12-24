@@ -58,6 +58,7 @@ test "each line is answered once, by the ID it had, and stdout holds nothing els
             assert ask(dir, "overview", "")?.contains("\"code\":-32001,\"message\":\"Nova has never been opened")
             assert !(std.sys.Fs.exists("$dir/data/$NOVA.db") ?? true)
             assert served(dir, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"overview\",\"params\":{\"companion\":\"nobody\"}}")?[0].contains("\"code\":-32602")
+            assert ask(dir, "soul.sing", "")?.contains("\"code\":-32601,\"message\":\"no method \\\"soul.sing\\\"\"")
         }?
     }
 }
@@ -477,5 +478,109 @@ test "a cancelled request changes nothing, and a rebuild stops partway with the 
             App.cancel("5")
             assert !App.cancelled("5")
         }?
+    }
+}
+
+/// The commands the app runs too, each with the method that does it. With
+/// `LATER` and `CLI_ONLY`, .github/projections/app-parity/extract.py reads it.
+const IN_THE_APP: [(str, str); 41] = [
+    ("list", "list")
+    ("memories", "memories")
+    ("recall", "recall")
+    ("doctor log", "doctor.log")
+    ("doctor check-facts", "doctor.check_facts")
+    ("doctor freeze", "doctor.freeze")
+    ("doctor unfreeze", "doctor.unfreeze")
+    ("doctor end-session", "doctor.end_session")
+    ("doctor rollback", "doctor.rollback")
+    ("doctor delete", "doctor.delete")
+    ("doctor reinterpret", "doctor.reinterpret")
+    ("doctor reembed", "doctor.reembed")
+    ("doctor snapshot", "doctor.snapshot")
+    ("doctor snapshots", "doctor.snapshots")
+    ("doctor delete-snapshot", "doctor.snapshot_remove")
+    ("doctor restore", "doctor.restore")
+    ("hermes restart", "hermes.restart")
+    ("soul lint", "soul.lint")
+    ("soul guide", "soul.guide")
+    ("soul draft", "soul.draft")
+    ("soul persona", "soul.persona")
+    ("soul continue", "soul.continue")
+    ("soul update", "soul.update")
+    ("soul fork", "soul.fork")
+    ("lore new", "lore.new")
+    ("lore edit", "lore.set")
+    ("lore set", "lore.set")
+    ("lore list", "lore.list")
+    ("lore show", "lore.show")
+    ("lore lint", "lore.lint")
+    ("lore notes", "lore.notes")
+    ("lore forget", "lore.forget")
+    ("lore strike", "lore.strike")
+    ("lore redigest", "lore.redigest")
+    ("init", "init")
+    ("embedding", "embedding.download")
+    ("import", "import")
+    ("export", "export")
+    ("tidy", "tidy")
+    ("tics", "tics")
+    ("eval", "eval")
+]
+
+/// The commands a later release brings to the app, with that release.
+const LATER: [(str, u64); 3] = [("upgrade", 4), ("hermes profile", 5), ("hermes refresh", 5)]
+
+/// The commands that stay in the terminal, with everything under them.
+/// `doctor delete-all` is too easy to do by accident from a window.
+const CLI_ONLY: [str; 6] = ["chat", "mcp", "debug", "diagnostics", "rpc", "doctor delete-all"]
+
+/// The commands the help of `command` lists, as they are typed.
+priv fn listed(command: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let text = clanka.help.of(command) ?? ""
+    let from = text.find("\nCommands:\n") ?? return out
+    let after = text[from + 11..].clone()
+    for line in after.split("\n") {
+        if line.is_empty() { break }
+        // A longer explanation goes on further in.
+        if !line.starts_with("  ") || line.starts_with("   ") { continue }
+        let word = line[2..2 + (line[2..].find(" ") ?? line.len() - 2)].clone()
+        if word != "help" { out.push(if command.is_empty() { word } else { "$command $word" }) }
+    }
+    out
+}
+
+test "every command is in the app or says why not, and every method of the protocol is answered" {
+    let commands: Vec<str> = []
+    for command in listed("") {
+        let under = listed(command)
+        if under.is_empty() { commands.push(command.clone()) } else { for c in under { commands.push(c.clone()) } }
+    }
+    assert commands.len() > 40
+    for c in commands {
+        let homes: u64 = 0
+        for (name, _) in IN_THE_APP { if name == c { homes += 1 } }
+        for (name, _) in LATER { if name == c { homes += 1 } }
+        for name in CLI_ONLY { if name == c { homes += 1 } }
+        assert "$c $homes" == "$c 1"
+    }
+    provide { Machine } {
+        // Cancelled already, so nothing is done.
+        provide { App.Late(0) } {
+            std.test.with_temp_dir("clanka") { dir =>
+                settle_in(dir, "Honest.")?
+                let methods: Vec<str> = []
+                let protocol = std.sys.Fs.read_text("../crates/protocol/src/lib.rs")?
+                for line in protocol.split("\n") {
+                    let from = line.find(" = \"") ?? continue
+                    if !line.contains(") -> ") || !line.ends_with(";") { continue }
+                    let rest = line[from + 4..].clone()
+                    methods.push(rest[..rest.find("\"") ?? 0].clone())
+                }
+                assert methods.len() == 51
+                for (_, method) in IN_THE_APP { assert methods.contains(method) }
+                for method in methods { assert "$method ${code_of(dir, method, "") == NO_METHOD}" == "$method false" }
+            }?
+        }
     }
 }

@@ -70,7 +70,7 @@ Nothing else in `tidy` strikes. Without it, each repeat is listed with the
 
 ### `--unattended`
 
-For a scheduler such as cron, launchd or Windows's Task Scheduler. It does only
+For a scheduler such as cron or launchd. It does only
 the chores a running host doesn't notice: it writes queued lore lines and
 compacts databases. It never rebuilds vectors, because a host still on the old
 embedding model fails every turn until it restarts, so run
@@ -91,11 +91,6 @@ clanka installs, so a bare `clanka` is not found. `which clanka` prints it.
 
 Read the last report with `cat ~/.local/share/clanka/tidy.log` on Linux, or
 `~/Library/Application Support/clanka/tidy.log` on macOS.
-
-On Windows, make a Task Scheduler task that runs `clanka.exe` by its full
-path (`%LOCALAPPDATA%\clanka\bin\clanka.exe` where the installer puts it)
-with the argument `tidy --unattended`. The report is in
-`%LOCALAPPDATA%\clanka\data\tidy.log`.
 
 ## A snapshot first
 

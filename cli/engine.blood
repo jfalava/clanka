@@ -1,12 +1,11 @@
 namespace clanka.engine
 
-// `clanka-engine rpc`: the memory engine, which the clanka app speaks to as
-// well. A command starts one, asks it a few things and lets it go.
+// `clanka-engine`, the Rust binary beside clanka, which runs a few commands
+// whole, and how a command of either says that it failed.
 
 /// Why a command failed, as a person reads it.
 pub struct Failed {
     pub message: str
-    pub interrupted: bool = false
     /// Nothing went wrong: it isn't done as things are, and nothing changed.
     pub refused: bool = false
 }
@@ -24,127 +23,6 @@ pub fn path() -> str needs { std.sys.Fs, std.sys.Process } fails { Failed } {
         fail failed("clanka-engine is not beside $own; install clanka again (hermes/install.sh)")
     }
     beside
-}
-
-/// One running engine. Holds a process, so it is closed on every way out.
-pub linear struct Link {
-    child: std.sys.IoChild
-    signals: std.sys.SignalWatcher
-    heard: std.bytes.Bytes
-    asked: u64
-}
-
-priv fn io(what: str, e: std.sys.IoError) -> Failed { failed("$what: ${e.kind.message()}") }
-
-/// The command `args` name, as clanka's diagnostics log has it: `doctor log`.
-pub fn command_name(args: Vec<str>) -> str {
-    if args.is_empty() { return "" }
-    match args[0] {
-        "soul" | "doctor" | "hermes" | "lore" if args.len() > 1 => "${args[0]} ${args[1]}"
-        _ => args[0].clone()
-    }
-}
-
-/// Starts the engine, for the companion of the soul.md `soul` or, with none,
-/// for the whole machine.
-pub fn open(soul: str) -> Link needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals } fails { Failed } {
-    let program = path()?
-    let cmd = std.sys.command(program)
-    std.sys.arg(mut cmd, "rpc")
-    std.sys.arg(mut cmd, "--cli=${command_name(std.os.args())}")
-    if !soul.is_empty() { std.sys.arg(mut cmd, "--soul=$soul") }
-    let options = std.sys.SpawnOptions { stderr: .Inherit, ..std.sys.SpawnOptions.piped() }
-    let signals = try { std.sys.Signals.open([.Int])? } catch { e => fail io("watching for Ctrl-C", e) }
-    let child = try { std.sys.spawn_io(cmd, options)? } catch {
-        e => {
-            let _ = try std.sys.Signals.close(move signals)
-            fail io("starting $program", e)
-        }
-    }
-    Link { child, signals, heard: std.bytes.Bytes.new(), asked: 0 }
-}
-
-pub fn Link.close(move link: Link) needs { std.sys.Process, std.sys.Signals } {
-    let Link { child, signals, .. } = move link
-    child.close_stdin()
-    let _ = try std.sys.IoChild.wait(move child)
-    let _ = try std.sys.Signals.close(move signals)
-}
-
-const TICK: u64 = 100_000_000
-/// How long an answer takes before the wait is worth showing.
-const PATIENCE: u64 = 300_000_000
-
-/// The next line the engine sends, waiting with the live row up.
-priv fn Link.line(mut link: Link, mut t: clanka.term.Term, since: u64) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { Failed } {
-    loop {
-        if link.heard.view_of().find_byte_opt('\n') is .Some(end) {
-            let line = try { link.heard.to_str_range(0, end)? } catch {
-                std.Malformed { .. } => fail failed("clanka-engine answered with invalid UTF-8")
-            }
-            link.heard.consume(end + 1)
-            return line
-        }
-        let stop = try { std.sys.Signals.try_recv(link.signals)? } catch { _ => .None }
-        if stop is .Some(_) {
-            // SQLite undoes a write that was cut short, as on any crash.
-            let _ = try std.sys.Process.kill(link.child.pid().to_u64(), 9)
-            fail Failed { message: "interrupted", interrupted: true }
-        }
-        let got = try { link.child.read_stdout_within(mut link.heard, TICK)? } catch {
-            std.sys.IoError { kind: .TimedOut, .. } => {
-                if std.sys.Clock.now() - since > PATIENCE { t.tick() }
-                continue
-            }
-            e => fail io("reading from clanka-engine", e)
-        }
-        if got == 0 { fail failed("clanka-engine stopped before it answered") }
-    }
-}
-
-/// Asks the engine `method` and waits for its answer. `params` is a JSON object.
-pub fn Link.ask<T: std.Json>(mut link: Link, mut t: clanka.term.Term, method: str, params: str) -> T needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { Failed } {
-    link.asked += 1
-    let request = "{\"jsonrpc\":\"2.0\",\"id\":${link.asked},\"method\":\"$method\",\"params\":$params}\n"
-    try { link.child.write_all(request)? } catch { e => fail io("asking clanka-engine", e) }
-    let since = std.sys.Clock.now()
-    let said = ""
-    loop {
-        let text = link.line(mut t, since)?
-        let line = try { std.json.decode<clanka.wire.Line>(text)? } catch {
-            bad => fail failed("clanka-engine answered what this clanka can't read (${bad.format()}); install clanka again")
-        }
-        if line.params is .Some(p) {
-            let bytes = p.message.starts_with("Downloading ")
-            if p.message != said && (bytes || p.message.starts_with("Round ")) { t.note(p.message) }
-            said = p.message.clone()
-            // "Opening Nova" and the like answer at once and stay unsaid.
-            if p.total is .Some(_) || std.sys.Clock.now() - since > PATIENCE {
-                t.working(p.message, p.done ?? 0, p.total ?? 0, bytes)
-            }
-            continue
-        }
-        t.quiet()
-        if line.error is .Some(e) { fail failed(e.message) }
-        return try { std.json.decode<T>(line.result)? } catch {
-            bad => fail failed("clanka-engine's answer to $method is not the one this clanka knows (${bad.format()}); install clanka again")
-        }
-    }
-}
-
-/// Tells the engine that the command worked and found something wrong, which
-/// it notes in the diagnostics log. Returns whether all was `well`.
-pub fn Link.found(mut link: Link, well: bool) -> bool {
-    if !well { let _ = try link.child.write_all("{\"jsonrpc\":\"2.0\",\"method\":\"found\",\"params\":{}}\n") }
-    well
-}
-
-/// Refuses an engine of another protocol, such as one an upgrade left behind.
-pub fn Link.greet(mut link: Link, mut t: clanka.term.Term) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { Failed } {
-    let hello = link.ask<clanka.wire.Greeting>(mut t, "hello", "{}")?
-    if hello.protocol != clanka.wire.PROTOCOL {
-        fail failed("this clanka speaks protocol ${clanka.wire.PROTOCOL} and the clanka-engine beside it (${hello.clanka}) speaks ${hello.protocol}; install clanka again")
-    }
 }
 
 /// Runs the engine in this process's place with the arguments clanka got.
