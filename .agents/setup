@@ -35,7 +35,7 @@ fi
 rustup override set "$rust_version"
 rustc --version
 
-# The TypeScript workspaces (admin, docs, iac, ingest). Bun's
+# The TypeScript workspaces (docs, iac). Bun's
 # version is the one in package.json's packageManager. `bun install` runs the
 # root `prepare`, which patches tsrs and oxlint with the Effect builds.
 bun_version=$(python3 -c 'import json; print(json.load(open("package.json"))["packageManager"].removeprefix("bun@"))')

@@ -39,10 +39,8 @@ export const workspaceFmt: OxfmtConfig = {
 export default defineConfig({
   ...fmtBase,
   ignorePatterns: [
-    "admin/**",
     "docs/**",
     "iac/**",
-    "ingest/**",
     "crates/**",
     ".cargo/**",
     "Cargo.toml",

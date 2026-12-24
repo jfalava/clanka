@@ -6,7 +6,6 @@ import { afterEach, expect, test } from "vitest";
 
 import { loadDeployConfig } from "../src/deploy-config";
 
-const AUD = "ab".repeat(32);
 const made: Array<string> = [];
 
 afterEach(() => {
@@ -25,12 +24,10 @@ const directory = (files: Record<string, string> = {}) => {
   return dir;
 };
 
-test("with no config a clone deploys the endpoint alone, on its workers.dev URL", () => {
+test("with no config a clone deploys the site on its workers.dev URL", () => {
   expect(loadDeployConfig({}, directory())).toEqual({
     name: "clanka",
     domain: undefined,
-    docs: false,
-    access: undefined,
     source: undefined,
   });
 });
@@ -40,16 +37,12 @@ test("clanka.deploy.json is found where Alchemy runs; CLANKA_DEPLOY_CONFIG wins 
     "clanka.deploy.json": JSON.stringify({ domain: "clanka.example.com" }),
     "other.json": JSON.stringify({
       name: "clanka-staging",
-      docs: true,
-      access: { teamDomain: "team.cloudflareaccess.com", aud: AUD },
     }),
   });
-  expect(loadDeployConfig({}, dir)).toMatchObject({ domain: "clanka.example.com", docs: false });
+  expect(loadDeployConfig({}, dir)).toMatchObject({ domain: "clanka.example.com" });
   expect(loadDeployConfig({ CLANKA_DEPLOY_CONFIG: "./other.json" }, dir)).toEqual({
     name: "clanka-staging",
     domain: undefined,
-    docs: true,
-    access: { teamDomain: "team.cloudflareaccess.com", aud: AUD },
     source: join(dir, "other.json"),
   });
 });
@@ -58,14 +51,10 @@ test("CLANKA_DEPLOY_CONFIG can hold the config itself, as Workers Builds sets it
   const dir = directory({ "clanka.deploy.json": JSON.stringify({ domain: "clanka.example.com" }) });
   const json = JSON.stringify({
     domain: "clanka.jfa.example",
-    docs: true,
-    access: { teamDomain: "team.cloudflareaccess.com", aud: AUD },
   });
   expect(loadDeployConfig({ CLANKA_DEPLOY_CONFIG: ` ${json}\n` }, dir)).toEqual({
     name: "clanka",
     domain: "clanka.jfa.example",
-    docs: true,
-    access: { teamDomain: "team.cloudflareaccess.com", aud: AUD },
     source: "CLANKA_DEPLOY_CONFIG",
   });
   for (const bad of ['{"domian": "clanka.example.com"}', "{"]) {
@@ -79,12 +68,9 @@ test("a named file that is missing, a typo or a malformed value is an error, not
   const dir = directory({
     "typo.json": JSON.stringify({ domian: "clanka.example.com" }),
     "name.json": JSON.stringify({ name: "Clanka Staging" }),
-    "team.json": JSON.stringify({
-      access: { teamDomain: "https://team.cloudflareaccess.com", aud: AUD },
-    }),
     "broken.json": "{",
   });
-  for (const name of ["missing.json", "typo.json", "name.json", "team.json", "broken.json"]) {
+  for (const name of ["missing.json", "typo.json", "name.json", "broken.json"]) {
     expect(() => loadDeployConfig({ CLANKA_DEPLOY_CONFIG: name }, dir)).toThrow(name);
   }
 });

@@ -1,6 +1,6 @@
 # clanka architecture
 
-clanka gives a chat companion long-term memory. A person writes the companion's persona in a soul.md. Before each reply, a host (Hermes Agent, an MCP client or `clanka chat`) asks clanka for the companion's context; after it, the host hands back the exchange. The companion then reflects on it, using the same model it chats with, and turns each finished conversation into memory while it sleeps. Everything a companion remembers lives in one SQLite database on the user's machine. Beside the Rust workspace, a Bun workspace deploys the documentation site and a diagnostics endpoint, which nothing in this repository sends to any more, to Cloudflare.
+clanka gives a chat companion long-term memory. A person writes the companion's persona in a soul.md. Before each reply, a host (Hermes Agent, an MCP client or `clanka chat`) asks clanka for the companion's context; after it, the host hands back the exchange. The companion then reflects on it, using the same model it chats with, and turns each finished conversation into memory while it sleeps. Everything a companion remembers lives in one SQLite database on the user's machine. Beside the Rust workspace, a Bun workspace deploys the documentation site to Cloudflare.
 
 ## Packages
 
@@ -22,9 +22,7 @@ crates/protocol ◄── crates/app    the macOS app (runs `clanka rpc` as a pr
 
 The Bun workspace is the root `package.json`. One Alchemy stack deploys all of it:
 
-- `iac`: `iac/alchemy.run.ts` is the stack; `iac/src/deploy-config.ts` reads the deploy config that decides a deployment's hostname, its Access application and whether it has the docs and the console. The stack also deploys the router, the only Worker with a hostname: the npm package `@jfalava/router`, with the route table in `iac/src/routes.ts`. It sends `/ingest` to `ingest`, `/admin` to `admin` and everything else to the docs, over service bindings.
-- `ingest`: `ingest/src/index.ts`, the diagnostics endpoint, for the clankas up to 0.15 that send to it. It checks the sender's token and keeps events in D1 (schema in `ingest/migrations/`).
-- `admin`: the telemetry console. `admin/src/worker.ts` serves the page (`admin/src/main.ts`) and its read API (`admin/src/api.ts`) after the Access check in `admin/src/server/access.ts`.
+- `iac`: `iac/alchemy.run.ts` is the stack; `iac/src/deploy-config.ts` reads the deploy config that decides a deployment's hostname and the names of its Workers. The stack also deploys the router, the only Worker with a hostname: the npm package `@jfalava/router`, with the route table in `iac/src/routes.ts`. It sends everything to the docs over a service binding.
 - `docs`: the Nimbus (Astro) site. The CLI pages in `docs/src/content/docs/cli/` mirror `clanka help`, `docs/src/content/docs/cli/rpc.mdx` documents the protocol, and `docs/src/pages/install.sh.ts` serves `hermes/install.sh`.
 
 ## One exchange through Hermes
@@ -43,7 +41,6 @@ The Bun workspace is the root `package.json`. One Alchemy stack deploys all of i
 - soul.md: written by the person. `clanka init` writes the template once and `clanka soul fork` changes its ID; the core only reads and hashes it.
 - Lore: one directory for every companion on the machine. The person writes each entry's Markdown; companions append to its ledger beside it (`cli/core/lore.blood`).
 - config.toml and the embedding model files: read by `cli/config.blood` and `cli/core/embed.blood`; `clanka init` and `clanka embedding` download the model.
-- The `clanka-diagnostics` D1 database: `ingest` writes it, `admin` only reads it.
 - The `clanka-router-blocklist` KV namespace: the countries and crawlers the router turns away. The owner edits it in the Cloudflare dashboard; the router only reads it, and no deploy writes to it.
 
 ## Entry points
@@ -63,5 +60,5 @@ The Bun workspace is the root `package.json`. One Alchemy stack deploys all of i
 - clanka writes a soul.md only when the user types `/ooc apply <n> soul … confirm`, keeping the old file beside it, and never runs git. It never writes the Markdown of a lore entry.
 - clanka keeps no log of what it does and sends nothing about it anywhere: the only hosts it reaches are the model config.toml names, Hugging Face for the embedding model, GitHub for an upgrade and, from the app, the machines you add over SSH.
 - The app opens no database; it only talks to `clanka rpc`, which listens on no port. Nothing in clanka opens a keychain.
-- `admin` never writes to D1, and only the router has a hostname.
+- Only the router has a hostname.
 - The Rust build reads nothing from the Bun workspace.
