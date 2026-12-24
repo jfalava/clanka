@@ -103,14 +103,14 @@ export const packages = [
   },
   {
     "name": "@effect/platform-bun",
-    "version": "4.2.0",
+    "version": "4.2.2",
     "license": "MIT",
     "licenseUrl": "https://github.com/Effect-TS/effect/blob/main/packages/platform/bun/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2023 Effectful Technologies Inc\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
   },
   {
     "name": "@effect/platform-node",
-    "version": "4.2.0",
+    "version": "4.2.2",
     "license": "MIT",
     "licenseUrl": "https://github.com/Effect-TS/effect/blob/main/packages/platform/node/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2023 Effectful Technologies Inc\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
@@ -208,7 +208,7 @@ export const packages = [
   },
   {
     "name": "effect",
-    "version": "4.2.0",
+    "version": "4.2.2",
     "license": "MIT",
     "licenseUrl": "https://github.com/Effect-TS/effect/blob/main/packages/effect/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2023 Effectful Technologies Inc\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
