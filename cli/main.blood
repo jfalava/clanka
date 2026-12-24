@@ -212,7 +212,7 @@ priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.ter
         .Import(dir) => clanka.moving.bring(mut t, dir)?
         .Recall { soul, query } => clanka.memory.recall(mut t, soul, query)?
         .Eval { soul, cases } => return clanka.eval.run(mut t, soul, cases)?
-        .Embedding => clanka.moving.embedding(mut t)?
+        .Embedding => clanka.embedding.run(mut t)?
         .Hermes(.Restart) => clanka.doctor.hermes_restart(mut t)?
         .Tidy { soul, apply, sleep, strike_repeats, .. } => return clanka.tidy.run(mut t, soul, apply, sleep, strike_repeats)?
         .Soul(command) => return run_soul(mut t, command)?
@@ -222,7 +222,7 @@ priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.ter
     true
 }
 
-priv fn run_soul(mut t: clanka.term.Term, command: Soul) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
+priv fn run_soul(mut t: clanka.term.Term, command: Soul) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.engine.Failed } {
     match command {
         .Lint { soul, json, strict } => return clanka.soul.lint(mut t, soul, json, strict)?
         .Guide => t.print(clanka.core.text.trim(clanka.guide.TEXT))

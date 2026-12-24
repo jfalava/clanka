@@ -1,18 +1,5 @@
 namespace clanka.moving
 
-/// The embedding model config.toml names, downloaded where it isn't here.
-pub fn fetched(mut t: clanka.term.Term) -> clanka.wire.ModelFetched needs { clanka.term.Machine } fails { clanka.engine.Failed } {
-    let link = clanka.engine.open("")?
-    defer clanka.engine.Link.close(move link)
-    link.greet(mut t)?
-    link.ask<clanka.wire.ModelFetched>(mut t, "embedding.download", "{}")?
-}
-
-pub fn embedding(mut t: clanka.term.Term) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
-    let got = fetched(mut t)?
-    t.print("The embedding model is ${got.model} in ${got.dir}.")
-}
-
 const SOUL: str = "soul.md"
 const MEMORY: str = "companion.db"
 

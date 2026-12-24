@@ -46,6 +46,8 @@ pub shareable service Screen {
     /// The step the chat is on, shown until something is written, and how far
     /// it is, of `total` when there is one.
     fn phase(label: str, done: u64, total: u64)
+    /// `phase`, of a download.
+    fn bytes(label: str, done: u64, total: u64)
     fn rest(state: str, label: str, why: str)
     /// What is remembered behind the chat; with no state, nothing is.
     fn behind(state: str, what: str)
@@ -86,6 +88,7 @@ pub layer Screen.Terminal(term: clanka.term.Term): Screen needs { std.sys.Clock,
     }
     fn write(text: str) { shown.with({ mut s => s.term.put(text) }) }
     fn phase(label: str, done: u64, total: u64) { shown.with({ mut s => s.term.working(label, done, total, false) }) }
+    fn bytes(label: str, done: u64, total: u64) { shown.with({ mut s => s.term.working(label, done, total, true) }) }
     fn rest(state: str, label: str, why: str) { shown.with({ mut s => s.term.rest(state, label, why) }) }
     fn behind(state: str, what: str) { shown.with({ mut s => s.term.beside("reflect", state, "Reflection", what) }) }
     fn tick() { shown.with({ mut s => s.term.draw(s.term.glyphs ?? .Unicode) }) }

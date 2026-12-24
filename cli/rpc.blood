@@ -339,6 +339,8 @@ pub fn answer(r: Asked) -> str needs { Desk } fails { Refusal, clanka.core.Error
             let cases = try { clanka.eval.cases(of.cases)? } catch { e => fail refused(e.message) }
             std.json.encode(on(r, of.companion, { mut c => evaluated(r, c, cases)? })?)
         }
+        "embedding.state" => std.json.encode(clanka.embedding.wanted()?.state())
+        "embedding.download" => std.json.encode(download(r)?)
         _ => relayed(r)?
     }
 }
@@ -461,11 +463,24 @@ priv fn written_by(client: clanka.llm.Client, r: Asked, of: clanka.wire.DraftOrd
 }
 
 /// Makes sure of the embedding model, which a new companion can't do without.
-priv fn embedder(r: Asked) needs { App, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refusal } {
-    // Unread, it could name another model than the one that is looked for.
-    try { let _ = clanka.config.load()? } catch { e => fail internal(e.message) }
-    if clanka.config.embedded(clanka.config.embedding()) { return }
-    let _ = relayed(Asked { id: r.id.clone(), method: "embedding.download", params: "{}" })?
+priv fn embedder(r: Asked) needs { Desk } fails { Refusal, clanka.core.Error } {
+    if !clanka.config.embedded(clanka.embedding.wanted()?.choice) { let _ = download(r)? }
+}
+
+/// Fetches the embedding model, with a word per whole percent of a file, or per
+/// MiB when its size is unknown.
+priv fn download(r: Asked) -> clanka.wire.ModelFetched needs { Desk } fails { Refusal, clanka.core.Error } {
+    r.check()?
+    let sent: (str, u64, u64) = ("", 0, 0)
+    clanka.embedding.wanted()?.fetch({ step =>
+        if App.cancelled(r.id) { return false }
+        let now = (step.said.clone(), step.total, if step.total > 0 { step.done * 100 / step.total } else { step.done >> 20 })
+        if now != sent {
+            sent = now
+            r.progress(step.said, step.done, step.total)
+        }
+        true
+    })?
 }
 
 priv fn contents(path: str) -> str needs { std.sys.Fs } fails { Refusal } {

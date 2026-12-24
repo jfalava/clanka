@@ -275,8 +275,10 @@ test "a draft becomes a companion once its last round is in, and a digest is the
         std.test.with_temp_dir("clanka") { dir =>
             settle_in(dir, "Honest.")?
             // Without an embedding model there is one to fetch first, and here
-            // nothing to fetch it.
-            assert asked_of_model(dir, [], "soul.draft", ",\"name\":\"Wren\",\"brief\":\"a pilot\",\"rounds\":0")?.0.contains("clanka-engine is not beside")
+            // nowhere to put it.
+            std.sys.Fs.write("$dir/data/models", std.bytes.of_str("in the way"))?
+            assert asked_of_model(dir, [], "soul.draft", ",\"name\":\"Wren\",\"brief\":\"a pilot\",\"rounds\":0")?.0.contains("embedder: making $dir/data/models/")
+            std.sys.Fs.remove("$dir/data/models")?
             std.sys.Fs.make_dir_all("$dir/data/models/${clanka.core.embed.Choice.English.id()}")?
             for name in ["model.onnx", "tokenizer.json"] { std.sys.Fs.write("$dir/data/models/${clanka.core.embed.Choice.English.id()}/$name", std.bytes.of_str("x"))? }
             let good = "# Wren\n\nYou are Wren, a ferry pilot.\n\n## Core values\n\n- You always tell the truth\n"
@@ -314,11 +316,18 @@ test "a companion is made from a body or the template, and nothing from a bad on
     provide { Machine } {
         std.test.with_temp_dir("clanka") { dir =>
             assert order(dir, "init", "{\"name\":\" \"}")?.contains("\"code\":-32002,\"message\":\"invalid soul: ")
-            assert order(dir, "init", "{\"name\":\"Wren\"}")?.contains("clanka-engine is not beside") && !(std.sys.Fs.exists("$dir/config/souls")?)
+            std.sys.Fs.make_dir_all("$dir/data")?
+            std.sys.Fs.write("$dir/data/models", std.bytes.of_str("in the way"))?
+            assert order(dir, "init", "{\"name\":\"Wren\"}")?.contains("embedder: making $dir/data/models/") && !(std.sys.Fs.exists("$dir/config/souls")?)
+            std.sys.Fs.remove("$dir/data/models")?
+            assert std.json.decode<clanka.wire.ModelState>(order(dir, "embedding.state", "{}")?)?.missing.len() == 5
             std.sys.Fs.make_dir_all("$dir/config")?
             std.sys.Fs.make_dir_all("$dir/data/models/${clanka.core.embed.Choice.English.id()}")?
             for name in ["model.onnx", "tokenizer.json"] { std.sys.Fs.write("$dir/data/models/${clanka.core.embed.Choice.English.id()}/$name", std.bytes.of_str("x"))? }
+            let state = std.json.decode<clanka.wire.ModelState>(order(dir, "embedding.state", "{}")?)?
+            assert state.setting == "english" && state.model == "all-MiniLM-L6-v2-q" && state.missing == ["config.json", "special_tokens_map.json", "tokenizer_config.json"]
             std.sys.Fs.write("$dir/config/config.toml", std.bytes.of_str("nope"))?
+            assert order(dir, "embedding.download", "{}")?.contains("\"code\":-32603,")
             assert order(dir, "init", "{\"name\":\"Wren\"}")?.contains("\"code\":-32603,") && !(std.sys.Fs.exists("$dir/config/souls")?)
             std.sys.Fs.write("$dir/config/config.toml", std.bytes.of_str(""))?
             let made = std.json.decode<clanka.wire.Created>(order(dir, "init", "{\"name\":\"Wren\",\"body\":\"# Wren\\n\\nA pilot.\"}")?)?

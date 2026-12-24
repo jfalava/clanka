@@ -124,14 +124,18 @@ pub fn delete_all(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machin
     }
 }
 
-pub fn reembed(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.engine.Failed } {
+pub fn reembed(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine, clanka.Memory, clanka.chat.Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
     let place = clanka.placed(soul)?
+    let who = clanka.done(try clanka.core.soul.load(soul))?
     let label = "Embedding the memories of ${place.name}"
-    let rebuilt = clanka.done(try clanka.core.reembed(place.data, clanka.done(try clanka.core.soul.load(soul))?) { at, total =>
-        t.working(label, at, total, false)
-        true
-    })?
-    t.quiet()
+    if t.err.marks { let _ = t.set() }
+    t.working(label, 0, 0, false)
+    let rebuilt = provide { clanka.chat.Screen.Terminal(t) } {
+        clanka.chat.watched({ => try clanka.core.reembed(place.data, who) { at, total =>
+            clanka.chat.Screen.phase(label, at, total)
+            true
+        } })?
+    }
     t.summary = "Rebuilt the vectors"
     t.success("Rebuilt the vectors of $soul with ${rebuilt.model}.")
     if rebuilt.changed {

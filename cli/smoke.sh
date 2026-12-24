@@ -105,7 +105,6 @@ answers() {
 }
 answers '"id":1,"result":{"protocol":' '{"jsonrpc":"2.0","id":1,"method":"hello"}'
 answers '"name":"Nova"' '{"jsonrpc":"2.0","id":1,"method":"list"}'
-# Passed on to the engine, as what has not moved is.
 answers '"setting":"english"' '{"jsonrpc":"2.0","id":1,"method":"embedding.state"}'
 # The engine runs what is still its own.
 says "tidy" diagnostics

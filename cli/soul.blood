@@ -95,18 +95,11 @@ pub fn fork(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine, cla
     t.success("Forked $soul: ${done.archived} is archived and read-only, and the soul.md now starts ${done.id} with no memories. Restart anything that has it open.")
 }
 
-/// Makes sure of the embedding model, which a new companion can't do without.
-priv fn embedder(mut t: clanka.term.Term) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
-    // Unread, it could name another model than the one that is looked for.
-    try { let _ = clanka.config.load()? } catch { e => fail clanka.engine.failed(e.message) }
-    if !clanka.config.embedded(clanka.config.embedding()) { let _ = clanka.moving.fetched(mut t)? }
-}
-
-pub fn init(mut t: clanka.term.Term, name: str, from: Option<str>) needs { clanka.term.Machine, clanka.core.Now, clanka.core.Seeds } fails { clanka.engine.Failed } {
+pub fn init(mut t: clanka.term.Term, name: str, from: Option<str>) needs { clanka.term.Machine, clanka.core.Now, clanka.core.Seeds, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.engine.Failed } {
     let body = if from is .Some(file) { if file == "-" { clanka.read_stdin()? } else { clanka.read_file(file)? } } else { template(name) }
     // Refused before anything is downloaded for it.
     let new = clanka.done(try made(name, body))?
-    embedder(mut t)?
+    clanka.embedding.sure(mut t)?
     let soul = clanka.done(try create(new))?
     t.summary = "Created $name"
     t.success("Created $name (${new.id}).")
@@ -114,7 +107,7 @@ pub fn init(mut t: clanka.term.Term, name: str, from: Option<str>) needs { clank
     t.print("Then try it: clanka chat $soul")
 }
 
-pub fn draft(mut t: clanka.term.Term, name: str, brief: str, rounds: u64, writer: Option<str>) needs { clanka.term.Machine, clanka.core.Now, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
+pub fn draft(mut t: clanka.term.Term, name: str, brief: str, rounds: u64, writer: Option<str>) needs { clanka.term.Machine, clanka.core.Now, clanka.core.Seeds, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.engine.Failed } {
     let config = try { clanka.config.load()? } catch { e => fail clanka.engine.failed(e.message) }
     let model = config.model_for("")
     if writer is .None && model is .None {
@@ -122,7 +115,7 @@ pub fn draft(mut t: clanka.term.Term, name: str, brief: str, rounds: u64, writer
     }
     // Before the first round: a draft that was paid for is never lost to a
     // failed download.
-    embedder(mut t)?
+    clanka.embedding.sure(mut t)?
     if t.err.marks { let _ = t.set() }
     t.working("Drafting $name", 0, 0, false)
     let shown = t.clone()

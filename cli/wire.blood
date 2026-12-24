@@ -385,7 +385,16 @@ pub struct TidySection { pub head: TidyHead, pub chores: Vec<Chore> }
 pub struct TidyReport { pub sections: Vec<TidySection>, pub left: u64 }
 
 @derive(std.Json)
-pub struct ModelFetched { pub model: str, pub dir: str }
+pub struct ModelFetched {
+    pub model: str
+    pub dir: str
+    /// The files fetched, by name; none when every one was already whole.
+    pub fetched: Vec<str>
+}
+
+/// The embedding model config.toml names, and its files that are not here.
+@derive(std.Json)
+pub struct ModelState { pub setting: str, pub model: str, pub dir: str, pub missing: Vec<str> }
 
 @derive(std.Json)
 pub struct GatewayRestarted { pub restarted: Vec<str> }
