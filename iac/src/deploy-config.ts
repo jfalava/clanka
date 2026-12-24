@@ -1,5 +1,6 @@
-// What a deployment of this stack is: the names of its Workers and database, and
-// its hostname. Everything lives in the deploying account, so a clone in another
+// What a deployment of this stack is: the names of its Workers and database,
+// its hostname, and the Cloudflare Access application in front of the telemetry
+// console. Everything lives in the deploying account, so a clone in another
 // account deploys its own copy; a second deployment in the same account needs a
 // `name` of its own, or it takes over the first one's Workers
 // and database.
@@ -16,6 +17,13 @@ import { resolve } from "node:path";
 
 import { Schema } from "effect";
 
+const Access = Schema.Struct({
+  /** The Access team's domain, `<team>.cloudflareaccess.com`. */
+  teamDomain: Schema.String.check(Schema.isPattern(/^[a-z0-9-]+\.cloudflareaccess\.com$/)),
+  /** The audience tag of the Access application on `<domain>/admin`. */
+  aud: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+});
+
 const DeployFile = Schema.Struct({
   /** What every Worker and the database are named after: `<name>-router` and so on. */
   name: Schema.optional(Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9-]{0,30}$/))),
@@ -24,15 +32,17 @@ const DeployFile = Schema.Struct({
   /**
    * Read by the stack `stable` had up to 0.15, and by nothing here. Workers Builds has one
    * CLANKA_DEPLOY_CONFIG for whatever commit it builds, so the value that stack needs must not
-   * fail this one. Both go once the variable no longer sets them.
+   * fail this one. It goes once the variable no longer sets it.
    */
   docs: Schema.optional(Schema.Unknown),
-  access: Schema.optional(Schema.Unknown),
+  /** Deploy the telemetry console at /admin, behind this Access application. */
+  access: Schema.optional(Access),
 });
 
 export interface DeployConfig {
   readonly name: string;
   readonly domain: string | undefined;
+  readonly access: typeof Access.Type | undefined;
   /** The file read, `CLANKA_DEPLOY_CONFIG` when the variable held the config, or undefined when there was none. */
   readonly source: string | undefined;
 }
@@ -55,6 +65,7 @@ export function loadDeployConfig(
     return {
       name: DEFAULT_NAME,
       domain: undefined,
+      access: undefined,
       source: undefined,
     };
   }
@@ -74,6 +85,7 @@ function fromJson(json: string, source: string): DeployConfig {
   return {
     name: file.name ?? DEFAULT_NAME,
     domain: file.domain,
+    access: file.access,
     source,
   };
 }

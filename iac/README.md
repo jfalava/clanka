@@ -7,9 +7,10 @@
   the `clanka-diagnostics` D1 database it keeps events in for 90 days.
 - `clanka-router` ([`@jfalava/router`](https://www.npmjs.com/package/@jfalava/router), with the
   routes in `src/routes.ts`): the only Worker with a hostname. `/ingest` goes to the endpoint,
-  everything else to the docs.
+  `/admin` to the console, everything else to the docs.
 - `clanka-router-blocklist`: the KV namespace with the countries and crawlers the router turns
   away. See [Blocking visitors](#blocking-visitors).
+- `clanka-admin` (`admin/`), optional: a read-only telemetry console behind Cloudflare Access.
 
 ## Configuration
 
@@ -18,10 +19,12 @@ holds the config itself (JSON starting with `{`) or names its file, else `clanka
 the directory it runs from (`iac/`, gitignored), else none. A named file that is missing, or a
 config with an unknown key, is an error.
 
-| Key      | Without it                                   |
-| -------- | -------------------------------------------- |
-| `name`   | `clanka`: `clanka-router`, `clanka-docs`…    |
-| `domain` | The router answers on its `workers.dev` URL. |
+| Key                 | Without it                                   |
+| ------------------- | -------------------------------------------- |
+| `name`              | `clanka`: `clanka-router`, `clanka-docs`…    |
+| `domain`            | The router answers on its `workers.dev` URL. |
+| `access.teamDomain` | No console; `/admin` answers 404.            |
+| `access.aud`        | (Both `access` fields go together.)          |
 
 Everything lives in the account that deploys it, so a deployment in another account does not
 touch this repository's. A second deployment in the same account needs its own `name`: with the
@@ -40,7 +43,10 @@ deployment.
    with a domain, DNS.
 2. Copy `clanka.deploy.example.json` to `iac/clanka.deploy.json`. Set `domain` to a hostname in a
    zone of your account, or remove it to use the `workers.dev` URL.
-3. In `iac/`: `bunx alchemy plan`, then `bunx alchemy deploy`. The output's `url` is the router.
+3. For the console, add a Cloudflare Access self-hosted application on `<domain>/admin` (Zero
+   Trust → Access → Applications) and put its team domain and Application Audience (AUD) tag in
+   `access`. Leave `access` out to skip the console.
+4. In `iac/`: `bunx alchemy plan`, then `bunx alchemy deploy`. The output's `url` is the router.
 
 Point a clanka install at it with `url = "<url>/ingest/v1/events"` under
 `[diagnostics.upload]`. Each sender makes a token with `clanka diagnostics token --new` and gives

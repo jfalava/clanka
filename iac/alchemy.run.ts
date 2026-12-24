@@ -8,7 +8,8 @@ import * as Effect from "effect/Effect";
 import { loadDeployConfig } from "./src/deploy-config";
 import { routerTable } from "./src/routes";
 
-// Which names and hostname: see src/deploy-config.ts and README.md.
+// Which names and hostname, and whether the console is part of it: see
+// src/deploy-config.ts and README.md.
 const config = loadDeployConfig();
 
 const observability = {
@@ -60,6 +61,31 @@ const Ingest = Cloudflare.Worker("Ingest", {
   crons: ["17 4 * * *"],
 });
 
+// The telemetry console (admin/): a Foldkit page that reads the diagnostics
+// database and changes nothing in it. The router mounts it at /admin, which a
+// Cloudflare Access application guards; the Worker checks each request's Access
+// token against that application's audience too. Deployed only with one.
+const ClankaAdmin = (access: NonNullable<typeof config.access>) =>
+  Cloudflare.Website.Foldkit("ClankaAdmin", {
+    name: `${config.name}-admin`,
+    rootDir: "../admin",
+    main: "src/worker.ts",
+    // A service binding skips the asset layer anyway: every request reaches the
+    // Worker, which hands the page's files to ASSETS itself.
+    assets: { notFoundHandling: "single-page-application", runWorkerFirst: true },
+    domain: null,
+    workersDev: false,
+    observability,
+    compatibility: {
+      date: "2026-11-10",
+    },
+    env: {
+      DB: Diagnostics,
+      ACCESS_TEAM_DOMAIN: access.teamDomain,
+      ACCESS_AUD: access.aud,
+    },
+  });
+
 // The countries and crawlers the router turns away, edited in the Cloudflare
 // dashboard; a deploy never writes to it. Kept with its lists when the stack is
 // destroyed, and taken up again by the next deploy under the same name.
@@ -67,10 +93,15 @@ const RouterBlocklist = Cloudflare.KV.Namespace("RouterBlocklist", {
   title: `${config.name}-router-blocklist`,
 }).pipe(adopt(true), retain());
 
-const services = { INGEST: Ingest, DOCS: ClankaDocs };
+const services = {
+  INGEST: Ingest,
+  DOCS: ClankaDocs,
+  // oxlint-disable-next-line quality/no-conditional-empty-object-spread -- the deployed bindings; a rewrite cannot be checked without a plan against Cloudflare.
+  ...(config.access ? { ADMIN: ClankaAdmin(config.access) } : {}),
+};
 
 // The deployment's hostname: the npm package @jfalava/router, with the routes in
-// src/routes.ts.
+// src/routes.ts. Without the console, /admin answers 404.
 export const Router = Cloudflare.Worker("Router", {
   name: `${config.name}-router`,
   main: import.meta.resolve("@jfalava/router/worker"),
