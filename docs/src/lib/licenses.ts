@@ -138,7 +138,7 @@ export const packages = [
   },
   {
     "name": "@jfalava/ts-standard",
-    "version": "0.7.0",
+    "version": "0.7.1",
     "license": "MIT",
     "licenseUrl": "https://github.com/jfalava/ts-standard/blob/main/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2026 jfalava\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"

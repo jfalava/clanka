@@ -1,7 +1,6 @@
 [install]
-# Alchemy and the Cloudflare packages it pins ship daily; everything else
-# waits a day after release.
 minimumReleaseAge = 86400
+# Only types and our own packages skip the wait.
 minimumReleaseAgeExcludes = [
   # ts-standard; a release would otherwise wait a day before it installs.
   "@jfalava/ts-standard",
@@ -11,42 +10,5 @@ minimumReleaseAgeExcludes = [
   "@jfalava/ui-brand",
   "@jfalava/ui-og",
   "@types/node",
-  "@effect/tsgo",
-  # @effect/tsgo's native binaries are optional dependencies; without these,
-  # bun skips them silently and `effect-tsgo patch` fails.
-  "@effect/tsgo-darwin-arm64",
-  "@effect/tsgo-darwin-x64",
-  "@effect/tsgo-linux-arm",
-  "@effect/tsgo-linux-arm64",
-  "@effect/tsgo-linux-x64",
-  "@effect/tsgo-win32-arm64",
-  "@effect/tsgo-win32-x64",
   "@cloudflare/workers-types",
-  "alchemy",
-  "@alchemy.run/acme",
-  "@alchemy.run/cloudflare",
-  "@alchemy.run/cloudflare-runtime",
-  "@alchemy.run/docker",
-  "@alchemy.run/frontend-frameworks",
-  "@alchemy.run/node-utils",
-  "@alchemy.run/redis",
-  "@alchemy.run/sql",
-  "@alchemy.run/sigil",
-  "@distilled.cloud/acme",
-  "@distilled.cloud/aws",
-  "@distilled.cloud/aws4signer",
-  "@distilled.cloud/axiom",
-  "@distilled.cloud/cloudflare",
-  "@distilled.cloud/core",
-  "@distilled.cloud/fly-io",
-  "@distilled.cloud/hetzner",
-  "@distilled.cloud/iceberg",
-  "@distilled.cloud/neon",
-  "@distilled.cloud/planetscale",
-  "@distilled.cloud/prisma",
-  "@distilled.cloud/railway",
-  "@distilled.cloud/s3",
-  "@distilled.cloud/stripe",
-  "workerd",
-  "miniflare",
 ]
