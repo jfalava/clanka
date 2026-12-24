@@ -35,15 +35,12 @@ mkdir "$files"
 if [ "${1-}" = --source ]; then
   shift
   root=$(cd "$(dirname "$0")/.." && pwd)
-  python=${PYO3_PYTHON:-$(ls -d "$HOME"/.hermes/tools/python-3.*/bin/python3 | sort -V | tail -1)}
-  PYO3_PYTHON=$python cargo build --release -p clanka-py -p clanka --manifest-path "$root/Cargo.toml"
-  case $(uname -s) in Darwin) lib=lib_clanka.dylib ;; *) lib=lib_clanka.so ;; esac
+  cargo build --release -p clanka --manifest-path "$root/Cargo.toml"
   "$root/cli/blood.sh" build --release -o ../target/release/clanka
   mkdir -p "$files/cli" "$files/hermes/clanka" "$files/skills/soul-writer"
   cp "$root/target/release/clanka-engine" "$files/clanka"
   cp "$root/target/release/clanka" "$files/cli/clanka"
-  cp "$root/target/release/$lib" "$files/hermes/clanka/_clanka.abi3.so"
-  cp "$root/hermes/clanka/plugin.yaml" "$root/hermes/clanka/__init__.py" "$files/hermes/clanka/"
+  for file in plugin.yaml __init__.py memory.py; do cp "$root/hermes/clanka/$file" "$files/hermes/clanka/"; done
   cp "$root/skills/clanka-soul-writer/SKILL.md" "$files/skills/soul-writer/"
   if [ "$(uname -s)" = Darwin ]; then
     cargo build --release -p clanka-app --manifest-path "$root/Cargo.toml"
@@ -77,9 +74,9 @@ else
   tar -xzf "$tmp/$archive" -C "$files"
 fi
 
-# Never overwrite the binary or the extension in place: whatever runs it has
-# it mapped into memory, and rewriting that file crashes it (on macOS it also
-# fails its code signature). A new file renamed over the old one leaves the
+# Never overwrite the binary in place: whatever runs it has it mapped into
+# memory, and rewriting that file crashes it (on macOS it also fails its code
+# signature). A new file renamed over the old one leaves the
 # running copy intact.
 mkdir -p "$bin"
 put() {
@@ -96,10 +93,14 @@ else
   put "$files/clanka" clanka
 fi
 dest=$home/plugins/clanka
-mkdir -p "$dest"
-cp "$files/hermes/clanka/plugin.yaml" "$files/hermes/clanka/__init__.py" "$dest/"
-cp "$files/hermes/clanka/_clanka.abi3.so" "$dest/.clanka.so.new"
-mv -f "$dest/.clanka.so.new" "$dest/_clanka.abi3.so"
+# The whole directory: releases before 0.16 had a native module here, which
+# nothing would remove.
+rm -rf "$home/plugins/.clanka.new" "$home/plugins/.clanka.old"
+mkdir -p "$home/plugins"
+cp -R "$files/hermes/clanka" "$home/plugins/.clanka.new"
+if [ -e "$dest" ]; then mv "$dest" "$home/plugins/.clanka.old"; fi
+mv "$home/plugins/.clanka.new" "$dest"
+rm -rf "$home/plugins/.clanka.old"
 skills=${AGENT_SKILLS_HOME:-$HOME/.agents/skills}/clanka-soul-writer
 mkdir -p "$skills"
 cp "$files/skills/soul-writer/SKILL.md" "$skills/SKILL.md"

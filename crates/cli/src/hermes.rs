@@ -10,13 +10,14 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// The extension's file name: Python on Windows imports `.pyd` and has no abi3
-/// suffix for it.
-pub const EXTENSION: &str = if cfg!(windows) {
-    "_clanka.pyd"
-} else {
-    "_clanka.abi3.so"
-};
+/// The plugin's files. The last is what tells an installed plugin of ours from
+/// another by its name, or one from before 0.16, which ran clanka in Python.
+pub const PLUGIN: [&str; 3] = ["plugin.yaml", "__init__.py", "memory.py"];
+
+/// Whether clanka's plugin is in `dir`.
+pub fn has_plugin(dir: &Path) -> bool {
+    dir.join(PLUGIN[2]).is_file()
+}
 /// Where a companion's profile keeps the path of its soul.md.
 const SOUL_SETTING: &str = "plugins.entries.clanka.settings.soul";
 const CLI_HINT: &str = "Plain terminal: markdown does not render, so write plain text.";
@@ -378,14 +379,6 @@ fn or_undo(home: &Path, profile: &str, created: bool, set_up: Result<()>) -> Res
             "the {profile} profile is only partly updated; run this again once the cause is fixed"
         )));
     }
-    // On Windows the delete fails while the gateway has the profile's
-    // extension loaded; the failed delete stops it serving the profile, and
-    // after a restart nothing holds the file.
-    let restart = if cfg!(windows) {
-        "`hermes gateway restart`, then "
-    } else {
-        ""
-    };
     Err(
         match hermes(home, None, &["profile", "delete", "--yes", profile]) {
             Ok(()) => error.context(format!(
@@ -393,7 +386,7 @@ fn or_undo(home: &Path, profile: &str, created: bool, set_up: Result<()>) -> Res
             )),
             Err(delete) => error.context(format!(
                 "setting up the {profile} profile failed and the half-made profile could not be \
-                 removed ({delete:#}); remove it with {restart}`hermes profile delete {profile}`"
+                 removed ({delete:#}); remove it with `hermes profile delete {profile}`"
             )),
         },
     )
@@ -429,7 +422,7 @@ pub fn profile(profile: &str, soul_path: &Path, runs: Runs) -> Result<()> {
         .with_context(|| format!("resolving {}", soul_path.display()))?;
     let home = home()?;
     let source = home.join("plugins").join("clanka");
-    if !source.join(EXTENSION).is_file() {
+    if !has_plugin(&source) {
         let installer = if cfg!(windows) {
             r"hermes\install.ps1"
         } else {
@@ -581,15 +574,12 @@ fn set_up_companion(
     soul_path: &Path,
     runs: Runs,
 ) -> Result<()> {
-    // A profile sees only its own plugins directory. The extension is renamed
-    // into place: a running gateway keeps its mapped copy of the old file, and
-    // rewriting that in place would crash it on its next call.
+    // A profile sees only its own plugins directory.
     let plugin = dir.join("plugins").join("clanka");
     std::fs::create_dir_all(&plugin)?;
-    for file in ["plugin.yaml", "__init__.py"] {
+    for file in PLUGIN {
         std::fs::copy(source.join(file), plugin.join(file))?;
     }
-    crate::upgrade::replace(&source.join(EXTENSION), &plugin.join(EXTENSION))?;
 
     // After the root's providers are in: one of them may be the one named.
     share_providers(home, profile, dir)?;

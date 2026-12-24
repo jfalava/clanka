@@ -107,19 +107,9 @@ a file if it sends diagnostics.
 
 ## Hermes
 
-The plugin is for Hermes Agent installed with its own installer, which puts
-Hermes in `%LOCALAPPDATA%\hermes`. A Hermes installed another way, such as an
-MSIX package, has not been tried.
-
-- The extension is `_clanka.pyd` instead of `_clanka.abi3.so`.
-- clanka runs the first `hermes.exe` on the `PATH`, else
-  `%LOCALAPPDATA%\hermes\bin\hermes.exe`.
-- Deleting a companion's profile takes two tries while the gateway serves
-  it. Windows keeps a loaded `_clanka.pyd` from being deleted, so
-  `hermes profile delete <profile>` fails with "Access is denied" on that
-  file; it still stops the gateway serving the profile. Then run
-  `hermes gateway restart`, so no process has the file loaded, and run
-  `hermes profile delete <profile>` again.
+The [plugin](/plugins/hermes/) is installed but does not run on Windows yet: it
+needs [`clanka host`](/cli/host/), a command of the `clanka` written in Blood,
+which Windows does not have.
 
 ## Restoring a snapshot
 
@@ -133,13 +123,13 @@ is restarted.
 ## Upgrading
 
 [`clanka upgrade`](/cli/upgrade/) works as on Linux. Windows will not replace
-a program while it runs, or an extension a running gateway has loaded, so
-the old file is renamed to `.clanka.exe.<id>.old` (or `._clanka.pyd.<id>.old`)
-beside the new one. The next upgrade or install deletes it once nothing has
+a program while it runs, so the old file is renamed to
+`.clanka.exe.<id>.old` beside the new one. The next upgrade or install deletes it once nothing has
 it open.
 
 ## Not on Windows
 
+- The Hermes plugin; see [Hermes](#hermes).
 - [Clanka Desktop](/app/), which is macOS only.
 - Windows on ARM64. The x64 build may run under emulation; nobody has tried.
 - A signed release.

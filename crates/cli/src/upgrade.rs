@@ -264,9 +264,9 @@ fn place(files: &Path, exe: &Path, places: &Places) -> Result<bool> {
     }
 
     let plugin = &places.plugin;
-    let has_plugin = plugin.join(hermes::EXTENSION).is_file();
+    let has_plugin = hermes::has_plugin(plugin);
     if has_plugin {
-        for file in ["plugin.yaml", "__init__.py", hermes::EXTENSION] {
+        for file in hermes::PLUGIN {
             replace(&files.join("hermes/clanka").join(file), &plugin.join(file))?;
         }
         clanka::ui::success(&format!("The Hermes plugin in {} is new", plugin.display()));
@@ -364,14 +364,14 @@ fn replace_app(new: &Path, app: &Path) -> Result<bool> {
 }
 
 /// Puts a copy of `new` at `path` by renaming it over the old file. Whatever
-/// runs the old one keeps it: a binary or extension rewritten in place
-/// crashes what has it mapped, and on macOS fails its code signature.
+/// runs the old one keeps it: a binary rewritten in place crashes what has it
+/// mapped, and on macOS fails its code signature.
 ///
 /// Windows refuses to rename over a file a process runs or has loaded, but
 /// lets it be renamed: the old file is moved aside to `.<name>.<id>.old`
 /// beside it, which no import or PATH lookup takes for it, and deleted by a
 /// later replacement once nothing has it open.
-pub(crate) fn replace(new: &Path, path: &Path) -> Result<()> {
+fn replace(new: &Path, path: &Path) -> Result<()> {
     let file_name = path.file_name().context("no file name")?.to_string_lossy();
     let staged = path.with_file_name(format!(".{file_name}.new"));
     #[cfg(windows)]
@@ -547,16 +547,11 @@ mod tests {
     /// The files of a release archive for this platform, as `release.yml`
     /// packages them, each holding "new".
     fn release(files: &Path) {
-        let (exe, extension) = if cfg!(windows) {
-            ("clanka.exe", "_clanka.pyd")
-        } else {
-            ("clanka", "_clanka.abi3.so")
-        };
         for file in [
-            exe,
+            &program("clanka"),
             "hermes/clanka/plugin.yaml",
             "hermes/clanka/__init__.py",
-            &format!("hermes/clanka/{extension}"),
+            "hermes/clanka/memory.py",
             "skills/soul-writer/SKILL.md",
         ] {
             let file = files.join(file);
@@ -648,7 +643,7 @@ mod tests {
         assert!(!places.hermes_skills.exists());
 
         // Both installed: every file of each is replaced.
-        let plugin_files = ["plugin.yaml", "__init__.py", hermes::EXTENSION];
+        let plugin_files = hermes::PLUGIN;
         std::fs::create_dir_all(&places.plugin).unwrap();
         for file in plugin_files {
             std::fs::write(places.plugin.join(file), "old").unwrap();

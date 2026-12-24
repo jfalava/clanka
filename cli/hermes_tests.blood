@@ -28,7 +28,7 @@ test "a gateway is restarted through hermes, for the root and not for one profil
             let (why, refused) = tried(dir, root)
             assert refused && why.contains("is not installed on this machine") && !std.sys.Fs.exists("$dir/bin/calls")?
             std.sys.Fs.make_dir_all("$root/plugins/clanka")?
-            std.sys.Fs.write("$root/plugins/clanka/_clanka.abi3.so", std.bytes.of_str(""))?
+            std.sys.Fs.write("$root/plugins/clanka/memory.py", std.bytes.of_str(""))?
             assert tried(dir, "$root/profiles/nova") == ("hermes gateway", false)
             assert std.sys.Fs.read_text("$dir/bin/calls")? == "$root|gateway restart --yes --detach|\n"
 
@@ -51,7 +51,7 @@ test "under systemd the running units are restarted, and hermes is left alone" {
     provide { Machine } {
         std.test.with_temp_dir("clanka") { dir =>
             std.sys.Fs.make_dir_all("$dir/plugins/clanka")?
-            std.sys.Fs.write("$dir/plugins/clanka/_clanka.abi3.so", std.bytes.of_str(""))?
+            std.sys.Fs.write("$dir/plugins/clanka/memory.py", std.bytes.of_str(""))?
             script("$dir/.local/bin/hermes", "")?
             let units = "if [ \"$$2\" = list-units ]; then echo '  hermes-gateway.service loaded active running Hermes'; echo 'hermes-serve@a.service loaded active running Serve'; fi"
             script("$dir/bin/systemctl", units)?

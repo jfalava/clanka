@@ -33,9 +33,8 @@ The app carries its own `clanka`, and its update banner runs that one. Run
 from inside the app, `clanka upgrade` replaces the whole app where it is,
 and the `clanka` in `~/.local/bin` (or `$CLANKA_BIN_DIR`) if there is one.
 
-On Windows, which will not replace a running program or a loaded extension,
-the old `clanka.exe` and `_clanka.pyd` are renamed aside instead; see
-[Windows](/windows/#upgrading).
+On Windows, which will not replace a running program, the old `clanka.exe` is
+renamed aside instead; see [Windows](/windows/#upgrading).
 
 The plugin has to change with the CLI. A release that changes the database
 schema moves each companion to it the first time it opens one, and older

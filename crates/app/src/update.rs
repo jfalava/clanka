@@ -182,9 +182,8 @@ pub(crate) fn upgrade(
 }
 
 /// Whether `clanka upgrade` will replace the Hermes plugin and restart the
-/// gateway: the test `install()` in `crates/cli/src/upgrade.rs` makes, the
-/// plugin's `_clanka.abi3.so` (`hermes::EXTENSION`) being a file under
-/// Hermes's root. That root is `hermes::home()` in `crates/cli/src/hermes.rs`:
+/// gateway: `hermes::has_plugin()` in `crates/cli/src/hermes.rs`, the
+/// plugin's `memory.py` being a file under Hermes's root. That root is `hermes::home()` in `crates/cli/src/hermes.rs`:
 /// `$HERMES_HOME` with a `profiles/<name>` suffix stripped, or `~/.hermes`.
 /// The app has no dependency on the CLI, so this repeats it; keep the two in
 /// step.
@@ -201,7 +200,7 @@ pub fn hermes_plugin() -> bool {
 
 /// Whether Hermes at `home` has clanka's plugin installed.
 pub fn has_plugin(home: &Path) -> bool {
-    home.join("plugins/clanka/_clanka.abi3.so").is_file()
+    home.join("plugins/clanka/memory.py").is_file()
 }
 
 /// `root()` in `crates/cli/src/hermes.rs`: a profile's directory's root.

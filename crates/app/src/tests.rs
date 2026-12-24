@@ -551,19 +551,19 @@ fn the_badge_warns_of_the_gateway_only_where_the_hermes_plugin_is() {
     assert_eq!(help(&runtime(scene("update-available")), "update"), gateway);
     assert_eq!(help(&runtime(scene("update-no-hermes")), "update"), None);
 
-    // The test `clanka upgrade` makes: the plugin's library is a file under
+    // The test `clanka upgrade` makes: the plugin's `memory.py` is a file under
     // Hermes's root, which a profile's HERMES_HOME is inside.
     let root = std::env::temp_dir().join(format!("clanka-app-hermes-{}", std::process::id()));
     let plugin = root.join("plugins/clanka");
-    std::fs::create_dir_all(plugin.join("_clanka.abi3.so")).unwrap();
+    std::fs::create_dir_all(plugin.join("memory.py")).unwrap();
     let profile = root.join("profiles/work");
     assert_eq!(crate::update::hermes_root(profile.clone()), root);
     assert!(
         !crate::update::has_plugin(&root),
         "a directory by that name is not the plugin"
     );
-    std::fs::remove_dir(plugin.join("_clanka.abi3.so")).unwrap();
-    std::fs::write(plugin.join("_clanka.abi3.so"), b"").unwrap();
+    std::fs::remove_dir(plugin.join("memory.py")).unwrap();
+    std::fs::write(plugin.join("memory.py"), b"").unwrap();
     assert!(crate::update::has_plugin(&crate::update::hermes_root(
         profile
     )));

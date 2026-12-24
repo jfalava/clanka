@@ -5,20 +5,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::OnceLock;
 
-/// The extension's file name, as `clanka hermes` looks for it.
-const EXTENSION: &str = if cfg!(windows) {
-    "_clanka.pyd"
-} else {
-    "_clanka.abi3.so"
-};
-
 /// A Hermes root under `dir` with the clanka plugin installed, each file
 /// holding "new".
 fn hermes_home(dir: &Path) -> PathBuf {
     let home = dir.join("hermes");
     let plugin = home.join("plugins").join("clanka");
     std::fs::create_dir_all(&plugin).unwrap();
-    for file in ["plugin.yaml", "__init__.py", EXTENSION] {
+    for file in ["plugin.yaml", "__init__.py", "memory.py"] {
         std::fs::write(plugin.join(file), "new").unwrap();
     }
     home
@@ -159,7 +152,7 @@ fn hermes_refresh_updates_the_profiles_clanka_made_and_restarts_what_runs_them()
     // A companion on the build before this one, someone's own profile, and
     // Nightshade, which clanka no longer makes, under another name.
     let nova = profile("nova");
-    let extension = nova.join("plugins").join("clanka").join(EXTENSION);
+    let extension = nova.join("plugins").join("clanka").join("memory.py");
     std::fs::create_dir_all(extension.parent().unwrap()).unwrap();
     std::fs::write(&extension, "old").unwrap();
     std::fs::write(nova.join("soul"), format!("{:?}\n", soul.to_str().unwrap())).unwrap();

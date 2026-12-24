@@ -10,7 +10,7 @@ priv fn home() -> str needs { std.sys.Env } {
 }
 
 /// Whether the plugin is here, so a gateway may have companions open.
-pub fn installed() -> bool needs { std.sys.Env, std.sys.Fs } { std.sys.Fs.exists(std.path.join(home(), "plugins/clanka/_clanka.abi3.so")) ?? false }
+pub fn installed() -> bool needs { std.sys.Env, std.sys.Fs } { std.sys.Fs.exists(std.path.join(home(), "plugins/clanka/memory.py")) ?? false }
 
 /// What a restart takes, found before it begins.
 pub struct Gateway {

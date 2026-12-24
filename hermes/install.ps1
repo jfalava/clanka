@@ -51,16 +51,16 @@
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
 
-    # The first build with every function the release's clanka.exe and _clanka.pyd
-    # import: Windows 10 2004, whose DirectML 1.1.0 brought DMLCreateDevice1,
-    # which ONNX Runtime imports from DirectML.dll (by ordinal 2).
+    # The first build with every function the release's clanka.exe imports:
+    # Windows 10 2004, whose DirectML 1.1.0 brought DMLCreateDevice1, which ONNX
+    # Runtime imports from DirectML.dll (by ordinal 2).
     $MinimumBuild = 19041
     $Target = 'x86_64-pc-windows-msvc'
 
     # Puts the file `$New` at `$Path`. Windows will not replace or delete a
-    # program that runs or an extension that is loaded, but lets it be renamed: the
-    # old file goes aside to `.<name>.<id>.old`, the names `clanka upgrade` uses
-    # too, and is deleted when nothing has it open, else by the next install.
+    # program that runs, but lets it be renamed: the old file goes aside to
+    # `.<name>.<id>.old`, the names `clanka upgrade` uses too, and is deleted when
+    # nothing has it open, else by the next install.
     function Set-InstalledFile([string]$New, [string]$Path) {
         $dir = Split-Path -Parent $Path
         $name = Split-Path -Leaf $Path
@@ -152,28 +152,13 @@
                 if (-not $PSScriptRoot -or -not (Test-Path -LiteralPath (Join-Path $root 'Cargo.toml'))) {
                     throw '-Source builds a checkout: run hermes\install.ps1 from a clone.'
                 }
-                $python = $env:PYO3_PYTHON
-                if (-not $python) {
-                    $python = Get-ChildItem -LiteralPath (Join-Path $hermes 'tools') -Directory -Filter 'python-3.*' -ErrorAction SilentlyContinue |
-                        Where-Object { $_.Name -match '^python-(\d+\.\d+\.\d+)' -and (Test-Path -LiteralPath (Join-Path $_.FullName 'python.exe')) } |
-                        Sort-Object { [version]($_.Name -replace '^python-(\d+\.\d+\.\d+).*$', '$1') } |
-                        Select-Object -Last 1 | ForEach-Object { Join-Path $_.FullName 'python.exe' }
-                    if (-not $python) { throw "No Python under $hermes\tools; set PYO3_PYTHON to the Python Hermes runs." }
-                }
-                $saved = $env:PYO3_PYTHON
-                try {
-                    $env:PYO3_PYTHON = $python
-                    & cargo build --release -p clanka-py -p clanka --manifest-path (Join-Path $root 'Cargo.toml')
-                    if ($LASTEXITCODE -ne 0) { throw 'cargo build failed; nothing was installed.' }
-                } finally {
-                    $env:PYO3_PYTHON = $saved
-                }
+                & cargo build --release -p clanka --manifest-path (Join-Path $root 'Cargo.toml')
+                if ($LASTEXITCODE -ne 0) { throw 'cargo build failed; nothing was installed.' }
                 $release = Join-Path $root 'target\release'
                 New-Item -ItemType Directory -Force -Path (Join-Path $files 'hermes\clanka'), (Join-Path $files 'skills\soul-writer') | Out-Null
                 # Windows has the Rust binary alone: the Blood CLI (cli/) is not built here yet.
                 Copy-Item -LiteralPath (Join-Path $release 'clanka-engine.exe') -Destination (Join-Path $files 'clanka.exe')
-                Copy-Item -LiteralPath (Join-Path $release '_clanka.dll') -Destination (Join-Path $files 'hermes\clanka\_clanka.pyd')
-                Copy-Item -LiteralPath (Join-Path $root 'hermes\clanka\plugin.yaml'), (Join-Path $root 'hermes\clanka\__init__.py') -Destination (Join-Path $files 'hermes\clanka')
+                Copy-Item -LiteralPath (Join-Path $root 'hermes\clanka\plugin.yaml'), (Join-Path $root 'hermes\clanka\__init__.py'), (Join-Path $root 'hermes\clanka\memory.py') -Destination (Join-Path $files 'hermes\clanka')
                 Copy-Item -LiteralPath (Join-Path $root 'skills\clanka-soul-writer\SKILL.md') -Destination (Join-Path $files 'skills\soul-writer')
             } else {
                 $url = $From
@@ -205,8 +190,7 @@
             Set-InstalledFile (Join-Path $files 'clanka.exe') $clanka
             $dest = Join-Path $hermes 'plugins\clanka'
             New-Item -ItemType Directory -Force -Path $dest | Out-Null
-            Copy-Item -LiteralPath (Join-Path $files 'hermes\clanka\plugin.yaml'), (Join-Path $files 'hermes\clanka\__init__.py') -Destination $dest -Force
-            Set-InstalledFile (Join-Path $files 'hermes\clanka\_clanka.pyd') (Join-Path $dest '_clanka.pyd')
+            Copy-Item -Path (Join-Path $files 'hermes\clanka\*') -Destination $dest -Force
             $skills = Join-Path $skillsHome 'clanka-soul-writer'
             New-Item -ItemType Directory -Force -Path $skills | Out-Null
             Copy-Item -LiteralPath (Join-Path $files 'skills\soul-writer\SKILL.md') -Destination (Join-Path $skills 'SKILL.md') -Force
