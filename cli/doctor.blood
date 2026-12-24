@@ -183,11 +183,3 @@ pub fn restore(mut t: clanka.term.Term, soul: str, name: str) needs { clanka.ter
     t.success("Restored $soul to snapshot ${done.from.name}, taken ${clanka.when.date_time(done.from.taken_at)} UTC: ${plan.memories} memories, ${plan.turns} turns and ${plan.writes} writes since are gone. What it replaced is snapshot ${done.kept.name}. It stays frozen.")
     t.print("Restart anything that has it open, such as the Hermes gateway (`clanka hermes restart`): until then it answers nothing from it.")
 }
-
-pub fn hermes_restart(mut t: clanka.term.Term) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
-    let link = clanka.engine.open("")?
-    defer clanka.engine.Link.close(move link)
-    link.greet(mut t)?
-    let done = link.ask<clanka.wire.GatewayRestarted>(mut t, "hermes.restart", "{}")?
-    t.success("Restarted ${std.text.join(done.restarted, " and ")}.")
-}

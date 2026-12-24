@@ -341,6 +341,12 @@ pub fn answer(r: Asked) -> str needs { Desk } fails { Refusal, clanka.core.Error
         }
         "embedding.state" => std.json.encode(clanka.embedding.wanted()?.state())
         "embedding.download" => std.json.encode(download(r)?)
+        "hermes.restart" => {
+            let found = did(try clanka.hermes.gateway())?
+            r.check()?
+            r.progress(clanka.hermes.RESTARTING, 0, 0)
+            std.json.encode(clanka.wire.GatewayRestarted { restarted: did(try found.restart())? })
+        }
         _ => relayed(r)?
     }
 }
@@ -568,14 +574,8 @@ priv fn hello() -> clanka.wire.Hello needs { std.sys.Env, std.sys.Fs } {
         clanka: clanka.VERSION
         os: match std.os.target() { .MacOs => "macos", .Linux => "linux", .Windows => "windows", .Wasm => "wasm" }
         arch: if std.os.host_arch() is .Some(.X86_64) { "x86_64" } else { "aarch64" }
-        hermes: std.sys.Fs.exists(std.path.join(hermes_home(), "plugins/clanka/_clanka.abi3.so")) ?? false
+        hermes: clanka.hermes.installed()
     }
-}
-
-/// Where Hermes keeps itself. `HERMES_HOME` may be a profile's directory in it.
-priv fn hermes_home() -> str needs { std.sys.Env } {
-    let .Some(given) = std.sys.Env.var("HERMES_HOME") else { return std.path.join(std.sys.Env.var("HOME") ?? "", ".hermes") }
-    given[..given.find("/profiles/") ?? given.len()].clone()
 }
 
 /// The model the companion re-reads its memories on, if it has one.

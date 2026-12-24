@@ -213,7 +213,7 @@ priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.ter
         .Recall { soul, query } => clanka.memory.recall(mut t, soul, query)?
         .Eval { soul, cases } => return clanka.eval.run(mut t, soul, cases)?
         .Embedding => clanka.embedding.run(mut t)?
-        .Hermes(.Restart) => clanka.doctor.hermes_restart(mut t)?
+        .Hermes(.Restart) => clanka.hermes.run(mut t)?
         .Tidy { soul, apply, sleep, strike_repeats, .. } => return clanka.tidy.run(mut t, soul, apply, sleep, strike_repeats)?
         .Soul(command) => return run_soul(mut t, command)?
         .Doctor(command) => run_doctor(mut t, command)?

@@ -1,0 +1,93 @@
+namespace clanka.hermes
+
+// Hermes on this machine: whether it runs clanka's plugin, and the restart that
+// has it open every companion again.
+
+/// Where Hermes keeps itself. `HERMES_HOME` may be a profile's directory in it.
+priv fn home() -> str needs { std.sys.Env } {
+    let .Some(given) = std.sys.Env.var("HERMES_HOME") else { return std.path.join(std.sys.Env.var("HOME") ?? "", ".hermes") }
+    given[..std.text.rfind(given, "/profiles/") ?? given.len()].clone()
+}
+
+/// Whether the plugin is here, so a gateway may have companions open.
+pub fn installed() -> bool needs { std.sys.Env, std.sys.Fs } { std.sys.Fs.exists(std.path.join(home(), "plugins/clanka/_clanka.abi3.so")) ?? false }
+
+/// What a restart takes, found before it begins.
+pub struct Gateway {
+    priv home: str
+    priv hermes: Option<str>
+    priv systemctl: Option<str>
+}
+
+/// Refused where the plugin is not installed: no gateway there runs clanka.
+pub fn gateway() -> Gateway needs { std.sys.Env, std.sys.Fs } fails { clanka.engine.Failed } {
+    if !installed() { fail clanka.engine.refused("the clanka plugin for Hermes is not installed on this machine, so no gateway here has a companion open; nothing was restarted") }
+    // An app opened from the Finder has a PATH without the directory Hermes's
+    // installer puts it in.
+    let usual = std.path.join(std.sys.Env.var("HOME") ?? "", ".local/bin/hermes")
+    let hermes = std.sys.which("hermes", .AllowScripts)
+    if hermes is .None && (std.sys.Fs.exists(usual) ?? false) { hermes = .Some(usual) }
+    Gateway { home: home(), hermes, systemctl: std.sys.which("systemctl", .AllowScripts) }
+}
+
+/// Runs a program to its end. It gets no input: `clanka rpc`'s own is the app's.
+priv fn ran(argv: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: false, ..std.sys.SpawnOptions.piped() }
+    std.sys.IoChild.close(std.sys.spawn_io(std.sys.argv_command(argv), options)?)?
+}
+
+/// The running units that have the plugin loaded; none without systemd.
+priv fn Gateway.units(g: Gateway) -> Vec<str> needs { std.sys.Process } {
+    let .Some(systemctl) = g.systemctl else { return [] }
+    let listed = try ran([systemctl.clone(), "--user", "list-units", "--type=service", "--state=active", "--plain", "--no-legend", "hermes-gateway*", "hermes-serve*"])
+    let units: Vec<str> = []
+    if listed is .Ok(out) {
+        if !(out.status is .Code(0)) { return [] }
+        for line in out.stdout.lines() {
+            let words = clanka.core.text.trim(line)
+            if !words.is_empty() { units.push(words[..words.find(" ") ?? words.len()].clone()) }
+        }
+    }
+    units
+}
+
+/// Restarts what has the plugin loaded, cutting live sessions without asking.
+/// Answers what it restarted. Under systemd that is the units themselves:
+/// `hermes gateway restart` there also rewrites the unit file, which one that
+/// Hermes did not install, such as Home Manager's, must be spared.
+pub fn Gateway.restart(g: Gateway) -> Vec<str> needs { std.sys.Process } fails { clanka.engine.Failed } {
+    let units = g.units()
+    let argv: Vec<str> = []
+    let restarted: Vec<str> = ["hermes gateway"]
+    if units.is_empty() {
+        let hermes = g.hermes ?? fail clanka.engine.failed("restarting the gateway: there is no hermes on PATH or in ~/.local/bin")
+        argv = ["env", "HERMES_HOME=${g.home}", hermes.clone(), "gateway", "restart", "--yes", "--detach"]
+    } else {
+        argv = [(g.systemctl ?? "systemctl").clone(), "--user", "restart"]
+        for unit in units { argv.push(unit.clone()) }
+        restarted = units
+    }
+    let out = try { ran(argv)? } catch { e => fail clanka.engine.failed("restarting ${std.text.join(restarted, " and ")}: ${e.kind.message()}") }
+    let how = match out.status {
+        .Code(0) => return restarted
+        .Code(status) => "exit status $status"
+        .Signal(number) => "ended by signal $number"
+        .Unknown => "it failed"
+    }
+    fail clanka.engine.failed("${std.text.join(restarted, " and ")} was not restarted ($how):\n${clanka.core.text.trim("${out.stdout}${out.stderr}")}")
+}
+
+/// What a restart is called while it runs.
+pub const RESTARTING: str = "Restarting the Hermes gateway";
+
+/// `clanka hermes restart`.
+pub fn run(mut t: clanka.term.Term) needs { clanka.term.Machine, clanka.chat.Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
+    let found = gateway()?
+    if t.err.marks { let _ = t.set() }
+    t.working(RESTARTING, 0, 0, false)
+    let restarted: Result<Vec<str>, clanka.engine.Failed> = provide { clanka.chat.Screen.Terminal(t) } {
+        clanka.chat.watched({ => Result.Ok(try found.restart()) })?
+    }
+    t.quiet()
+    t.success("Restarted ${std.text.join(restarted?, " and ")}.")
+}
