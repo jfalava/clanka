@@ -28,8 +28,8 @@ fetch() {
   fi
 }
 
-# ONNX Runtime 1.31.0: Microsoft's headers, and the static library that ort, the Rust
-# engine's binding, links too. It comes as a tar in bare LZMA2, which Python reads.
+# ONNX Runtime 1.31.0: Microsoft's headers, and the static library that ort, a
+# Rust binding, downloads. It comes as a tar in bare LZMA2, which Python reads.
 if [ ! -d vendor/onnxruntime ]; then
   case $(uname -sm) in
     "Darwin arm64") target=aarch64-apple-darwin+coreml sum=4033efca0e6c1606bd2ec3870d4cb19d0dba0ad0160dbfb616e66cae969ed68c ;;

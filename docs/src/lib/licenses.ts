@@ -8,13 +8,6 @@ export const crates = [
     "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
   },
   {
-    "name": "apple-native-keyring-store",
-    "version": "1.0.2",
-    "license": "MIT OR Apache-2.0",
-    "licenseUrl": "https://github.com/open-source-cooperative/apple-native-keyring-store/blob/main/LICENSE-APACHE",
-    "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
-  },
-  {
     "name": "base64",
     "version": "0.23.1",
     "license": "MIT OR Apache-2.0",
@@ -50,20 +43,6 @@ export const crates = [
     "excerpt": "Creative Commons Legal Code\nCC0 1.0 Universal\nCREATIVE COMMONS CORPORATION IS NOT A LAW FIRM AND DOES NOT PROVIDE\nLEGAL SERVICES. DISTRIBUTION OF THIS DOCUMENT DOES NOT CREATE AN\nATTORNEY-CLIENT RELATIONSHIP. CREATIVE COMMONS PROVIDES THIS"
   },
   {
-    "name": "fastembed",
-    "version": "7.7.0",
-    "license": "Apache-2.0",
-    "licenseUrl": "https://github.com/Anush008/fastembed-rs/blob/main/LICENSE",
-    "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
-  },
-  {
-    "name": "getrandom",
-    "version": "0.3.4",
-    "license": "MIT OR Apache-2.0",
-    "licenseUrl": "https://github.com/rust-random/getrandom/blob/master/LICENSE-APACHE",
-    "excerpt": "Apache License\nVersion 2.0, January 2004\nhttps://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
-  },
-  {
     "name": "jfalava-ui-clap",
     "version": "0.1.3",
     "license": "MIT",
@@ -76,13 +55,6 @@ export const crates = [
     "license": "MIT AND OFL-1.1",
     "licenseUrl": "https://github.com/jfalava/ui/blob/bf979b8a6957f46111355e66f5749f0a2894882e/rune/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2026 Jorge Fernando Álava\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
-  },
-  {
-    "name": "keyring-core",
-    "version": "1.0.1",
-    "license": "MIT OR Apache-2.0",
-    "licenseUrl": "https://github.com/open-source-cooperative/keyring-core/blob/main/LICENSE-APACHE",
-    "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
   },
   {
     "name": "objc2",
@@ -99,13 +71,6 @@ export const crates = [
     "excerpt": ""
   },
   {
-    "name": "rmcp",
-    "version": "3.10.0",
-    "license": "Apache-2.0",
-    "licenseUrl": "https://github.com/modelcontextprotocol/rust-sdk/blob/main/crates/rmcp/LICENSE",
-    "excerpt": "The MCP project is undergoing a licensing transition from the MIT License to the Apache License, Version 2.0 (\"Apache-2.0\"). All new code and specification contributions to the project are licensed under Apache-2.0. Documentation contributions (excluding specifications) are licensed under CC-BY-4.0.\nContributions for which relicensing consent has been obtained are licensed under Apache-2.0. Contributions made by authors who originally licensed their work under the MIT License and who have not yet granted explicit permission to relicense remain licensed under the MIT License.\nNo rights beyond those granted by the applicable original license are conveyed for such contributions.\n---\nApache License"
-  },
-  {
     "name": "rune",
     "version": "0.0.1",
     "license": "MIT",
@@ -118,20 +83,6 @@ export const crates = [
     "license": "MIT",
     "licenseUrl": "https://github.com/anomalyco/rune/blob/554c6fd612efe7aaf74118b2cc256e5b63cd0b98/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2026 Anomaly\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
-  },
-  {
-    "name": "rusqlite",
-    "version": "0.43.0",
-    "license": "MIT",
-    "licenseUrl": "https://github.com/rusqlite/rusqlite/blob/master/LICENSE",
-    "excerpt": "Copyright (c) 2014 The rusqlite developers\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell"
-  },
-  {
-    "name": "schemars",
-    "version": "1.2.3",
-    "license": "MIT",
-    "licenseUrl": "https://github.com/GREsau/schemars/blob/master/schemars/LICENSE",
-    "excerpt": "MIT License\nCopyright (c) 2019 Graham Esau\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
   },
   {
     "name": "serde",
@@ -155,32 +106,11 @@ export const crates = [
     "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
   },
   {
-    "name": "sqlite-vec",
-    "version": "0.1.9",
-    "license": "MIT/Apache-2.0",
-    "licenseUrl": "https://docs.rs/crate/sqlite-vec/0.1.9/source/Cargo.toml",
-    "excerpt": ""
-  },
-  {
     "name": "tempfile",
     "version": "3.27.0",
     "license": "MIT OR Apache-2.0",
     "licenseUrl": "https://github.com/Stebalien/tempfile/blob/master/LICENSE-APACHE",
     "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
-  },
-  {
-    "name": "thiserror",
-    "version": "2.0.21",
-    "license": "MIT OR Apache-2.0",
-    "licenseUrl": "https://github.com/dtolnay/thiserror/blob/master/LICENSE-APACHE",
-    "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
-  },
-  {
-    "name": "tokio",
-    "version": "1.54.1",
-    "license": "MIT",
-    "licenseUrl": "https://github.com/tokio-rs/tokio/blob/master/tokio/LICENSE",
-    "excerpt": "MIT License\nCopyright (c) Tokio Contributors\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
   },
   {
     "name": "toml",
@@ -201,27 +131,6 @@ export const crates = [
     "version": "1.29.2",
     "license": "Apache-2.0 OR MIT",
     "licenseUrl": "https://github.com/uuid-rs/uuid/blob/main/LICENSE-APACHE",
-    "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
-  },
-  {
-    "name": "windows-native-keyring-store",
-    "version": "1.1.0",
-    "license": "MIT OR Apache-2.0",
-    "licenseUrl": "https://github.com/open-source-cooperative/windows-native-keyring-store/blob/main/LICENSE-APACHE",
-    "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
-  },
-  {
-    "name": "windows-sys",
-    "version": "0.61.2",
-    "license": "MIT OR Apache-2.0",
-    "licenseUrl": "https://github.com/microsoft/windows-rs/blob/master/crates/libs/sys/license-apache-2.0",
-    "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
-  },
-  {
-    "name": "zbus-secret-service-keyring-store",
-    "version": "1.0.1",
-    "license": "MIT OR Apache-2.0",
-    "licenseUrl": "https://github.com/open-source-cooperative/zbus-secret-service-keyring-store/blob/main/LICENSE-APACHE",
     "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
   }
 ] as const;

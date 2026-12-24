@@ -1,18 +1,19 @@
 """Extractor for the "companion-schema" projection: one companion's database.
 
-It applies the migrations `MIGRATIONS` in crates/core/src/db.rs lists, in that
-order, to an empty in-memory SQLite database and reads the schema SQLite built:
-tables, columns, keys, CHECKs, indexes and triggers. Each table and column
-records the migration that added it.
+It applies the steps `ALL` in cli/migrations.blood lists, in that order, to an
+empty in-memory SQLite database and reads the schema SQLite built: tables,
+columns, keys, CHECKs, indexes and triggers. Each table and column records the
+step that added it.
 """
 
 import re
 import sqlite3
 import sys
+import textwrap
 
 from projections import request, result
 
-DB = "crates/core/src/db.rs"
+DB = "cli/migrations.blood"
 
 if not request.subject_exists(DB):
     result(entities={})
@@ -24,12 +25,21 @@ def read(path):
         return f.read()
 
 
-block = re.search(r"const MIGRATIONS[^=]*=\s*&\[(.*?)\];", read(DB), re.DOTALL)
+text = read(DB)
+block = re.search(r"const ALL:[^=]*=\s*\[(.*?)\]", text, re.DOTALL)
 if not block:
-    sys.exit(f"{DB}: no MIGRATIONS list")
-migrations = re.findall(r'include_str!\("(migrations/[^"]+\.sql)"\)', block.group(1))
+    sys.exit(f"{DB}: no ALL list")
+migrations = re.findall(r"\w+", block.group(1))
 if not migrations:
-    sys.exit(f"{DB}: MIGRATIONS includes no migration")
+    sys.exit(f"{DB}: ALL lists no step")
+
+
+def step(name):
+    """The SQL of one step: the text between its triple quotes."""
+    m = re.search(rf'^const {name}: str = """\n(.*?)\n\s*"""', text, re.DOTALL | re.M)
+    if not m:
+        sys.exit(f"{DB}: no step {name}")
+    return textwrap.dedent(m.group(1))
 
 
 def top_level_parts(body):
@@ -81,9 +91,8 @@ def snapshot():
     return rows, cols
 
 
-for path in migrations:
-    source = f"crates/core/src/{path}"
-    conn.executescript(read(source))
+for source in migrations:
+    conn.executescript(step(source))
     rows, cols = snapshot()
     for kind, name, _ in rows:
         if kind == "table":
@@ -108,7 +117,7 @@ def table_entity(name, data, source):
         "kind": "table",
         "label": name,
         "data": data,
-        "evidence": [{"kind": "migration", "source": source}],
+        "evidence": [{"kind": "migration", "source": f"{DB}#{source}"}],
     }
 
 
@@ -117,7 +126,7 @@ def column(table, name, data, source):
         "kind": "column",
         "label": name,
         "data": data,
-        "evidence": [{"kind": "migration", "source": source}],
+        "evidence": [{"kind": "migration", "source": f"{DB}#{source}"}],
     }
     relationships.append(
         {
@@ -153,7 +162,7 @@ def constraint(table, key, kind, label, data, columns=()):
 for name, sql in tables:
     if name in shadow:
         continue
-    data = {"addedIn": born_table[name].rsplit("/", 1)[-1]}
+    data = {"addedIn": born_table[name]}
     if name in virtual:
         data["module"] = re.search(r"USING\s+(\w+)", sql, re.IGNORECASE).group(1)
     else:
@@ -184,7 +193,7 @@ for name, sql in tables:
             "type": ctype or data.get("module", "ANY"),
             "nullable": not notnull and not (pk_order and len(pk) == 1),
             "primaryKey": bool(pk_order) and len(pk) == 1,
-            "addedIn": born_column[(name, col)].rsplit("/", 1)[-1],
+            "addedIn": born_column[(name, col)],
         }
         if default is not None:
             cdata["default"] = default
@@ -268,6 +277,6 @@ for name, table, sql in conn.execute(
         data["aborts"] = raise_.group(1)
     key = f"trigger:{name}"
     constraint(table, key, "trigger", name, data)
-    entities[key]["evidence"] = [{"kind": "migration", "source": born_other[name]}]
+    entities[key]["evidence"] = [{"kind": "migration", "source": f"{DB}#{born_other[name]}"}]
 
 result(schema="database/v0", entities=entities, relationships=relationships)

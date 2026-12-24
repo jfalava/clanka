@@ -38,7 +38,7 @@ uint64_t clanka_embed_open(const char *path, char *err, size_t cap) {
   if (!bad) env = made;
   bad = bad || failed(o->CreateSessionOptions(&options), err, cap)
       || failed(o->SetSessionGraphOptimizationLevel(options, ORT_ENABLE_LAYOUT), err, cap)
-      /* As the Rust engine's binding always asked. On a Mac it moves the model off the
+      /* As clanka has always asked. On a Mac it moves the model off the
          CPU's kernels, whose vectors are 0.01 away in cosine: without it, what is asked
          no longer lies where the memories stored so far do. */
       || failed(o->SessionOptionsSetEpSelectionPolicy(options, OrtExecutionProviderDevicePolicy_MAX_EFFICIENCY), err, cap)

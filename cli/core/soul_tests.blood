@@ -1,6 +1,6 @@
 namespace clanka.core.soul
 
-// The hashes are the Rust engine's own: a companion whose persona hashes to
+// The hashes are those clanka has always made: a companion whose persona hashes to
 // something else than its database holds is refused as changed.
 
 const ID: str = "01a2a373-c7cc-777e-9839-af5727d68623"
@@ -28,7 +28,7 @@ priv fn refusal(id: str, more: str, body: str) -> str {
     try { let _ = soul(id, more, body)?; "" } catch { e => e.message() }
 }
 
-test "a persona keeps the hash the Rust engine gave it" {
+test "a persona keeps the hash its database holds" {
     assert soul(ID, "", "# Nova\n\n## Core values\n\n- Honesty over comfort\n* Kindness \n\n## Voice\n\n- not a value\n")?.hash == "d1a84f0b7af5904e7d3384008b6358b3c375a0cd7ffdd4cac877d75a95c0cefd"
     // Whitespace around it is Unicode's, not only ASCII's.
     assert soul(ID, "", "\u{00a0}\u{2003} hello\u{00a0}there \u{3000}\u{00a0}\n")?.hash == sha256("hello\u{00a0}there")

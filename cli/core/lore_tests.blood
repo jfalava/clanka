@@ -42,7 +42,7 @@ test "names match whole words of a message" {
 
 test "a line is written and read back whole, and what isn't one is none" {
     let digest = Line { replaces: .Some(NOVA), line: .Some(NOVA), cites: [NOVA], anchors: [Anchor { line: NOVA, quote: "It \"is\"" }], ..said(1, .Digest, NOVA, "é\n") }
-    // The Rust engine reads the same file.
+    // The ledgers written so far must stay readable.
     assert digest.encode() == r#"{"id":"01a2a373-c7cc-7000-8000-000000000001","kind":"digest","by":"01a2a373-c7cc-777e-9839-af5727d68623","name":"Wren","provenance":"worked_out","at":1,"text":"é\n","replaces":"01a2a373-c7cc-777e-9839-af5727d68623","line":"01a2a373-c7cc-777e-9839-af5727d68623","cites":["01a2a373-c7cc-777e-9839-af5727d68623"],"anchors":[{"line":"01a2a373-c7cc-777e-9839-af5727d68623","quote":"It \"is\""}]}"#
     assert decode(digest.encode()) is .Some(back) && back.encode() == digest.encode()
     let bare = r#"{"id":"01A2A373C7CC7000800000000000000A","kind":"note","by":"w","at":1,"more":2}"#

@@ -91,14 +91,3 @@ test "what was not committed is rolled back" {
         }?
     }
 }
-
-// Until crates/core goes, which has the same schema in files.
-test "the schema is the one the Rust engine makes" {
-    provide { std.sys.Host } {
-        let names = ["0001_init"]
-        assert names.len() == clanka.migrations.ALL.len()
-        for i in 0..names.len() {
-            assert std.sys.Fs.read_text("../crates/core/src/migrations/${names[i]}.sql")? == "${clanka.migrations.ALL[i]}\n"
-        }
-    }
-}

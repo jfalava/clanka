@@ -100,9 +100,6 @@
     "/cli/debug",
     "/cli/debug/index.md",
     "/cli/debug/index.mdx",
-    "/cli/diagnostics",
-    "/cli/diagnostics/index.md",
-    "/cli/diagnostics/index.mdx",
     "/cli/doctor",
     "/cli/doctor/index.md",
     "/cli/doctor/index.mdx",
@@ -223,7 +220,6 @@
     "/og/cli.png",
     "/og/cli/chat.png",
     "/og/cli/debug.png",
-    "/og/cli/diagnostics.png",
     "/og/cli/doctor.png",
     "/og/cli/embedding.png",
     "/og/cli/eval.png",
@@ -291,5 +287,5 @@
     "docs": ""
   },
   "opaqueNamespaces": [],
-  "builtAt": "2026-12-24T01:13:54.379Z"
+  "builtAt": "2026-12-24T10:31:03.155Z"
 }

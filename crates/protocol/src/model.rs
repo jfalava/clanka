@@ -1,6 +1,5 @@
 //! What the methods answer with: a companion's memory as `clanka rpc` sends
-//! it. The shapes are the core's own (`clanka-core`), which `clanka rpc`
-//! converts through JSON; a test in the CLI fails when the two drift apart.
+//! it. `cli/wire.blood` has the same shapes: change both.
 //! Times are milliseconds since the epoch.
 
 use serde::{Deserialize, Serialize};

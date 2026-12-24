@@ -155,7 +155,7 @@ pub fn engine_runs(words: Vec<str>) -> bool {
     if words.is_empty() { return false }
     let second = if words.len() > 1 { words[1].clone() } else { "" }
     match words[0] {
-        "upgrade" | "diagnostics" | "debug" => true
+        "upgrade" | "debug" => true
         "hermes" => second == "profile" || second == "refresh"
         _ => false
     }

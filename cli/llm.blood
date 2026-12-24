@@ -2,7 +2,7 @@ namespace clanka.llm
 
 // The companion's model over any OpenAI-compatible `/chat/completions`
 // endpoint, with Blood's own HTTP and TLS. The same client talks and writes
-// memory. crates/cli/src/llm.rs is the Rust engine's.
+// memory.
 
 /// Most one reply or one round of reflection runs to.
 const MAX_TOKENS: i64 = 2048

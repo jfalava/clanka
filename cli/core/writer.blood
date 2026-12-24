@@ -7,8 +7,6 @@ namespace clanka.core
 // model can't edit facts, lower a level, touch a seared memory or write the
 // persona: there is no tool for those. A failed call's error goes back to the
 // model, which may correct itself in the next round.
-//
-// Not here yet: what crates/core notes in the diagnostics log.
 
 /// Model calls per reflection.
 pub const MAX_ROUNDS: u64 = 4

@@ -4,8 +4,8 @@
 
 use anyhow::{Context, Result, bail};
 use clanka::setup::Effort;
+use clanka::soul::Soul;
 use clanka::status;
-use clanka_core::soul::Soul;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

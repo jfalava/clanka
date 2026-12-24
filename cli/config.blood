@@ -1,8 +1,8 @@
 namespace clanka.config
 
-// config.toml, and where it and everything else is. crates/cli/src/setup.rs
-// reads the same file, and a file one of them refuses the other must too: a
-// setting this side has no use for is still checked.
+// config.toml, and where it and everything else is. The engine reads `[ui]` of
+// the same file (crates/cli/src/setup.rs), and leaves saying what is wrong with
+// it to this side.
 
 pub struct Error { pub message: str }
 
@@ -41,7 +41,6 @@ priv struct Own { base_url: Option<str>, model: Option<str>, api_key_env: Option
 
 const EFFORTS: [str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 const GLYPHS: [str; 4] = ["auto", "nerd", "unicode", "ascii"]
-const STORES: [str; 2] = ["secret-service", "file"]
 const MODELS: [str; 3] = ["english", "multilingual", "nomic"]
 
 /// Where config.toml and the souls are.
@@ -103,15 +102,10 @@ pub fn parse(text: str) -> Config fails { Error } {
         toml.Error { line, msg, .. } => fail Error { message: "line ${line + 1}: $msg" }
     }
     let top = Part { name: "", table: .Some(file) }
-    top.only(["model", "companions", "embedding", "recall", "keys", "ui", "diagnostics", "session", "memory", "lore", "snapshots"])?
+    top.only(["model", "companions", "embedding", "recall", "ui", "session", "memory", "lore", "snapshots"])?
 
-    let _ = top.part("keys", ["store"])?.word("store", STORES)?
     let _ = top.part("ui", ["glyphs"])?.word("glyphs", GLYPHS)?
     let lore = top.part("lore", ["dir", "tokens"])?
-    let diagnostics = top.part("diagnostics", ["enabled", "upload"])?
-    let _ = diagnostics.flag("enabled")?
-    let upload = diagnostics.part("upload", ["url"])?
-    if upload.table is .Some(_) { let _ = upload.needed("url")? }
 
     let embedding = top.part("embedding", ["model", "duplicate_similarity"])?
     let choice = clanka.core.embed.choice(embedding.word("model", MODELS)? ?? "english") ?? .English
@@ -265,10 +259,6 @@ priv fn Part.word(p: Part, key: str, words: [str]) -> Option<str> fails { Error 
     let .Some(given) = p.text(key)? else { return .None }
     for word in words { if word == given { return .Some(given) } }
     fail p.wrong(key, "one of ${std.text.join([w.clone() for w in words], ", ")}")
-}
-
-priv fn Part.flag(p: Part, key: str) -> Option<bool> fails { Error } {
-    match p.value(key) { .None => .None, .Some(.Bool { v }) => .Some(v), .Some(_) => fail p.wrong(key, "true or false") }
 }
 
 priv fn Part.count(p: Part, key: str) -> Option<u64> fails { Error } {

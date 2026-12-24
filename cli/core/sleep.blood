@@ -8,8 +8,6 @@ namespace clanka.core
 // The night ends before sleep runs (`close_night`), so nobody waits on it;
 // sleep closes one still open itself. It can be retried: a night with no
 // episode waits for another pass, and a memory drifts at most once in it.
-//
-// Not here yet: lore, and what crates/core notes in the diagnostics log.
 
 pub struct SleepReport {
     pub episode: i64

@@ -10,9 +10,8 @@ Documentation: <https://clanka.jfa.dev>
 
 | Path                 | What it is                                                                                                         |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `crates/core`        | The memory engine: storage (SQLite), souls, recall, reflection, sleep and the doctor. No transport.                |
 | `cli`                | The `clanka` command, in Blood: set up companions, move and repair them, and chat, on its own memory engine.       |
-| `crates/cli`         | `clanka-engine`, which the command runs for the rest: MCP, Hermes profiles and upgrades.                           |
+| `crates/cli`         | `clanka-engine`, in Rust, which the command runs for the rest: Hermes profiles and upgrades.                       |
 | `crates/protocol`    | The messages `clanka rpc` and the app exchange: JSON-RPC 2.0 over stdio.                                           |
 | `crates/app`         | The macOS app, on [Rune](https://github.com/anomalyco/rune): companions here and on other machines over SSH.       |
 | `hermes/`            | The Hermes Agent plugin, Python on Hermes's SDK that runs `clanka host`, and its installer.                        |
@@ -47,8 +46,8 @@ Visual C++ runtime.
 ## Build
 
 The `clanka` command is written in [Blood](https://github.com/anomalyco/blood)
-(`cli/`), with a memory engine of its own, and runs the Rust one as
-`clanka-engine`, beside it, for what has not moved yet.
+(`cli/`), with its memory engine, and runs the Rust `clanka-engine`, beside it,
+for what has not moved yet.
 Needs Rust 1.99 and Clang 16 or newer; `cli/blood.sh` installs the Blood it
 needs under `~/.blood`.
 
@@ -58,7 +57,8 @@ cli/blood.sh build --release -o ../target/release/clanka
 ```
 
 On Windows there is only `clanka-engine.exe`, with the commands it runs itself:
-`mcp`, `upgrade`, `diagnostics`, `hermes profile` and a few more. The rest need the Blood `clanka`.
+`upgrade`, `debug`, `hermes profile` and `hermes refresh`. The rest need the
+Blood `clanka`.
 
 ## Try it
 
@@ -142,7 +142,7 @@ cli/blood.sh build -o ../target/debug/clanka
 cli/smoke.sh target/debug/clanka
 ```
 
-The tests need no model provider, keyring, Hermes or network. CI's `rust` job
+The tests need no model provider, Hermes or network. CI's `rust` job
 runs the same commands on Linux, its `macos` job all but the format check on
 macOS, and its `windows` job the Rust lint and tests on Windows (`windows-2025`),
 in PowerShell. What each system needs to build is in the docs'

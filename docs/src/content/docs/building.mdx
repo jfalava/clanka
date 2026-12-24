@@ -15,8 +15,8 @@ first time.
 ## Windows
 
 Windows has no Blood `clanka` yet. `clanka-engine.exe`, which releases ship as
-`clanka.exe`, has only the commands it runs itself: `mcp`, `upgrade`,
-`diagnostics`, `debug`, `hermes profile` and `hermes refresh`.
+`clanka.exe`, has only the commands it runs itself: `upgrade`, `debug`,
+`hermes profile` and `hermes refresh`.
 
 x64 only. Install:
 
@@ -66,7 +66,7 @@ cargo clippy --workspace --exclude clanka-app --all-targets -- -D warnings
 cargo test --workspace --exclude clanka-app
 ```
 
-The tests need no model provider, key store, Hermes or network. On macOS and
+The tests need no model provider, Hermes or network. On macOS and
 Linux, CI also checks the Blood CLI:
 
 ```sh
@@ -102,7 +102,7 @@ On Windows:
 ```powershell
 cargo build -p clanka
 $env:CLANKA_HOME = "$env:TEMP\clanka-try"
-.\target\debug\clanka-engine.exe diagnostics
+.\target\debug\clanka-engine.exe help
 ```
 
 ## The docs site

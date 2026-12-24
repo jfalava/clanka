@@ -13,8 +13,6 @@ namespace clanka.core
 //   check is in code: anything the dream made up fades.
 //
 // A dream that doesn't end by waking is dropped, with nothing written.
-//
-// Not here yet: what crates/core notes in the diagnostics log.
 
 pub struct WakeReport {
     pub fragments: Vec<i64>

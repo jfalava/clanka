@@ -8,7 +8,6 @@ CLANKA_HOME=$(mktemp -d)
 trap 'rm -rf "$CLANKA_HOME"' EXIT
 export CLANKA_HOME CLANKA_PROGRAM_STATUS=0
 mkdir -p "$CLANKA_HOME/config/souls"
-printf '[keys]\nstore = "file"\n' >"$CLANKA_HOME/config/config.toml"
 
 # says <words> <command...>: the command works and prints the words.
 says() {
@@ -113,5 +112,6 @@ answers rpc '"setting":"english"' '{"jsonrpc":"2.0","id":1,"method":"embedding.s
 answers host '"name":"wake_up"' '{"jsonrpc":"2.0","id":1,"method":"tools"}'
 answers host 'clanka embedding' '{"jsonrpc":"2.0","id":1,"method":"open","params":{"soul":"'"$nova"'"}}'
 # The engine runs what is still its own.
-says "No events." diagnostics
+fails 1 "program status is off here" debug status progress
+fails 2 "unrecognized subcommand" diagnostics
 echo "clanka and its engine work together"

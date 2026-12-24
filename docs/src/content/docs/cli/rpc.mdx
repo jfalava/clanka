@@ -166,9 +166,9 @@ is refused, since the server's working directory means nothing to the app.
 
 Some flags stay in the terminal: `init --from` is the `body` text instead,
 `soul draft --writer` and `tidy --unattended` have no method, and `tics` and
-`eval` take texts rather than files. `chat`, `mcp`, `debug`, `diagnostics`,
-`rpc` itself and `doctor delete-all` have no method at all, and `upgrade`
-and the other `hermes` commands have none yet.
+`eval` take texts rather than files. `chat`, `mcp`, `debug`, `rpc` itself and
+`doctor delete-all` have no method at all, and `upgrade` and the other
+`hermes` commands have none yet.
 
 Requests run side by side. While one runs, `clanka rpc` may send
 `$/progress` notifications about it (`{ "id", "message" }`), such as

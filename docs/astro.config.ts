@@ -85,7 +85,6 @@ const nimbusConfig = defineNimbusConfig({
           "cli/embedding",
           "cli/upgrade",
           "cli/tics",
-          "cli/diagnostics",
           "cli/rpc",
           "cli/host",
           "cli/debug",
