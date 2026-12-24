@@ -76,7 +76,7 @@ fn get(from: Source, target: str, current: str, staging: str) -> Got needs { cla
     if latest == current { return .Same }
     if !newer(latest, current)? { return .Older(latest) }
 
-    let name = "clanka-$target.tar.gz"
+    let name = "clanka-$target.tgz"
     let sums = clanka.download.text("${from.files}/$tag/SHA256SUMS", from.config)?
     let sha256 = checksum(sums, name) ?? fail clanka.failed("the SHA256SUMS of $tag lists no $name")
     let url = "${from.files}/$tag/$name"

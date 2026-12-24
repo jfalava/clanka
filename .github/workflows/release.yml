@@ -7,6 +7,11 @@ name: Release
 # which hermes/install.sh and `clanka upgrade` check before installing
 # anything. There is no Intel macOS build: cli/blood.sh has no ONNX Runtime to
 # link for x86_64-apple-darwin.
+#
+# The archives are `.tgz`, not the `.tar.gz` they were up to 0.15, so that a
+# 0.15 `clanka upgrade` stops at SHA256SUMS with nothing changed. Under the old
+# name it puts the new clanka and half of the new Hermes plugin in place, then
+# fails for want of `_clanka.abi3.so`, on companions the new clanka can't open.
 on:
   push:
     tags: ["v*"]
@@ -134,11 +139,11 @@ jobs:
               ;;
           esac
           # No AppleDouble files: they would break the bundle's seal.
-          COPYFILE_DISABLE=1 tar -czf "$dir.tar.gz" -C "$dir" clanka hermes skills $app
+          COPYFILE_DISABLE=1 tar -czf "$dir.tgz" -C "$dir" clanka hermes skills $app
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.target }}
-          path: clanka-${{ matrix.target }}.tar.gz
+          path: clanka-${{ matrix.target }}.tgz
           if-no-files-found: error
 
   release:
@@ -155,7 +160,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha256sum clanka-*.tar.gz > SHA256SUMS
+          sha256sum clanka-*.tgz > SHA256SUMS
           cat SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" clanka-*.tar.gz SHA256SUMS \
+          gh release create "$GITHUB_REF_NAME" clanka-*.tgz SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes

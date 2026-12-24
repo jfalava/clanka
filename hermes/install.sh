@@ -54,7 +54,7 @@ else
       exit 1
       ;;
   esac
-  archive=clanka-$target.tar.gz
+  archive=clanka-$target.tgz
   url=https://github.com/jfalava/clanka/releases/latest/download
   echo "Downloading $url/$archive"
   curl -fsSL -o "$tmp/$archive" "$url/$archive"

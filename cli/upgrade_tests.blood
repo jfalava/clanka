@@ -147,7 +147,7 @@ test "only a newer release is fetched, and only one that matches its checksum is
             let archive = text("$dir/a.tar")
             assert !archive.is_empty()
             let latest = clanka.llm.reply("200 OK", "", "{\"tag_name\": \"v9.10.0\"}")
-            let sums = clanka.llm.reply("200 OK", "", "aa  clanka-xx.tar.gz\n${clanka.core.soul.sha256(archive)} *clanka-x.tar.gz\n")
+            let sums = clanka.llm.reply("200 OK", "", "aa  clanka-xx.tgz\n${clanka.core.soul.sha256(archive)} *clanka-x.tgz\n")
             let file = clanka.llm.reply("200 OK", "", archive)
             assert asked("$dir/one", [latest.clone()], "9.10.0")? == "same | /latest"
             assert asked("$dir/one", [latest.clone()], "10.0.0")? == "older 9.10.0 | /latest"
@@ -155,12 +155,12 @@ test "only a newer release is fetched, and only one that matches its checksum is
 
             std.sys.Fs.make_dir_all("$dir/one")?
             let sent_on = clanka.llm.reply("302 Found", "Location: /elsewhere\r\n", "")
-            assert asked("$dir/one", [latest.clone(), sums.clone(), sent_on, file.clone()], "9.9.1")? == "new 9.10.0 | /latest /files/v9.10.0/SHA256SUMS /files/v9.10.0/clanka-x.tar.gz /elsewhere"
+            assert asked("$dir/one", [latest.clone(), sums.clone(), sent_on, file.clone()], "9.9.1")? == "new 9.10.0 | /latest /files/v9.10.0/SHA256SUMS /files/v9.10.0/clanka-x.tgz /elsewhere"
             assert text("$dir/one/release/clanka") == text("$dir/packed/clanka") && holds("$dir/one/release") == "clanka hermes skills"
 
             std.sys.Fs.make_dir_all("$dir/two")?
             assert asked("$dir/two", [latest.clone(), sums.clone(), clanka.llm.reply("200 OK", "", "$archive.")], "1.0.0")?.contains("is not the expected file")
-            assert asked("$dir/two", [latest.clone(), clanka.llm.reply("200 OK", "", "aa  clanka-xx.tar.gz\n")], "1.0.0")?.starts_with("the SHA256SUMS of v9.10.0 lists no clanka-x.tar.gz")
+            assert asked("$dir/two", [latest.clone(), clanka.llm.reply("200 OK", "", "aa  clanka-xx.tgz\n")], "1.0.0")?.starts_with("the SHA256SUMS of v9.10.0 lists no clanka-x.tgz")
             assert asked("$dir/two", [clanka.llm.reply("403 Forbidden", "", "too many")], "1.0.0")?.starts_with("asking GitHub for the latest clanka release: ")
             for odd in ["{\"tag_name\": \"nightly\"}", "{}", "no"] { assert !asked("$dir/two", [clanka.llm.reply("200 OK", "", odd)], "1.0.0")?.starts_with("new") }
             assert holds("$dir/two") == ""
