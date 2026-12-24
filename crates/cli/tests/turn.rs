@@ -6,7 +6,7 @@ use clanka_core::{Companion, MemoryDraft};
 use common::{TOKEN, open};
 
 fn begin(c: &mut Companion, message: &str, first: bool) -> (String, turn::Pending) {
-    match turn::begin(c, message, first, None).unwrap() {
+    match turn::begin(c, message, first).unwrap() {
         Begin::Open { context, pending } => (context, pending),
         other => panic!("not open: {other:?}"),
     }
@@ -19,14 +19,11 @@ fn the_doctor_token_freezes_memory_and_is_never_recorded() {
 
     // Surrounding whitespace doesn't hide the token.
     assert_eq!(
-        turn::begin(&mut c, &format!(" {TOKEN}\n"), true, None).unwrap(),
+        turn::begin(&mut c, &format!(" {TOKEN}\n"), true).unwrap(),
         Begin::Doctor
     );
     assert!(c.is_frozen().unwrap());
-    assert_eq!(
-        turn::begin(&mut c, "hello?", true, None).unwrap(),
-        Begin::Frozen
-    );
+    assert_eq!(turn::begin(&mut c, "hello?", true).unwrap(), Begin::Frozen);
 
     // Neither message reached the transcript: the first turn after unfreezing is turn 1.
     c.set_frozen(false).unwrap();

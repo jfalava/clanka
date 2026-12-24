@@ -1,7 +1,7 @@
 //! Companion memory engine.
 //!
 //! The core has no transport, no async runtime and no network code. Front ends
-//! (CLI, PyO3, MCP, HTTP) sit on top and supply the outside world through the
+//! (the CLI, MCP) sit on top and supply the outside world through the
 //! traits in [`deps`]. Design: <https://ampcode.com/artifacts/companion-memory-design-4701080c-42d4-44c3-ac9e-95679849e8ae>
 
 mod actions;

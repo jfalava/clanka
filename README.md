@@ -12,11 +12,10 @@ Documentation: <https://clanka.jfa.dev>
 | -------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `crates/core`        | The memory engine: storage (SQLite), souls, recall, reflection, sleep and the doctor. No transport.                |
 | `cli`                | The `clanka` command, in Blood: set up companions, move and repair them, and chat, on its own memory engine.       |
-| `crates/cli`         | `clanka-engine`, which the command runs for the rest: MCP, Hermes profiles, upgrades, and the code hosts share.    |
+| `crates/cli`         | `clanka-engine`, which the command runs for the rest: MCP, Hermes profiles and upgrades.                           |
 | `crates/protocol`    | The messages `clanka rpc` and the app exchange: JSON-RPC 2.0 over stdio.                                           |
 | `crates/app`         | The macOS app, on [Rune](https://github.com/anomalyco/rune): companions here and on other machines over SSH.       |
-| `crates/py`          | Python bindings (`_clanka`) for host plugins.                                                                      |
-| `hermes/`            | The Hermes Agent plugin and its installer.                                                                         |
+| `hermes/`            | The Hermes Agent plugin, Python on Hermes's SDK that runs `clanka host`, and its installer.                        |
 | `skills/clanka-soul-writer` | An agent skill that interviews you and writes a soul.md.                                                                              |
 | `docs/`              | The documentation site (Nimbus, Astro), served at `clanka.jfa.dev`.                                                |
 | `iac/`               | The Alchemy stack that builds and deploys `docs/` to Cloudflare.                                                   |
@@ -50,8 +49,7 @@ Visual C++ runtime.
 The `clanka` command is written in [Blood](https://github.com/anomalyco/blood)
 (`cli/`), with a memory engine of its own, and runs the Rust one as
 `clanka-engine`, beside it, for what has not moved yet.
-Needs Rust 1.99, Clang 16 or newer and
-Python 3.11 or newer (for `crates/py`); `cli/blood.sh` installs the Blood it
+Needs Rust 1.99 and Clang 16 or newer; `cli/blood.sh` installs the Blood it
 needs under `~/.blood`.
 
 ```sh

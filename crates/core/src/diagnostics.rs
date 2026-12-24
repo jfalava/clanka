@@ -314,7 +314,6 @@ impl Error {
             Error::EmbedderChanged { .. } => "embedder_changed",
             Error::Frozen => "frozen",
             Error::NotFrozen => "not_frozen",
-            Error::NotOutOfCharacter => "not_out_of_character",
             Error::Archived => "archived",
             Error::PersonaUnresolved => "persona_unresolved",
             Error::SessionClosed(_) => "session_closed",

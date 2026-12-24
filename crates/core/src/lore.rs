@@ -1308,7 +1308,7 @@ impl Companion {
         })?;
         // Out of character, reading an entry is looking, not the companion
         // learning it: the roleplay stays as it was.
-        if self.out_of_character()?.is_none()
+        if !self.out_of_character()?
             && let Some(session) = self.open_conversation()?
         {
             self.open_entry(session, &entry, self.deps.clock.now_ms())?;

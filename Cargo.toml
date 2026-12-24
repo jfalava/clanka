@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/cli", "crates/protocol", "crates/py", "crates/app"]
+members = ["crates/core", "crates/cli", "crates/protocol", "crates/app"]
 
 [workspace.package]
 # One version for the workspace and hermes/clanka/plugin.yaml; a release is the

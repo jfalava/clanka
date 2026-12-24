@@ -4,9 +4,7 @@ description: What building and testing clanka needs on Windows, macOS and Linux,
 ---
 
 Every system needs **Rust 1.99**, the `rust-version` in `Cargo.toml`, with
-`clippy` and `rustfmt`, and **Python 3.11 or newer** for `crates/py`, the
-extension the [Hermes plugin](/plugins/hermes/) loads. Set `PYO3_PYTHON` to
-that Python when the one on the `PATH` is older.
+`clippy` and `rustfmt`.
 
 The `clanka` command itself is written in
 [Blood](https://github.com/anomalyco/blood), in `cli/`, and runs the Rust
@@ -76,6 +74,16 @@ cli/blood.sh check
 cli/blood.sh test
 cli/blood.sh build -o ../target/debug/clanka
 cli/smoke.sh target/debug/clanka
+```
+
+The [Hermes plugin](/plugins/hermes/) is tested against that `clanka host` and
+the SDK that Hermes carries. That needs Hermes 1.1.0 or newer, so CI does not
+run it:
+
+```sh
+hermes --run-module unittest discover -s hermes/tests
+hermes plugins manifest hermes/clanka --check
+hermes plugins validate hermes/clanka --require-sdk
 ```
 
 ## Trying the CLI

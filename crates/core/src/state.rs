@@ -2,7 +2,7 @@
 //! between turns, and the editable soul sections. Every change is a new row, so
 //! history is kept and the doctor can roll back.
 
-use crate::companion::{ensure_writable, ensure_writable_by, log};
+use crate::companion::{ensure_writable, log};
 use crate::model::{Actor, Section};
 use crate::{Companion, Error, Result};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -152,7 +152,7 @@ impl Companion {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        ensure_writable_by(&tx, &self.soul.hash, actor)?;
+        ensure_writable(&tx, &self.soul.hash)?;
         tx.execute(
             "INSERT INTO soul_section_versions (name, content, persona_hash, created_at)
              VALUES (?1, ?2, ?3, ?4)",

@@ -54,9 +54,6 @@ pub enum Error {
     Frozen,
     #[error("the doctor works only while writes are frozen; freeze first")]
     NotFrozen,
-    /// A write only the user may make out of character, made outside it.
-    #[error("this is done only out of character (`/ooc`), and memory is not out of character")]
-    NotOutOfCharacter,
     #[error("this companion is archived and read-only")]
     Archived,
     #[error(

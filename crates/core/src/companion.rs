@@ -731,19 +731,6 @@ pub(crate) fn ensure_writable(conn: &Connection, soul_hash: &str) -> Result<()> 
     Ok(())
 }
 
-/// [`ensure_writable`] for a write by `actor`, except that what the user
-/// applies out of character writes only then, while everything else is frozen.
-pub(crate) fn ensure_writable_by(
-    conn: &Connection,
-    soul_hash: &str,
-    actor: crate::model::Actor,
-) -> Result<()> {
-    match actor {
-        crate::model::Actor::Ooc => crate::ooc::ensure_ooc(conn, soul_hash),
-        _ => ensure_writable(conn, soul_hash),
-    }
-}
-
 /// The copy a restore puts in place, made ready beside the database: opened
 /// as the companion would be, frozen, its restore logged, and all of that
 /// written into the file itself and synced, so the -wal it leaves is empty.

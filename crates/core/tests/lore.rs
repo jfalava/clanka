@@ -437,19 +437,24 @@ fn grants_directories_and_what_an_entry_opens() {
 
     // Out of character, reading an entry opens nothing in the roleplay.
     c.record_turn(s, Speaker::User, "hello").unwrap();
+    let db = || raw(&f.dir.path().join(format!("{}.db", f.id)));
     let opened = || -> i64 {
-        raw(&f.dir.path().join(format!("{}.db", f.id)))
-            .query_row(
-                "SELECT count(*) FROM lore_open WHERE entry = 'ashford/mill'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap()
+        db().query_row(
+            "SELECT count(*) FROM lore_open WHERE entry = 'ashford/mill'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
     };
-    c.enter_ooc("chat").unwrap();
+    db().execute(
+        "INSERT INTO ooc_sessions (chat, started_at) VALUES ('chat', 0)",
+        [],
+    )
+    .unwrap();
     assert!(c.read_lore("The mill").unwrap().contains("It grinds."));
     assert_eq!(opened(), 0);
-    c.leave_ooc(clanka_core::ooc::Leaving::Resume).unwrap();
+    // The doctor's unfreeze ends it.
+    c.set_frozen(false).unwrap();
     c.read_lore("The mill").unwrap();
     assert_eq!(opened(), 1);
 }

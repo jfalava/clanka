@@ -99,20 +99,6 @@ export const crates = [
     "excerpt": ""
   },
   {
-    "name": "pyo3",
-    "version": "0.30.1",
-    "license": "MIT OR Apache-2.0",
-    "licenseUrl": "https://github.com/pyo3/pyo3/blob/main/LICENSE-APACHE",
-    "excerpt": "Copyright (c) 2017-present PyO3 Project and Contributors.  https://github.com/PyO3\nApache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION"
-  },
-  {
-    "name": "pyo3-build-config",
-    "version": "0.30.1",
-    "license": "MIT OR Apache-2.0",
-    "licenseUrl": "https://github.com/pyo3/pyo3/blob/main/pyo3-build-config/LICENSE-APACHE",
-    "excerpt": "Copyright (c) 2017-present PyO3 Project and Contributors.  https://github.com/PyO3\nApache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION"
-  },
-  {
     "name": "rmcp",
     "version": "3.10.0",
     "license": "Apache-2.0",
