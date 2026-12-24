@@ -132,8 +132,9 @@ from .memory import Memory, Refused
 
 logger = logging.getLogger(__name__)
 
-# Most one memory-writing reply may run to.
-MAX_TOKENS = 2048
+# Most one memory-writing reply may run to, the model's thinking included. As
+# MAX_TOKENS in cli/llm.blood.
+MAX_TOKENS = 8192
 # The auxiliary task memory is written through: its config block holds the
 # effort the model writes memory at. `clanka hermes profile` writes that key,
 # so cli/profiles.blood names this task too.

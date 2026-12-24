@@ -4,8 +4,10 @@ namespace clanka.llm
 // endpoint, with Blood's own HTTP and TLS. The same client talks and writes
 // memory.
 
-/// Most one reply or one round of reflection runs to.
-const MAX_TOKENS: i64 = 2048
+/// Most one reply or one round of reflection runs to, a model's thinking
+/// included: at 2048 Haiku 5.5 could think through a whole night's sleep and
+/// have nothing left to write it down with.
+const MAX_TOKENS: i64 = 8192
 /// Tries per request: the first and up to three after a failure that may pass.
 const ATTEMPTS: u64 = 4
 /// Longest a provider's `Retry-After` is waited out: someone is waiting.

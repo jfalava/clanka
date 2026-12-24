@@ -163,7 +163,7 @@ class Plugin(unittest.TestCase):
         self.assertIsNone(hermes.blocked)
         self.assertEqual(hermes.reply("Oh — when?"), "Oh, when?")
         call = hermes.llm.calls[0]
-        self.assertEqual((call["task"], call["purpose"], call["max_tokens"]), ("clanka_memory", "clanka.memory", 2048))
+        self.assertEqual((call["task"], call["purpose"], call["max_tokens"]), ("clanka_memory", "clanka.memory", 8192))
         self.assertIn("cache_control", call["messages"][0]["content"][0])
         self.assertIn("Dad called", json.dumps(call["messages"][1:]))
         found = hermes.host.call_tool("recall_memory", {"query": "his father"})

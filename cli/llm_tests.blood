@@ -81,7 +81,7 @@ test "a passing failure is tried again, with a word about each wait" {
         assert said.len() == 4 && said[0].ends_with("/v1/chat/completions: HTTP 503: busy; trying again in 0.0s") && said[1] == "(sent)"
         let lower = std.text.lower(a.requests[0])
         assert a.requests[0].starts_with("POST /v1/chat/completions HTTP/1.1\r\n") && lower.contains("\r\nauthorization: bearer secret\r\n") && lower.contains("\r\ncontent-type: application/json")
-        assert a.requests[2].ends_with(r#"{"max_tokens":2048,"messages":[{"content":"sys","role":"system"},{"content":"hi","role":"user"}],"model":"m","temperature":0.2}"#)
+        assert a.requests[2].ends_with(r#"{"max_tokens":8192,"messages":[{"content":"sys","role":"system"},{"content":"hi","role":"user"}],"model":"m","temperature":0.2}"#)
     }
 }
 
