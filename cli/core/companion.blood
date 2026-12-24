@@ -127,6 +127,20 @@ pub fn Companion.refresh(mut c: Companion) needs { std.sys.Fs } fails { Error } 
     if read is .Err(e) { if !same { fail e } }
 }
 
+priv fn size_of(path: str) -> u64 needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat(path)) is .Ok(found) { found.len } else { 0 }
+}
+
+/// The database's bytes on disk, without the log beside it.
+pub fn Companion.file_size(c: Companion) -> u64 needs { std.sys.Fs } { size_of(c.path) }
+/// Its bytes on disk with the log.
+pub fn Companion.stored(c: Companion) -> u64 needs { std.sys.Fs } { c.file_size() + size_of("${c.path}-wal") }
+/// The bytes in the file that hold nothing, which `Db.compact` gives back.
+pub fn Companion.spare(c: Companion) -> u64 needs { std.sys.Fs } fails { Error } {
+    let counted = try { c.db.count("PRAGMA page_size", [])? * c.db.count("PRAGMA freelist_count", [])? } catch { e => fail Error.Sqlite(e) }
+    counted.to_u64()
+}
+
 pub fn Companion.close(move c: Companion) needs { std.sys.Fs } {
     let Companion { db, .. } = move c
     clanka.db.Db.close(move db)

@@ -347,6 +347,7 @@ pub fn answer(r: Asked) -> str needs { Desk } fails { Refusal, clanka.core.Error
             r.progress(clanka.hermes.RESTARTING, 0, 0)
             std.json.encode(clanka.wire.GatewayRestarted { restarted: did(try found.restart())? })
         }
+        "tidy" => std.json.encode(tidied(r, r.of<clanka.wire.TidyOrder>()?)?)
         _ => relayed(r)?
     }
 }
@@ -378,6 +379,19 @@ priv fn evaluated(r: Asked, c: clanka.core.Companion, cases: Vec<clanka.eval.Cas
 /// A word to the app about each wait for a model that is busy.
 layer Retries.Shown(r: Asked): clanka.llm.Retries needs { App } {
     fn waiting(why: Option<str>) { r.progress(why ?? "Asking again", 0, 0) }
+}
+
+/// Tidy, as far as the app follows it.
+layer Tidying.Followed(r: Asked): clanka.tidy.Host needs { App } {
+    fn going() -> bool { !App.cancelled(r.id) }
+    fn at(doing: str, done: u64, total: u64) { r.progress(doing, done, total) }
+}
+
+priv fn tidied(r: Asked, of: clanka.wire.TidyOrder) -> clanka.wire.TidyReport needs { Desk } fails { Refusal, clanka.core.Error } {
+    let soul: Option<str> = .None
+    if of.companion is .Some(id) { soul = .Some(soul_of(id)?.0) }
+    let order = did(try clanka.tidy.order(soul, of.apply, of.sleep, of.strike_repeats))?
+    provide { Retries.Shown(r), Tidying.Followed(r) } { order.report()? }
 }
 
 /// The model, until the request it is asked for is cancelled.

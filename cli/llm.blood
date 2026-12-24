@@ -34,9 +34,15 @@ pub struct Client {
 
 /// A client for `model`, with the key its environment variable holds.
 pub fn client(model: clanka.config.Model) -> Client needs { std.sys.Env } fails { clanka.core.Error } {
+    with_key(model, key(model)?)
+}
+
+pub fn with_key(model: clanka.config.Model, key: str) -> Client { Client { model: model.clone(), key: key.clone() } }
+
+pub fn key(model: clanka.config.Model) -> str needs { std.sys.Env } fails { clanka.core.Error } {
     let key = std.sys.Env.var(model.api_key_env) ?? ""
     if key.is_empty() { fail failed("the companion model's API key isn't set: export ${model.api_key_env}") }
-    Client { model: model.clone(), key }
+    key
 }
 
 priv fn failed(why: str) -> clanka.core.Error { .Llm(why.clone()) }

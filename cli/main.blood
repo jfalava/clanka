@@ -153,17 +153,8 @@ pub fn engine_runs(words: Vec<str>) -> bool {
     match words[0] {
         "mcp" | "upgrade" | "diagnostics" | "debug" => true
         "hermes" => second == "profile" || second == "refresh"
-        // With an option it can't go with, it is ours to refuse.
-        "tidy" => has(words, "--unattended") && !has(words, "--apply") && !has(words, "--sleep") && !has(words, "--strike-repeats")
         _ => false
     }
-}
-
-priv fn has(words: Vec<str>, option: str) -> bool {
-    for w in words {
-        if w == option || w.starts_with("$option=") { return true }
-    }
-    false
 }
 
 /// The command `args` asks help for, if it does: `clanka help doctor log`,
@@ -214,7 +205,7 @@ priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.ter
         .Eval { soul, cases } => return clanka.eval.run(mut t, soul, cases)?
         .Embedding => clanka.embedding.run(mut t)?
         .Hermes(.Restart) => clanka.hermes.run(mut t)?
-        .Tidy { soul, apply, sleep, strike_repeats, .. } => return clanka.tidy.run(mut t, soul, apply, sleep, strike_repeats)?
+        .Tidy { soul, apply, sleep, strike_repeats, unattended } => return clanka.tidy.run(mut t, soul, apply, sleep, strike_repeats, unattended)?
         .Soul(command) => return run_soul(mut t, command)?
         .Doctor(command) => run_doctor(mut t, command)?
         .Lore(command) => return run_lore(mut t, command)?

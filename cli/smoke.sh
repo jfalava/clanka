@@ -107,5 +107,5 @@ answers '"id":1,"result":{"protocol":' '{"jsonrpc":"2.0","id":1,"method":"hello"
 answers '"name":"Nova"' '{"jsonrpc":"2.0","id":1,"method":"list"}'
 answers '"setting":"english"' '{"jsonrpc":"2.0","id":1,"method":"embedding.state"}'
 # The engine runs what is still its own.
-says "tidy" diagnostics
+says "No events." diagnostics
 echo "clanka and its engine work together"

@@ -105,14 +105,10 @@ and notes its name with the
 [`clanka doctor restore`](/cli/doctor/#restore) command that goes back to it.
 These count against [`[snapshots] keep`](/configuration/#snapshots), and with
 `keep = 0` none is taken. When the snapshot can't be taken, the rebuild or
-the sleep is skipped and reported, and nothing is changed.
-
-## Diagnostics
-
-Each chore that runs is a `chore` event in the
-[diagnostics log](/cli/diagnostics/): which chore, how long it took, how much
-it did and whether `--unattended` ran it. `tidy` sends nothing itself; the
-events go with the next upload, when sending is on.
+the sleep is skipped and reported, and nothing is changed. None is taken
+either when the chore couldn't run anyway: a sleep without the model's API
+key, or a rebuild before [`clanka embedding`](/cli/embedding/) has fetched
+the embedding model.
 
 ## While Hermes is running
 

@@ -203,10 +203,10 @@ priv fn queue(db: clanka.db.Db, entry: str, line: clanka.core.lore.Line, session
 }
 
 /// Appends the lines the companion queued to their ledgers. A frozen companion
-/// publishes nothing; what is queued waits.
-pub fn Companion.flush_lore(c: Companion) needs { Now, std.sys.Fs, std.sys.Process } fails { Error } {
-    let .Some(lore) = c.lore else { return }
-    if c.is_frozen()? { return }
+/// publishes nothing; what is queued waits. Returns how many were queued.
+pub fn Companion.flush_lore(c: Companion) -> u64 needs { Now, std.sys.Fs, std.sys.Process } fails { Error } {
+    let .Some(lore) = c.lore else { return 0 }
+    if c.is_frozen()? { return 0 }
     let queued: Vec<(i64, str, str)> = []
     for r in rows(c.db, "SELECT id, entry, line FROM lore_outbox WHERE flushed_at IS NULL ORDER BY entry, id", [])? { queued.push((int(r, 0)?, text(r, 1)?, text(r, 2)?)) }
     let at: u64 = 0
@@ -223,6 +223,12 @@ pub fn Companion.flush_lore(c: Companion) needs { Now, std.sys.Fs, std.sys.Proce
         let now = Now.ms()
         for id in ids { let _ = run(c.db, "UPDATE lore_outbox SET flushed_at = ? WHERE id = ?", [.Int(now), .Int(id)])? }
     }
+    queued.len()
+}
+
+/// The lines that wait to be appended.
+pub fn Companion.queued_lore(c: Companion) -> u64 needs { std.sys.Fs } fails { Error } {
+    rows(c.db, "SELECT id FROM lore_outbox WHERE flushed_at IS NULL", [])?.len()
 }
 
 /// Something a companion wrote down about an entry.

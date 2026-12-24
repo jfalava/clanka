@@ -430,6 +430,46 @@ priv fn struck(target: Line) -> Line needs { clanka.core.Now, clanka.core.Seeds 
     strike
 }
 
+/// A line that mostly says what an earlier one by the same writer says.
+pub struct Repeated { pub entry: str, pub line: Line, pub earlier: Line }
+
+/// Every such line that stands, entry by entry.
+pub fn Lore.repeated_lines(l: Lore) -> Vec<Repeated> needs { std.sys.Fs } fails { clanka.core.Error } {
+    let out: Vec<Repeated> = []
+    for id in l.ids()? {
+        // One that can't be read is among the problems.
+        let read = try l.entry(id)
+        if read is .Ok(.Some(entry)) {
+            let said = entry.view().lines.filter({ l => l.kind == .Deed || l.kind == .Note })
+            said.sort_by({ a, b => if a.at == b.at { a.id.cmp(b.id) } else { a.at.cmp(b.at) } })
+            for i in 0..said.len() {
+                let line = said[i].clone()
+                for earlier in said[..i] {
+                    if earlier.by == line.by && repeats(line.text, earlier.text, line.name) {
+                        out.push(Repeated { entry: id.clone(), line, earlier: earlier.clone() })
+                        break
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Strikes the later line of each, for the user.
+pub fn Lore.strike_repeated(l: Lore, all: Vec<Repeated>) needs { clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process } fails { clanka.core.Error } {
+    let at: u64 = 0
+    while at < all.len() {
+        let entry = all[at].entry.clone()
+        let strikes: Vec<Line> = []
+        while at < all.len() && all[at].entry == entry {
+            strikes.push(struck(all[at].line)?)
+            at += 1
+        }
+        l.append(entry, strikes, .None)?
+    }
+}
+
 /// The files no entry can be read from: their name is no entry ID.
 pub fn Lore.unread(l: Lore) -> Vec<str> needs { std.sys.Fs } fails { clanka.core.Error } {
     [std.path.join(l.dir, file) for file in l.files()? if !valid_id(id_of(file))]

@@ -180,8 +180,8 @@ stop it: a request that has not changed anything yet answers with error
 already whole, and `init` makes nothing until its download is through. A
 rebuild can be stopped until its new vectors are swapped in, and keeps the
 old ones. An import stops only before it places the companion; an export does not
-stop once started. `tidy` stops between companions and inside a rebuild, and
-answers the report so far with `stopped` once any chore has run. `eval`
+stop once started. `tidy` stops between companions, inside a rebuild and
+before each model call of a sleep, and answers the report so far with `stopped` once any chore has run. `eval`
 stops between cases. A snapshot, a restore and `hermes.restart` stop only
 before they start.
 

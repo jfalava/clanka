@@ -417,13 +417,15 @@ priv fn triage(c: clanka.core.Companion) -> str needs { std.sys.Fs } fails { cla
 /// What a chat needs of the machine beyond what every command does.
 pub bundle Online = { clanka.llm.Online, std.sys.ProcSys }
 
+pub const NO_EMBEDDING: str = "the embedding model is not here yet; run `clanka embedding` to download it"
+
 /// The companion's model, ready to be asked. Refused as well while there is no
 /// embedding model: what the companion then writes couldn't be kept.
 pub fn model_of(config: clanka.config.Config, who: clanka.core.soul.Soul) -> clanka.llm.Client needs { std.sys.Env, std.sys.Fs } fails { clanka.engine.Failed } {
     let model = config.model_for(who.traits.id) ?? fail clanka.engine.failed("no companion model configured; add a [model] section to ${clanka.config.file()}")
     let client = try { clanka.llm.client(model)? } catch { e => fail clanka.engine.failed(e.message()) }
     if !clanka.config.embedded(config.embedding) {
-        fail clanka.engine.failed("the embedding model is not here yet; run `clanka embedding` to download it")
+        fail clanka.engine.failed(NO_EMBEDDING)
     }
     client
 }

@@ -17,7 +17,7 @@ test "progress reads with and without its numbers" {
 
 test "a chore has only the fields its kind has" {
     let c: Chore = std.json.decode("{\"chore\":\"skipped\",\"step\":\"opening\",\"error\":null}")?
-    assert c.step == "opening" && c.error is .None && c.nights == 0
+    assert c is .Skipped { step, error } && step == "opening" && error is .None
     let head: TidyHead = std.json.decode("{\"kind\":\"lore\",\"dir\":\"/l\"}")?
-    assert head.dir == "/l" && head.soul.is_empty()
+    assert head is .Lore { dir } && dir == "/l"
 }

@@ -353,36 +353,78 @@ pub fn lore_note(n: clanka.core.LoreNote) -> LoreNote {
     LoreNote { id: n.id, entry: n.entry.clone(), text: n.text.clone(), provenance: n.provenance.text(), released: n.released.clone(), created_at: n.created_at }
 }
 
+/// What a section of tidy's report is about.
 @derive(std.Json)
-pub struct TidyHead { pub kind: str, pub name: str = "", pub soul: str = "", pub dir: str = "" }
+@std.Json(tag: "kind", rename_all: "snake_case")
+pub enum TidyHead {
+    Companion { id: str, name: str, soul: str }
+    /// A soul.md that does not load.
+    Unloaded { soul: str }
+    /// The world's lore.
+    Lore { dir: str }
+}
 
-/// A chore of any kind: `chore` names it and says which of the rest it has.
+/// One thing tidy found or did. Sizes are bytes.
 @derive(std.Json)
-pub struct Chore {
-    pub chore: str
-    pub error: Option<str> = .None
-    pub warning: str = ""
-    pub grant: str = ""
-    pub name: str = ""
-    pub step: str = ""
-    pub facts: u64 = 0
-    pub days: i64 = 0
-    pub nights: u64 = 0
-    pub lines: u64 = 0
-    pub bytes: u64 = 0
-    pub before: u64 = 0
-    pub after: u64 = 0
-    pub problem: str = ""
-    pub entry: str = ""
-    pub line: str = ""
-    pub earlier: str = ""
+@std.Json(tag: "chore", rename_all: "snake_case")
+pub enum Chore {
+    DoesNotLoad { error: str }
+    SoulLint { warning: str }
+    /// A lore grant that names no entry here.
+    MissingGrant { grant: str }
+    NeverOpened
+    /// A snapshot taken before a rebuild or a sleep, to go back to.
+    Snapshot { name: str }
+    /// Its vectors are from another embedding model.
+    StaleVectors
+    Rebuilt { memories: u64 }
+    /// A step that did not run: `snapshotting`, `rebuilding`, `opening` or
+    /// `compacting`. No error when another process was writing to the database.
+    Skipped { step: str, error: Option<str> }
+    DoesNotOpen { error: str }
+    PersonaChanged
+    Frozen
+    /// Facts never said in the turns they cite.
+    UnsaidFacts { facts: u64 }
+    OpenConversation { days: i64 }
+    /// Nights ended but never slept on.
+    Unslept { nights: u64 }
+    /// Nights to sleep on, with no `[model]` to sleep with.
+    NoModelToSleep { nights: u64 }
+    Slept { nights: u64 }
+    SleepFailed { error: str }
+    QueuedLore { lines: u64 }
+    Flushed { lines: u64 }
+    FlushFailed { lines: u64, error: str }
+    Size { bytes: u64 }
+    FreeSpace { bytes: u64 }
+    Compacted { before: u64, after: u64 }
+    LoreLint { problem: str }
+    /// A ledger line that repeats an earlier one by the same writer.
+    Repeated { entry: str, name: str, line: str, earlier: str }
+    StruckRepeats { lines: u64 }
+    /// An entry a companion started and nobody wrote.
+    Stub { entry: str }
+    DigestDue { entry: str, lines: u64 }
+    /// Lines by a writer not on this machine.
+    Strangers { entry: str, name: str, lines: u64 }
 }
 
 @derive(std.Json)
 pub struct TidySection { pub head: TidyHead, pub chores: Vec<Chore> }
 
 @derive(std.Json)
-pub struct TidyReport { pub sections: Vec<TidySection>, pub left: u64 }
+pub struct TidyReport {
+    pub sections: Vec<TidySection>
+    /// The chores still left for the owner.
+    pub left: u64
+    /// Cancelled after some chore ran: the sections are what it got to.
+    pub stopped: bool
+}
+
+/// One companion's chores, or everyone's and the lore's.
+@derive(std.Json)
+pub struct TidyOrder { pub companion: Option<str> = .None, pub apply: bool, pub sleep: bool, pub strike_repeats: bool }
 
 @derive(std.Json)
 pub struct ModelFetched {
