@@ -19,7 +19,7 @@ Project preference: replace obsolete systems when practical; preserve backwards 
 
 ## Build and test
 
-The `clanka` command is written in [Blood](https://github.com/anomalyco/blood), in `cli/`; it runs `clanka-engine`, the Rust binary, beside it. The memory engine is `cli/core/`. Rust workspace: `crates/cli` (the `clanka-engine` binary: `upgrade` and `debug`), `crates/protocol` (the messages of `clanka rpc`), `crates/app` (the macOS app, on Rune; see below). `hermes/clanka` is the Hermes plugin, plain Python that runs `clanka host`.
+The `clanka` command is written in [Blood](https://github.com/anomalyco/blood), in `cli/`; it runs `clanka-engine`, the Rust binary, beside it. The memory engine is `cli/core/`. Rust workspace: `crates/cli` (the `clanka-engine` binary: `upgrade`), `crates/protocol` (the messages of `clanka rpc`), `crates/app` (the macOS app, on Rune; see below). `hermes/clanka` is the Hermes plugin, plain Python that runs `clanka host`.
 
 - Format: `cargo fmt --all`
 - Lint: `cargo clippy --workspace --exclude clanka-app --all-targets -- -D warnings`

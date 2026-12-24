@@ -45,6 +45,7 @@ pub enum Clanka {
         @cli.Command(positional: true) cases: str
     }
     Embedding
+    Debug { command: Debug }
     Hermes { command: Hermes }
     Lore { command: Lore }
     Tidy {
@@ -128,6 +129,15 @@ pub enum Hermes {
 }
 
 @derive(cli.Command)
+pub enum Debug {
+    Status {
+        @cli.Command(positional: true) sample: clanka.debug.Sample
+        @cli.Command(default: "done") end: clanka.debug.End
+        @cli.Command(default: "1000", value_name: "MS") delay_ms: u64
+    }
+}
+
+@derive(cli.Command)
 pub enum Lore {
     New {
         @cli.Command(positional: true) id: str
@@ -163,7 +173,7 @@ pub enum Lore {
 /// Whether the engine runs this command itself.
 pub fn engine_runs(words: Vec<str>) -> bool {
     if words.is_empty() { return false }
-    words[0] == "upgrade" || words[0] == "debug"
+    words[0] == "upgrade"
 }
 
 /// The command `args` asks help for, if it does: `clanka help doctor log`,
@@ -215,6 +225,7 @@ priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.ter
         .Recall { soul, query } => clanka.memory.recall(mut t, soul, query)?
         .Eval { soul, cases } => return clanka.eval.run(mut t, soul, cases)?
         .Embedding => clanka.embedding.run(mut t)?
+        .Debug(.Status { sample, end, delay_ms }) => clanka.debug.status(mut t, sample, end, delay_ms)?
         .Hermes(.Restart) => clanka.hermes.run(mut t)?
         .Hermes(.Refresh { no_restart }) => clanka.profiles.refresh(mut t, !no_restart)?
         .Hermes(.Profile { profile, soul, model, provider, effort }) => clanka.profiles.make(mut t, profile, soul, clanka.profiles.Runs { model: model.clone(), provider: provider.clone(), effort })?
@@ -311,7 +322,7 @@ pub fn main() -> u8 needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc
     }
     // A group alone is a question about it.
     let first = if args.len() == 1 { first_word(args) } else { "" }
-    if args.is_empty() || first == "soul" || first == "doctor" || first == "hermes" || first == "lore" {
+    if args.is_empty() || first == "soul" || first == "doctor" || first == "hermes" || first == "lore" || first == "debug" {
         t.log(clanka.help.painted(clanka.help.short(help_text(args) ?? ""), t.err))
         return USAGE
     }

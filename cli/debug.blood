@@ -1,0 +1,105 @@
+namespace clanka.debug
+
+// `clanka debug`: sample program status, for seeing how a terminal shows what
+// the real commands report. Nothing is read, written or asked of a model.
+
+/// The reports of real commands, on made-up work.
+@derive(Copy, Eq, cli.Value)
+pub enum Sample { Progress, Calls, Chat }
+
+/// How a sample run ends.
+@derive(Copy, Eq, cli.Value)
+pub enum End { Done, Error, Idle }
+
+/// Most a report may stay up, in milliseconds.
+const LONGEST: u64 = 60_000
+
+/// Plays `sample`, each report left up for `delay` milliseconds and named on
+/// stdout, so what the terminal shows can be told from what it was sent.
+pub fn status(mut t: clanka.term.Term, sample: Sample, end: End, delay: u64) needs { clanka.term.Machine, std.sys.ProcSys, std.tasks.Tasks } fails { clanka.engine.Failed } {
+    if delay > LONGEST { fail clanka.engine.refused("--delay-ms is at most $LONGEST") }
+    if !t.reports { fail clanka.engine.refused("program status is off here: it needs stderr on a terminal, a TERM other than `dumb`, and CLANKA_PROGRAM_STATUS other than 0") }
+    if t.err.marks { let _ = t.set() }
+    // Named here as well, so the last report says how the command went.
+    match sample {
+        .Progress => t.working(DOWNLOADING, 0, 1, true)
+        .Calls => t.working(READING, 0, 60, false)
+        .Chat => t.rest("idle", CHATTING, "")
+    }
+    let did: str = provide { clanka.chat.Screen.Terminal(t) } {
+        clanka.chat.watched({ => Result.Ok(match sample { .Progress => progress(delay), .Calls => calls(delay), .Chat => chat(delay) }) })?
+    }
+    t.quiet()
+    match end {
+        .Done => {
+            t.summary = did.clone()
+            t.print("done     $did")
+        }
+        .Error => fail clanka.engine.failed("sample failure; nothing was run")
+        .Idle => {
+            t.close("idle", "")
+            // That was the last word: the command's own end adds none.
+            t.reported = ""
+            t.print("idle     Stopped")
+        }
+    }
+}
+
+const DOWNLOADING: str = "Downloading model.onnx"
+const READING: str = "Re-reading memories"
+const CHATTING: str = "Chatting with Nova"
+
+/// Names a report above its live row, and leaves it up.
+priv fn shown(what: str, delay: u64) needs { clanka.chat.Screen, std.sys.Clock } {
+    clanka.chat.Screen.write("$what\n")
+    std.time.sleep(std.time.millis(delay.to_i64()))
+}
+
+priv fn progress(delay: u64) -> str needs { clanka.chat.Screen, std.sys.Clock } {
+    // As big as the usual model's file, in tenths.
+    let tenth_of_it: u64 = 2_297_280
+    for tenth in 0..11u64 {
+        clanka.chat.Screen.bytes(DOWNLOADING, tenth * tenth_of_it, 10 * tenth_of_it)
+        shown("working  $DOWNLOADING, ${tenth * 10}%", delay)
+    }
+    "Sample download finished"
+}
+
+priv fn calls(delay: u64) -> str needs { clanka.chat.Screen, std.sys.Clock } {
+    for done in [0u64, 20, 40, 60] {
+        clanka.chat.Screen.phase(READING, done, 60)
+        shown("working  $READING, ${done * 100 / 60}%", delay)
+        if done == 20 {
+            // The row stays where it was while a request waits.
+            clanka.chat.Screen.say("clanka: HTTP 529 from the sample provider; trying again in 2.0s")
+            std.time.sleep(std.time.millis(delay.to_i64()))
+        }
+    }
+    "60 sample memories re-read"
+}
+
+priv fn chat(delay: u64) -> str needs { clanka.chat.Screen, std.sys.Clock } {
+    let replying = "Nova is replying"
+    clanka.chat.Screen.rest("idle", CHATTING, "")
+    shown("idle     $CHATTING", delay)
+    clanka.chat.Screen.phase(replying, 0, 0)
+    shown("working  $replying", delay)
+    clanka.chat.Screen.rest("done", "Nova replied", "")
+    clanka.chat.Screen.behind("working", "Nova is reflecting on turns 1–2")
+    shown("done     Nova replied; a reflection begins", delay)
+    clanka.chat.Screen.phase(replying, 0, 0)
+    shown("working  $replying; the reflection goes on", delay)
+    clanka.chat.Screen.behind("", "")
+    shown("         the reflection ends", delay)
+    let why = "HTTP 503 from the sample provider"
+    clanka.chat.Screen.rest("error", "No reply from Nova", why)
+    shown("error    No reply from Nova: $why", delay)
+    clanka.chat.Screen.phase(replying, 0, 0)
+    shown("working  $replying", delay)
+    clanka.chat.Screen.rest("done", "Nova replied", "")
+    clanka.chat.Screen.behind("working", "Nova is reflecting on turns 4–5")
+    shown("done     Nova replied; a reflection begins", delay)
+    clanka.chat.Screen.behind("error", "reflection on turns 4–5 failed: sample failure")
+    shown("         the reflection fails, and its record stays", delay)
+    "Nova is asleep: 3 memories shifted, 2 unresolved things weigh more."
+}

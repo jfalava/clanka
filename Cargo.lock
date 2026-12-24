@@ -642,7 +642,6 @@ name = "clanka"
 version = "0.15.0"
 dependencies = [
  "anyhow",
- "base64",
  "clanka-protocol",
  "clap",
  "ctrlc",

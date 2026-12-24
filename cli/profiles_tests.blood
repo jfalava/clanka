@@ -110,6 +110,7 @@ test "a profile that can't be finished is removed when this run made it, and kep
             // Its provider reads no key, so there is nothing to keep one in.
             assert !std.sys.Fs.exists("$dir/hermes/profiles/junk/.env")?
             for name in ["Nova", "", "../nova", "-p", "_x", "a b"] { assert !is_name(name) }
+            assert is_name("a_b-1")
         }?
     }
 }
@@ -173,6 +174,10 @@ test "a refresh does the profiles clanka made, names what fails and restarts wha
         std.test.with_temp_dir("clanka") { dir =>
             furnish(dir)?
             assert why(dir, "", Runs {}, true) == "" && std.sys.Stdio.Capture.stdout_text()?.contains("was set up by clanka")
+            // Nothing runs a new build, so nothing is restarted.
+            settled(dir, "gone", [(SOUL.clone(), "\"/nowhere/soul.md\"")])?
+            assert why(dir, "", Runs {}, true) == "could not refresh gone"
+            std.sys.Fs.remove_tree("$dir/hermes/profiles/gone")?
             settled(dir, "nova", [(SOUL.clone(), "\"$dir/soul.md\"")])?
             put("$dir/hermes/profiles/nova/plugins/clanka/memory.py", "old")?
             settled(dir, "other", [("SOUL.md", "mine")])?

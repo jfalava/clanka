@@ -561,7 +561,7 @@ test "every command is in the app or says why not, and every method of the proto
         let homes: u64 = 0
         for (name, _) in IN_THE_APP { if name == c { homes += 1 } }
         for (name, _) in LATER { if name == c { homes += 1 } }
-        for name in CLI_ONLY { if name == c { homes += 1 } }
+        for name in CLI_ONLY { if name == c || c.starts_with("$name ") { homes += 1 } }
         assert "$c $homes" == "$c 1"
     }
     provide { Machine } {

@@ -8,13 +8,6 @@ export const crates = [
     "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
   },
   {
-    "name": "base64",
-    "version": "0.23.1",
-    "license": "MIT OR Apache-2.0",
-    "licenseUrl": "https://github.com/marshallpierce/rust-base64/blob/master/LICENSE-APACHE",
-    "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
-  },
-  {
     "name": "clap",
     "version": "4.6.7",
     "license": "MIT OR Apache-2.0",

@@ -59,6 +59,8 @@ pub fn of(command: str) -> Option<str> {
         "lore strike" => .Some(LORE_STRIKE)
         "lore redigest" => .Some(LORE_REDIGEST)
         "tidy" => .Some(TIDY)
+        "debug" => .Some(DEBUG)
+        "debug status" => .Some(DEBUG_STATUS)
         _ => .None
     }
 }
@@ -1176,3 +1178,60 @@ Example:
   clanka tidy --apply
   clanka tidy ~/.config/clanka/souls/<id>.md --apply --sleep
   30 4 * * * $HOME/.local/bin/clanka tidy --unattended   # crontab: cron's PATH lacks it"##
+
+const DEBUG: str = r##"Send sample program status, to see how a terminal shows it.
+
+Plays what real commands report to the terminal (OSC 7501 and the window title) on made-up work: nothing is read, written or asked of a model. Each report is also printed, so what the terminal shows can be told from what it was sent, and the live progress row is drawn as a real command draws it. Ctrl-C during a sample ends it as it ends a real command, on `idle`.
+
+Usage: clanka debug <COMMAND>
+
+Commands:
+  status  Play one sample of program status reports
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Example:
+  clanka debug status progress
+  clanka debug status chat --delay-ms 3000
+  clanka debug status calls --end error"##
+
+const DEBUG_STATUS: str = r##"Play one sample of program status reports.
+
+Refuses to run where reports are off: when stderr is not a terminal, when TERM is `dumb`, or with CLANKA_PROGRAM_STATUS=0.
+
+Usage: clanka debug status [OPTIONS] <SAMPLE>
+
+Arguments:
+  <SAMPLE>
+          The reports to play
+
+          Possible values:
+          - progress: A step with a percentage, as `embedding` and `doctor reembed` report
+          - calls:    A percentage while model calls go out, one of them waiting on a retry, as `soul update` reports
+          - chat:     A chat: at rest, replying, replied, a reply that fails, and the reflections beside them, one of which fails
+
+Options:
+      --end <END>
+          How the run ends
+
+          Possible values:
+          - done:  `done`, with a line of what was done
+          - error: `error`, with the reason, and exit status 1
+          - idle:  `idle`, as a chat that was left
+
+          [default: done]
+
+      --delay-ms <MS>
+          How long each report stays up, in milliseconds (at most 60000)
+
+          [default: 1000]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Example:
+  clanka debug status progress
+  clanka debug status chat --delay-ms 3000 --end idle"##

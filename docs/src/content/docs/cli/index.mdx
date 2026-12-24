@@ -69,12 +69,11 @@ clanka doctor rollback --help
 
 On a terminal, a step that takes a while shows one live row on stderr. The
 row has a spinner, the step's name, how far the step is and how long it has
-taken. A second line carries detail when there is some, such as the model
-call under way or why a request waits to be retried.
+taken. Why a model request waits to be retried is a line above it.
 
 ```text
-⠹ Re-reading memories · 40/120 · 33% · 0:42
-    model call 3
+clanka: HTTP 529 from the provider; trying again in 2.0s
+⠹ claude-haiku-5-5 is re-reading its memories · 40/120 · 33% · 0:42
 ```
 
 The row goes when the step ends. The lines clanka prints stay, above where
@@ -82,7 +81,7 @@ the row was. In `chat` the row runs from your message to the first words of
 the reply.
 
 With Nerd Font symbols the row starts with a timer symbol in place of the
-spinner, and its detail line with a cog.
+spinner.
 [`[ui] glyphs`](/configuration/#glyphs) says which symbols clanka uses.
 
 clanka draws the row only when stderr is a terminal and `TERM` is not `dumb`.
@@ -127,8 +126,8 @@ the tab and in the session picker. A terminal that doesn't know the sequence ign
 | Command                        | What it reports                                                       |
 | ------------------------------ | --------------------------------------------------------------------- |
 | `chat`                         | Replying, replied or no reply, and the reflections in the background. |
-| `soul update`                  | The share of memories re-read and the model calls made.               |
-| `doctor reinterpret`           | The model calls made.                                                 |
+| `soul update`                  | The share of memories re-read.                                        |
+| `doctor reinterpret`           | The share of memories re-read.                                        |
 | `doctor reembed`               | The share of memories embedded.                                       |
 | `soul draft`                   | The round.                                                            |
 | `init`, `embedding`            | The share of each model file downloaded.                              |
@@ -137,7 +136,8 @@ the tab and in the session picker. A terminal that doesn't know the sequence ign
 
 A run ends as `done` with one line of what it did, as `error` with the
 reason, or as `idle` after Ctrl-C, and gives the window title back to the
-terminal. A model request that waits to be retried shows why.
+terminal. In `chat`, a reflection whose model request waits to be retried says
+why.
 
 Nothing is reported when stderr is not a terminal, when `TERM` is `dumb`, or
 with [`CLANKA_PROGRAM_STATUS=0`](/configuration/#clanka_program_status).
