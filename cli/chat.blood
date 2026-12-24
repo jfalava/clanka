@@ -315,7 +315,10 @@ priv fn speak(request: clanka.core.Request, name: str) -> clanka.core.Response n
         }
     })
     if started { Screen.write("${dashless.finish().trim_end()}\n") }
-    match got { .Ok(response) => response, .Err(e) => fail e }
+    let response = match got { .Ok(response) => response, .Err(e) => fail e }
+    // Half a reply is none: kept, it would be remembered as all that was said.
+    if response.cut { fail clanka.core.Error.Llm("the model's reply was cut off at its token limit") }
+    response
 }
 
 /// Does what the chat leaves behind it, one job at a time, until the chat is

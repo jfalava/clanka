@@ -189,6 +189,12 @@ pub fn tool_loop(system: str, prompt: str, tools: Vec<Tool>, most: u64, optional
     while rounds < MAX_ROUNDS {
         rounds += 1
         let response = Llm.complete(Request { system: system.clone(), messages: messages.clone(), tools: if json { [] } else { tools.clone() }, temperature: TEMPERATURE })?
+        if response.cut {
+            // What an earlier round did stands: failing now would do it twice.
+            if done.any({ o => o.ok }) { break }
+            // Whatever calls came before the cut may lack the one that matters.
+            fail Error.Llm("the model's reply was cut off at its token limit")
+        }
         let calls = response.calls.clone()
         if json {
             let read = try clanka.core.actions.parse(response.text, tools)
@@ -199,7 +205,8 @@ pub fn tool_loop(system: str, prompt: str, tools: Vec<Tool>, most: u64, optional
                 done.push(Outcome { name: INVALID_REPLY, ok: false, result: "error: ${e.why}" })
                 if corrected { break }
                 corrected = true
-                messages.push(Message { role: .Assistant, content: response.text.clone() })
+                // Providers refuse an empty message, so an empty reply isn't shown.
+                if !clanka.core.text.is_blank(response.text) { messages.push(Message { role: .Assistant, content: response.text.clone() }) }
                 messages.push(Message { role: .User, content: "Nothing was done: ${e.why}. Reply again with only the JSON object." })
                 continue
             }

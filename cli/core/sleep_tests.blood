@@ -110,6 +110,20 @@ test "a night with no episode waits for another pass, and nothing drifts twice i
     }
 }
 
+test "a correction cut off after the episode was written doesn't undo the night" {
+    provide { std.sys.Host, Embedder.Keywords, Bed, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let s = c.open_session()?
+            // The drift is refused, so it is asked to fix it, and is cut off.
+            Desk.put([round([EPISODE, drift(99, "Laura likes noise")]), Response { cut: true }])
+            assert c.sleep(s)?.rounds == 2
+            assert c.unconsolidated()?.is_empty() && tally(c, "memories WHERE type = 'episode'")? == 1
+        }?
+    }
+}
+
 test "a thread left open matters more, and a hot one nobody returns to cools" {
     provide { std.sys.Host, Embedder.Keywords, Bed, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>

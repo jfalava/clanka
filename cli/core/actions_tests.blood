@@ -39,7 +39,7 @@ test "the wrapping is forgiven" {
     assert read("{\"actions\": [{\"tool\": \"leave_note\", \"arguments\": {\"note\": \"hi\nthere\"}}]}") == r#"leave_note {"note":"hi\nthere"}"#
     // No arguments is an empty object; an action that forgot its list is one action.
     for bare in [r#"{"actions": [{"tool": "leave_note"}]}"#, r#"{"actions": {"tool": "leave_note"}}"#] { assert read(bare) == "leave_note {}" }
-    for nothing in [r#"{"actions": []}"#, "  \n"] { assert read(nothing) == "" }
+    assert read(r#"{"actions": []}"#) == ""
 }
 
 test "the contents are not" {
@@ -51,6 +51,16 @@ test "the contents are not" {
         r#"{"note": "hi"}"#,
     ] { assert read(bad).starts_with("refused: ") }
     assert read(r#"{"actions": [{"tool": "delete_all", "arguments": {}}]}"#) == "refused: there is no tool called \"delete_all\""
+}
+
+test "a reply cut off partway runs nothing, not only what came before the cut" {
+    // Hermes hands on the text alone, so the text is all there is to tell by.
+    let whole = r#"{"actions": [{"tool": "leave_note", "arguments": {"note": "a"}}, {"tool": "leave_note", "arguments": {"note": "b"}}]}"#
+    let first = whole.len() - r#", {"tool": "leave_note", "arguments": {"note": "b"}}]}"#.len()
+    for end in [first, first + 1, first + 12, whole.len() - 6, whole.len() - 2] { assert read(whole[..end].clone()).starts_with("refused: ") }
+    assert read("  \n") == "refused: the reply is empty"
+    // Only its last brace missing, the list is all there.
+    assert read(whole[..whole.len() - 1].clone()) == r#"leave_note {"note":"a"}; leave_note {"note":"b"}"#
 }
 
 test "repair leaves well formed JSON alone" {

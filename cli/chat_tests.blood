@@ -91,19 +91,20 @@ test "a message whose reply failed goes out with the next, and only replies reac
     provide { Bench } {
         std.test.with_temp_dir("clanka") { dir =>
             let place = nova(dir)?
-            provide { Stage.Set([says("!503"), says("\n\n I'm here \u{2014} sit down."), says("Always.")], []) } {
+            provide { Stage.Set([says("!503"), clanka.core.Response { cut: true, ..says("I'm so") }, says("\n\n I'm here \u{2014} sit down."), says("Always.")], []) } {
                 provide { Voice.Scripted, Llm.Scripted, Screen.Terminal(plain()) } {
-                    std.sys.Stdio.Capture.feed_text("my dad died\n\nare you there?\nthanks")
+                    std.sys.Stdio.Capture.feed_text("my dad died\n\nhello?\nare you there?\nthanks")
                     assert converse(place)? is .Left
                     let asked = Stage.asked()
                     assert lines(asked[0]) == ["user: my dad died"]
-                    assert lines(asked[1]) == ["user: my dad died\n\nare you there?"]
-                    assert lines(asked[2]) == ["user: my dad died\n\nare you there?", "nova: I'm here, sit down.", "user: thanks"]
+                    // Half a reply was shown, and is not what she said.
+                    assert lines(asked[2]) == ["user: my dad died\n\nhello?\n\nare you there?"]
+                    assert lines(asked[3]) == ["user: my dad died\n\nhello?\n\nare you there?", "nova: I'm here, sit down.", "user: thanks"]
                     // One that may call no tool is offered none, so it streams.
                     assert asked.all({ r => r.tools.is_empty() })
-                    assert std.sys.Stdio.Capture.stdout_text()? == "Nova> I'm here, sit down.\nNova> Always.\n"
+                    assert std.sys.Stdio.Capture.stdout_text()? == "Nova> I'm so\nNova> I'm here, sit down.\nNova> Always.\n"
                     let notes = std.sys.Stdio.Capture.stderr_text()?
-                    assert notes.contains("clanka: no reply: 503\nclanka: Your message was kept")
+                    assert notes.contains("clanka: no reply: 503\nclanka: Your message was kept") && notes.contains("clanka: no reply: the model's reply was cut off at its token limit\nclanka: Your message was kept")
                     // Leaving waits for the reflections on both replies.
                     assert Stage.reflected().len() == 2 && Stage.reflected()[1].messages[0].content.contains("thanks")
                 }

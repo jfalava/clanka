@@ -268,6 +268,7 @@ test "a text-only reply with nothing to do, or all of it done, is the end" {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)
+            Desk.put([says(r#"{"actions":[]}"#)])
             let (said, replied) = exchange(c, "hm", "hm?")?
             let quiet = c.reflect(said, replied)?
             assert quiet.rounds == 1 && quiet.calls.is_empty() && Desk.asked().len() == 1
@@ -277,6 +278,40 @@ test "a text-only reply with nothing to do, or all of it done, is the end" {
             assert done.rounds == 1 && done.calls.len() == 1 && done.calls[0].ok && Desk.asked().len() == 2
             assert c.last_turn_note()? is .Some((turn, note)) && turn == answer && note == "Ask about Lisbon"
         }?
+    }
+}
+
+test "an empty text-only reply is asked again, without showing it the empty one" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(false) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            Desk.put([says(""), says(r#"{"actions":[{"tool":"leave_note","arguments":{"note":"Ask about Lisbon"}}]}"#)])
+            let (said, replied) = exchange(c, "I moved to Lisbon.", "Lisbon!")?
+            let r = c.reflect(said, replied)?
+            assert r.rounds == 2 && c.last_turn_note()? is .Some((_, note)) && note == "Ask about Lisbon"
+            assert Desk.asked()[1].messages.all({ m => m.role == .User && !m.content.is_empty() })
+        }?
+    }
+}
+
+test "a reply cut off at the token limit runs nothing, and its exchange waits for another try" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        let note = round([("leave_note", r#"{"note":"Ask about Lisbon"}"#)])
+        let moved = round([("remember", r#"{"type":"user_fact","level":"normal","interpretation":"Sam moved to Lisbon"}"#)])
+        // It thought until nothing was left, or got one call out.
+        for cut in [Response { cut: true }, Response { cut: true, ..note.clone() }] {
+            std.test.with_temp_dir("clanka") { dir =>
+                let c = begun(dir)?
+                defer Companion.close(move c)
+                Desk.put([cut.clone()])
+                let moving = exchange(c, "I moved to Lisbon.", "Lisbon!")?
+                assert failure(mut c, moving).contains("cut off") && c.last_turn_note()? is .None
+                Desk.put([moved.clone(), note.clone()])
+                let (said, replied) = exchange(c, "hm", "hm?")?
+                assert c.reflect(said, replied)?.caught_up == 1 && c.memories()?.len() == 1 && c.last_turn_note()? is .Some(_)
+            }?
+        }
     }
 }
 

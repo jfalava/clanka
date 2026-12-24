@@ -46,4 +46,10 @@ pub struct Call {
     pub arguments: str
 }
 
-pub struct Response { pub text: str = "", pub calls: Vec<Call> = [] }
+pub struct Response {
+    pub text: str = ""
+    pub calls: Vec<Call> = []
+    /// It ran into the token limit, so what it holds is not all it had to say.
+    /// Only an endpoint that says so sets it; a host hands on the text alone.
+    pub cut: bool = false
+}

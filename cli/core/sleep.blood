@@ -59,8 +59,9 @@ priv fn Companion.sleep_on(mut c: Companion, session: i64) -> SleepReport needs 
 }
 
 /// The model's part, and the rounds it took. A prompt too large for the model
-/// fails its first call; that is tried once more with half the night, which
-/// costs one call instead of every retry.
+/// fails its first call, and one it thinks about for too long is cut off; that
+/// is tried once more with half the night, which costs one call instead of
+/// every retry.
 priv fn Companion.night_pass(c: Companion, session: i64, offers: Vec<Offer>, mut night: Night) -> u64 needs { Llm, Embedder, Now, std.sys.Fs } fails { Error } {
     let system = "${clanka.core.text.trim(c.soul.body)}\n\n${clanka.core.sleep.instructions(c.soul.traits.name)}"
     let room = c.session_tokens
