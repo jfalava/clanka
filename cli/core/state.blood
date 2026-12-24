@@ -123,3 +123,12 @@ pub fn Companion.section(c: Companion, section: clanka.core.words.Section) -> Op
         .Some(r) => .Some(text(r, 0)?)
     }
 }
+
+/// The day a section was last written and how long before `now` that is.
+/// Nothing for one written the same day, or never.
+pub fn Companion.section_from(c: Companion, section: clanka.core.words.Section, now: i64) -> Option<str> needs { Now, std.sys.Fs } fails { Error } {
+    match row(c.db, "SELECT created_at FROM soul_section_versions WHERE name = ? ORDER BY id DESC LIMIT 1", [clanka.db.text(section.text())])? {
+        .None => .None
+        .Some(r) => dated(now, int(r, 0)?)
+    }
+}

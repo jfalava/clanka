@@ -278,7 +278,7 @@ priv fn answer(c: clanka.core.Companion, mut t: clanka.core.OpenTurn, name: str)
     }
 }
 
-priv fn asked(t: clanka.core.OpenTurn) -> clanka.core.Request {
+priv fn asked(t: clanka.core.OpenTurn) -> clanka.core.Request needs { clanka.core.Now } {
     let system = t.context.render()
     for hint in t.hints() { system.push("\n\n$hint") }
     let messages: Vec<clanka.core.Message> = []

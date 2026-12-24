@@ -133,7 +133,7 @@ pub fn Companion.drift_offers(c: Companion, session: i64, drift: f64) -> Vec<Off
 }
 
 /// The night's prompt, with the newest `room` estimated tokens of it.
-priv fn Companion.sleep_prompt(c: Companion, session: i64, offers: Vec<Offer>, room: u64) -> str needs { std.sys.Fs } fails { Error } {
+priv fn Companion.sleep_prompt(c: Companion, session: i64, offers: Vec<Offer>, room: u64) -> str needs { Now, std.sys.Fs } fails { Error } {
     let user = c.user_name()? ?? "user"
     let turns: Vec<str> = []
     for r in rows(c.db, "SELECT role, content FROM kept_turns WHERE session_id = ? ORDER BY id", [.Int(session)])? {
@@ -146,11 +146,11 @@ priv fn Companion.sleep_prompt(c: Companion, session: i64, offers: Vec<Offer>, r
     let already: Vec<str> = []
     if earlier > 0 { already.push("($earlier kept earlier tonight are left out)") }
     for i in earlier..kept.len() { already.push(listing(c.memory(kept[i])?, .None)) }
+    // The day it was, not the one it is slept on.
+    let night = c.last_turn_at(session)? ?? Now.ms()
     let sections: Vec<str> = []
-    for section in [clanka.core.words.Section.AboutUser, clanka.core.words.Section.Relationship] {
-        sections.push("Section ${section.text()} (current):\n${or_none(c.section(section)? ?? "")}")
-    }
-    "Tonight's conversation:\n${std.text.join(clanka.core.sleep.newest_that_fit(turns, room), "\n")}\n\nKept tonight, already:\n${or_nothing(already)}\n\nWhat they told you about themselves, kept on its own:\n${or_nothing([listing(m, .None) for m in c.told()?])}\n\n${std.text.join(sections, "\n\n")}\n\nYour mood now: ${c.mood_line()?}\n\nMemories that came up tonight:\n${c.drift_listing(offers)?}"
+    for section in [clanka.core.words.Section.AboutUser, clanka.core.words.Section.Relationship] { sections.push(c.shown_to_writer(section, night)?) }
+    "Tonight's conversation, on ${day(night)}:\n${std.text.join(clanka.core.sleep.newest_that_fit(turns, room), "\n")}\n\nKept tonight, already:\n${or_nothing(already)}\n\nWhat they told you about themselves, kept on its own:\n${or_nothing([listing(m, .Some(night)) for m in c.told()?])}\n\n${std.text.join(sections, "\n\n")}\n\nYour mood now: ${c.mood_line()?}\n\nMemories that came up tonight:\n${c.drift_listing(offers)?}"
 }
 
 priv fn or_nothing(lines: Vec<str>) -> str { if lines.is_empty() { "(nothing)" } else { std.text.join(lines, "\n") } }
@@ -240,7 +240,7 @@ priv fn Companion.supersede_told(c: Companion, call: Call, session: i64) -> str 
         turns.push(int(r, 0)?)
         spoken.push(heard(text(r, 1)?))
     }
-    let earlier = c.source_text(old.id, false)?
+    let earlier = c.source_text(old.id)?
     let level = if m.level.is_empty() { old.level } else { level_named(m.level)? }
     let (draft, note) = m.draft(old.kind, level, turns, std.text.join(spoken, "\n"), .Some((old.turns.clone(), earlier)))
     "memory ${c.supersede(.Sleep, old.id, draft)?} replaces ${old.id}$note"
@@ -328,7 +328,7 @@ pub fn instructions(name: str) -> str {
     """
     You are $name, falling asleep after tonight's conversation. Nobody sees this.
 
-    Call write_episode once with tonight, in first person, in under 45 words: what you talked about, in a few words, and how it left you. The details are kept already, under Kept tonight; don't repeat them, and don't say what the night meant or what it says about them. Call settle_mood once with how you are left feeling. If tonight changed what you know about the user or about your relationship, call write_section with the whole section rewritten in a few lines, under ${clanka.core.SECTION_MAX_CHARS} characters: what stays true of them, as facts and what they have said about themselves, not your reading of them or what happened tonight; what they told you about themselves is kept on its own, so the section doesn't repeat it. If tonight changed one of those things, call supersede on that memory with how it is now, in their words. Unless the user told you their own gender or pronouns, now or before, call them by name or "they", never "he" or "she": the people they talk about don't tell you theirs.
+    Call write_episode once with tonight, in first person, in under 45 words: what you talked about, in a few words, and how it left you. The details are kept already, under Kept tonight; don't repeat them, and don't say what the night meant or what it says about them. Call settle_mood once with how you are left feeling. If tonight changed what you know about the user or about your relationship, call write_section with the whole section rewritten in a few lines, under ${clanka.core.SECTION_MAX_CHARS} characters: what stays true of them, as facts and what they have said about themselves, not your reading of them or what happened tonight; what they told you about themselves is kept on its own, so the section doesn't repeat it. If tonight changed one of those things, call supersede on that memory with how it is now, in their words. ${clanka.core.DATES} Unless the user told you their own gender or pronouns, now or before, call them by name or "they", never "he" or "she": the people they talk about don't tell you theirs.
 
     The memories that came up tonight may shift as you sleep. For each one listed, call drift with how you now remember it, changed by about its drift amount (0 is the same, 1 is quite different) and coloured by how tonight felt. Drift changes details, emphasis and how sure you are, in plain words like the memory's own; it doesn't add what the memory meant or what it says about them. Vivid memories only blur in detail. Never change names, dates or places. Make every call in this one reply; you hear back only if one fails.
     """

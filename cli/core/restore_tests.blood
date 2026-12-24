@@ -142,7 +142,10 @@ test "the newest automatic snapshots stay, and every one taken by hand" {
     }
 }
 
-layer Now.Stopped: Now { fn ms() -> i64 { 42 } }
+layer Now.Stopped: Now {
+    fn ms() -> i64 { 42 }
+    fn ahead(_: i64) -> i64 { 0 }
+}
 
 test "a snapshot of the same millisecond takes the next, and one never opened takes none" {
     provide { std.sys.Host, Embedder.Keywords, Now.Stopped } {

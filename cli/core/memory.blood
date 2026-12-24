@@ -466,14 +466,13 @@ pub fn Companion.memory(c: Companion, id: i64) -> Memory needs { std.sys.Fs } fa
     m
 }
 
-/// What the turns a memory cites say, a line each. With `ears`, only what the
-/// companion heard, for a model that must not learn the rest; a fact check
-/// reads it all, since an echo can reveal what was said out of earshot.
-pub fn Companion.source_text(c: Companion, id: i64, ears: bool) -> str needs { std.sys.Fs } fails { Error } {
+/// What the turns a memory cites say, a line each, out of earshot included: an
+/// echo can reveal it, so a fact check reads it all. A model is shown
+/// `heard_for` instead.
+pub fn Companion.source_text(c: Companion, id: i64) -> str needs { std.sys.Fs } fails { Error } {
     let lines: Vec<str> = []
     for r in rows(c.db, "SELECT t.role, t.content FROM memory_sources s JOIN turns t ON t.id = s.turn_id WHERE s.memory_id = ? ORDER BY t.id", [.Int(id)])? {
-        let said = text(r, 1)?
-        lines.push("(${if text(r, 0)? == "user" { "user" } else { "you" }}) ${if ears { heard(said) } else { said }}")
+        lines.push("(${if text(r, 0)? == "user" { "user" } else { "you" }}) ${text(r, 1)?}")
     }
     std.text.join(lines, "\n")
 }

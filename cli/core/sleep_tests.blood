@@ -61,6 +61,7 @@ test "a night keeps one episode, and only what came up in it drifts" {
             assert near(r.drifted[0].1, 0.296626) && near(r.drifted[1].1, 0.177976) && near(r.drifted[2].1, 0.074156)
 
             let prompt = Desk.asked()[0].messages[0].content.clone()
+            assert prompt.starts_with("Tonight's conversation, on ${day(talked)}:\n") && day(talked) != day(Hands.now())
             assert prompt.contains("#$faint [faint, drift 0.30] Laura likes jazz") && prompt.contains("(user) Laura called again")
             assert prompt.contains("Kept tonight, already:\n#$tonight [episode, normal] Laura wants Sam at her concert") && !prompt.contains("My sister Laura called")
 

@@ -17,6 +17,7 @@ layer Embedder.Keywords: Embedder {
 layer Now.Ticks: Now {
     let at: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(1_700_000_000_000)
     fn ms() -> i64 { at.fetch_add(1000, .SeqCst).to_i64() }
+    fn ahead(_: i64) -> i64 { 0 }
 }
 
 bundle Bench = { std.sys.Host, Embedder.Keywords, Now.Ticks }

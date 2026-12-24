@@ -295,6 +295,25 @@ test "an empty text-only reply is asked again, without showing it the empty one"
     }
 }
 
+test "the writer is told the day of the exchange, however late it runs, and of what it kept before" {
+    provide { std.sys.Host, Embedder.Keywords, Hands.Turned, Now.Turned, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let told = c.record_turn(c.open_session()?, .User, "My sister is Laura.")?
+            Hands.pass(3 * DAY)
+            // Kept late: it is from when it was said.
+            let _ = c.write(.Writer, fact("{}", "Laura is Sam's sister", [told]))?
+            let (said, replied) = exchange(c, "Laura's dog died this morning.", "Oh no.")?
+            Hands.pass(2 * DAY)
+            let _ = c.reflect(said, replied)?
+            let prompt = Desk.asked()[0].messages[0].content.clone()
+            assert prompt.contains("The exchange, on Saturday 18 November 2023:\n\nWhat they said") && !prompt.contains("20 November")
+            assert prompt.contains("[user_fact, normal, Wednesday 15 November 2023, 3 days ago] Laura is Sam's sister")
+        }?
+    }
+}
+
 test "a reply cut off at the token limit runs nothing, and its exchange waits for another try" {
     provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
         let note = round([("leave_note", r#"{"note":"Ask about Lisbon"}"#)])

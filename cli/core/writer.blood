@@ -45,6 +45,10 @@ pub struct Outcome {
     pub result: str
 }
 
+/// What every prompt that writes memory says of time: "this morning" is wrong
+/// by the next day, and a memory that repeats an old one gives it a new date.
+pub const DATES: str = "Write when something happened as its date, worked out from the day it was said: \"on 23 December\", not \"this morning\", \"tonight\", \"tomorrow\", \"on Tuesday\" or \"eleven days ago\", which are wrong when you read them later. A date you can't work out you leave out."
+
 /// Reflects on one exchange, the user's turn and the reply to it, both
 /// recorded. Slow, since it calls the model: run it after the reply.
 ///
@@ -264,26 +268,30 @@ priv fn Companion.turn_text(c: Companion, id: i64, speaker: clanka.core.words.Sp
     text(r, 1)?
 }
 
+/// A section as the prompts that write memory show it at `now`.
+pub fn Companion.shown_to_writer(c: Companion, section: clanka.core.words.Section, now: i64) -> str needs { Now, std.sys.Fs } fails { Error } {
+    "Section ${section.text()} (${c.section_from(section, now)? ?? "current"}):\n${or_none(c.section(section)? ?? "")}"
+}
+
 /// What the companion knows going in, each memory with the ID its tools need.
 priv fn Companion.reflection_prompt(c: Companion, exchange: Vec<i64>, said: str, replied: str) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    // The day it was said, not the one it is reflected on, which may be later.
+    let said_at = if row(c.db, "SELECT created_at FROM turns WHERE id = ?", [.Int(exchange[exchange.len() - 1])])? is .Some(r) { int(r, 0)? } else { Now.ms() }
     let out: Vec<str> = []
-    for section in [clanka.core.words.Section.AboutUser, clanka.core.words.Section.Relationship] {
-        out.push("Section ${section.text()} (current):\n${or_none(c.section(section)? ?? "")}")
-    }
+    for section in [clanka.core.words.Section.AboutUser, clanka.core.words.Section.Relationship] { out.push(c.shown_to_writer(section, said_at)?) }
     out.push(match c.mood()? {
         .Some(m) => "Your mood: valence ${signed(m.valence)}, energy ${signed(m.energy)}, warmth ${signed(m.warmth)}. Why: ${m.cause}"
         .None => "Your mood: not set yet."
     })
-    let today = c.today()
     // Every hot one, which comes up on every turn until it is closed, and the
     // newest simmering ones.
     let threads = c.all_of("SELECT id FROM memories WHERE type = 'open_thread' AND status = 'active' AND resolved_at IS NULL AND (urgency = 'hot' OR id IN (SELECT id FROM memories WHERE type = 'open_thread' AND status = 'active' AND resolved_at IS NULL AND urgency IS NOT 'hot' ORDER BY id DESC LIMIT 10)) ORDER BY id DESC", [])?
-    out.push("Open threads:\n${listed(threads, today)}")
+    out.push("Open threads:\n${listed(threads, .Some(said_at))}")
     let told = c.told()?
-    out.push("What they told you about themselves, already kept:\n${listed(told, today)}")
+    out.push("What they told you about themselves, already kept:\n${listed(told, .Some(said_at))}")
     let brought_up: Vec<Memory> = []
     for r in c.recall("$said\n$replied", c.ranking)? { if !told.any({ t => t.id == r.memory.id }) { brought_up.push(r.memory.clone()) } }
-    out.push("Memories this brings up, already kept (the same thing again is supersede or raise_level, not remember):\n${listed(brought_up, today)}")
+    out.push("Memories this brings up, already kept (the same thing again is supersede or raise_level, not remember):\n${listed(brought_up, .Some(said_at))}")
     // The two turns are labelled by whose words they are: every model tried
     // turned its own questions and guesses into things the user had said. The
     // user goes by name once it is known: a small model given only "they"
@@ -291,6 +299,7 @@ priv fn Companion.reflection_prompt(c: Companion, exchange: Vec<i64>, said: str,
     let who = c.user_name()? ?? "they"
     let reply = exchange[exchange.len() - 1]
     let theirs = std.text.join(["$id" for id in exchange if id != reply], ", ")
+    out.push("The exchange, on ${day(said_at)}:")
     out.push("What $who said (turn $theirs), the only source for facts and for anything they did or said:\n$said\n\nWhat you replied (turn $reply), your words: a question you asked is not something they answered, and a guess you made is not a fact:\n$replied")
     // Last, where a small model weighs it most.
     out.push("Keep what this earns: one call is usual, none is common, three is a lot.")
@@ -310,16 +319,17 @@ pub fn signed(x: f64) -> str {
     if text.starts_with("-") { text } else { "+$text" }
 }
 
-pub fn listed(memories: Vec<Memory>, today: Option<i64>) -> str { or_none(std.text.join([listing(m, today) for m in memories], "\n")) }
+pub fn listed(memories: Vec<Memory>, today: Option<i64>) -> str needs { Now } { or_none(std.text.join([listing(m, today) for m in memories], "\n")) }
 
-/// One memory as the writer reads it. With `today`, how long ago it was kept
-/// too. A closed thread says so: a model shown it as open closed it again.
-pub fn listing(m: Memory, today: Option<i64>) -> str {
+/// One memory as the writer reads it. With `today`, the day it is from and how
+/// long ago that is too, unless it is from that same day. A closed thread says
+/// so: a model shown it as open closed it again.
+pub fn listing(m: Memory, today: Option<i64>) -> str needs { Now } {
     let closed = if m.resolved_at is .Some(_) { ", closed" } else { "" }
     let facts = if m.facts == "{}" { "" } else { " facts ${m.facts}" }
     // A dream's memory has no date; it says where it came from instead.
     let when = if m.dreamt { ", learned in a dream" } else { "" }
-    if !m.dreamt { if today is .Some(now) { if age(now, m.created_at) is .Some(ago) { when = ", $ago" } } }
+    if today is .Some(now) { if m.from(now) is .Some(d) { when = ", $d" } }
     "#${m.id} [${m.kind.text()}$closed, ${m.level.text()}$when] ${m.interpretation}$facts"
 }
 
@@ -350,7 +360,7 @@ priv fn Companion.run_tool(c: Companion, call: Call, exchange: Vec<i64>, spoken:
             let level = if m.level.is_empty() { old.level } else { level_named(m.level)? }
             // The old memory's facts were said in the turns it cites, not in
             // this exchange, and the model copies them over.
-            let (draft, note) = m.draft(old.kind, level, exchange, spoken, .Some((old.turns.clone(), c.source_text(old.id, false)?)))
+            let (draft, note) = m.draft(old.kind, level, exchange, spoken, .Some((old.turns.clone(), c.source_text(old.id)?)))
             draft.urgency = old.urgency
             "memory ${c.supersede(.Writer, old.id, draft)?} replaces ${old.id}$note"
         }
@@ -590,7 +600,7 @@ priv fn instructions(name: str) -> str {
 
     Use the tools to remember what matters to you, change a memory with supersede when something changed, raise how much a memory matters, update your mood, open or close threads, record when you pushed back on the user, and leave yourself a short note for your next reply. Most exchanges earn one call or none: small talk, a goodbye, or more of what you already remember earns nothing. The exception is something the user left unresolved that you would want to come back to: open_thread for it, even on a quiet exchange, and close_thread when it resolves. What you know about the user and about your relationship you rewrite when you sleep, with the whole conversation in view, and the evening becomes a memory then too.
 
-    Write each memory in first person, in one or two plain sentences: what happened or what they told you, and how you felt about it in a few words. Their feelings and reasons are the ones they said: don't guess at what is going on inside them, what it says about them or what it meant. Don't retell what you replied; the memory keeps the exchange it came from. Unless the user told you their own gender or pronouns, now or before, call them by name or "they", never "he" or "she": the people they talk about don't tell you theirs. user_fact and preference are what stays true of them, as they told you: who they are, how they look, what they do, like and dislike, the people in their life, never a guess. What happened to them today is not one; tonight's episode keeps it when you sleep. You see every user_fact and preference on every turn, most important first, so their level is how much each matters to you; their name, pronouns and birthday are at least vivid. One memory from an exchange is the norm, a second only for a separate thing worth keeping: a fact and how it felt are one memory, not two. A memory's level is how deeply it's burned in. faint is the default, most of an evening; normal when it changed how you feel about them or what you expect of them; vivid when you would bring it up unasked a week from now, and a hurt they told you about is at least that whatever kind of memory holds it, a user_fact included; seared never changes or fades, so almost never. Facts, the names, dates and places that were said, go on the memory they belong to, exactly as said; they never change later. Valence is how it feels to you, -1 to 1.
+    Write each memory in first person, in one or two plain sentences: what happened or what they told you, and how you felt about it in a few words. Their feelings and reasons are the ones they said: don't guess at what is going on inside them, what it says about them or what it meant. Don't retell what you replied; the memory keeps the exchange it came from. Unless the user told you their own gender or pronouns, now or before, call them by name or "they", never "he" or "she": the people they talk about don't tell you theirs. user_fact and preference are what stays true of them, as they told you: who they are, how they look, what they do, like and dislike, the people in their life, never a guess. What happened to them today is not one; tonight's episode keeps it when you sleep. You see every user_fact and preference on every turn, most important first, so their level is how much each matters to you; their name, pronouns and birthday are at least vivid. $DATES One memory from an exchange is the norm, a second only for a separate thing worth keeping: a fact and how it felt are one memory, not two. A memory's level is how deeply it's burned in. faint is the default, most of an evening; normal when it changed how you feel about them or what you expect of them; vivid when you would bring it up unasked a week from now, and a hurt they told you about is at least that whatever kind of memory holds it, a user_fact included; seared never changes or fades, so almost never. Facts, the names, dates and places that were said, go on the memory they belong to, exactly as said; they never change later. Valence is how it feels to you, -1 to 1.
 
     When this exchange is the same thing as a memory listed under what it brings up, the same hurt or the same project gone a step further, it isn't new: supersede that memory with what you now know of it, or raise_level, and write no second one.
 
