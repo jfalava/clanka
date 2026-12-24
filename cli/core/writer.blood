@@ -403,6 +403,9 @@ priv fn Arguments.wrong(a: Arguments, why: str) -> Error { invalid("arguments fo
 
 priv fn Arguments.get(a: Arguments, key: str) -> Option<std.json.Value> { if a.object.get_view(key) is .Some(v) { .Some(v.to_owned()) } else { .None } }
 
+/// Whether `key` holds anything but null.
+pub fn Arguments.is_given(a: Arguments, key: str) -> bool { a.get(key) is .Some(v) && !v.is_null() }
+
 /// The text at `key`, or `otherwise` when it is missing.
 pub fn Arguments.text(a: Arguments, key: str, otherwise: Option<str>) -> str fails { Error } {
     let .Some(v) = a.get(key) else { return otherwise.clone() ?? fail a.wrong("missing field `$key`") }
@@ -455,10 +458,35 @@ pub fn Arguments.flag(a: Arguments, key: str) -> bool fails { Error } {
 /// A memory's ID, also quoted as the listings show it (`"7"`, `"#7"`): Qwen4
 /// does both, and refusing it only bought another round to unquote it.
 pub fn Arguments.memory_id(a: Arguments) -> i64 fails { Error } {
-    let .Some(v) = a.get("memory_id") else { fail a.wrong("missing field `memory_id`") }
+    a.whole("memory_id")? ?? fail a.wrong("missing field `memory_id`")
+}
+
+/// The whole number at `key`, if there is one.
+pub fn Arguments.whole(a: Arguments, key: str) -> Option<i64> fails { Error } {
+    let .Some(v) = a.get(key) else { return .None }
+    if v.is_null() { return .None }
+    .Some(a.id(key, v)?)
+}
+
+/// The whole numbers in the list at `key`.
+pub fn Arguments.wholes(a: Arguments, key: str) -> Vec<i64> fails { Error } {
+    let out: Vec<i64> = []
+    for v in a.list(key)? { out.push(a.id(key, v)?) }
+    out
+}
+
+priv fn Arguments.id(a: Arguments, key: str, v: std.json.Value) -> i64 fails { Error } {
     let written = if v is .Number(n) { n.text } else { clanka.core.text.trim(v.as_str() ?? "") }
     if v.is_str() { while written.starts_with("#") { written = written[1..].clone() } }
-    std.num.parse_i64(written) ?? fail a.wrong("memory_id ${v.encode()} is not a ${if v is .Number(_) { "whole " } else { "" }}number")
+    std.num.parse_i64(written) ?? fail a.wrong("$key ${v.encode()} is not a ${if v is .Number(_) { "whole " } else { "" }}number")
+}
+
+/// The object at `key`, read as arguments are, if there is one.
+pub fn Arguments.part(a: Arguments, key: str) -> Option<Arguments> fails { Error } {
+    let .Some(v) = a.get(key) else { return .None }
+    if v.is_null() { return .None }
+    if !v.is_object() { fail a.wrong("`$key` is not an object") }
+    .Some(Arguments { tool: a.tool.clone(), object: v })
 }
 
 pub fn Arguments.kind(a: Arguments) -> clanka.core.words.Kind fails { Error } {

@@ -1,0 +1,378 @@
+namespace clanka.core
+
+/// Why `given` is refused, or its answer.
+priv fn answer_to(c: Companion, given: str) -> str needs { Embedder, Now, std.sys.Fs } { try { c.ooc_call(given)? } catch { e => e.message() } }
+
+/// Files a change as the model gives it, and returns its number.
+priv fn filed(c: Companion, change: str) -> i64 needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    c.propose(change_of(arguments(Call { id: "", name: "x", arguments: change.clone() })?)?, "it went wrong")?.id
+}
+
+priv fn reflected(c: Companion, user: i64, reply: i64) needs { Now, std.sys.Fs } fails { Error } {
+    let _ = run(c.db, "INSERT INTO reflections (companion_turn_id, user_turn_id, state, attempts, updated_at) VALUES (?, ?, 'done', 1, ?)", [.Int(reply), .Int(user), .Int(Now.ms())])?
+}
+
+test "leaving unfreezes memory unless the doctor froze it too, and unfreezing ends it" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            c.enter("a")?
+            c.enter("a")?
+            assert c.is_frozen()? && c.stretch()? is .Some(open) && open.chat == "a" && open.id == 1
+            assert (try c.enter("b")) is .Err(_) && !c.is_spent("a")?
+            assert refused(c, draft(.Episode, "a walk")) == Error.Frozen.message()
+            // The doctor freezes on top: leaving keeps that freeze.
+            c.set_frozen(true)?
+            assert c.leave(.Resume)? && c.is_frozen()? && c.stretch()? is .None && c.is_spent("a")?
+            c.set_frozen(false)?
+            assert (try c.enter("a")) is .Err(_) && (try c.enter(" ")) is .Err(_)
+            c.enter("b")?
+            assert !c.leave(.Sleep)? && !c.is_frozen()? && (try c.leave(.Sleep)) is .Err(.NotOutOfCharacter)
+            // Frozen before it began counts as well.
+            c.set_frozen(true)?
+            c.enter("c")?
+            assert c.leave(.Resume)?
+            c.set_frozen(false)?
+            c.enter("d")?
+            c.set_frozen(false)?
+            assert c.stretch()? is .None && c.is_spent("d")? && !c.is_frozen()?
+        }?
+    }
+}
+
+test "a proposal changes nothing until the user applies it, once" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let about = "{\"kind\":\"section\",\"section\":\"about_user\",\"content\":\"Likes walks\"}"
+            assert (try filed(c, about)) is .Err(.NotOutOfCharacter) && answer_to(c, "{\"action\":\"proposals\"}") == Error.NotOutOfCharacter.message()
+            // Frozen by the doctor alone is not out of character.
+            c.set_frozen(true)?
+            assert (try filed(c, about)) is .Err(.NotOutOfCharacter) && (try c.apply(1)) is .Err(.NotOutOfCharacter)
+            c.enter("a")?
+            let id = filed(c, about)?
+            assert c.section(.AboutUser)? is .None
+            assert c.apply(id)? == "about_user rewritten." && c.section(.AboutUser)? == .Some("Likes walks")
+            assert (try c.apply(id)) is .Err(_) && (try c.apply(99)) is .Err(_)
+            let log = c.writes(0)?
+            assert log.any({ w => w.actor == "ooc" && w.action == "write_section" })
+            assert log.any({ w => w.actor == "ooc" && w.action == "apply" && w.payload == "{\"kind\":\"section\",\"reason\":\"it went wrong\"}" })
+            // Another stretch has proposals of its own.
+            let _ = c.leave(.Resume)?
+            c.set_frozen(false)?
+            c.enter("b")?
+            assert c.proposals()?.is_empty() && (try c.apply(id)) is .Err(_)
+        }?
+    }
+}
+
+test "every kind of change is kept as it was given, described and applied" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let said = c.record_turn(c.open_session()?, .User, "My sister Laura")?
+            let old = c.write(.Writer, draft(.Episode, "A concert"))?
+            let asked = c.write(.Writer, open_thread(.Hot, "Where is dad?"))?
+            let burned = c.write(.Writer, Draft { level: .Seared, ..draft(.PersonaNote, "Alone") })?
+            c.enter("a")?
+            for bad in [
+                "{\"kind\":\"rewrite_memory\",\"memory\":$old}"
+                "{\"kind\":\"rewrite_memory\",\"memory\":$old,\"interpretation\":\" \"}"
+                "{\"kind\":\"rewrite_memory\",\"memory\":$old,\"level\":\"loud\"}"
+                "{\"kind\":\"rewrite_memory\",\"memory\":$burned,\"level\":\"faint\"}"
+                "{\"kind\":\"delete_memory\",\"memory\":99}"
+                "{\"kind\":\"resolve_thread\",\"memory\":$old}"
+                "{\"kind\":\"reopen_thread\",\"memory\":$asked}"
+                "{\"kind\":\"section\",\"section\":\"persona\",\"content\":\"x\"}"
+                "{\"kind\":\"section\",\"section\":\"about_user\",\"content\":\"${"x".repeat(2001)}\"}"
+                "{\"kind\":\"soul_body\",\"body\":\" \"}"
+                "{\"kind\":\"trait\",\"name\":\"doctor_token\",\"direction\":\"raise\"}"
+                "{\"kind\":\"trait\",\"name\":\"drift\",\"direction\":\"up\"}"
+                "{\"kind\":\"trait\",\"name\":\"drift\",\"direction\":\"raise\",\"value\":0.9}"
+                "{\"kind\":\"trait\",\"name\":\"time_sense\",\"direction\":\"raise\"}"
+                "{\"kind\":\"append_memory\",\"type\":\"user_fact\",\"level\":\"normal\",\"interpretation\":\"x\",\"facts\":{\"sister\":\"Maria\"},\"cites\":[$said]}"
+                "{\"kind\":\"append_memory\",\"type\":\"user_fact\",\"level\":\"normal\",\"interpretation\":\"x\",\"facts\":{\"sister\":\"Laura\"}}"
+                "{\"kind\":\"append_memory\",\"type\":\"user_fact\",\"level\":\"normal\",\"interpretation\":\"x\",\"cites\":[99]}"
+                "{\"kind\":\"rename\"}"
+            ] { assert (try filed(c, bad)) is .Err(_) }
+            assert c.proposals()?.is_empty()
+
+            let told = "{\"kind\":\"append_memory\",\"type\":\"open_thread\",\"level\":\"vivid\",\"interpretation\":\"Laura, where?\",\"facts\":{\"sister\":\"Laura\"},\"cites\":[\"#$said\"],\"urgency\":\"hot\",\"valence\":-0.5}"
+            let all = [
+                (told, "add a vivid open_thread memory: \"Laura, where?\", facts sister=\"Laura\", from turns #$said")
+                ("{\"kind\":\"rewrite_memory\",\"memory\":\"#$old\",\"interpretation\":\"Dad left the concert\",\"level\":\"faint\"}", "rewrite memory #$old as faint: \"Dad left the concert\"")
+                ("{\"kind\":\"resolve_thread\",\"memory\":$asked}", "resolve thread #$asked")
+                ("{\"kind\":\"soul_body\",\"body\":\"Be\\nblunt.\"}", "a new persona, 2 words: \"Be blunt.\"")
+                ("{\"kind\":\"trait\",\"name\":\"drift\",\"direction\":\"lower\"}", "lower drift")
+                ("{\"kind\":\"trait\",\"name\":\"time_sense\",\"value\":false}", "turn time_sense off")
+                ("{\"kind\":\"delete_memory\",\"memory\":$burned}", "delete memory #$burned")
+                ("{\"kind\":\"append_memory\",\"type\":\"opinion\",\"level\":\"normal\",\"interpretation\":\"Jobs end\",\"strength\":0.25}", "add a normal opinion memory: \"Jobs end\"")
+            ]
+            for (change, _) in all { let _ = filed(c, change)? }
+            // Read back from the database, not from what was filed.
+            assert [p.change.describe() for p in c.proposals()?] == [line.clone() for (_, line) in all]
+
+            assert c.apply(1)? == "Memory #${burned + 1} written."
+            let m = c.memory(burned + 1)?
+            assert m.facts == "{\"sister\":\"Laura\"}" && m.turns == [said] && m.level == .Vivid && m.urgency is .Some(.Hot) && m.valence == .Some(-0.5) && c.memory_versions(m.id)?[0].reason == "ooc"
+            // The user's level goes down too, and the new words are what recall finds.
+            assert c.apply(2)? == "Memory #$old rewritten." && c.memory(old)?.level == .Faint && ids(c, "dad")?.contains(old) && [v.reason.clone() for v in c.memory_versions(old)?] == ["written", "ooc", "ooc"]
+            let again = filed(c, "{\"kind\":\"resolve_thread\",\"memory\":$asked}")?
+            assert c.apply(3)? == "Thread #$asked resolved." && (try c.apply(again)) is .Err(_) && (try filed(c, "{\"kind\":\"resolve_thread\",\"memory\":$asked}")) is .Err(_)
+            assert c.apply(filed(c, "{\"kind\":\"reopen_thread\",\"memory\":$asked}")?)? == "Thread #$asked open again." && c.memory(asked)?.resolved_at is .None
+            for soul in [4i64, 5, 6] { assert (try c.apply(soul)) is .Err(_) }
+            // Only the user takes a seared memory out.
+            assert c.apply(7)? == "Memory #$burned deleted, with 0 turns only it cited." && (try c.memory(burned)) is .Err(.NotFound(_))
+            let _ = c.apply(8)?
+            assert c.memories()?.any({ m => m.interpretation == "Jobs end" && m.strength == .Some(0.25) })
+        }?
+    }
+}
+
+test "a rewind takes back what its exchanges wrote and nothing from before them" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let s = c.open_session()?
+            let first = c.record_turn(s, .User, "My sister Laura")?
+            let told = c.record_turn(s, .Companion, "Tell me more")?
+            let second = c.record_turn(s, .User, "She hates ||my|| concerts more than anyone else I know")?
+            // The reflection on the first exchange lands after the second message.
+            let laura = c.write(.Writer, draft(.Episode, "Laura came up"))?
+            reflected(c, first, told)?
+            let reply = c.record_turn(s, .Companion, "Your cousin hates them?")?
+            let cousin = c.write(.Writer, draft(.Episode, "The cousin and the concert"))?
+            c.set_mood(.Writer, mooded("lost"))?
+            reflected(c, second, reply)?
+
+            assert (try c.rewind(1)) is .Err(.NotOutOfCharacter)
+            c.enter("a")?
+            for n in [-1i64, 0, 3] { assert (try c.rewind_plan(n)) is .Err(_) }
+            let plan = c.rewind_plan(1)?
+            assert [e.turns.clone() for e in plan.exchanges] == [[second, reply]] && plan.exchanges[0].said == "She hates concerts more than anyone else I…"
+            assert plan.undone.removed == [cousin] && plan.undone.state_rows == 1 && plan.blocking == 0
+            assert c.memory(cousin)?.id == cousin && c.exchanges()?.len() == 2
+
+            assert c.rewind(1)?.undone.removed == [cousin]
+            assert c.memory(laura)?.id == laura && (try c.memory(cousin)) is .Err(.NotFound(_)) && c.mood()? is .None
+            assert [e.turns.clone() for e in c.exchanges()?] == [[first, told]]
+            assert [t.id for t in asked(c, 4000)?.turns] == [first, told]
+            // The first exchange's reflection stands; the transcript keeps the second.
+            assert row(c.db, "SELECT state FROM reflections WHERE companion_turn_id = ?", [.Int(told)])? is .Some(r) && text(r, 0)? == "done"
+            assert answer_to(c, "{\"action\":\"conversation\"}").contains("#$second (user, hidden by a rewind) She hates ||my|| concerts")
+            assert c.rewind(1)?.undone.removed == [laura] && c.exchanges()?.is_empty() && (try c.rewind(1)) is .Err(_)
+        }?
+    }
+}
+
+test "a rewind stays behind the last sleep, and makes a reflection it undid again" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let night = c.open_session()?
+            let _ = c.record_turn(night, .User, "night")?
+            c.end_session(night, "sleep")?
+            let s = c.open_session()?
+            let u1 = c.record_turn(s, .User, "morning")?
+            // Last night's sleep ends once this morning's talk has begun.
+            let slept = c.write(.Sleep, draft(.Episode, "A concert last night"))?
+            let _ = run(c.db, "UPDATE sessions SET consolidated_at = ? WHERE id = ?", [.Int(Now.ms()), .Int(night)])?
+            let c1 = c.record_turn(s, .Companion, "Hi.")?
+            let u2 = c.record_turn(s, .User, "Dad called")?
+            let c2 = c.record_turn(s, .Companion, "And?")?
+            let dad = c.write(.Writer, draft(.Episode, "Dad called"))?
+            reflected(c, u2, c2)?
+            // Out of order: the first exchange's is made up for after the second's.
+            reflected(c, u1, c1)?
+            c.enter("a")?
+            assert c.rewind(2)?.undone.removed == [dad] && c.memory(slept)?.id == slept
+            assert row(c.db, "SELECT count(*) FROM reflections WHERE state = 'done'", [])? is .Some(r) && int(r, 0)? == 2
+
+            let _ = c.leave(.Resume)?
+            let u3 = c.record_turn(s, .User, "Laura left")?
+            let c3 = c.record_turn(s, .Companion, "Oh.")?
+            let u4 = c.record_turn(s, .User, "For good")?
+            let c4 = c.record_turn(s, .Companion, "Oh no.")?
+            let u5 = c.record_turn(s, .User, "So")?
+            reflected(c, u4, c4)?
+            // The third exchange's failed at first and was made up for last.
+            reflected(c, u3, c3)?
+            let _ = c.record_turn(s, .Companion, "So.")?
+            c.enter("b")?
+            let _ = c.rewind(1)?
+            assert !c.exchanges()?.any({ e => e.turns.contains(u5) })
+            let states: Vec<(i64, str, i64)> = []
+            for r in rows(c.db, "SELECT companion_turn_id, state, attempts FROM reflections WHERE companion_turn_id >= ? ORDER BY 1", [.Int(c3)])? { states.push((int(r, 0)?, text(r, 1)?, int(r, 2)?)) }
+            assert states == [(c3, "failed", 0), (c4, "done", 1)]
+        }?
+    }
+}
+
+test "a rewind that would undo the user's own edit is refused whole" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let _ = exchange(c, "hi", "Hello.")?
+            c.enter("a")?
+            let _ = c.apply(filed(c, "{\"kind\":\"append_memory\",\"type\":\"episode\",\"level\":\"normal\",\"interpretation\":\"They said hi\"}")?)?
+            assert c.rewind_plan(1)?.blocking == 1 && (try c.rewind(1)) is .Err(_) && (try c.discard()) is .Err(_)
+            assert c.exchanges()?.len() == 1 && c.memories()?.len() == 1 && c.stretch()? is .Some(_)
+            let _ = c.apply(filed(c, "{\"kind\":\"section\",\"section\":\"about_user\",\"content\":\"Says hi\"}")?)?
+            assert c.rewind_plan(1)?.blocking == 2
+        }?
+    }
+}
+
+test "a message that got no reply is part of the next exchange" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let s = c.open_session()?
+            for (who, said) in [(clanka.core.words.Speaker.User, "Dad?"), (.User, "Are you there?"), (.Companion, "Yes."), (.User, "Good")] { let _ = c.record_turn(s, who, said)? }
+            c.enter("a")?
+            assert [(e.said.clone(), e.turns.len()) for e in c.exchanges()?] == [("Dad?", 3u64), ("Good", 1)]
+        }?
+    }
+}
+
+test "a discard leaves nothing of the conversation, no night and no freeze" {
+    provide { Bench } {
+        for dream in [false, true] {
+            std.test.with_temp_dir("clanka") { dir =>
+                let c = begun(dir)?
+                defer Companion.close(move c)
+                let kept = c.write(.Writer, draft(.Episode, "Dad"))?
+                if dream { let _ = c.start_dream()? }
+                let s = if c.dreaming()? is .Some(d) { d } else { c.open_session()? }
+                let _ = c.record_turn(s, .User, "Laura")?
+                let _ = c.record_turn(s, .Companion, "Who?")?
+                if !dream { let _ = c.write(.Writer, draft(.Episode, "Laura"))? }
+                c.enter("a")?
+                assert c.discard_plan()?.exchanges.len() == 1
+                c.discard()?
+                assert [m.id for m in c.memories()?] == [kept] && c.conversation()? is .None && c.unconsolidated()?.is_empty()
+                assert row(c.db, "SELECT count(*) FROM sessions WHERE ended_at IS NULL", [])? is .Some(r) && int(r, 0)? == 0
+                assert !c.is_frozen()? && c.stretch()? is .None
+                // With nothing said there is nothing to take, and it still ends.
+                c.enter("b")?
+                assert c.discard_plan()?.exchanges.is_empty()
+                c.discard()?
+                assert c.is_spent("b")? && !c.is_resumed()?
+            }?
+        }
+    }
+}
+
+test "a resumed conversation is one until something is said" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let s = c.open_session()?
+            let _ = c.record_turn(s, .User, "hi")?
+            c.enter("a")?
+            assert !c.is_resumed()?
+            let _ = c.leave(.Resume)?
+            assert c.is_resumed()?
+            let _ = c.record_turn(s, .User, "back")?
+            assert !c.is_resumed()?
+            c.enter("b")?
+            let _ = c.leave(.Sleep)?
+            assert !c.is_resumed()?
+            // Unfreezing from outside ends a stretch as resuming does.
+            c.enter("c")?
+            c.set_frozen(false)?
+            assert c.is_resumed()?
+        }?
+    }
+}
+
+test "the model is told everything once, then what became of its proposals" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            assert (try c.ooc_turn()) is .Err(.NotOutOfCharacter)
+            c.enter("a")?
+            let framing = c.ooc_turn()?
+            assert framing.starts_with("OUT OF CHARACTER. The user typed /ooc") && framing.contains("The clanka_ooc tool reads") && framing.contains("- {\"kind\": \"delete_memory\", \"memory\": 12}\n") && framing.contains("- pushback_window (turns)")
+            assert !framing.contains("{name}") && !framing.contains("$") && !framing.contains("0.6")
+            assert c.ooc_turn()? == "Still out of character: answer as the model that plays Nova, from the evidence, not as Nova."
+            let done = filed(c, "{\"kind\":\"section\",\"section\":\"relationship\",\"content\":\"Close\"}")?
+            let waits = filed(c, "{\"kind\":\"trait\",\"name\":\"drift\",\"direction\":\"raise\"}")?
+            let _ = c.apply(done)?
+            assert c.ooc_turn()?.ends_with(" The user applied your proposals #$done: they are in memory or the soul now. Not applied yet: #$waits.")
+            let _ = c.leave(.Resume)?
+            c.enter("b")?
+            assert c.ooc_turn()?.starts_with("OUT OF CHARACTER")
+        }?
+    }
+}
+
+test "the evidence says which turn each write came after, and what became of it" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = in_world(dir, "lore = [\"mill\"]", [("mill", "The mill", "aliases = [\"wheel\"]", "It grinds."), ("manor", "The manor", "", "Cold.")])?
+            defer Companion.close(move c)
+            c.enter("a")?
+            assert answer_to(c, "{\"action\":\"conversation\"}") == "Nothing has been said to this companion yet." && answer_to(c, "{\"action\":\"dreams\"}") == "No dreams yet."
+            let _ = c.leave(.Resume)?
+            let before = c.write(.Writer, draft(.Episode, "The concert"))?
+            let s = c.open_session()?
+            let u1 = c.record_turn(s, .User, "My sister Laura is ill")?
+            let c1 = c.record_turn(s, .Companion, "Then we go now")?
+            let ill = c.write(.Writer, fact("{\"sister\":\"Laura\"}", "Laura is ill", [u1]))?
+            let c2 = c.record_turn(s, .User, "Thanks")?
+            c.set_mood(.Writer, mooded("worried"))?
+            c.write_turn_note(.Writer, c1, "ask again")?
+            let newer = c.supersede(.Writer, before, draft(.Episode, "Dad at the concert"))?
+            c.enter("b")?
+            let seen = answer_to(c, "{\"action\":\"conversation\"}")
+            assert seen.starts_with("Conversation $s, begun 2023-11-14, going on.\n\n#$u1 (user) My sister Laura is ill\n#$c1 (Nova) Then we go now\n#$c2 (user) Thanks\n\n")
+            assert seen.contains("\n- after #$c1: writer write memory #$ill {") && seen.contains("\n- after #$c2: valence +0.1, energy +0.1, warmth +0.1: worried") && seen.contains("- after #$c1: ask again")
+            // What was written before it began is not listed, nor the way in.
+            assert !seen.contains("writer write memory #$before ") && !seen.contains(" enter ") && seen.contains("Those memories as they are now:\n") && seen.contains("Laura is ill facts")
+            let m = answer_to(c, "{\"action\":\"memory\",\"memory\":\"#$ill\"}")
+            assert m.contains("Its history, oldest first:\n- 2023-11-14 (written, normal): Laura is ill") && m.ends_with("Written from:\n#$u1 (user) My sister Laura is ill")
+            assert answer_to(c, "{\"action\":\"memory\",\"memory\":$before}").contains("Superseded by #$newer.") && answer_to(c, "{\"action\":\"memory\",\"memory\":$newer}").ends_with("It cites no turns.")
+            assert answer_to(c, "{\"action\":\"recall\",\"query\":\"laura\"}").contains("#$ill [user_fact") && answer_to(c, "{\"action\":\"recall\"}").contains("needs a query")
+
+            // The notes a persona has, and never a trait's value or the token.
+            std.sys.Fs.write("$dir/soul.md", std.bytes.of_str(std.sys.Fs.read_text("$dir/soul.md")?.replace("Honest.", "Honest. <!-- Laura's idea -->")))?
+            let soul = answer_to(c, "{\"action\":\"soul\"}")
+            assert soul.contains("Honest. <!-- Laura's idea -->") && soul.contains("- drift (0 to 1)") && !soul.contains("0.4") && !soul.contains("5f1c0e2a")
+
+            assert answer_to(c, "{\"action\":\"lore\"}") == "manor: The manor (Nova may not read; 0 ledger lines)\nmill: The mill (Nova may read; 0 ledger lines)"
+            let _ = provide { Seeds.Live } {
+                let deed = clanka.core.lore.Line { text: "It burned.", provenance: .Some(.Told), ..clanka.core.lore.line(.Deed, "nova", "Nova")? }
+                if c.lore is .Some(lore) {
+                    lore.append("mill", [deed.clone()], .None)?
+                    let _ = lore.strike("mill", deed.short())?
+                }
+            }
+            let mill = answer_to(c, "{\"action\":\"lore\",\"entry\":\"mill\"}")
+            assert mill.starts_with("# The mill\naliases: wheel\nopens: \nsealed: false\nNova may read it.\n\nIt grinds.\n\nLedger, oldest first:\n[") && mill.contains("] deed by Nova, told, 2023-11-14 (struck): It burned.\n") && mill.contains("] strike by the user, ")
+            assert answer_to(c, "{\"action\":\"lore\",\"entry\":\"nowhere\"}") == "lore: there is no entry nowhere"
+            assert answer_to(c, "{\"action\":\"dance\"}").contains("no action") && answer_to(c, "[]").contains("not a JSON object") && answer_to(c, "{\"action\":\"propose\"}").contains("needs a change")
+            assert answer_to(c, "{\"action\":\"propose\",\"change\":{\"kind\":\"delete_memory\",\"memory\":$ill}}").contains("one-line reason")
+            assert answer_to(c, "{\"action\":\"propose\",\"reason\":\"wrong\",\"change\":{\"kind\":\"delete_memory\",\"memory\":$ill}}").starts_with("Filed as proposal 1: delete memory #$ill.")
+            assert answer_to(c, "{\"action\":\"proposals\"}") == "1: delete memory #$ill (not applied). Why: wrong"
+            let _ = c.leave(.Resume)?
+            let (dream, _) = c.start_dream()?
+            let _ = c.record_echo(dream, "Rain")?
+            let _ = c.drop_dream()?
+            c.enter("c")?
+            assert answer_to(c, "{\"action\":\"dreams\"}").ends_with("Dream $dream: 2023-11-14, 1 turns, dropped") && answer_to(c, "{\"action\":\"dreams\",\"dream\":$dream}").ends_with("(user, an echo) Rain")
+            assert answer_to(c, "{\"action\":\"dreams\",\"dream\":$s}").contains("a conversation, not a dream")
+            // Over, the last thing said is still what it shows.
+            assert answer_to(c, "{\"action\":\"conversation\"}").starts_with("Dream $dream, begun 2023-11-14, over.")
+        }?
+    }
+}

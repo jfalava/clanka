@@ -214,7 +214,7 @@ pub fn Companion.set_frozen(c: Companion, frozen: bool) needs { Now, std.sys.Fs 
 
 /// Whether a Hermes chat is out of character (`/ooc`), memory frozen meanwhile.
 pub fn Companion.is_out_of_character(c: Companion) -> bool needs { std.sys.Fs } fails { Error } { out_of_character(c.db)? }
-priv fn out_of_character(db: clanka.db.Db) -> bool needs { std.sys.Fs } fails { Error } {
+fn out_of_character(db: clanka.db.Db) -> bool needs { std.sys.Fs } fails { Error } {
     row(db, "SELECT 1 FROM ooc_sessions WHERE ended_at IS NULL LIMIT 1", [])? is .Some(_)
 }
 

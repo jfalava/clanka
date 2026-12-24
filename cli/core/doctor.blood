@@ -89,7 +89,7 @@ priv struct Changed { id: i64, was: str, now: str, level: str }
 /// since that plan.
 pub fn Companion.rollback(c: Companion, to: i64, seen: Option<i64>) -> Rollback needs { Embedder, Now, std.sys.Fs } fails { Error } {
     ensure_doctor(c.db)?
-    c.undo(to, seen ?? head(c.db)?, true)?
+    c.undo(to, seen ?? head(c.db)?, true, .None)?
 }
 
 /// What a rollback would undo, and the newest line of the write log it was
@@ -100,11 +100,12 @@ pub struct RollbackPlan { pub undone: Rollback, pub seen: i64 }
 /// differ from what is then done. It needs no freeze.
 pub fn Companion.rollback_plan(c: Companion, to: i64) -> RollbackPlan needs { Embedder, Now, std.sys.Fs } fails { Error } {
     let seen = head(c.db)?
-    RollbackPlan { undone: c.undo(to, seen, false)?, seen }
+    RollbackPlan { undone: c.undo(to, seen, false, .None)?, seen }
 }
 
 /// Rolls back to `to`, for good or, without `keep`, only to say what it does.
-priv fn Companion.undo(c: Companion, to: i64, seen: i64, keep: bool) -> Rollback needs { Embedder, Now, std.sys.Fs } fails { Error } {
+/// With a rewind, its exchanges go in the same transaction.
+fn Companion.undo(c: Companion, to: i64, seen: i64, keep: bool, rewind: Option<Vec<Exchange>>) -> Rollback needs { Embedder, Now, std.sys.Fs } fails { Error } {
     let done = Rollback {}
     for r in rows(c.db, "SELECT id, level FROM memories WHERE created_at >= ? ORDER BY id DESC", [.Int(to)])? {
         if text(r, 1)? == "seared" { done.kept_seared.push(int(r, 0)?) } else { done.removed.push(int(r, 0)?) }
@@ -146,6 +147,7 @@ priv fn Companion.undo(c: Companion, to: i64, seen: i64, keep: bool) -> Rollback
     }
     // `to` as the log has always had it: the last millisecond that stays.
     log(c.db, "doctor", "rollback", "companion", .None, "{\"kept_seared\":${std.json.encode(done.kept_seared)},\"removed\":${done.removed.len()},\"reopened\":${done.reopened.len()},\"restored\":${done.restored.len()},\"to\":${to - 1}}", now)?
+    if rewind is .Some(taken) { hide(c, taken, to, now)? }
     if keep { commit(c.db)? }
     done
 }
