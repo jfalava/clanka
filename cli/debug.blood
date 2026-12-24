@@ -16,9 +16,9 @@ const LONGEST: u64 = 60_000
 
 /// Plays `sample`, each report left up for `delay` milliseconds and named on
 /// stdout, so what the terminal shows can be told from what it was sent.
-pub fn status(mut t: clanka.term.Term, sample: Sample, end: End, delay: u64) needs { clanka.term.Machine, std.sys.ProcSys, std.tasks.Tasks } fails { clanka.engine.Failed } {
-    if delay > LONGEST { fail clanka.engine.refused("--delay-ms is at most $LONGEST") }
-    if !t.reports { fail clanka.engine.refused("program status is off here: it needs stderr on a terminal, a TERM other than `dumb`, and CLANKA_PROGRAM_STATUS other than 0") }
+pub fn status(mut t: clanka.term.Term, sample: Sample, end: End, delay: u64) needs { clanka.term.Machine, std.sys.ProcSys, std.tasks.Tasks } fails { clanka.Failed } {
+    if delay > LONGEST { fail clanka.refused("--delay-ms is at most $LONGEST") }
+    if !t.reports { fail clanka.refused("program status is off here: it needs stderr on a terminal, a TERM other than `dumb`, and CLANKA_PROGRAM_STATUS other than 0") }
     if t.err.marks { let _ = t.set() }
     // Named here as well, so the last report says how the command went.
     match sample {
@@ -35,7 +35,7 @@ pub fn status(mut t: clanka.term.Term, sample: Sample, end: End, delay: u64) nee
             t.summary = did.clone()
             t.print("done     $did")
         }
-        .Error => fail clanka.engine.failed("sample failure; nothing was run")
+        .Error => fail clanka.failed("sample failure; nothing was run")
         .Idle => {
             t.close("idle", "")
             // That was the last word: the command's own end adds none.

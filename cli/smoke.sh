@@ -1,6 +1,5 @@
 #!/bin/sh
-# Runs the Blood clanka against its engine on a throwaway home:
-# cli/smoke.sh <clanka>, with clanka-engine beside it. Only what needs no
+# Runs clanka on a throwaway home: cli/smoke.sh <clanka>. Only what needs no
 # embedding model, which would have to be downloaded.
 set -eu
 clanka=$1
@@ -119,4 +118,5 @@ fails 1 "can't be a profile's name" hermes profile Nova "$nova"
 fails 1 "no clanka plugin at $HERMES_HOME/plugins/clanka" hermes profile nova "$nova"
 fails 1 "program status is off here" debug status progress
 fails 2 "unrecognized subcommand" diagnostics
-echo "clanka and its engine work together"
+says "installs nothing that does not match" help upgrade
+echo "clanka works"

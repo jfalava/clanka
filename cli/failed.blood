@@ -1,0 +1,11 @@
+namespace clanka
+
+/// Why a command failed, as a person reads it.
+pub struct Failed {
+    pub message: str
+    /// Nothing went wrong: it isn't done as things are, and nothing changed.
+    pub refused: bool = false
+}
+
+pub fn failed(message: str) -> Failed { Failed { message: message.clone() } }
+pub fn refused(message: str) -> Failed { Failed { message: message.clone(), refused: true } }

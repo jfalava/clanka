@@ -1,8 +1,6 @@
 namespace clanka.config
 
-// config.toml, and where it and everything else is. The engine reads `[ui]` of
-// the same file (crates/cli/src/setup.rs), and leaves saying what is wrong with
-// it to this side.
+// config.toml, and where it and everything else is.
 
 pub struct Error { pub message: str }
 

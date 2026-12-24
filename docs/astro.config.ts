@@ -48,7 +48,6 @@ const nimbusConfig = defineNimbusConfig({
         items: ["plugins/hermes", "plugins/mcp"],
       },
       "configuration",
-      "windows",
       {
         label: "App",
         items: [

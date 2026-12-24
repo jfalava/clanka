@@ -12,8 +12,7 @@ companion that remembers a conversation.
 ## Install
 
 Each [release](https://github.com/jfalava/clanka/releases) has builds for
-Linux on x86_64 and arm64, for macOS on Apple Silicon and for Windows on
-x64. The installer downloads the one for your machine, checks it against the
+Linux on x86_64 and arm64 and for macOS on Apple Silicon. The installer downloads the one for your machine, checks it against the
 release's `SHA256SUMS`, and puts `clanka` in `~/.local/bin`, along with the
 [Hermes plugin](/plugins/hermes/). On a Mac it also puts the
 [Clanka Desktop](/app/) in `~/Applications`. The Linux builds need
@@ -23,9 +22,6 @@ Debian 13.
 ```sh
 curl -fsSL https://clanka.jfa.dev/install.sh | sh
 ```
-
-On Windows, run `irm https://clanka.jfa.dev/install.ps1 | iex` in PowerShell
-instead; [Windows](/windows/) lists what else differs there.
 
 Later, [`clanka upgrade`](/cli/upgrade/) installs a newer release.
 
@@ -37,14 +33,10 @@ On any other machine, or to run your own changes, install what
 ```sh
 git clone https://github.com/jfalava/clanka.git
 cd clanka
-cargo build --release -p clanka
 cli/blood.sh build --release -o ../target/release/clanka
 ```
 
-Put `target/release/clanka` and `target/release/clanka-engine`, which it runs,
-in one directory on your `PATH`. On Windows skip the last command:
-put `target\release\clanka-engine.exe` on your `PATH` as `clanka.exe`. It has
-only [some of the commands](/building/#windows).
+Put `target/release/clanka` in a directory on your `PATH`.
 
 ## Create a companion
 

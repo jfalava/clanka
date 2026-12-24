@@ -57,9 +57,9 @@ jobs:
               - "!docs/AGENT.md"
               - "!LICENSES/**"
               - "!REUSE.toml"
-            # clanka: what cargo builds or tests reads, which `advisories`, `rust`, `windows`, `app`
-            # and `macos` run on: the crates and their config, the Blood CLI, the files outside crates/ that include_str!,
-            # build.rs and the tests read, and the workflows.
+            # clanka: what `advisories`, `rust`, `app` and `macos` run on: the crates and their
+            # config, the Blood CLI, the files outside both that their tests read, and the
+            # workflows.
             rust:
               - "crates/**"
               - "cli/**"
@@ -121,8 +121,8 @@ jobs:
     with:
       enabled: ${{ needs.changes.outputs.rust != 'false' }}
 
-  # The Rust workspace but the app, on Linux; `windows` runs it on Windows, and the app, which is
-  # macOS only, has the `app` job. Cargo is its own task runner, so the steps stay inline. Skipped
+  # The Blood CLI (cli/) and the Rust workspace but the app, on Linux; the app, which is macOS
+  # only, has the `app` job. Cargo is its own task runner, so the steps stay inline. Skipped
   # only when `changes` reports `rust` as false; it runs after `advisories` and stops when that did
   # not pass, so no Rust is linted or tested on a lockfile with a known vulnerability.
   rust:
@@ -148,53 +148,10 @@ jobs:
       - run: cargo clippy --workspace --exclude clanka-app --all-targets --locked -- -D warnings
       # The tests need no model provider, Hermes or network.
       - run: cargo test --workspace --exclude clanka-app --locked
-      # The Blood CLI (cli/), on the engine the tests built.
       - run: cli/blood.sh check
       - run: cli/blood.sh test
       - run: cli/blood.sh build -o ../target/debug/clanka
       - run: cli/smoke.sh target/debug/clanka
-
-  # The same workspace as `rust`, on Windows (MSVC). Gated as `rust` is; `rust` checks its
-  # formatting.
-  windows:
-    needs: [changes, advisories]
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
-    runs-on: windows-2025
-    timeout-minutes: 60
-    steps:
-      - name: The advisories passed
-        if: needs.advisories.result != 'success'
-        run: |
-          echo "::error::advisories ended with ${{ needs.advisories.result }}; see that job, or deny.toml for an advisory with no fix"
-          exit 1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install Rust
-        shell: bash
-        run: |
-          version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
-          rustup toolchain install "$version" --profile minimal --component clippy
-          rustup default "$version"
-      # hermes/install.ps1 runs in Windows PowerShell 5.1 and PowerShell 7, and 5.1 reads a file
-      # without a byte order mark as ANSI: it must parse in both and be ASCII.
-      - name: install.ps1 parses in both PowerShells
-        run: |
-          $script = (Resolve-Path hermes/install.ps1).Path
-          foreach ($shell in 'powershell', 'pwsh') {
-            & $shell -NoProfile -Command "`$e = `$null; [void][System.Management.Automation.Language.Parser]::ParseFile('$script', [ref]`$null, [ref]`$e); `$e | ForEach-Object { `$_.ToString() }; exit `$e.Count"
-            if ($LASTEXITCODE -ne 0) {
-              Write-Output "::error::hermes/install.ps1 does not parse in $shell"
-              exit 1
-            }
-          }
-          $high = @([IO.File]::ReadAllBytes($script) | Where-Object { $_ -gt 127 }).Count
-          if ($high -gt 0) {
-            Write-Output "::error::hermes/install.ps1 has $high bytes above 127, which Windows PowerShell 5.1 reads as ANSI"
-            exit 1
-          }
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo clippy --workspace --exclude clanka-app --all-targets --locked -- -D warnings
-      # As on Linux: no model provider, Hermes or network.
-      - run: cargo test --workspace --exclude clanka-app --locked
 
   # The app (crates/app, on Rune), on the platform it is for. Its tests render headless, with no
   # window and no `clanka rpc`. Gated as `rust` is; `rust` checks its formatting.
@@ -226,10 +183,9 @@ jobs:
       - run: cargo clippy -p clanka-app --all-targets --locked -- -D warnings
       - run: cargo test -p clanka-app --locked
 
-  # The workspace `rust` lints and tests, on macOS: the CLI's own code there
-  # (Hermes's paths). On the Mac `app` uses, as `app` picks it; its own job, so a red one says
-  # which half broke. The tests reach no real companion. Gated as `rust` is; `rust` checks
-  # formatting.
+  # What `rust` lints and tests, on macOS. On the Mac `app` uses, as `app` picks it; its own job,
+  # so a red one says which half broke. The tests reach no real companion. Gated as `rust` is;
+  # `rust` checks formatting.
   macos:
     needs: [changes, advisories, mac]
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
@@ -257,7 +213,6 @@ jobs:
       - run: cargo clippy --workspace --exclude clanka-app --all-targets --locked -- -D warnings
       # As on Linux: no model provider, Hermes or network.
       - run: cargo test --workspace --exclude clanka-app --locked
-      # The Blood CLI (cli/), on the engine the tests built.
       - run: cli/blood.sh check
       - run: cli/blood.sh test
       - run: cli/blood.sh build -o ../target/debug/clanka

@@ -1,0 +1,175 @@
+namespace clanka.upgrade
+
+priv bundle Machine = { std.os.Libc, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Dns.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.TlsRoots.Live, std.sys.Random.Live, std.sys.Stdio.Capture, std.tasks.PoolTasks }
+
+priv fn plain() -> clanka.term.Term {
+    let paint = clanka.term.Paint { marks: false, color: false }
+    clanka.term.Term { out: paint, err: paint, setting: "ascii", reports: false }
+}
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+priv fn text(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
+
+/// A clanka that says it is `version`.
+priv fn program(path: str, version: str) needs { std.sys.Fs } fails { std.sys.IoError, clanka.core.Error } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    clanka.moving.place_text(path, "#!/bin/sh\necho 'clanka $version'\n", 0o755)?
+}
+
+/// The files of the release 9.0.0 as release.yml packs them.
+priv fn release(files: str, app: bool) needs { std.sys.Fs } fails { std.sys.IoError, clanka.core.Error } {
+    program("$files/clanka", "9.0.0")?
+    for file in clanka.profiles.PLUGIN { put("$files/hermes/clanka/$file", "new")? }
+    put("$files/skills/soul-writer/SKILL.md", "new")?
+    if app { program("$files/Clanka.app/Contents/MacOS/clanka", "9.0.0")? }
+}
+
+priv fn there(dir: str) -> Places {
+    Places { bin: "$dir/bin", apps: "$dir/apps", plugin: "$dir/hermes/plugins/clanka", skills: "$dir/skills", hermes_skills: "$dir/hermes/skills" }
+}
+
+/// Puts the release in place: whether the plugin was, or why it failed.
+priv fn placed(dir: str, own: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let t = plain()
+    try { "${place(mut t, "$dir/release", own, there(dir), "9.0.0")?}" } catch { e => e.message.clone() }
+}
+
+priv fn holds(dir: str) -> str needs { std.sys.Fs } {
+    let names = [f.name.clone() for f in std.sys.Fs.list(dir) ?? []]
+    names.sort()
+    std.text.join(names, " ")
+}
+
+test "a release replaces this clanka and only what else is installed" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            release("$dir/release", true)?
+            let own = "$dir/there/clanka"
+            program(own, "1.0.0")?
+            assert placed(dir, own) == "false"
+            assert text(own).contains("clanka 9.0.0") && holds("$dir/there") == "clanka" && holds(dir) == "release there"
+            assert std.sys.Fs.stat(own)?.mode.to_u32() & 0o777 == 0o755
+
+            // Hermes without the plugin gets nothing.
+            put("$dir/skills/clanka-soul-writer/SKILL.md", "old")?
+            assert placed(dir, own) == "false" && text("$dir/skills/clanka-soul-writer/SKILL.md") == "new" && !std.sys.Fs.exists("$dir/hermes")?
+
+            // With all of it there, all of it is new, and Hermes gets a link.
+            for file in clanka.profiles.PLUGIN { put("$dir/hermes/plugins/clanka/$file", "old")? }
+            put("$dir/apps/Clanka.app/Contents/stale", "")?
+            assert placed(dir, own) == "true"
+            for file in clanka.profiles.PLUGIN { assert text("$dir/hermes/plugins/clanka/$file") == "new" }
+            assert holds("$dir/hermes/plugins/clanka") == "__init__.py memory.py plugin.yaml"
+            assert text("$dir/hermes/skills/clanka-soul-writer/SKILL.md") == "new"
+            assert std.sys.Fs.read_link("$dir/hermes/skills/clanka-soul-writer")? == "$dir/skills/clanka-soul-writer"
+            // The old app waits for the new one to remove it.
+            assert holds("$dir/apps") == ".Clanka.app.old Clanka.app" && holds("$dir/apps/Clanka.app/Contents") == "MacOS"
+            assert std.sys.Fs.exists("$dir/apps/.Clanka.app.old/Contents/stale")?
+            assert placed(dir, own) == "true" && !std.sys.Fs.exists("$dir/apps/.Clanka.app.old/Contents/stale")?
+
+            // Someone's own copy of the skill stays theirs.
+            std.sys.Fs.remove("$dir/hermes/skills/clanka-soul-writer")?
+            put("$dir/hermes/skills/clanka-soul-writer/SKILL.md", "mine")?
+            assert placed(dir, own) == "true" && text("$dir/hermes/skills/clanka-soul-writer/SKILL.md") == "mine"
+            // An archive without the app, as Linux's is, leaves one alone.
+            std.sys.Fs.remove_tree("$dir/release/Clanka.app")?
+            assert placed(dir, own) == "true" && std.sys.Fs.exists("$dir/apps/Clanka.app/Contents/MacOS/clanka")?
+        }?
+    }
+}
+
+test "the clanka in an app replaces that app, and the one people type with it" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            release("$dir/release", true)?
+            let own = "$dir/mine/Clanka.app/Contents/MacOS/clanka"
+            program(own, "1.0.0")?
+            put("$dir/apps/Clanka.app/Contents/other", "")?
+            assert placed(dir, own) == "false"
+            assert text(own).contains("9.0.0") && holds("$dir/mine") == ".Clanka.app.old Clanka.app" && !std.sys.Fs.exists("$dir/bin")?
+            // Another app is not this one's to replace.
+            assert holds("$dir/apps/Clanka.app/Contents") == "other"
+            program("$dir/bin/clanka", "1.0.0")?
+            assert placed(dir, own) == "false" && text("$dir/bin/clanka").contains("9.0.0") && holds("$dir/bin") == "clanka"
+        }?
+    }
+    assert bundle_of("/a/Clanka.app/Contents/MacOS/clanka") == .Some("/a/Clanka.app")
+    for own in ["/a/bin/clanka", "/x/Contents/MacOS/clanka", "/x.app/Contents/Resources/clanka", "clanka"] { assert bundle_of(own) is .None }
+}
+
+test "a clanka that doesn't run here, or is another version, replaces nothing" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            release("$dir/release", true)?
+            let (own, inside) = ("$dir/there/clanka", "$dir/mine/Clanka.app/Contents/MacOS/clanka")
+            for path in [own.clone(), inside.clone(), "$dir/hermes/plugins/clanka/memory.py"] { program(path, "1.0.0")? }
+            for (script, why) in [("exit 3", "does not run on this machine, so it was not installed: exit status 3"), ("echo clanka 8.0.0", "says it is \"clanka 8.0.0\", not clanka 9.0.0")] {
+                for file in ["clanka", "Clanka.app/Contents/MacOS/clanka"] { put("$dir/release/$file", "#!/bin/sh\n$script\n")? }
+                for path in [own.clone(), inside.clone()] { assert placed(dir, path).contains(why) && text(path).contains("1.0.0") }
+            }
+            assert holds("$dir/there") == "clanka" && holds("$dir/mine") == "Clanka.app" && text("$dir/hermes/plugins/clanka/memory.py").contains("1.0.0")
+        }?
+    }
+}
+
+/// What came of asking a server that answers with `replies` for a release
+/// newer than `current`.
+priv fn asked(dir: str, replies: Vec<str>, current: str) -> str needs { Machine } fails { std.sys.IoError } {
+    let loopback = std.sys.Ipv4Addr.from_bits(0x7f000001)
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(loopback, 0), std.sys.ListenOptions { backlog: 4 })?
+    defer std.sys.Net.close(move listener) ?? ()
+    let port = std.sys.Net.local_port(listener)?
+    let from = Source { latest: "http://127.0.0.1:$port/latest", files: "http://127.0.0.1:$port/files", config: http.StreamConfig { allow_http: true, allow_private_ips: true } }
+    scope {
+        let served = fork { clanka.llm.serve(listener, [[r.clone()] for r in replies])? }
+        let came = provide { clanka.chat.Screen.Terminal(plain()) } {
+            try {
+                match get(from, "x", current, dir)? { .Same => "same", .Older(v) => "older $v", .New(v) => "new $v" }
+            } catch { e => e.message.clone() }
+        }
+        let _: Result<(), std.sys.IoError> = try { std.sys.Net.close(std.sys.Net.connect(std.sys.SocketAddr.v4(loopback, port), .None)?)? }
+        let requests: Vec<str> = match std.tasks.Task.join(move served) { .Ok(all) => all, .Err(_) => [] }
+        for r in requests { assert std.text.lower(r).contains("\r\nuser-agent: clanka/") }
+        "$came | ${std.text.join([std.text.split(r, " ")[1].clone() for r in requests], " ")}"
+    }
+}
+
+test "only a newer release is fetched, and only one that matches its checksum is unpacked" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            release("$dir/packed", false)?
+            // Text alone: a Mac's tar would add its files' attributes.
+            does(["/usr/bin/env", "COPYFILE_DISABLE=1", "tar", "--format=ustar", "-cf", "$dir/a.tar", "-C", "$dir/packed", "clanka", "hermes", "skills"], "packing")?
+            let archive = text("$dir/a.tar")
+            assert !archive.is_empty()
+            let latest = clanka.llm.reply("200 OK", "", "{\"tag_name\": \"v9.10.0\"}")
+            let sums = clanka.llm.reply("200 OK", "", "aa  clanka-xx.tar.gz\n${clanka.core.soul.sha256(archive)} *clanka-x.tar.gz\n")
+            let file = clanka.llm.reply("200 OK", "", archive)
+            assert asked("$dir/one", [latest.clone()], "9.10.0")? == "same | /latest"
+            assert asked("$dir/one", [latest.clone()], "10.0.0")? == "older 9.10.0 | /latest"
+            assert !std.sys.Fs.exists("$dir/one")?
+
+            std.sys.Fs.make_dir_all("$dir/one")?
+            let sent_on = clanka.llm.reply("302 Found", "Location: /elsewhere\r\n", "")
+            assert asked("$dir/one", [latest.clone(), sums.clone(), sent_on, file.clone()], "9.9.1")? == "new 9.10.0 | /latest /files/v9.10.0/SHA256SUMS /files/v9.10.0/clanka-x.tar.gz /elsewhere"
+            assert text("$dir/one/release/clanka") == text("$dir/packed/clanka") && holds("$dir/one/release") == "clanka hermes skills"
+
+            std.sys.Fs.make_dir_all("$dir/two")?
+            assert asked("$dir/two", [latest.clone(), sums.clone(), clanka.llm.reply("200 OK", "", "$archive.")], "1.0.0")?.contains("is not the expected file")
+            assert asked("$dir/two", [latest.clone(), clanka.llm.reply("200 OK", "", "aa  clanka-xx.tar.gz\n")], "1.0.0")?.starts_with("the SHA256SUMS of v9.10.0 lists no clanka-x.tar.gz")
+            assert asked("$dir/two", [clanka.llm.reply("403 Forbidden", "", "too many")], "1.0.0")?.starts_with("asking GitHub for the latest clanka release: ")
+            for odd in ["{\"tag_name\": \"nightly\"}", "{}", "no"] { assert !asked("$dir/two", [clanka.llm.reply("200 OK", "", odd)], "1.0.0")?.starts_with("new") }
+            assert holds("$dir/two") == ""
+        }?
+    }
+}
+
+test "versions compare by number" {
+    for (a, b, is) in [("0.10.0", "0.9.3", true), ("1.0.0", "0.99.99", true), ("0.1.0", "0.1.0", false), ("0.1.0", "0.2.0", false), ("0.2", "0.1.9", true), ("0.2", "0.2.1", false), ("0.2.1", "0.2", true)] {
+        assert "$a $b ${newer(a, b)?}" == "$a $b $is"
+    }
+}

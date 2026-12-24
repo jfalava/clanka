@@ -227,12 +227,12 @@ priv fn converse(mut c: clanka.core.Companion, chat: std.sync.Channel<Asked>) ne
 priv fn answer(mut c: clanka.core.Companion, mut waiting: Option<clanka.core.OpenTurn>, r: Asked) -> str needs { Chatting, std.sys.Env } fails { Refusal } {
     try { answered(mut c, mut waiting, r)? } catch {
         Refusal { code, message, kind } => fail Refusal { code, message, kind }
-        clanka.engine.Failed { message, .. } => fail Refusal { message }
+        clanka.Failed { message, .. } => fail Refusal { message }
         e => fail refusal(e)
     }
 }
 
-priv fn answered(mut c: clanka.core.Companion, mut waiting: Option<clanka.core.OpenTurn>, r: Asked) -> str needs { Chatting, std.sys.Env } fails { Refusal, clanka.engine.Failed, clanka.core.Error } {
+priv fn answered(mut c: clanka.core.Companion, mut waiting: Option<clanka.core.OpenTurn>, r: Asked) -> str needs { Chatting, std.sys.Env } fails { Refusal, clanka.Failed, clanka.core.Error } {
     match r.method {
         "begin_turn" => {
             let of = r.of<Turn>()?

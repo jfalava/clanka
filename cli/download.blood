@@ -1,0 +1,102 @@
+namespace clanka.download
+
+// Files fetched over HTTPS for `clanka embedding` and `clanka upgrade`, each
+// refused unless its SHA-256 is the expected one.
+
+/// Hugging Face sends a model through two hosts, GitHub a release through one.
+const REDIRECTS: u64 = 5
+
+/// What a download is at. Whoever hears it answers whether to go on.
+pub struct Step {
+    pub said: str
+    /// Bytes of the file so far, and its size: 0 when the server doesn't say.
+    pub done: u64 = 0
+    pub total: u64 = 0
+}
+
+/// A file somewhere else.
+pub struct File { pub url: str, pub name: str, pub sha256: str }
+
+pub fn sha256_file(path: str) -> str needs { std.sys.Fs } fails { clanka.Failed } {
+    let sum = std.crypto.Sha256.new()
+    try {
+        let file = std.sys.Fs.open(path, .Read)?
+        defer std.sys.close_quiet(move file)
+        let read = std.bytes.Bytes.new()
+        while std.sys.Fs.read_some(file, mut read)? > 0 {
+            sum.update(read.view_of())
+            read.clear()
+        }
+    } catch { e => fail clanka.failed("reading $path: ${e.kind.message()}") }
+    std.enc.hex_32(sum.finish())
+}
+
+/// Downloads a file to `path`: whole, checked and only then in its place, so
+/// one that was cut off or answered with something else never looks complete.
+/// False when `told` stopped it.
+pub fn fetch(f: File, path: str, config: http.StreamConfig, told: |Step| -> bool) -> bool needs { clanka.llm.Online, std.sys.Clock, std.sys.Fs } fails { clanka.Failed } {
+    if !told(Step { said: "Downloading ${f.name}" }) { return false }
+    let part = "$path.part"
+    let whole = try { provide { http.DnsLookup, http.tls.Live } { receive(f, part, config, told)? } } catch {
+        e => {
+            let _ = try std.sys.Fs.remove(part)
+            fail e
+        }
+    }
+    if !whole {
+        let _ = try std.sys.Fs.remove(part)
+        return false
+    }
+    try { std.sys.Fs.rename(part, path)? } catch { e => fail clanka.failed("placing $path: ${e.kind.message()}") }
+    true
+}
+
+priv fn receive(f: File, part: str, config: http.StreamConfig, told: |Step| -> bool) -> bool needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { clanka.Failed } {
+    let s = answered(f.url, config)?
+    defer http.HttpStream.close(move s)
+    let total = std.num.parse_u64(s.header("content-length") ?? "") ?? 0
+    let file = try { std.sys.Fs.open(part, .Truncate)? } catch { e => fail clanka.failed("writing $part: ${e.kind.message()}") }
+    defer std.sys.close_quiet(move file)
+    let sum = std.crypto.Sha256.new()
+    let done: u64 = 0
+    loop {
+        if !told(Step { said: "Downloading ${f.name}", done, total }) { return false }
+        let more = try { s.next_chunk()? } catch { e => fail clanka.failed("downloading ${f.url}: ${e.describe()}") }
+        let .Some(data) = more else { break }
+        sum.update(data)
+        try { std.sys.Fs.write_all(file, data)? } catch { e => fail clanka.failed("writing $part: ${e.kind.message()}") }
+        done += data.len()
+    }
+    let found = std.enc.hex_32(sum.finish())
+    if found != f.sha256 { fail clanka.failed("${f.url} is not the expected file: its SHA-256 is $found, not ${f.sha256}") }
+    // On the disk before it has its name: later only that it exists is checked.
+    try { std.sys.Fs.sync(file, .Stable)? } catch { e => fail clanka.failed("writing $part: ${e.kind.message()}") }
+    true
+}
+
+/// What is at `url`, as text.
+pub fn text(url: str, config: http.StreamConfig) -> str needs { clanka.llm.Online, std.sys.Clock } fails { clanka.Failed } {
+    provide { http.DnsLookup, http.tls.Live } {
+        let s = answered(url, config)?
+        defer http.HttpStream.close(move s)
+        try { s.read_all_text()? } catch { e => fail clanka.failed("downloading $url: ${e.describe()}") }
+    }
+}
+
+/// The answer to `url`, wherever it is sent on to. Without `allow_http`, never
+/// to a plain `http://` address.
+priv fn answered(url: str, config: http.StreamConfig) -> http.HttpStream from {} needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { clanka.Failed } {
+    let at = url.clone()
+    for _ in 0..REDIRECTS + 1 {
+        // GitHub answers nobody without a name.
+        let asked = http.ClientRequest.get(at).with_timeout(http.ClientTimeout.streaming()).with_header("User-Agent", "clanka/${clanka.VERSION}") ?? fail clanka.failed("downloading $url: clanka's name is no header")
+        let s = try { http.HttpStream.open(asked, config)? } catch { e => fail clanka.failed("downloading $url: ${e.describe()}") }
+        if s.is_ok() { return move s }
+        let (status, to) = (s.status(), s.header("location"))
+        http.HttpStream.close(move s)
+        let .Some(to) = to else { fail clanka.failed("downloading $url: HTTP $status") }
+        if !http.is_redirect(status) { fail clanka.failed("downloading $url: HTTP $status") }
+        at = try { http.url_text(http.resolve_location(http.parse_url(at)?, to)?) } catch { _ => fail clanka.failed("downloading $url: it was sent on to what is no address") }
+    }
+    fail clanka.failed("downloading $url: it was sent on more than $REDIRECTS times")
+}

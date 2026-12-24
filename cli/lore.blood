@@ -8,11 +8,11 @@ pub fn missing(soul: clanka.core.soul.Soul, ids: Vec<str>) -> Vec<str> {
     [grant.clone() for grant in soul.traits.lore if !ids.any({ id => clanka.core.lore.grants(grant, id) })]
 }
 
-priv fn here() -> clanka.core.lore.Lore needs { std.sys.Env, std.sys.Fs } fails { clanka.engine.Failed } {
-    (try { clanka.config.load()? } catch { e => fail clanka.engine.failed(e.message) }).lore()
+priv fn here() -> clanka.core.lore.Lore needs { std.sys.Env, std.sys.Fs } fails { clanka.Failed } {
+    (try { clanka.config.load()? } catch { e => fail clanka.failed(e.message) }).lore()
 }
 
-pub fn start(mut t: clanka.term.Term, id: str, title: Option<str>) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+pub fn start(mut t: clanka.term.Term, id: str, title: Option<str>) needs { clanka.term.Machine } fails { clanka.Failed } {
     let lore = here()?
     let kept = clanka.done(try lore.start(id, title))?
     t.print("Write the entry: ${lore.entry_path(id)}")
@@ -20,10 +20,10 @@ pub fn start(mut t: clanka.term.Term, id: str, title: Option<str>) needs { clank
     if !kept { t.print("git is not installed, so changes to the lore are not kept on record.") }
 }
 
-pub fn edit(mut t: clanka.term.Term, id: str) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+pub fn edit(mut t: clanka.term.Term, id: str) needs { clanka.term.Machine } fails { clanka.Failed } {
     let lore = here()?
     let path = lore.entry_path(id)
-    let was = clanka.done(try lore.file(id))? ?? fail clanka.engine.failed("there is no $path; start it with `clanka lore new $id`")
+    let was = clanka.done(try lore.file(id))? ?? fail clanka.failed("there is no $path; start it with `clanka lore new $id`")
     let editor = std.sys.Env.var("VISUAL") ?? (std.sys.Env.var("EDITOR") ?? "vi")
     let scratch = std.path.join(std.sys.temp_dir(), "clanka-lore-${id.replace("/", "-")}-${std.sys.Process.pid()}.md")
     clanka.done(try clanka.moving.place_text(scratch, was, 0o600))?
@@ -32,11 +32,11 @@ pub fn edit(mut t: clanka.term.Term, id: str) needs { clanka.term.Machine } fail
     for a in ["-c", "$editor \"$$1\"", "sh", scratch.clone()] { std.sys.arg(mut cmd, a) }
     let options = std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, ..std.sys.SpawnOptions.piped() }
     let exit = try { std.sys.IoChild.wait(std.sys.spawn_io(cmd, options)?)? } catch {
-        e => fail clanka.engine.failed("running $editor: ${e.kind.message()}")
+        e => fail clanka.failed("running $editor: ${e.kind.message()}")
     }
     if !(exit is .Code(0)) {
         let _ = try std.sys.Fs.remove(scratch)
-        fail clanka.engine.failed("$editor failed; $path is unchanged")
+        fail clanka.failed("$editor failed; $path is unchanged")
     }
     let edited = clanka.read_file(scratch)?
     if edited == was {
@@ -45,20 +45,20 @@ pub fn edit(mut t: clanka.term.Term, id: str) needs { clanka.term.Machine } fail
         return
     }
     let now = clanka.done(try lore.file(id))? ?? ""
-    if now != was { fail clanka.engine.failed("$path changed while you were editing it, so nothing was written; your edit is in $scratch") }
-    try { lore.write(id, edited)? } catch { e => fail clanka.engine.failed("${e.message()}; $path is unchanged and your edit is in $scratch") }
+    if now != was { fail clanka.failed("$path changed while you were editing it, so nothing was written; your edit is in $scratch") }
+    try { lore.write(id, edited)? } catch { e => fail clanka.failed("${e.message()}; $path is unchanged and your edit is in $scratch") }
     let _ = try std.sys.Fs.remove(scratch)
     t.print("Wrote $path.")
 }
 
-pub fn set(mut t: clanka.term.Term, id: str, from: str) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+pub fn set(mut t: clanka.term.Term, id: str, from: str) needs { clanka.term.Machine } fails { clanka.Failed } {
     let text = if from == "-" { clanka.read_stdin()? } else { clanka.read_file(from)? }
     let lore = here()?
-    try { lore.write(id, text)? } catch { e => fail clanka.engine.failed("${e.message()}; the entry is unchanged") }
+    try { lore.write(id, text)? } catch { e => fail clanka.failed("${e.message()}; the entry is unchanged") }
     t.print("Wrote ${lore.entry_path(id)}.")
 }
 
-pub fn list(mut t: clanka.term.Term) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+pub fn list(mut t: clanka.term.Term) needs { clanka.term.Machine } fails { clanka.Failed } {
     let lore = here()?
     let ids = clanka.done(try lore.ids())?
     let unread = clanka.done(try lore.unread())?
@@ -74,9 +74,9 @@ pub fn list(mut t: clanka.term.Term) needs { clanka.term.Machine } fails { clank
     for path in unread { t.print("$path: not read: the name is no entry ID (segments of a-z, 0-9 and -)") }
 }
 
-pub fn show(mut t: clanka.term.Term, id: str) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+pub fn show(mut t: clanka.term.Term, id: str) needs { clanka.term.Machine } fails { clanka.Failed } {
     let lore = here()?
-    let e = clanka.done(try lore.entry(id))? ?? fail clanka.engine.failed("there is no entry ${clanka.quoted(id)} in ${lore.dir}")
+    let e = clanka.done(try lore.entry(id))? ?? fail clanka.failed("there is no entry ${clanka.quoted(id)} in ${lore.dir}")
     t.print("# ${e.title} ($id)")
     t.print(if e.stub { "A stub: nobody has written it yet. `clanka lore new $id` starts it." } else { e.text })
     let view = e.view()
@@ -89,7 +89,7 @@ pub fn show(mut t: clanka.term.Term, id: str) needs { clanka.term.Machine } fail
 }
 
 /// Every problem in the lore, and in what the souls here grant of it.
-pub fn checked(lore: clanka.core.lore.Lore) -> clanka.wire.LoreLint needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { clanka.core.Error, clanka.engine.Failed } {
+pub fn checked(lore: clanka.core.lore.Lore) -> clanka.wire.LoreLint needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { clanka.core.Error, clanka.Failed } {
     let errors = [p.text.clone() for p in lore.problems()?]
     let warnings: Vec<str> = []
     let ids = lore.ids()?
@@ -114,10 +114,10 @@ pub fn checked(lore: clanka.core.lore.Lore) -> clanka.wire.LoreLint needs { std.
 }
 
 /// False when it found an error.
-pub fn lint(mut t: clanka.term.Term) -> bool needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+pub fn lint(mut t: clanka.term.Term) -> bool needs { clanka.term.Machine } fails { clanka.Failed } {
     let found = try { checked(here()?)? } catch {
-        clanka.engine.Failed { message, .. } => fail clanka.engine.failed(message)
-        e => fail clanka.engine.failed(e.message())
+        clanka.Failed { message, .. } => fail clanka.failed(message)
+        e => fail clanka.failed(e.message())
     }
     for e in found.errors { t.print("error: $e") }
     for w in found.warnings { t.print("warning: $w") }
@@ -128,7 +128,7 @@ pub fn lint(mut t: clanka.term.Term) -> bool needs { clanka.term.Machine } fails
 /// A released note's line as `clanka lore strike` takes it.
 pub fn short(line: str) -> str { if line.len() <= 8 { line.clone() } else { line[line.len() - 8..].clone() } }
 
-pub fn notes(mut t: clanka.term.Term, soul: str, id: Option<str>) needs { clanka.term.Machine, clanka.Memory } fails { clanka.engine.Failed } {
+pub fn notes(mut t: clanka.term.Term, soul: str, id: Option<str>) needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
     let c = clanka.opened(soul)?
     defer clanka.core.Companion.close(move c)
     let notes = clanka.done(try c.lore_notes(id))?
@@ -141,7 +141,7 @@ pub fn notes(mut t: clanka.term.Term, soul: str, id: Option<str>) needs { clanka
     }
 }
 
-pub fn forget(mut t: clanka.term.Term, soul: str, note: i64) needs { clanka.term.Machine, clanka.Memory } fails { clanka.engine.Failed } {
+pub fn forget(mut t: clanka.term.Term, soul: str, note: i64) needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
     let c = clanka.opened(soul)?
     defer clanka.core.Companion.close(move c)
     let gone = clanka.done(try c.forget_lore_note(note))?
@@ -149,13 +149,13 @@ pub fn forget(mut t: clanka.term.Term, soul: str, note: i64) needs { clanka.term
     if gone.released is .Some(line) { t.print("It was released; strike it from the ledger too: clanka lore strike ${gone.entry} ${short(line)}") }
 }
 
-pub fn strike(mut t: clanka.term.Term, id: str, line: str) needs { clanka.term.Machine, clanka.core.Now, clanka.core.Seeds } fails { clanka.engine.Failed } {
+pub fn strike(mut t: clanka.term.Term, id: str, line: str) needs { clanka.term.Machine, clanka.core.Now, clanka.core.Seeds } fails { clanka.Failed } {
     let struck = clanka.done(try here()?.strike(id, line))?
     t.print("Struck [${struck.short()}] from $id: ${struck.text}")
 }
 
 /// Needs only its soul.md: the lines are in the lore, not in its memory.
-pub fn strike_by(mut t: clanka.term.Term, soul: str, since: str) needs { clanka.term.Machine, clanka.core.Now, clanka.core.Seeds } fails { clanka.engine.Failed } {
+pub fn strike_by(mut t: clanka.term.Term, soul: str, since: str) needs { clanka.term.Machine, clanka.core.Now, clanka.core.Seeds } fails { clanka.Failed } {
     let from = clanka.since(since)?
     let traits = clanka.done(try clanka.core.soul.load(soul))?.traits
     let struck = clanka.done(try here()?.strike_by(traits.id, from, false))?
@@ -164,14 +164,14 @@ pub fn strike_by(mut t: clanka.term.Term, soul: str, since: str) needs { clanka.
 
 priv fn folding(client: clanka.llm.Client, id: str) -> str { "${client.model.model} is folding $id" }
 
-priv fn folded(client: clanka.llm.Client, mut c: clanka.core.Companion, id: str) -> Option<str> needs { clanka.chat.Screen, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Signals, std.tasks.Tasks } fails { clanka.engine.Failed } {
+priv fn folded(client: clanka.llm.Client, mut c: clanka.core.Companion, id: str) -> Option<str> needs { clanka.chat.Screen, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Signals, std.tasks.Tasks } fails { clanka.Failed } {
     provide { clanka.chat.Retries.Told, clanka.core.Llm.Endpoint(client) } { clanka.chat.watched({ => try c.redigest(id) })? }
 }
 
-pub fn redigest(mut t: clanka.term.Term, soul: str, id: str) needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
+pub fn redigest(mut t: clanka.term.Term, soul: str, id: str) needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
     let c = clanka.opened(soul)?
     defer clanka.core.Companion.close(move c)
-    let config = try { clanka.config.load()? } catch { e => fail clanka.engine.failed(e.message) }
+    let config = try { clanka.config.load()? } catch { e => fail clanka.failed(e.message) }
     let client = clanka.chat.model_of(config, c.soul)?
     if t.err.marks { let _ = t.set() }
     t.working(folding(client, id), 0, 0, false)

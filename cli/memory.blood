@@ -1,10 +1,10 @@
 namespace clanka.memory
 
 /// Every soul.md in the config directory, by path.
-pub fn souls() -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { clanka.engine.Failed } {
+pub fn souls() -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { clanka.Failed } {
     let dir = std.path.join(clanka.config.dir(), "souls")
     let files = try { std.sys.Fs.list(dir)? } catch {
-        e => if e.kind is .NotFound { [] } else { fail clanka.engine.failed("reading $dir: ${e.kind.message()}") }
+        e => if e.kind is .NotFound { [] } else { fail clanka.failed("reading $dir: ${e.kind.message()}") }
     }
     let out = [std.path.join(dir, file.name) for file in files if file.name.ends_with(".md") && file.name != ".md"]
     out.sort()
@@ -12,7 +12,7 @@ pub fn souls() -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { clanka.engi
 }
 
 /// Every soul.md, whose it is and how big its memory. Opens no database.
-pub fn listed() -> Vec<clanka.wire.Listed> needs { std.sys.Env, std.sys.Fs } fails { clanka.engine.Failed } {
+pub fn listed() -> Vec<clanka.wire.Listed> needs { std.sys.Env, std.sys.Fs } fails { clanka.Failed } {
     let out: Vec<clanka.wire.Listed> = []
     for path in souls()? {
         let loaded = try clanka.core.soul.load(path)
@@ -27,7 +27,7 @@ pub fn listed() -> Vec<clanka.wire.Listed> needs { std.sys.Env, std.sys.Fs } fai
     out
 }
 
-pub fn list(mut t: clanka.term.Term) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+pub fn list(mut t: clanka.term.Term) needs { clanka.term.Machine } fails { clanka.Failed } {
     let all = listed()?
     if all.is_empty() {
         t.print("No companions in ${clanka.config.dir()}/souls. Make one with `clanka init <name>`.")
@@ -42,7 +42,7 @@ pub fn list(mut t: clanka.term.Term) needs { clanka.term.Machine } fails { clank
     }
 }
 
-pub fn memories(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.engine.Failed } {
+pub fn memories(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
     let c = clanka.opened(soul)?
     defer clanka.core.Companion.close(move c)
     let said = clanka.done(try shown(c))?
@@ -89,7 +89,7 @@ pub fn shown(c: clanka.core.Companion) -> Vec<str> needs { std.sys.Fs } fails { 
 }
 
 /// What a query brings up. Nothing is marked as recalled.
-pub fn recall(mut t: clanka.term.Term, soul: str, query: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.engine.Failed } {
+pub fn recall(mut t: clanka.term.Term, soul: str, query: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
     let c = clanka.opened(soul)?
     defer clanka.core.Companion.close(move c)
     let found = clanka.done(try c.search(query, c.ranking))?
@@ -99,7 +99,7 @@ pub fn recall(mut t: clanka.term.Term, soul: str, query: str) needs { clanka.ter
     t.print("${found.len()} of at most ${c.ranking.limit} memories (min_relevance ${clanka.shortest(c.ranking.min_relevance)}, min_score ${clanka.shortest(c.ranking.min_score)}).")
 }
 
-pub fn tics(mut t: clanka.term.Term, files: Vec<str>, json: bool) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+pub fn tics(mut t: clanka.term.Term, files: Vec<str>, json: bool) needs { clanka.term.Machine } fails { clanka.Failed } {
     let replies: Vec<ReplyTics> = []
     if files.is_empty() { replies.push(tics_of("-", clanka.read_stdin()?)) }
     for file in files { replies.push(tics_of(file, clanka.read_file(file)?)) }

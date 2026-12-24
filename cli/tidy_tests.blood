@@ -100,7 +100,7 @@ priv fn name(c: clanka.wire.Chore) -> str {
 }
 
 /// Everyone's chores and the lore's.
-priv fn tidied(dir: str, apply: bool, sleep: bool, strike: bool, unattended: bool) -> str needs { Host, clanka.llm.Retries, clanka.Memory, clanka.core.Seeds, clanka.llm.Online, std.sys.Fs, std.sys.Clock, std.sys.Process } fails { clanka.engine.Failed } {
+priv fn tidied(dir: str, apply: bool, sleep: bool, strike: bool, unattended: bool) -> str needs { Host, clanka.llm.Retries, clanka.Memory, clanka.core.Seeds, clanka.llm.Online, std.sys.Fs, std.sys.Clock, std.sys.Process } fails { clanka.Failed } {
     let order = provide { std.sys.Env.Fixed(vars(dir)) } { order(.None, apply, sleep, strike)? }
     order.unattended = unattended
     let found = try order.report()

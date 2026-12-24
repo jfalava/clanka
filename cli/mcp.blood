@@ -58,7 +58,7 @@ struct Talk {
 bundle Talking = { clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Env, std.sys.Fs, std.sys.Process }
 
 /// What the tool `name` says to the model.
-priv fn call(mut c: clanka.core.Companion, mut talk: Talk, jobs: std.sync.Channel<clanka.chat.Job>, name: str, given: str) -> str needs { Talking } fails { clanka.engine.Failed, clanka.core.Error } {
+priv fn call(mut c: clanka.core.Companion, mut talk: Talk, jobs: std.sync.Channel<clanka.chat.Job>, name: str, given: str) -> str needs { Talking } fails { clanka.Failed, clanka.core.Error } {
     match name {
         "begin_turn" => {
             // A turn the host never ended can't be ended now: a refusal sent as
@@ -78,7 +78,7 @@ priv fn call(mut c: clanka.core.Companion, mut talk: Talk, jobs: std.sync.Channe
             }
         }
         "end_turn" => {
-            let Some(t) = talk.waiting.clone() else { fail clanka.engine.failed("No turn is open: call begin_turn with the user's message first.") }
+            let Some(t) = talk.waiting.clone() else { fail clanka.failed("No turn is open: call begin_turn with the user's message first.") }
             talk.waiting = .None
             let companion = c.end_turn(t, given)?
             if talk.writes && t.consolidates() { let _ = jobs.send(.Settle) }
@@ -104,13 +104,13 @@ priv fn call(mut c: clanka.core.Companion, mut talk: Talk, jobs: std.sync.Channe
         }
         "read_lore" => c.read_lore(given)?
         "wake_up" => {
-            let Some(t) = talk.waiting.clone() else { fail clanka.engine.failed("No turn is open: call wake_up after begin_turn, before your reply.") }
+            let Some(t) = talk.waiting.clone() else { fail clanka.failed("No turn is open: call wake_up after begin_turn, before your reply.") }
             let said = c.wake_in_turn(mut t, given)?
             talk.waiting = .Some(t)
             said
         }
         _ => {
-            if !talk.writes { fail clanka.engine.failed("Can't sleep: no companion model is configured. Add a [model] section to ${clanka.config.file()} naming the model you run on.") }
+            if !talk.writes { fail clanka.failed("Can't sleep: no companion model is configured. Add a [model] section to ${clanka.config.file()} naming the model you run on.") }
             let _ = c.close_open()?
             let _ = jobs.send(.Settle)
             ASLEEP.clone()
@@ -132,7 +132,7 @@ priv fn called(mut c: clanka.core.Companion, mut talk: Talk, jobs: std.sync.Chan
     let (said, wrong) = match given {
         .None => ("$name takes `$takes`, a text.", true)
         .Some(text) => try { (call(mut c, mut talk, jobs, name, text)?, false) } catch {
-            clanka.engine.Failed { message, .. } => (message, true)
+            clanka.Failed { message, .. } => (message, true)
             e => (e.message(), true)
         }
     }
@@ -229,13 +229,13 @@ priv fn online(mut c: clanka.core.Companion, client: clanka.llm.Client, place: c
 }
 
 /// `clanka mcp <soul>`. `budget` and `session_tokens` win over config.toml's.
-pub fn run(mut t: clanka.term.Term, soul: str, budget: Option<u64>, session_tokens: Option<u64>) needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
-    let config = try { clanka.config.load()? } catch { e => fail clanka.engine.failed(e.message) }
+pub fn run(mut t: clanka.term.Term, soul: str, budget: Option<u64>, session_tokens: Option<u64>) needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
+    let config = try { clanka.config.load()? } catch { e => fail clanka.failed(e.message) }
     let who = clanka.done(try clanka.core.soul.load(soul))?
     let place = clanka.place(config, soul, who.traits.name, budget, session_tokens)?
     let model = config.model_for(who.traits.id)
     let client: Option<clanka.llm.Client> = if model is .Some(_) { .Some(clanka.chat.model_of(config, who)?) } else { .None }
-    if !clanka.config.embedded(config.embedding) { fail clanka.engine.failed(clanka.chat.NO_EMBEDDING) }
+    if !clanka.config.embedded(config.embedding) { fail clanka.failed(clanka.chat.NO_EMBEDDING) }
     let c = clanka.open_at(place)?
     defer clanka.core.Companion.close(move c)
     // The model's files are read now: a host shows a server that doesn't start.

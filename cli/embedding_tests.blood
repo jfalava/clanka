@@ -10,16 +10,16 @@ priv fn pair(repo: str) -> Source {
 }
 
 /// What came of a download.
-priv struct Got { names: Vec<str>, why: str, steps: Vec<Step>, asked: Vec<str> }
+priv struct Got { names: Vec<str>, why: str, steps: Vec<clanka.download.Step>, asked: Vec<str> }
 
 /// Downloads the pair into `dir` from a server that answers with `replies` in
 /// turn, until `enough` of a step.
-priv fn got(dir: str, replies: Vec<Vec<str>>, config: http.StreamConfig, enough: |Step| -> bool) -> Got needs { Machine } fails { std.sys.IoError } {
+priv fn got(dir: str, replies: Vec<Vec<str>>, config: http.StreamConfig, enough: |clanka.download.Step| -> bool) -> Got needs { Machine } fails { std.sys.IoError } {
     let loopback = std.sys.Ipv4Addr.from_bits(0x7f000001)
     let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(loopback, 0), std.sys.ListenOptions { backlog: 4 })?
     defer std.sys.Net.close(move listener) ?? ()
     let port = std.sys.Net.local_port(listener)?
-    let steps: Vec<Step> = []
+    let steps: Vec<clanka.download.Step> = []
     let why = ""
     scope {
         let served = fork { clanka.llm.serve(listener, replies)? }
@@ -81,7 +81,7 @@ test "what is not the expected file is never put in place, and those before it s
             let big = got(dir, [whole("two")], http.StreamConfig { max_body_bytes: .Some(2), ..NEAR }, { _ => false })?
             assert !big.why.is_empty() && holds(dir)? == ["a.bin"]
             // Round and round, and to an address without TLS where none may be.
-            assert got(dir, [sent_on("/at/b") for _ in 0..REDIRECTS + 1], NEAR, { _ => false })?.why.contains("sent on more than $REDIRECTS times")
+            assert got(dir, [sent_on("/at/b") for _ in 0..clanka.download.REDIRECTS + 1], NEAR, { _ => false })?.why.contains("sent on more than ${clanka.download.REDIRECTS} times")
             assert !got(dir, [whole("two")], http.StreamConfig { allow_private_ips: true }, { _ => false })?.why.is_empty() && holds(dir)? == ["a.bin"]
         }?
     }
@@ -117,7 +117,7 @@ test "a file longer than one read has the SHA-256 of all of it" {
             let text = ""
             for i in 0..5000 { text.push("$i ") }
             std.sys.Fs.write("$dir/long", std.bytes.of_str(text))?
-            assert sha256_file("$dir/long")? == clanka.core.soul.sha256(text)
+            assert clanka.download.sha256_file("$dir/long")? == clanka.core.soul.sha256(text)
         }?
     }
 }

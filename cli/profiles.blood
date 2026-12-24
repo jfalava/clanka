@@ -91,7 +91,7 @@ enum Came {
 priv fn Work.dir(w: Work) -> str { std.path.join(w.hermes.home, "profiles/${w.name}") }
 
 /// Runs hermes, for this profile or for the root, and says what it answered.
-priv fn Work.ask(w: Work, mine: bool, args: Vec<str>) -> std.sys.Output needs { clanka.chat.Screen, std.sys.Process } fails { clanka.engine.Failed } {
+priv fn Work.ask(w: Work, mine: bool, args: Vec<str>) -> std.sys.Output needs { clanka.chat.Screen, std.sys.Process } fails { clanka.Failed } {
     clanka.chat.Screen.phase("${w.name}: ${called(args)}", w.done, w.total)
     let all: Vec<str> = if mine { ["-p", w.name.clone()] } else { [] }
     for a in args { all.push(a.clone()) }
@@ -105,30 +105,30 @@ priv fn called(args: Vec<str>) -> str {
     "hermes ${std.text.join(args, " ")}"
 }
 
-priv fn Work.does(w: Work, mine: bool, args: Vec<str>) needs { clanka.chat.Screen, std.sys.Process } fails { clanka.engine.Failed } {
+priv fn Work.does(w: Work, mine: bool, args: Vec<str>) needs { clanka.chat.Screen, std.sys.Process } fails { clanka.Failed } {
     let out = w.ask(mine, args)?
-    if !(out.status is .Code(0)) { fail clanka.engine.failed("${called(args)} failed:\n${clanka.core.text.trim("${out.stdout}${out.stderr}")}") }
+    if !(out.status is .Code(0)) { fail clanka.failed("${called(args)} failed:\n${clanka.core.text.trim("${out.stdout}${out.stderr}")}") }
 }
 
-priv fn Work.set(w: Work, key: str, value: str) needs { clanka.chat.Screen, std.sys.Process } fails { clanka.engine.Failed } {
+priv fn Work.set(w: Work, key: str, value: str) needs { clanka.chat.Screen, std.sys.Process } fails { clanka.Failed } {
     w.does(true, ["config", "set", key.clone(), value.clone()])?
 }
 
 /// A setting of this profile's, or of the root's; null when it is not set.
-priv fn Work.get(w: Work, mine: bool, key: str) -> std.json.Value needs { clanka.chat.Screen, std.sys.Process } fails { clanka.engine.Failed } {
+priv fn Work.get(w: Work, mine: bool, key: str) -> std.json.Value needs { clanka.chat.Screen, std.sys.Process } fails { clanka.Failed } {
     let out = w.ask(mine, ["config", "get", key.clone(), "--json", "--raw"])?
     if !(out.status is .Code(0)) {
         // Hermes has printed this on stdout and, in later versions, on stderr.
         if "${out.stdout}${out.stderr}".contains("Config key not set") { return .Null }
-        fail clanka.engine.failed("hermes config get $key failed:\n${clanka.core.text.trim("${out.stdout}${out.stderr}")}")
+        fail clanka.failed("hermes config get $key failed:\n${clanka.core.text.trim("${out.stdout}${out.stderr}")}")
     }
     let lines = out.stdout.lines()
     let last = if lines.is_empty() { "" } else { lines[lines.len() - 1].clone() }
-    std.json.Value.parse(last) ?? fail clanka.engine.failed("hermes config get $key did not print JSON: $last")
+    std.json.Value.parse(last) ?? fail clanka.failed("hermes config get $key did not print JSON: $last")
 }
 
 /// A setting that is text, when it says something.
-priv fn Work.word(w: Work, key: str) -> Option<str> needs { clanka.chat.Screen, std.sys.Process } fails { clanka.engine.Failed } {
+priv fn Work.word(w: Work, key: str) -> Option<str> needs { clanka.chat.Screen, std.sys.Process } fails { clanka.Failed } {
     let said = w.get(true, key)?.as_str() ?? ""
     if said.is_empty() { .None } else { .Some(said) }
 }
@@ -152,7 +152,7 @@ priv fn merged(mine: std.json.Value, root: std.json.Value, depth: u64) -> std.js
 /// inherited from the shell, so a provider the root reaches is unreachable from
 /// a profile until its key is in the profile's .env too. Nothing is removed
 /// from the profile and existing keys are kept.
-priv fn Work.share_providers(w: Work, mut warnings: Vec<str>) needs { clanka.chat.Screen, std.sys.Fs, std.sys.Process } fails { clanka.engine.Failed } {
+priv fn Work.share_providers(w: Work, mut warnings: Vec<str>) needs { clanka.chat.Screen, std.sys.Fs, std.sys.Process } fails { clanka.Failed } {
     let providers = w.get(false, "providers")?
     if clanka.core.json.fields(providers).is_empty() { return }
     // Overrides are by provider, then model, then setting. Every custom
@@ -181,7 +181,7 @@ priv fn Work.share_providers(w: Work, mut warnings: Vec<str>) needs { clanka.cha
 }
 
 /// A `.env` file's text; nothing when there is none.
-priv fn env_text(path: str) -> str needs { std.sys.Fs } fails { clanka.engine.Failed } {
+priv fn env_text(path: str) -> str needs { std.sys.Fs } fails { clanka.Failed } {
     if std.sys.Fs.exists(path) ?? true { clanka.read_file(path)? } else { "" }
 }
 
@@ -192,7 +192,7 @@ priv fn env_line(env: str, name: str) -> Option<str> {
 
 /// Copies the lines of the root's .env that `names` name and the profile's
 /// lacks.
-priv fn Work.share_keys(w: Work, names: Vec<std.json.Value>, mut warnings: Vec<str>) needs { std.sys.Fs } fails { clanka.engine.Failed } {
+priv fn Work.share_keys(w: Work, names: Vec<std.json.Value>, mut warnings: Vec<str>) needs { std.sys.Fs } fails { clanka.Failed } {
     let root = std.path.join(w.hermes.home, ".env")
     let path = std.path.join(w.dir(), ".env")
     let (has, env) = (env_text(root)?, env_text(path)?)
@@ -216,7 +216,7 @@ priv fn Work.share_keys(w: Work, names: Vec<std.json.Value>, mut warnings: Vec<s
 /// the plugin asks the profile's active one. The effort is set twice, since
 /// Hermes gives a plugin's model call none of the profile's: for the replies,
 /// and for the plugin's memory task.
-priv fn Work.set_model(w: Work, runs: Runs, mut warnings: Vec<str>) needs { clanka.chat.Screen, std.sys.Process } fails { clanka.engine.Failed } {
+priv fn Work.set_model(w: Work, runs: Runs, mut warnings: Vec<str>) needs { clanka.chat.Screen, std.sys.Process } fails { clanka.Failed } {
     if runs.provider is .Some(provider) {
         let before = w.word("model.provider")? ?? ""
         w.set("model.provider", provider)?
@@ -244,7 +244,7 @@ priv fn Work.set_model(w: Work, runs: Runs, mut warnings: Vec<str>) needs { clan
 
 /// An effort the profile has, as `hermes config set` takes it back. Empty or
 /// null is no choice.
-priv fn Work.level(w: Work, key: str) -> Option<str> needs { clanka.chat.Screen, std.sys.Process } fails { clanka.engine.Failed } {
+priv fn Work.level(w: Work, key: str) -> Option<str> needs { clanka.chat.Screen, std.sys.Process } fails { clanka.Failed } {
     let v = w.get(true, key)?
     if v.as_bool() == .Some(false) { return .Some(Effort.None.value()) }
     let level = clanka.core.text.trim(v.as_str() ?? "")
@@ -257,7 +257,7 @@ priv fn Work.level(w: Work, key: str) -> Option<str> needs { clanka.chat.Screen,
 /// Gives the memory task the effort the profile's replies have, unless it has
 /// one of its own: an effort set by hand, or before the plugin had the task,
 /// is otherwise one memory is not written at.
-priv fn Work.memory_follows_replies(w: Work) needs { clanka.chat.Screen, std.sys.Process } fails { clanka.engine.Failed } {
+priv fn Work.memory_follows_replies(w: Work) needs { clanka.chat.Screen, std.sys.Process } fails { clanka.Failed } {
     let .Some(effort) = w.level(EFFORT)? else { return }
     if w.level(MEMORY_EFFORT)? is .None { w.set(MEMORY_EFFORT, effort)? }
 }
@@ -265,21 +265,21 @@ priv fn Work.memory_follows_replies(w: Work) needs { clanka.chat.Screen, std.sys
 /// Creates the profile unless it exists, and says whether it did. A directory
 /// without a config.yaml is not a profile but stops Hermes from making one, so
 /// an empty one is removed.
-priv fn Work.create(w: Work) -> bool needs { clanka.chat.Screen, std.os.Libc, std.sys.Fs, std.sys.Process } fails { clanka.engine.Failed } {
+priv fn Work.create(w: Work) -> bool needs { clanka.chat.Screen, std.os.Libc, std.sys.Fs, std.sys.Process } fails { clanka.Failed } {
     let dir = w.dir()
     if std.sys.Fs.exists(std.path.join(dir, "config.yaml")) ?? false { return false }
     if std.sys.Fs.exists(dir) ?? false {
-        try { std.os.rmdir(dir)? } catch { std.os.Errno { code } => fail clanka.engine.failed("$dir is not a profile (${std.sys.io_of(code, dir).kind.message()}); remove it") }
+        try { std.os.rmdir(dir)? } catch { std.os.Errno { code } => fail clanka.failed("$dir is not a profile (${std.sys.io_of(code, dir).kind.message()}); remove it") }
     }
     w.does(false, ["profile", "create", w.name.clone()])?
     true
 }
 
 /// Everything done to the profile once it exists.
-priv fn Work.fill(w: Work, soul: clanka.core.soul.Soul, path: str, runs: Runs, mut warnings: Vec<str>) needs { clanka.chat.Screen, std.sys.Fs, std.sys.Process } fails { clanka.engine.Failed } {
+priv fn Work.fill(w: Work, soul: clanka.core.soul.Soul, path: str, runs: Runs, mut warnings: Vec<str>) needs { clanka.chat.Screen, std.sys.Fs, std.sys.Process } fails { clanka.Failed } {
     // A profile sees only its own plugins directory.
     let plugin = std.path.join(w.dir(), "plugins/clanka")
-    try { std.sys.Fs.make_dir_all(plugin)? } catch { e => fail clanka.engine.failed("making $plugin: ${e.kind.message()}") }
+    try { std.sys.Fs.make_dir_all(plugin)? } catch { e => fail clanka.failed("making $plugin: ${e.kind.message()}") }
     for file in PLUGIN {
         let text = clanka.read_file(std.path.join(w.hermes.plugin(), file))?
         clanka.done(try clanka.core.file.replace(std.path.join(plugin, file), text))?
@@ -312,7 +312,7 @@ priv fn Work.becomes(w: Work, path: str, runs: Runs) -> Came needs { clanka.chat
     try {
         let soul = clanka.done(try clanka.core.soul.load(path))?
         let real = std.path.resolve(path) ?? path.clone()
-        if !clanka.hermes.has_plugin(w.hermes.plugin()) { fail clanka.engine.failed("no clanka plugin at ${w.hermes.plugin()}; run hermes/install.sh first") }
+        if !clanka.hermes.has_plugin(w.hermes.plugin()) { fail clanka.failed("no clanka plugin at ${w.hermes.plugin()}; run hermes/install.sh first") }
         created = w.create()?
         begun = true
         w.fill(soul, real, runs, mut warnings)?
@@ -362,7 +362,7 @@ priv fn Work.again(w: Work) -> Came needs { clanka.chat.Screen, std.os.Libc, std
 
 /// Sets the profile up with the live row on: with the soul.md at `soul`, or
 /// again with the one it has. Says what came of it, but for why it failed.
-priv fn shown(mut t: clanka.term.Term, w: Work, soul: Option<str>, runs: Runs) -> Came needs { clanka.term.Machine, std.os.Libc, std.sys.ProcSys, std.tasks.Tasks } fails { clanka.engine.Failed } {
+priv fn shown(mut t: clanka.term.Term, w: Work, soul: Option<str>, runs: Runs) -> Came needs { clanka.term.Machine, std.os.Libc, std.sys.ProcSys, std.tasks.Tasks } fails { clanka.Failed } {
     if t.err.marks { let _ = t.set() }
     let came: Came = provide { clanka.chat.Screen.Terminal(t) } {
         clanka.chat.watched({ => Result.Ok(if soul is .Some(path) { w.becomes(path, runs) } else { w.again() }) })?
@@ -380,12 +380,12 @@ priv fn shown(mut t: clanka.term.Term, w: Work, soul: Option<str>, runs: Runs) -
 
 /// `clanka hermes profile`. Safe to run again, and the way to refresh SOUL.md
 /// after editing the persona.
-pub fn make(mut t: clanka.term.Term, name: str, soul: str, runs: Runs) needs { clanka.term.Machine, std.os.Libc, std.sys.ProcSys, std.tasks.Tasks } fails { clanka.engine.Failed } {
-    if !is_name(name) { fail clanka.engine.refused("\"$name\" can't be a profile's name: Hermes takes lower case letters, digits, - and _, up to 64, and a letter or a digit first") }
+pub fn make(mut t: clanka.term.Term, name: str, soul: str, runs: Runs) needs { clanka.term.Machine, std.os.Libc, std.sys.ProcSys, std.tasks.Tasks } fails { clanka.Failed } {
+    if !is_name(name) { fail clanka.refused("\"$name\" can't be a profile's name: Hermes takes lower case letters, digits, - and _, up to 64, and a letter or a digit first") }
     // Named here as well, so the last report says how the command went.
     t.working("Setting up the $name profile", 0, 0, false)
     match shown(mut t, Work { hermes: clanka.hermes.here(), name: name.clone() }, .Some(soul.clone()), runs)? {
-        .Failed { why, .. } => fail clanka.engine.failed(why)
+        .Failed { why, .. } => fail clanka.failed(why)
         .Is { who, .. } => t.summary = "Profile $name is $who"
         .Other { .. } => {}
     }
@@ -396,7 +396,7 @@ pub fn make(mut t: clanka.term.Term, name: str, soul: str, runs: Runs) needs { c
 /// profile that fails is named and the rest are still done. With `restart`,
 /// whatever has the plugin loaded is then restarted, since it runs the build it
 /// loaded until it is.
-pub fn refresh(mut t: clanka.term.Term, restart: bool) needs { clanka.term.Machine, std.os.Libc, std.sys.ProcSys, std.tasks.Tasks } fails { clanka.engine.Failed } {
+pub fn refresh(mut t: clanka.term.Term, restart: bool) needs { clanka.term.Machine, std.os.Libc, std.sys.ProcSys, std.tasks.Tasks } fails { clanka.Failed } {
     let hermes = clanka.hermes.here()
     let profiles = std.path.join(hermes.home, "profiles")
     let names = [entry.name.clone() for entry in std.sys.Fs.list(profiles) ?? [] if std.sys.Fs.exists(std.path.join(profiles, "${entry.name}/config.yaml")) ?? false]
@@ -422,6 +422,6 @@ pub fn refresh(mut t: clanka.term.Term, restart: bool) needs { clanka.term.Machi
     } else if refreshed > 0 {
         t.print("A gateway that already loaded clanka runs the old build until it restarts.")
     }
-    if !failed.is_empty() { fail clanka.engine.failed("could not refresh ${std.text.join(failed, ", ")}") }
+    if !failed.is_empty() { fail clanka.failed("could not refresh ${std.text.join(failed, ", ")}") }
     t.summary = "$refreshed ${if refreshed == 1 { "profile" } else { "profiles" }} refreshed"
 }

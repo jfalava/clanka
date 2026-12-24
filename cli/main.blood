@@ -1,7 +1,6 @@
 namespace clanka
 
-// `clanka`: the commands a person types. They run on `clanka.core`, but those
-// in `engine_runs`, which `clanka-engine` runs in this process's place.
+// `clanka`: the commands a person types.
 
 pub const VERSION: str = "0.15.0"
 
@@ -45,6 +44,7 @@ pub enum Clanka {
         @cli.Command(positional: true) cases: str
     }
     Embedding
+    Upgrade { no_restart: bool }
     Debug { command: Debug }
     Hermes { command: Hermes }
     Lore { command: Lore }
@@ -170,12 +170,6 @@ pub enum Lore {
     }
 }
 
-/// Whether the engine runs this command itself.
-pub fn engine_runs(words: Vec<str>) -> bool {
-    if words.is_empty() { return false }
-    words[0] == "upgrade"
-}
-
 /// The command `args` asks help for, if it does: `clanka help doctor log`,
 /// `clanka doctor log --help` and `clanka doctor log help` are one.
 pub fn help_asked(args: Vec<str>) -> Option<Vec<str>> {
@@ -210,7 +204,7 @@ priv fn help_text(words: Vec<str>) -> Option<str> {
 
 /// Runs a command. False is one that worked and found something wrong: its
 /// report is printed and the exit status says the rest.
-priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Models, clanka.core.Seeds, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.engine.Failed } {
+priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Models, clanka.core.Seeds, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
     match command {
         .Init { name, from } => clanka.soul.init(mut t, name, from)?
         .Chat { soul, budget, session_tokens } => return clanka.chat.run(mut t, soul, budget, session_tokens)?
@@ -225,6 +219,7 @@ priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.ter
         .Recall { soul, query } => clanka.memory.recall(mut t, soul, query)?
         .Eval { soul, cases } => return clanka.eval.run(mut t, soul, cases)?
         .Embedding => clanka.embedding.run(mut t)?
+        .Upgrade { no_restart } => clanka.upgrade.run(mut t, !no_restart)?
         .Debug(.Status { sample, end, delay_ms }) => clanka.debug.status(mut t, sample, end, delay_ms)?
         .Hermes(.Restart) => clanka.hermes.run(mut t)?
         .Hermes(.Refresh { no_restart }) => clanka.profiles.refresh(mut t, !no_restart)?
@@ -237,7 +232,7 @@ priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.ter
     true
 }
 
-priv fn run_soul(mut t: clanka.term.Term, command: Soul) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.engine.Failed } {
+priv fn run_soul(mut t: clanka.term.Term, command: Soul) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
     match command {
         .Lint { soul, json, strict } => return clanka.soul.lint(mut t, soul, json, strict)?
         .Guide => t.print(clanka.core.text.trim(clanka.guide.TEXT))
@@ -257,7 +252,7 @@ priv fn all(first: i64, more: Vec<i64>) -> Vec<i64> {
     ids
 }
 
-priv fn run_doctor(mut t: clanka.term.Term, command: Doctor) needs { clanka.term.Machine, clanka.Memory, clanka.chat.Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
+priv fn run_doctor(mut t: clanka.term.Term, command: Doctor) needs { clanka.term.Machine, clanka.Memory, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
     match command {
         .Freeze(soul) => clanka.doctor.freeze(mut t, soul)?
         .Unfreeze(soul) => clanka.doctor.unfreeze(mut t, soul)?
@@ -276,7 +271,7 @@ priv fn run_doctor(mut t: clanka.term.Term, command: Doctor) needs { clanka.term
     }
 }
 
-priv fn run_lore(mut t: clanka.term.Term, command: Lore) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
+priv fn run_lore(mut t: clanka.term.Term, command: Lore) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
     match command {
         .New { id, title } => clanka.lore.start(mut t, id, title)?
         .Edit(id) => clanka.lore.edit(mut t, id)?
@@ -292,7 +287,7 @@ priv fn run_lore(mut t: clanka.term.Term, command: Lore) -> bool needs { clanka.
             } else if line.len() == 2 {
                 clanka.lore.strike(mut t, line[0], line[1])?
             } else {
-                fail clanka.engine.failed("give the entry and the line (clanka lore strike <id> <line>), or --by")
+                fail clanka.failed("give the entry and the line (clanka lore strike <id> <line>), or --by")
             }
         }
         .Redigest { soul, id } => clanka.lore.redigest(mut t, soul, id)?
@@ -309,11 +304,6 @@ pub fn main() -> u8 needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc
     let args = std.os.args()
     let t = clanka.term.Term.open("auto")
     let asked = help_asked(args)
-    let words = asked ?? args.clone()
-    if engine_runs(words) {
-        try { clanka.engine.become(args)? } catch { e => t.failure(e.message) }
-        return 1
-    }
     if asked is .Some(command) {
         if help_text(command) is .Some(text) {
             t.print(clanka.help.painted(text, t.out))

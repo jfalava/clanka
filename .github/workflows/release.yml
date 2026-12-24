@@ -1,14 +1,12 @@
 name: Release
 
-# A tag v<version> builds clanka for Linux (x86_64, arm64), macOS (Apple
-# Silicon) and Windows (x86_64) and publishes a GitHub release of it. Each
-# archive holds the CLI (`clanka`, the Rust engine, and except on Windows
-# cli/clanka, the Blood one that runs it as clanka-engine; the
-# first is where `clanka upgrade`s from before 0.16 look), the Hermes plugin
-# and the soul-writer skill, and the macOS one also Clanka.app (crates/app/bundle.sh);
-# SHA256SUMS lists their checksums, which hermes/install.sh, hermes/install.ps1
-# and `clanka upgrade` check before installing anything. There is no Intel
-# macOS build: cli/blood.sh has no ONNX Runtime to link for x86_64-apple-darwin.
+# A tag v<version> builds clanka for Linux (x86_64, arm64) and macOS (Apple
+# Silicon) and publishes a GitHub release of it. Each archive holds the CLI
+# (`clanka`), the Hermes plugin and the soul-writer skill, and the macOS one
+# also Clanka.app (crates/app/bundle.sh); SHA256SUMS lists their checksums,
+# which hermes/install.sh and `clanka upgrade` check before installing
+# anything. There is no Intel macOS build: cli/blood.sh has no ONNX Runtime to
+# link for x86_64-apple-darwin.
 on:
   push:
     tags: ["v*"]
@@ -93,16 +91,13 @@ jobs:
           # its Rust (from Nix) links only the system's libraries and targets macOS 11.0.
           - target: aarch64-apple-darwin
             runner: ${{ needs.mac.outputs.runner || 'macos-15' }}
-          # Pinned as ci.yml's `windows` job is. The binary needs the Visual C++ runtime,
-          # which hermes/install.ps1 checks for.
-          - target: x86_64-pc-windows-msvc
-            runner: windows-2025
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # For the app: the CLI is Blood, which cli/blood.sh installs.
       - name: Install Rust
-        if: runner.os != 'Windows'
+        if: runner.os == 'macOS'
         run: |
           version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
           # The owner's Mac has no rustup: its Rust (from Nix) must be this version.
@@ -113,37 +108,22 @@ jobs:
           fi
           rustup toolchain install "$version" --profile minimal
           rustup default "$version"
-      - name: Install Rust (Windows)
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
-          rustup toolchain install "$version" --profile minimal
-          rustup default "$version"
       - name: Build
-        if: runner.os != 'Windows'
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          case $TARGET in
-            *-apple-darwin) cargo build --release --locked -p clanka -p clanka-app ;;
-            *) cargo build --release --locked -p clanka ;;
-          esac
-          cli/blood.sh build --release -o ../target/release/clanka
+        run: cli/blood.sh build --release -o ../target/release/clanka
+      - name: Build the app
+        if: runner.os == 'macOS'
+        run: cargo build --release --locked -p clanka-app
       - name: Package
-        if: runner.os != 'Windows'
         env:
           TARGET: ${{ matrix.target }}
         run: |
           dir=clanka-$TARGET
-          mkdir -p "$dir/cli" "$dir/hermes/clanka" "$dir/skills/soul-writer"
-          cp target/release/clanka-engine "$dir/clanka"
-          cp target/release/clanka "$dir/cli/clanka"
+          mkdir -p "$dir/hermes/clanka" "$dir/skills/soul-writer"
+          cp target/release/clanka "$dir/clanka"
           cp hermes/clanka/{plugin.yaml,__init__.py,memory.py} "$dir/hermes/clanka/"
           cp skills/clanka-soul-writer/SKILL.md "$dir/skills/soul-writer/"
-          # Both binaries report the tagged version, and the CLI reaches its engine.
+          # The binary reports the tagged version.
           test "$("$dir/clanka" --version)" = "clanka ${GITHUB_REF_NAME#v}"
-          test "$("$dir/cli/clanka" --version)" = "clanka ${GITHUB_REF_NAME#v}"
           cli/smoke.sh target/release/clanka
           app=
           case $TARGET in
@@ -154,25 +134,7 @@ jobs:
               ;;
           esac
           # No AppleDouble files: they would break the bundle's seal.
-          COPYFILE_DISABLE=1 tar -czf "$dir.tar.gz" -C "$dir" clanka cli hermes skills $app
-      - name: Build (Windows)
-        if: runner.os == 'Windows'
-        run: cargo build --release --locked -p clanka
-      # tar gets relative paths only: Git's GNU tar reads the `C:` of an absolute path as a host
-      # to connect to.
-      - name: Package (Windows)
-        if: runner.os == 'Windows'
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          dir=clanka-$TARGET
-          mkdir -p "$dir/hermes/clanka" "$dir/skills/soul-writer"
-          cp target/release/clanka-engine.exe "$dir/clanka.exe"
-          cp hermes/clanka/{plugin.yaml,__init__.py,memory.py} "$dir/hermes/clanka/"
-          cp skills/clanka-soul-writer/SKILL.md "$dir/skills/soul-writer/"
-          test "$("$dir/clanka.exe" --version)" = "clanka ${GITHUB_REF_NAME#v}"
-          tar -czf "$dir.tar.gz" -C "$dir" clanka.exe hermes skills
+          COPYFILE_DISABLE=1 tar -czf "$dir.tar.gz" -C "$dir" clanka hermes skills $app
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.target }}

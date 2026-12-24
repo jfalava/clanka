@@ -11,7 +11,6 @@ Documentation: <https://clanka.jfa.dev>
 | Path                 | What it is                                                                                                         |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `cli`                | The `clanka` command, in Blood: set up companions, move and repair them, and chat, on its own memory engine.       |
-| `crates/cli`         | `clanka-engine`, in Rust, which the command runs for the rest: upgrades.                                          |
 | `crates/protocol`    | The messages `clanka rpc` and the app exchange: JSON-RPC 2.0 over stdio.                                           |
 | `crates/app`         | The macOS app, on [Rune](https://github.com/anomalyco/rune): companions here and on other machines over SSH.       |
 | `hermes/`            | The Hermes Agent plugin, Python on Hermes's SDK that runs `clanka host`, and its installer.                        |
@@ -21,44 +20,28 @@ Documentation: <https://clanka.jfa.dev>
 
 ## Install
 
-Releases are built for Linux (x86_64, arm64), macOS (Apple Silicon) and Windows
-(x86_64):
+Releases are built for Linux (x86_64, arm64) and macOS (Apple Silicon):
 
 ```sh
 curl -fsSL https://clanka.jfa.dev/install.sh | sh
 clanka upgrade                      # later: the latest release
 ```
 
-On Windows, in PowerShell:
-
-```powershell
-irm https://clanka.jfa.dev/install.ps1 | iex
-```
-
-The installers and `clanka upgrade` check the archive against the release's
-`SHA256SUMS` before installing anything. The installer puts `clanka` and the
-`clanka-engine` it runs in `~/.local/bin`, the Hermes plugin in `~/.hermes/plugins/clanka` and, on a Mac,
-the app in `~/Applications/Clanka.app`. On Windows it puts `clanka.exe` in
-`%LOCALAPPDATA%\clanka\bin`, which it adds to your `PATH`, and the plugin in
-`%LOCALAPPDATA%\hermes\plugins\clanka`; it needs Windows 10 2004 or later and the
-Visual C++ runtime.
+The installer and `clanka upgrade` check the archive against the release's
+`SHA256SUMS` before installing anything. The installer puts `clanka` in
+`~/.local/bin`, the Hermes plugin in `~/.hermes/plugins/clanka` and, on a Mac,
+the app in `~/Applications/Clanka.app`.
 
 ## Build
 
-The `clanka` command is written in [Blood](https://github.com/anomalyco/blood)
-(`cli/`), with its memory engine, and runs the Rust `clanka-engine`, beside it,
-for what has not moved yet.
-Needs Rust 1.99 and Clang 16 or newer; `cli/blood.sh` installs the Blood it
-needs under `~/.blood`.
+The `clanka` command and its memory engine are written in
+[Blood](https://github.com/anomalyco/blood) (`cli/`). It needs Clang 16 or
+newer; `cli/blood.sh` installs the Blood it needs under `~/.blood`. Only the
+macOS app is in Rust.
 
 ```sh
-cargo build --release -p clanka     # target/release/clanka-engine
 cli/blood.sh build --release -o ../target/release/clanka
 ```
-
-On Windows there is only `clanka-engine.exe`, with the commands it runs itself:
-`upgrade`, `debug`, `hermes profile` and `hermes refresh`. The rest need the
-Blood `clanka`.
 
 ## Try it
 
@@ -122,7 +105,7 @@ every change is a commit.
 
 `hermes/install.sh` installs the plugin from the latest release under
 `~/.hermes/plugins/clanka` (`hermes/install.sh --source` builds the checkout
-instead; on Windows, `hermes\install.ps1` and `-Source`). Then `clanka hermes profile <profile> <soul.md>`
+instead). Then `clanka hermes profile <profile> <soul.md>`
 makes a Hermes profile that is that companion. The `clanka-soul-writer` skill
 in `skills/` has an agent interview you and write a soul.
 
@@ -133,19 +116,18 @@ gives every profile clanka made the new plugin and restarts the gateway;
 ## Development
 
 ```sh
-cargo fmt --all
-cargo clippy --workspace --exclude clanka-app --all-targets -- -D warnings
-cargo test --workspace --exclude clanka-app
 cli/blood.sh check
 cli/blood.sh test
 cli/blood.sh build -o ../target/debug/clanka
 cli/smoke.sh target/debug/clanka
+cargo fmt --all
+cargo clippy --workspace --exclude clanka-app --all-targets -- -D warnings
+cargo test --workspace --exclude clanka-app
 ```
 
 The tests need no model provider, Hermes or network. CI's `rust` job
-runs the same commands on Linux, its `macos` job all but the format check on
-macOS, and its `windows` job the Rust lint and tests on Windows (`windows-2025`),
-in PowerShell. What each system needs to build is in the docs'
+runs the same commands on Linux, and its `macos` job all but the format check
+on macOS. What each system needs to build is in the docs'
 [Building from source](https://clanka.jfa.dev/building/).
 
 CI runs on pushes to `main` and `stable` and on pull requests into them. A
@@ -157,7 +139,7 @@ The app is macOS only. Build `clanka` beside it, which it runs as `clanka rpc`
 for the companions on this Mac:
 
 ```sh
-cargo build -p clanka -p clanka-app
+cargo build -p clanka-app
 cli/blood.sh build -o ../target/debug/clanka
 target/debug/clanka-app
 cargo clippy -p clanka-app --all-targets -- -D warnings

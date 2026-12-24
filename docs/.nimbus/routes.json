@@ -180,7 +180,6 @@
     "/getting-started/index.md",
     "/getting-started/index.mdx",
     "/index.md",
-    "/install.ps1",
     "/install.sh",
     "/licenses",
     "/licenses/index.md",
@@ -256,7 +255,6 @@
     "/og/souls/creating-a-soul.png",
     "/og/souls/traits.png",
     "/og/souls/writing-a-persona.png",
-    "/og/windows.png",
     "/plugins/hermes",
     "/plugins/hermes/index.md",
     "/plugins/hermes/index.mdx",
@@ -275,10 +273,7 @@
     "/souls/traits/index.mdx",
     "/souls/writing-a-persona",
     "/souls/writing-a-persona/index.md",
-    "/souls/writing-a-persona/index.mdx",
-    "/windows",
-    "/windows/index.md",
-    "/windows/index.mdx"
+    "/souls/writing-a-persona/index.mdx"
   ],
   "redirects": [],
   "redirectPages": [],
@@ -287,5 +282,5 @@
     "docs": ""
   },
   "opaqueNamespaces": [],
-  "builtAt": "2026-12-24T10:31:03.155Z"
+  "builtAt": "2026-12-24T11:18:15.956Z"
 }

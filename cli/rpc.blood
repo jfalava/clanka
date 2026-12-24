@@ -125,7 +125,7 @@ priv fn placed(given: str) -> clanka.Place needs { std.sys.Env, std.sys.Fs } fai
     let (path, soul) = soul_of(given)?
     let place = try { clanka.place(clanka.config.load()?, path, soul.traits.name, .None, .None)? } catch {
         clanka.config.Error { message } => fail internal(message)
-        clanka.engine.Failed { message, .. } => fail internal(message)
+        clanka.Failed { message, .. } => fail internal(message)
     }
     if !(std.sys.Fs.exists(std.path.join(place.data, "${soul.traits.id}.db")) ?? false) {
         fail Refusal { code: NOT_FOUND, message: "${place.name} has never been opened, so it has no memory yet" }
@@ -277,7 +277,7 @@ pub fn answer(r: Asked) -> str needs { Desk } fails { Refusal, clanka.core.Error
             std.json.encode(clanka.wire.LoreWritten { hash: clanka.core.soul.sha256(of.text) })
         }
         "lore.lint" => std.json.encode(try { clanka.lore.checked(lore()?)? } catch {
-            clanka.engine.Failed { message, .. } => fail internal(message)
+            clanka.Failed { message, .. } => fail internal(message)
             e => fail e
         })
         "lore.strike" => {
@@ -352,7 +352,7 @@ pub fn answer(r: Asked) -> str needs { Desk } fails { Refusal, clanka.core.Error
 }
 
 /// A command's outcome as an answer's.
-priv fn did<T: std.Clone>(got: Result<T, clanka.engine.Failed>) -> T fails { Refusal } {
+priv fn did<T: std.Clone>(got: Result<T, clanka.Failed>) -> T fails { Refusal } {
     match got { .Ok(v) => v.clone(), .Err(e) => fail if e.refused { refused(e.message) } else { internal(e.message) } }
 }
 

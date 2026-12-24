@@ -35,17 +35,17 @@ pub fn has_plugin(dir: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(std
 pub fn installed() -> bool needs { std.sys.Env, std.sys.Fs } { has_plugin(here().plugin()) }
 
 /// `hermes args…`, on this root whatever the environment says.
-priv fn Hermes.argv(h: Hermes, args: Vec<str>) -> Vec<str> fails { clanka.engine.Failed } {
-    let program = h.program ?? fail clanka.engine.failed("there is no hermes on PATH or in ~/.local/bin")
+priv fn Hermes.argv(h: Hermes, args: Vec<str>) -> Vec<str> fails { clanka.Failed } {
+    let program = h.program ?? fail clanka.failed("there is no hermes on PATH or in ~/.local/bin")
     let argv: Vec<str> = ["/usr/bin/env", "HERMES_HOME=${h.home}", program.clone()]
     for a in args { argv.push(a.clone()) }
     argv
 }
 
 /// Runs hermes to its end, whatever it answers.
-pub fn Hermes.run(h: Hermes, args: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { clanka.engine.Failed } {
+pub fn Hermes.run(h: Hermes, args: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { clanka.Failed } {
     let argv = h.argv(args)?
-    try { ran(argv)? } catch { e => fail clanka.engine.failed("running hermes: ${e.kind.message()}") }
+    try { ran(argv)? } catch { e => fail clanka.failed("running hermes: ${e.kind.message()}") }
 }
 
 /// What a restart takes, found before it begins.
@@ -55,16 +55,22 @@ pub struct Gateway {
 }
 
 /// Refused where the plugin is not installed: no gateway there runs clanka.
-pub fn gateway() -> Gateway needs { std.sys.Env, std.sys.Fs } fails { clanka.engine.Failed } {
+pub fn gateway() -> Gateway needs { std.sys.Env, std.sys.Fs } fails { clanka.Failed } {
     let hermes = here()
-    if !has_plugin(hermes.plugin()) { fail clanka.engine.refused("the clanka plugin for Hermes is not installed on this machine, so no gateway here has a companion open; nothing was restarted") }
+    if !has_plugin(hermes.plugin()) { fail clanka.refused("the clanka plugin for Hermes is not installed on this machine, so no gateway here has a companion open; nothing was restarted") }
     Gateway { hermes, systemctl: std.sys.which("systemctl", .AllowScripts) }
 }
 
 /// Runs a program to its end. It gets no input: `clanka rpc`'s own is the app's.
-priv fn ran(argv: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+fn ran(argv: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
     let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: false, ..std.sys.SpawnOptions.piped() }
     std.sys.IoChild.close(std.sys.spawn_io(std.sys.argv_command(argv), options)?)?
+}
+
+/// Runs a program to its end on the terminal clanka has.
+fn on_terminal(argv: Vec<str>) -> std.sys.Exit needs { std.sys.Process } fails { std.sys.IoError } {
+    let options = std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, ..std.sys.SpawnOptions.piped() }
+    std.sys.IoChild.wait(std.sys.spawn_io(std.sys.argv_command(argv), options)?)?
 }
 
 /// The running units that have the plugin loaded; none without systemd.
@@ -86,7 +92,7 @@ priv fn Gateway.units(g: Gateway) -> Vec<str> needs { std.sys.Process } {
 /// systemd, the units themselves: `hermes gateway restart` there also rewrites
 /// the unit file, which one that Hermes did not install, such as Home
 /// Manager's, must be spared.
-priv fn Gateway.command(g: Gateway, more: Vec<str>) -> (Vec<str>, Vec<str>) needs { std.sys.Process } fails { clanka.engine.Failed } {
+priv fn Gateway.command(g: Gateway, more: Vec<str>) -> (Vec<str>, Vec<str>) needs { std.sys.Process } fails { clanka.Failed } {
     let units = g.units()
     if units.is_empty() {
         let args: Vec<str> = ["gateway", "restart"]
@@ -99,7 +105,7 @@ priv fn Gateway.command(g: Gateway, more: Vec<str>) -> (Vec<str>, Vec<str>) need
 }
 
 /// How a program ended, when it wasn't well.
-priv fn ended(status: std.sys.Exit) -> Option<str> {
+fn ended(status: std.sys.Exit) -> Option<str> {
     match status {
         .Code(0) => .None
         .Code(status) => .Some("exit status $status")
@@ -110,35 +116,34 @@ priv fn ended(status: std.sys.Exit) -> Option<str> {
 
 /// Restarts what has the plugin loaded, cutting live sessions without asking.
 /// Answers what it restarted.
-pub fn Gateway.restart(g: Gateway) -> Vec<str> needs { std.sys.Process } fails { clanka.engine.Failed } {
+pub fn Gateway.restart(g: Gateway) -> Vec<str> needs { std.sys.Process } fails { clanka.Failed } {
     let (argv, restarted) = g.command(["--yes", "--detach"])?
     let names = std.text.join(restarted, " and ")
-    let out = try { ran(argv)? } catch { e => fail clanka.engine.failed("restarting $names: ${e.kind.message()}") }
-    if ended(out.status) is .Some(how) { fail clanka.engine.failed("$names was not restarted ($how):\n${clanka.core.text.trim("${out.stdout}${out.stderr}")}") }
+    let out = try { ran(argv)? } catch { e => fail clanka.failed("restarting $names: ${e.kind.message()}") }
+    if ended(out.status) is .Some(how) { fail clanka.failed("$names was not restarted ($how):\n${clanka.core.text.trim("${out.stdout}${out.stderr}")}") }
     restarted
 }
 
 /// The same on the terminal, where `hermes gateway restart` asks first while a
 /// session is live.
-pub fn Gateway.restart_here(g: Gateway, mut t: clanka.term.Term) needs { clanka.term.Machine } fails { clanka.engine.Failed } {
+pub fn Gateway.restart_here(g: Gateway, mut t: clanka.term.Term) needs { clanka.term.Machine } fails { clanka.Failed } {
     let (argv, restarting) = g.command([])?
     let names = std.text.join(restarting, " and ")
     // The app's update badge reads this line (crates/app/src/update.rs).
     t.print("Restarting $names")
-    let options = std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, ..std.sys.SpawnOptions.piped() }
-    let exit = try { std.sys.IoChild.wait(std.sys.spawn_io(std.sys.argv_command(argv), options)?)? } catch { e => fail clanka.engine.failed("restarting $names: ${e.kind.message()}") }
-    if ended(exit) is .Some(how) { fail clanka.engine.failed("$names was not restarted ($how); it still runs the old build") }
+    let exit = try { on_terminal(argv)? } catch { e => fail clanka.failed("restarting $names: ${e.kind.message()}") }
+    if ended(exit) is .Some(how) { fail clanka.failed("$names was not restarted ($how); it still runs the old build") }
 }
 
 /// What a restart is called while it runs.
 pub const RESTARTING: str = "Restarting the Hermes gateway";
 
 /// `clanka hermes restart`.
-pub fn run(mut t: clanka.term.Term) needs { clanka.term.Machine, clanka.chat.Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
+pub fn run(mut t: clanka.term.Term) needs { clanka.term.Machine, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
     let found = gateway()?
     if t.err.marks { let _ = t.set() }
     t.working(RESTARTING, 0, 0, false)
-    let restarted: Result<Vec<str>, clanka.engine.Failed> = provide { clanka.chat.Screen.Terminal(t) } {
+    let restarted: Result<Vec<str>, clanka.Failed> = provide { clanka.chat.Screen.Terminal(t) } {
         clanka.chat.watched({ => Result.Ok(try found.restart()) })?
     }
     t.quiet()

@@ -50,8 +50,8 @@ pub struct Order {
     priv unattended: bool = false
 }
 
-pub fn order(soul: Option<str>, apply: bool, sleep: bool, strike: bool) -> Order needs { std.sys.Env, std.sys.Fs } fails { clanka.engine.Failed } {
-    let config = try { clanka.config.load()? } catch { e => fail clanka.engine.failed(e.message) }
+pub fn order(soul: Option<str>, apply: bool, sleep: bool, strike: bool) -> Order needs { std.sys.Env, std.sys.Fs } fails { clanka.Failed } {
+    let config = try { clanka.config.load()? } catch { e => fail clanka.failed(e.message) }
     let embeds = clanka.config.embedded(config.embedding)
     let paths: Vec<str> = []
     if soul is .Some(path) { paths.push(path.clone()) } else { paths = clanka.memory.souls()? }
@@ -393,7 +393,7 @@ priv fn summary(left: u64) -> str { if left == 0 { "Nothing left to do." } else 
 /// False while something is left for the owner. `unattended` writes the report
 /// to `tidy.log` instead, for a scheduler, and is always true: a finding is no
 /// failure of the run.
-pub fn run(mut t: clanka.term.Term, soul: Option<str>, apply: bool, sleep: bool, strike: bool, unattended: bool) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.engine.Failed } {
+pub fn run(mut t: clanka.term.Term, soul: Option<str>, apply: bool, sleep: bool, strike: bool, unattended: bool) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
     let asked = order(soul, apply, sleep, strike)?
     asked.unattended = unattended
     if t.err.marks { let _ = t.set() }

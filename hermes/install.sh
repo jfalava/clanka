@@ -1,6 +1,6 @@
 #!/bin/sh
-# Installs clanka's latest GitHub release: the clanka CLI and its engine,
-# clanka-engine, into $CLANKA_BIN_DIR (default ~/.local/bin), the Hermes plugin into
+# Installs clanka's latest GitHub release: the clanka CLI into
+# $CLANKA_BIN_DIR (default ~/.local/bin), the Hermes plugin into
 # $HERMES_HOME/plugins/clanka (default ~/.hermes), and the soul-writer skill
 # into ~/.agents/skills so any agent on this machine (Amp, Codex…) can
 # interview you and write a soul, with a link to it in $HERMES_HOME/skills,
@@ -9,7 +9,7 @@
 # ~/Applications). The
 # release archive is checked against the release's SHA256SUMS before anything
 # is installed. Releases are for Linux on x86_64 or arm64 and macOS on Apple
-# Silicon; on Windows, install.ps1 beside this file installs them. Then
+# Silicon. Then
 # `clanka hermes refresh` gives every profile clanka made the new plugin and
 # restarts the gateway; arguments go to it, so
 # `hermes/install.sh --no-restart` leaves the gateway running.
@@ -35,11 +35,9 @@ mkdir "$files"
 if [ "${1-}" = --source ]; then
   shift
   root=$(cd "$(dirname "$0")/.." && pwd)
-  cargo build --release -p clanka --manifest-path "$root/Cargo.toml"
   "$root/cli/blood.sh" build --release -o ../target/release/clanka
-  mkdir -p "$files/cli" "$files/hermes/clanka" "$files/skills/soul-writer"
-  cp "$root/target/release/clanka-engine" "$files/clanka"
-  cp "$root/target/release/clanka" "$files/cli/clanka"
+  mkdir -p "$files/hermes/clanka" "$files/skills/soul-writer"
+  cp "$root/target/release/clanka" "$files/clanka"
   for file in plugin.yaml __init__.py memory.py; do cp "$root/hermes/clanka/$file" "$files/hermes/clanka/"; done
   cp "$root/skills/clanka-soul-writer/SKILL.md" "$files/skills/soul-writer/"
   if [ "$(uname -s)" = Darwin ]; then
@@ -79,19 +77,8 @@ fi
 # signature). A new file renamed over the old one leaves the
 # running copy intact.
 mkdir -p "$bin"
-put() {
-  cp "$1" "$bin/.$2.new"
-  mv -f "$bin/.$2.new" "$bin/$2"
-}
-# The archive's `clanka` is the Rust binary, which has every command, and
-# cli/clanka the Blood one people type, which runs the other as its engine.
-# Releases before 0.16 have the first alone.
-if [ -f "$files/cli/clanka" ]; then
-  put "$files/clanka" clanka-engine
-  put "$files/cli/clanka" clanka
-else
-  put "$files/clanka" clanka
-fi
+cp "$files/clanka" "$bin/.clanka.new"
+mv -f "$bin/.clanka.new" "$bin/clanka"
 dest=$home/plugins/clanka
 # The whole directory: releases before 0.16 had a native module here, which
 # nothing would remove.
