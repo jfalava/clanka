@@ -125,9 +125,10 @@ pub fn Gateway.restart(g: Gateway) -> Vec<str> needs { std.sys.Process } fails {
 }
 
 /// The same on the terminal, where `hermes gateway restart` asks first while a
-/// session is live.
+/// session is live. Detached, since without a service that command becomes the
+/// gateway and never ends.
 pub fn Gateway.restart_here(g: Gateway, mut t: clanka.term.Term) needs { clanka.term.Machine } fails { clanka.Failed } {
-    let (argv, restarting) = g.command([])?
+    let (argv, restarting) = g.command(["--detach"])?
     let names = std.text.join(restarting, " and ")
     // The app's update badge reads this line (crates/app/src/update.rs).
     t.print("Restarting $names")

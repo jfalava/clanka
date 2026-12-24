@@ -196,7 +196,7 @@ test "a refresh does the profiles clanka made, names what fails and restarts wha
 
             settled(dir, "gone", [(SOUL.clone(), "\"/nowhere/soul.md\"")])?
             assert why(dir, "", Runs {}, true) == "could not refresh gone"
-            assert text("$dir/hermes/calls").ends_with("\ngateway restart\n")
+            assert text("$dir/hermes/calls").ends_with("\ngateway restart --detach\n")
             assert std.sys.Stdio.Capture.stderr_text()?.contains("profile gone: cannot read /nowhere/soul.md")
             assert std.sys.Stdio.Capture.stdout_text()?.ends_with("Profile nova is Nova: hermes -p nova chat\nRestarting hermes gateway\n")
         }?

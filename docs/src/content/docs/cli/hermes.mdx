@@ -138,8 +138,8 @@ fails.
 
 <Aside type="caution">
   Where systemd runs the `hermes-gateway` and `hermes-serve` units, the restart is `systemctl --user
-  restart`, which interrupts live sessions without asking. Otherwise it is `hermes gateway restart`,
-  which asks first.
+  restart`, which interrupts live sessions without asking. Otherwise it is `hermes gateway restart
+  --detach`, which asks first.
 </Aside>
 
 ### `--no-restart`
