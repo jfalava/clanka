@@ -1,0 +1,238 @@
+namespace clanka.diagnostics
+
+// Sending the diagnostics log to the endpoint `[diagnostics.upload]` names, and
+// to nobody without it: `clanka diagnostics send`, and the send at the end of a
+// conversation. What it takes is beside the log: the token in
+// `diagnostics.token`, this machine's name in `diagnostics.id` and how far the
+// log was sent in `diagnostics.sent`.
+//
+// An event goes at least once: again when the answer to it was lost, or when
+// two processes send at the same moment. The endpoint knows one it has.
+
+/// Most events one request carries.
+const BATCH: u64 = 500
+/// Longest one request may take.
+const REQUEST_MS: u64 = 15_000
+/// Longest the send at the end of a conversation may take: someone may be
+/// waiting for the prompt, and a reflection for its turn.
+const QUIET_MS: u64 = 4_000
+/// Most of an endpoint's refusal that is shown.
+const SAID: u64 = 200
+
+/// Where the log goes, and what lets it in, when the endpoint asks for that.
+struct Upload { url: str, token: str = "" }
+
+priv fn beside(file: str, what: str) -> str { "${file.strip_suffix(".jsonl") ?? file}.$what" }
+
+pub fn token_file(file: str) -> str { beside(file, "token") }
+
+/// Puts a file there whole, for its owner alone.
+priv fn keep(path: str, text: str) needs { std.sys.Fs } fails { clanka.Failed } {
+    try {
+        let file = std.sys.AtomicFile.create(path, 0o600)?
+        let wrote = try file.write_all(std.bytes.of_str(text).view_of())
+        if wrote is .Err(e) {
+            std.sys.AtomicFile.abort(move file)
+            fail e
+        }
+        std.sys.AtomicFile.commit(move file)?
+    } catch { e => fail clanka.failed("writing $path: ${e.kind.message()}") }
+}
+
+/// The token put away for the endpoint, or none. One others can read is no
+/// secret any more, and is refused.
+fn token_in(file: str) -> str needs { std.sys.Fs } fails { clanka.Failed } {
+    let path = token_file(file)
+    if !(std.sys.Fs.exists(path) ?? true) { return "" }
+    let mode = try { std.sys.Fs.stat(path)?.mode.to_u32() } catch { e => fail clanka.failed("reading $path: ${e.kind.message()}") }
+    if mode & 0o077 != 0 { fail clanka.failed("others can read $path: make a new token with `clanka diagnostics token --new`, or `chmod 600` it if nobody has") }
+    clanka.core.text.trim(clanka.read_file(path)?)
+}
+
+/// A file of the log.
+struct Part {
+    text: Vec<u8>
+    /// The SHA-256 of its first line. That is what a file is known by: a full
+    /// one takes another name.
+    head: str
+    /// Where its unsent lines start.
+    from: u64 = 0
+    /// Where its last whole line ends: one still being written is the next
+    /// send's.
+    to: u64
+}
+
+/// The file at `path`, of which `at` bytes were sent if it is the one `head`
+/// says was sent from.
+priv fn part(path: str, at: u64, head: str) -> Option<Part> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let text = try { std.sys.Fs.read(path)? } catch { e => if e.kind is .NotFound { return .None } else { fail e } }
+    let first = text[..].find_byte_opt('\n') ?? return .None
+    let to = text.len()
+    while text[to - 1] != '\n' { to -= 1 }
+    let its = std.enc.hex_32(std.crypto.sha256(text[..first + 1]))
+    let from: u64 = if its == head { at } else { 0 }
+    .Some(Part { text, head: its, from, to })
+}
+
+/// What of the log at `file` was not sent yet, the oldest first.
+priv fn unsent(file: str) -> Vec<Part> needs { std.sys.Fs } fails { clanka.Failed } {
+    try {
+        let words = std.text.split(clanka.core.text.trim(std.sys.Fs.read_text(beside(file, "sent")) ?? ""), " ")
+        let (at, head): (u64, str) = if words.len() == 2 { (std.num.parse_u64(words[0]) ?? 0, words[1].clone()) } else { (0, "") }
+        let now = part(file, at, head)?
+        if now is .Some(p) { if p.head == head { return [p.clone()] } }
+        // Nothing was sent yet, or the log started over since: twice, when this
+        // one is not the one that was sent from either.
+        let out: Vec<Part> = []
+        if part(clanka.core.full_log(file), at, head)? is .Some(p) { out.push(p.clone()) }
+        if now is .Some(p) { out.push(p.clone()) }
+        out
+    } catch { e => fail clanka.failed("reading $file: ${e.kind.message()}") }
+}
+
+/// A line of the log, if it is an event.
+priv fn event(line: [u8]) -> Option<str> {
+    let text = clanka.core.text.trim(std.bytes.to_str(line) ?? return .None)
+    let read = std.json.Value.parse(text) ?? return .None
+    if is_event(read) { .Some(text) } else { .None }
+}
+
+/// How many events of the log are not sent yet.
+fn waiting(file: str) -> u64 needs { std.sys.Fs } fails { clanka.Failed } {
+    let n: u64 = 0
+    for p in unsent(file)? {
+        let at = p.from
+        while at < p.to {
+            let end = at + (p.text[at..p.to].find_byte_opt('\n') ?? 0)
+            if event(p.text[at..end]) is .Some(_) { n += 1 }
+            at = end + 1
+        }
+    }
+    n
+}
+
+/// This machine to whoever receives its log: a random name, made on the first
+/// send, which says nothing about the machine, and the kind of machine it is.
+priv fn sender(file: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Random } fails { clanka.Failed } {
+    let path = beside(file, "id")
+    let id = clanka.core.text.trim(std.sys.Fs.read_text(path) ?? "")
+    if id.len() != 32 || id.skip_bytes(0, { b => b >= '0' && b <= '9' || b >= 'a' && b <= 'f' }) != 32 {
+        id = random(16)?
+        keep(path, id)?
+    }
+    let (os, arch) = machine()
+    ",\"install\":\"$id\",\"os\":\"$os\",\"arch\":\"$arch\"}\n"
+}
+
+/// `bytes` random ones, as hex.
+priv fn random(bytes: u64) -> str needs { std.sys.Random } fails { clanka.Failed } {
+    std.enc.hex_str(std.sys.Random.bytes(bytes) ?? fail clanka.failed("this system gives no random bytes"))
+}
+
+/// Sends the events not sent yet, the oldest first and one JSON object a line,
+/// and says how many went. A request that isn't answered with a 2xx ends it:
+/// what it carried, and all after it, goes with the next send. So does what is
+/// left when `within_ms` ran out.
+fn send(file: str, to: Upload, within_ms: Option<u64>) -> u64 needs { clanka.llm.Online, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { clanka.Failed } {
+    let began = std.sys.Clock.now()
+    let sent: u64 = 0
+    let parts = unsent(file)?
+    if parts.all({ p => p.from >= p.to }) { return 0 }
+    let who = sender(file)?
+    for p in parts {
+        let at = p.from
+        let batch = ""
+        let events: u64 = 0
+        while at < p.to {
+            let end = at + (p.text[at..p.to].find_byte_opt('\n') ?? 0)
+            if event(p.text[at..end]) is .Some(line) {
+                batch.push("${line[..line.len() - 1]}$who")
+                events += 1
+            }
+            at = end + 1
+            if events < BATCH && at < p.to { continue }
+            if events > 0 {
+                let most = REQUEST_MS
+                if within_ms is .Some(within) {
+                    let spent = (std.sys.Clock.now() - began) / 1_000_000
+                    if spent >= within { return sent }
+                    most = std.num.min(most, within - spent)
+                }
+                provide { http.DnsLookup, http.tls.Live } { post(to, batch, most)? }
+                sent += events
+            }
+            keep(beside(file, "sent"), "$at ${p.head}\n")?
+            batch = ""
+            events = 0
+        }
+    }
+    sent
+}
+
+priv fn post(to: Upload, body: str, most_ms: u64) needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { clanka.Failed } {
+    let request = try {
+        let plain = http.ClientRequest.post(to.url).with_text_body(body).with_header("Content-Type", "application/x-ndjson")?.with_header("User-Agent", "clanka/${clanka.VERSION}")?
+        if to.token.is_empty() { plain } else { plain.with_bearer(to.token)? }
+    } catch { _ => fail clanka.failed("the upload token holds something a request can't carry") }
+    let timeout = http.ClientTimeout { connect_ms: most_ms, headers_ms: most_ms, total_ms: most_ms, idle_ms: most_ms }
+    // The person named this endpoint, so it may be on their own machine.
+    let s = try { http.HttpStream.open(request.with_timeout(timeout), http.StreamConfig { allow_http: true, allow_private_ips: true })? } catch { e => fail clanka.failed(e.describe()) }
+    defer http.HttpStream.close(move s)
+    if s.is_ok() { return }
+    let said = clanka.core.text.trim(std.text.from_utf8_lossy((s.next_chunk() ?? .None) ?? []))
+    fail clanka.failed("${to.url}: HTTP ${s.status()}: ${said[..said.floor_char_boundary(std.num.min(SAID, said.len()))]}")
+}
+
+/// `clanka diagnostics send`.
+pub fn send_now(mut t: clanka.term.Term) needs { clanka.term.Machine, clanka.llm.Online } fails { clanka.Failed } {
+    let config = try { clanka.config.load()? } catch { e => fail clanka.failed(e.message) }
+    let .Some(url) = config.upload else { fail clanka.failed("sending is off: put [diagnostics.upload] with the endpoint's `url` in ${clanka.config.file()} to turn it on, and make its token with `clanka diagnostics token` if it asks for one") }
+    let file = clanka.config.log_file()
+    let to = Upload { url: url.clone(), token: token_in(file)? }
+    t.working("Sending diagnostics", 0, 0, false)
+    t.tick()
+    let sent = send(file, to, .None)?
+    t.summary = if sent == 0 { "Nothing to send: every event was sent already." } else { "Sent ${many(sent, "event")} to $url." }
+    t.success(t.summary)
+}
+
+/// The send at the end of a conversation, for an owner who asked for the log to
+/// be sent. Why it didn't work, if so: that costs nothing, since the events go
+/// with the next one.
+pub fn send_after() -> Option<str> needs { clanka.llm.Online, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    let config = try { clanka.config.load()? } catch { _ => return .None }
+    let .Some(url) = config.upload else { return .None }
+    let .Some(file) = config.log().file else { return .None }
+    try {
+        let _ = send(file, Upload { url: url.clone(), token: token_in(file)? }, .Some(QUIET_MS))?
+        .None
+    } catch { e => .Some("clanka: diagnostics were not sent: ${e.message}") }
+}
+
+/// `clanka diagnostics token`: the token a send carries, made here or read from
+/// stdin, put away or dropped.
+pub fn token(mut t: clanka.term.Term, new: bool, clear: bool) needs { clanka.term.Machine, std.sys.Random } fails { clanka.Failed } {
+    let config = try { clanka.config.load()? } catch { e => fail clanka.failed(e.message) }
+    let path = token_file(clanka.config.log_file())
+    if clear {
+        let there = try { std.sys.Fs.remove(path)?; true } catch { e => if e.kind is .NotFound { false } else { fail clanka.failed("deleting $path: ${e.kind.message()}") } }
+        return t.success(if there { "Dropped the upload token." } else { "There was no upload token to drop." })
+    }
+    let made = if new { random(32)? } else {
+        if std.sys.Stdio.is_tty(0) { let _ = t.prompt("Token: ") }
+        let input = clanka.chat.Input {}
+        clanka.core.text.trim(input.line()? ?? "")
+    }
+    // What a header can carry, and what an endpoint would make.
+    if made.is_empty() || made.skip_bytes(0, { b => b > ' ' && b <= '~' }) != made.len() { fail clanka.failed("a token is one word of letters, digits and marks; nothing was stored") }
+    let data = clanka.config.data()
+    try { std.sys.Fs.make_dir_all(data)? } catch { e => fail clanka.failed("making $data: ${e.kind.message()}") }
+    keep(path, "$made\n")?
+    t.success("Stored ${if new { "a new" } else { "the" }} upload token in $path.")
+    if config.upload is .None { t.note("Nothing is sent yet: there is no [diagnostics.upload] with a `url` in config.toml.") }
+    if new {
+        t.note("Its hash, to give to whoever runs the endpoint (it is not the token):")
+        // Alone on the last line of stdout, for a script to take.
+        t.print(clanka.core.soul.sha256(made))
+    }
+}

@@ -1,10 +1,12 @@
 ---
 title: diagnostics
-description: Count what clanka did on this machine, how long it took and what failed.
+description: Count what clanka did on this machine, how long it took and what failed, and send that to an endpoint of yours.
 ---
 
 ```sh
 clanka diagnostics [--since <when>] [--json]
+clanka diagnostics send
+clanka diagnostics token [--new | --clear]
 ```
 
 clanka notes what it does in a local file, the diagnostics log, one line of
@@ -19,6 +21,7 @@ clanka diagnostics --since 2d
 ```text
 Diagnostics are on.
 Log: /home/you/.local/share/clanka/diagnostics.jsonl
+Sent nowhere: there is no [diagnostics.upload] in config.toml.
 214 events from 2026-12-23 to 2026-12-24, 3 failed, 1 companion.
 Builds: cli 0.16.2, host 0.16.2.
 
@@ -46,8 +49,8 @@ An event never holds what was said, a memory, a soul, a path or the text of an
 error. A provider's error can quote the prompt, so only its kind is kept, and a
 tool name the model made up is kept as `unknown`.
 
-Nothing sends the log anywhere. It stays on this machine, and only you can
-read it.
+The log stays on this machine, where only you can read it, unless you
+[name an endpoint](#send) to send it to.
 
 | Event           | When                                                                         | What it says                                                                                                                                                                                                              |
 | --------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -114,8 +117,9 @@ UTC (`2026-03-09` or `2026-03-09T14:30:05`).
 ### `--json`
 
 Print the report as one JSON object, with the build, the system and the path of
-the log. Each number also has how many events had 0 there (`zero`), and nothing
-is left out. `first` and `last` are when the first and the last event were, in
+the log. `upload` is the endpoint the log is sent to and `unsent` how many
+events were not sent yet, both `null` without one. Each number also has how
+many events had 0 there (`zero`), and nothing is left out. `first` and `last` are when the first and the last event were, in
 milliseconds since 1970.
 
 - Default: `false`
@@ -123,6 +127,78 @@ milliseconds since 1970.
 ```sh
 clanka diagnostics --json > report.json
 ```
+
+## `send`
+
+Sends the events not sent yet to the endpoint in config.toml:
+
+```toml
+[diagnostics.upload]
+url = "https://diagnostics.example.com/v1/events"
+```
+
+Sending is off until you set this. The endpoint is yours, or one that someone
+you trust runs for you: clanka has none of its own. With it set, clanka also
+sends at the end of each conversation: when `clanka chat` or `clanka mcp`
+exits, and after a companion on Hermes sleeps. That takes four seconds at
+most, and never fails the conversation.
+
+```sh
+clanka diagnostics send
+```
+
+A send is a `POST` of one JSON object per line (`application/x-ndjson`), at
+most 500 lines a request, with `Authorization: Bearer <token>` when there is a
+[token](#token). Each line is an event as the log has it, with three more
+fields:
+
+- `install`, a random name for this machine. It is made on the first send and
+  says nothing about the machine.
+- `os`, such as `linux`.
+- `arch`, such as `x86_64`.
+
+clanka remembers how far it got, so an event is sent once. When the endpoint
+answers with anything but a 2xx, or doesn't answer in 15 seconds, the events
+of that request and all after it go with the next send. An endpoint can get
+the same line twice, when its answer was lost or two programs sent at once, and
+should count it once.
+
+## `token`
+
+Makes the token the endpoint asks for, or puts away one you were given. An
+endpoint that asks for none needs none.
+
+```sh
+clanka diagnostics token --new
+```
+
+It prints the SHA-256 of the new token. Give that to whoever runs the
+endpoint, so it knows the token when it comes. It is not the token and says
+nothing about it, so it can go in an email.
+
+Without `--new`, clanka reads one line from standard input: the token you were
+given.
+
+```sh
+clanka diagnostics token < token.txt
+```
+
+The token goes to whatever `url` names, so drop it with `--clear` before you
+point `url` at another endpoint. It is kept in `diagnostics.token` beside the
+log, never in config.toml, and clanka refuses to use that file when others can
+read it.
+
+### `--new`
+
+Make a new random token in place of the one there, and print its hash.
+
+- Default: `false`
+
+### `--clear`
+
+Drop the token.
+
+- Default: `false`
 
 ## The log
 
@@ -136,7 +212,9 @@ grep '"error"' ~/.local/share/clanka/diagnostics.jsonl
 
 At 8 MB it starts over, and the full one is kept beside it as
 `diagnostics.1.jsonl` until the next one is full. The report reads both.
-Deleting the files clears the log.
+Deleting the files clears the log. Beside it are `diagnostics.token`,
+`diagnostics.id` (this machine's name) and `diagnostics.sent` (how far the log
+was sent), if you ever used them.
 
 [`[diagnostics] enabled = false`](/configuration/#diagnostics) stops clanka
 from writing it. clanka also writes none while config.toml doesn't load, since

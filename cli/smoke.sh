@@ -122,5 +122,13 @@ says "not_frozen 1" diagnostics
 says "embedder 1" diagnostics
 says '"embedder": 1' diagnostics --json
 fails 1 "is not a time" diagnostics --since soon
+fails 1 "sending is off" diagnostics send
+says "Sent nowhere" diagnostics
+says "Nothing is sent yet" diagnostics token --new
+printf '[diagnostics.upload]\nurl = "http://127.0.0.1:9/ingest"\n' >>"$CLANKA_HOME/config/config.toml"
+says "Sends to http://127.0.0.1:9/ingest" diagnostics
+fails 1 "POST http://127.0.0.1:9/ingest: " diagnostics send
+says "Dropped the upload token" diagnostics token --clear
+fails 2 "--clear" diagnostics token --new --clear
 says "installs nothing that does not match" help upgrade
 echo "clanka works"

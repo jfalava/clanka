@@ -58,12 +58,14 @@ priv fn named(event: std.json.Value) -> (str, str) {
     (if word(event, split).is_empty() { kind } else { "$kind.${word(event, split)}" }, split)
 }
 
+/// Whether a line of the log is one, and not a write cut off.
+fn is_event(read: std.json.Value) -> bool { (read.get("at") ?? std.json.Value.Null).as_i64() is .Some(_) && !word(read, "event").is_empty() }
+
 priv fn Report.take(mut r: Report, line: str, since: i64) {
     let event = std.json.Value.parse(line) ?? std.json.Value.Null
     let at = (event.get("at") ?? std.json.Value.Null).as_i64()
-    let kind = word(event, "event")
     let .Some(when) = at else { return r.unreadable += 1 }
-    if kind.is_empty() { return r.unreadable += 1 }
+    if !is_event(event) { return r.unreadable += 1 }
     if when < since { return }
     r.first = if r.events == 0 { when } else { std.num.min(r.first, when) }
     r.last = std.num.max(r.last, when)
@@ -80,7 +82,7 @@ priv fn Report.take(mut r: Report, line: str, since: i64) {
 }
 
 /// `1 event`, `2 events`.
-priv fn many(n: u64, what: str) -> str { "$n $what${if n == 1 { "" } else { "s" }}" }
+fn many(n: u64, what: str) -> str { "$n $what${if n == 1 { "" } else { "s" }}" }
 
 /// The events in the log at `file`, and in the full one before it, from `since`
 /// on.
@@ -227,7 +229,7 @@ fn Report.json(r: Report) -> str {
 }
 
 /// The system and the processor this runs on.
-priv fn machine() -> (str, str) needs { std.sys.Env } {
+fn machine() -> (str, str) needs { std.sys.Env } {
     let os = match std.os.target() { .Linux => "linux", .MacOs => "macos", _ => "other" }
     let arch = match std.os.host_arch() { .Some(.X86_64) => "x86_64", .Some(.Aarch64) => "aarch64", _ => "other" }
     (os.clone(), arch.clone())
@@ -239,11 +241,13 @@ pub fn run(mut t: clanka.term.Term, since: Option<str>, json: bool) needs { clan
     let from = if since is .Some(when) { clanka.since(when)? } else { std.i64.MIN }
     let file = clanka.config.log_file()
     let report = read(file, from)?
+    let left: u64 = if config.upload is .Some(_) { waiting(file)? } else { 0 }
     if json {
         let (os, arch) = machine()
-        return t.print(clanka.pretty("{\"clanka\":\"${clanka.VERSION}\",\"os\":\"$os\",\"arch\":\"$arch\",\"enabled\":${config.log().file is .Some(_)},\"log\":${std.json.encode(file)},\"report\":${report.json()}}"))
+        return t.print(clanka.pretty("{\"clanka\":\"${clanka.VERSION}\",\"os\":\"$os\",\"arch\":\"$arch\",\"enabled\":${config.log().file is .Some(_)},\"log\":${std.json.encode(file)},\"upload\":${std.json.encode(config.upload)},\"unsent\":${if config.upload is .Some(_) { "$left" } else { "null" }},\"report\":${report.json()}}"))
     }
     t.print("Diagnostics are ${if config.log().file is .Some(_) { "on" } else { "off: `[diagnostics] enabled` is false in ${clanka.config.file()}" }}.")
     t.print("Log: $file")
+    t.print(if config.upload is .Some(url) { "Sends to $url: ${many(left, "event")} not sent yet." } else { "Sent nowhere: there is no [diagnostics.upload] in config.toml." })
     for line in report.lines() { t.print(line) }
 }

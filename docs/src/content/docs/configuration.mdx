@@ -7,8 +7,7 @@ sidebar:
 
 clanka reads one optional file, `config.toml`. Every section in it is
 optional, and an unknown section or key is an error. A file from 0.15 or
-before may still have `[keys]` or `[diagnostics.upload]`, which are gone:
-delete them.
+before may still have `[keys]`, which is gone: delete it.
 
 ## Files
 
@@ -344,7 +343,8 @@ can be undone.
 ## `[diagnostics]`
 
 The [diagnostics log](/cli/diagnostics/), which counts what clanka did and
-holds nothing that was said. It never leaves this machine.
+holds nothing that was said. It stays on this machine unless
+[`[diagnostics.upload]`](#diagnosticsupload) names an endpoint.
 
 ```toml
 [diagnostics]
@@ -358,6 +358,23 @@ the file to clear it. A program that has a companion open, such as the Hermes
 gateway, takes up a change when it restarts.
 
 - Default: `true`
+
+## `[diagnostics.upload]`
+
+Where clanka sends the diagnostics log, at the end of each conversation and
+with [`clanka diagnostics send`](/cli/diagnostics/#send). Leave it out and
+nothing is sent.
+
+```toml
+[diagnostics.upload]
+url = "https://diagnostics.example.com/v1/events"
+```
+
+### `url`
+
+An `https://` address that takes a `POST` of one JSON object per line. Its
+token, if it asks for one, is not a setting:
+[`clanka diagnostics token`](/cli/diagnostics/#token) keeps it.
 
 ## `[ui]`
 

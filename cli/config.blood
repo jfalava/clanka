@@ -19,6 +19,8 @@ pub struct Config {
     pub snapshots_kept: u64
     /// `[diagnostics] enabled`.
     priv logs: bool
+    /// `[diagnostics.upload] url`: where the log is sent, or nowhere.
+    pub upload: Option<str>
     /// `[lore]`. Its directory is in the config directory unless it says where.
     priv lore_dir: str
     priv lore_tokens: u64
@@ -106,6 +108,7 @@ pub fn parse(text: str) -> Config fails { Error } {
 
     let _ = top.part("ui", ["glyphs"])?.word("glyphs", GLYPHS)?
     let lore = top.part("lore", ["dir", "tokens"])?
+    let diagnostics = top.part("diagnostics", ["enabled", "upload"])?
 
     let embedding = top.part("embedding", ["model", "duplicate_similarity"])?
     let choice = clanka.core.embed.choice(embedding.word("model", MODELS)? ?? "english") ?? .English
@@ -118,7 +121,8 @@ pub fn parse(text: str) -> Config fails { Error } {
         session_tokens: top.part("session", ["tokens"])?.count("tokens")? ?? clanka.core.SESSION_TOKENS
         memory_tokens: top.part("memory", ["tokens"])?.count("tokens")? ?? clanka.core.MEMORY_TOKENS
         snapshots_kept: top.part("snapshots", ["keep"])?.count("keep")? ?? 3
-        logs: top.part("diagnostics", ["enabled"])?.yes("enabled")? ?? true
+        logs: diagnostics.yes("enabled")? ?? true
+        upload: upload(diagnostics)?
         lore_dir: lore.text("dir")? ?? "lore"
         lore_tokens: lore.count("tokens")? ?? clanka.core.lore.TOKENS
     }
@@ -189,6 +193,14 @@ priv fn shared(top: Part) -> Option<Model> fails { Error } {
         api_key_env: model.text("api_key_env")? ?? "CLANKA_MODEL_API_KEY"
         effort: model.word("effort", EFFORTS)?
     })
+}
+
+priv fn upload(diagnostics: Part) -> Option<str> fails { Error } {
+    let part = diagnostics.part("upload", ["url"])?
+    if part.table is .None { return .None }
+    let url = part.needed("url")?
+    if !url.starts_with("https://") && !url.starts_with("http://") { fail part.wrong("url", "an https:// address") }
+    .Some(url)
 }
 
 priv fn own(top: Part) -> Map<str, Own> fails { Error } {

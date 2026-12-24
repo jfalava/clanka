@@ -475,6 +475,13 @@ pub fn run(mut t: clanka.term.Term, soul: str, budget: Option<u64>, session_toke
     place.log.by = "chat"
     // Asked for now, since the live row is drawn where nothing can look.
     if t.err.marks { let _ = t.set() }
+    let went = try in_terminal(t, client, place)
+    if clanka.diagnostics.send_after() is .Some(why) { t.note(why) }
+    went?
+}
+
+/// The chat itself. False when the companion couldn't sleep at the end.
+priv fn in_terminal(t: clanka.term.Term, client: clanka.llm.Client, place: clanka.Place) -> bool needs { clanka.term.Machine, clanka.Memory, Online, std.tasks.Tasks } fails { clanka.Failed } {
     provide { Screen.Terminal(t) } {
         let over = std.sync.WaitFlag.new()
         defer over.close()
