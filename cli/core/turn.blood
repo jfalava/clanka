@@ -93,10 +93,10 @@ pub fn OpenTurn.for_host(t: OpenTurn) -> str {
 /// handle left open is lost, and dropped first; this one's goes on.
 pub fn Companion.begin_turn(mut c: Companion, message: str) -> Begin needs { Embedder, Now, std.sys.Fs } fails { Error } { begun_turn(mut c, message, true, .None)? }
 
-/// `begin_turn` for a host, in its chat `chat`. On the chat's `first` turn the
-/// model has seen nothing yet; a conversation outlives a host's chats, so only
-/// the host knows.
-pub fn Companion.begin_host_turn(mut c: Companion, message: str, first: bool, chat: str) -> Begin needs { Embedder, Now, std.sys.Fs } fails { Error } { begun_turn(mut c, message, first, .Some(chat.clone()))? }
+/// `begin_turn` for a host, in its chat `chat`, if it tells its chats apart. On
+/// the chat's `first` turn the model has seen nothing yet; a conversation
+/// outlives a host's chats, so only the host knows.
+pub fn Companion.begin_host_turn(mut c: Companion, message: str, first: bool, chat: Option<str>) -> Begin needs { Embedder, Now, std.sys.Fs } fails { Error } { begun_turn(mut c, message, first, chat)? }
 
 priv fn begun_turn(mut c: Companion, message: str, first: bool, chat: Option<str>) -> Begin needs { Embedder, Now, std.sys.Fs } fails { Error } {
     c.refresh()?

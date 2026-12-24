@@ -16,6 +16,11 @@ pub enum Clanka {
         budget: Option<u64>
         session_tokens: Option<u64>
     }
+    Mcp {
+        @cli.Command(positional: true) soul: str
+        budget: Option<u64>
+        session_tokens: Option<u64>
+    }
     Soul { command: Soul }
     Doctor { command: Doctor }
     Memories { @cli.Command(positional: true) soul: str }
@@ -145,13 +150,12 @@ pub enum Lore {
     }
 }
 
-/// Whether the engine runs this command itself: it serves a host or replaces
-/// the files it runs from.
+/// Whether the engine runs this command itself.
 pub fn engine_runs(words: Vec<str>) -> bool {
     if words.is_empty() { return false }
     let second = if words.len() > 1 { words[1].clone() } else { "" }
     match words[0] {
-        "mcp" | "upgrade" | "diagnostics" | "debug" => true
+        "upgrade" | "diagnostics" | "debug" => true
         "hermes" => second == "profile" || second == "refresh"
         _ => false
     }
@@ -195,6 +199,7 @@ priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.ter
     match command {
         .Init { name, from } => clanka.soul.init(mut t, name, from)?
         .Chat { soul, budget, session_tokens } => return clanka.chat.run(mut t, soul, budget, session_tokens)?
+        .Mcp { soul, budget, session_tokens } => clanka.mcp.run(mut t, soul, budget, session_tokens)?
         .Rpc => clanka.rpc.run()
         .Host => clanka.host.run()
         .Memories(soul) => clanka.memory.memories(mut t, soul)?

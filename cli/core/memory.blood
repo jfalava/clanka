@@ -119,6 +119,14 @@ pub fn Companion.close_night(mut c: Companion, session: i64) needs { Now, std.sy
     if c.dream == .Some(session) { c.dream = .None }
 }
 
+/// `close_night` on the conversation or the dream going on, if there is one: in
+/// a dream, sleep is waking up.
+pub fn Companion.close_open(mut c: Companion) -> bool needs { Now, std.sys.Fs } fails { Error } {
+    let open = c.conversation()?
+    if open is .Some(session) { c.close_night(session)? }
+    open is .Some(_)
+}
+
 /// Failed passes over one night before it is left as it is.
 pub const CONSOLIDATION_ATTEMPTS: i64 = 3
 

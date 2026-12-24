@@ -1,0 +1,176 @@
+namespace clanka.mcp
+
+const TOKEN: str = "5f1c0e2a9b7d4c3e8a6f"
+
+/// What the companion's model was asked, a request an entry.
+shareable service Asked {
+    fn add(text: str)
+    fn all() -> str
+}
+
+priv fn nothing() -> std.sync.Mutex<Vec<str>> { std.sync.Mutex.new([]) }
+
+layer Asked.Kept: Asked {
+    let asked: std.sync.Mutex<Vec<str>> = nothing()
+    fn add(text: str) { asked.with({ mut a => a.push(text.clone()) }) }
+    fn all() -> str { asked.with({ mut a => std.text.join(a, "\n") }) }
+}
+
+/// Settles a mood on waking, and has nothing else to remember.
+layer Llm.Waking: clanka.core.Llm needs { Asked } {
+    fn tool_calls() -> bool { true }
+    fn complete(request: clanka.core.Request) -> clanka.core.Response {
+        Asked.add(std.text.join([m.content.clone() for m in request.messages], "\n"))
+        if !request.system.contains("waking up") || request.messages.len() > 1 { return clanka.core.Response {} }
+        clanka.core.Response { calls: [clanka.core.Call { id: "m", name: "settle_mood", arguments: "{\"valence\":-0.4,\"energy\":0.2,\"warmth\":0.3,\"cause\":\"a bell under the water\"}" }] }
+    }
+}
+
+priv bundle Bench = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, std.tasks.PoolTasks, clanka.core.Embedder.Keywords, clanka.core.Now.Ticks, clanka.core.Seeds.Live, Asked.Kept }
+
+priv fn plain() -> clanka.term.Term {
+    let paint = clanka.term.Paint { marks: false, color: false }
+    clanka.term.Term { out: paint, err: paint, setting: "ascii", reports: false }
+}
+
+priv fn nova(dir: str) -> clanka.Place needs { std.sys.Fs } fails { std.sys.IoError } {
+    let soul = std.path.join(dir, "soul.md")
+    std.sys.Fs.write(soul, std.bytes.of_str("+++\nid = \"01a2a373-c7cc-777e-9839-af5727d68623\"\nname = \"Nova\"\ncontrariness = 0.6\npersistence = 0.7\ntime_sense = false\nrecall_window = 2\ndrift = 0.4\ntired_at = 0.7\nsleep_at = 0.9\npushback_window = 20\ndoctor_token = \"$TOKEN\"\n+++\nHonest.\n"))?
+    clanka.Place { data: dir.clone(), soul, name: "Nova", duplicate_similarity: 0.92, ranking: clanka.core.Ranking {}, session_tokens: 64_000, memory_tokens: 16_000, lore: clanka.core.lore.Lore { dir: std.path.join(dir, "lore"), tokens: clanka.core.lore.TOKENS }, snapshots_kept: 3 }
+}
+
+priv fn asks(id: u64, method: str, params: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"$method\",\"params\":$params}\n" }
+/// A call of the tool `name` with the text it takes.
+priv fn calls(id: u64, name: str, takes: str, text: str) -> str { asks(id, "tools/call", "{\"name\":\"$name\",\"arguments\":{\"$takes\":${std.json.encode(text)}}}") }
+priv fn begins(id: u64, message: str) -> str { calls(id, "begin_turn", "message", message) }
+priv fn ends(id: u64, reply: str) -> str { calls(id, "end_turn", "reply", reply) }
+const SLEEP: str = "{\"jsonrpc\":\"2.0\",\"id\":90,\"method\":\"tools/call\",\"params\":{\"name\":\"sleep\"}}\n"
+
+/// What the host gets back when `lines` is all it ever sends, with a model
+/// behind the companion or none.
+priv fn served(place: clanka.Place, lines: str, writes: bool) -> str needs { Talking, Asked, std.sys.Clock, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks } fails { clanka.core.Error, std.Malformed } {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.feed_text(lines)
+    let c = place.open()?
+    defer clanka.core.Companion.close(move c)
+    if writes {
+        provide { clanka.chat.Screen.Terminal(plain()) } { provide { Llm.Waking } { attend_writing(mut c, place)? } }
+    } else {
+        let jobs = std.sync.Channel.unbounded<clanka.chat.Job>()
+        defer std.sync.Channel.release(move jobs)
+        attend(mut c, jobs, false)?
+    }
+    std.sys.Stdio.Capture.stdout_text()?
+}
+
+/// What the tool called as `id` said, and whether it refused.
+priv fn told(said: str, id: u64) -> (str, bool) {
+    let head = "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"content\":[{\"type\":\"text\",\"text\":"
+    for line in said.lines() {
+        if !line.starts_with(head) { continue }
+        let refused = line.ends_with("}],\"isError\":true}}")
+        let tail = if refused { "}],\"isError\":true}}" } else { "}],\"isError\":false}}" }
+        return (std.json.decode<str>(line[head.len()..line.len() - tail.len()]) ?? "not text", refused)
+    }
+    ("nothing", true)
+}
+
+test "a host is answered as the protocol says" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let place = nova(dir)?
+            let said = served(place, "${asks(1, "initialize", "{\"protocolVersion\":\"2024-11-05\"}")}{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n\n${asks(2, "initialize", "{\"protocolVersion\":\"2099-01-01\"}")}${asks(3, "ping", "{}")}${asks(4, "tools/list", "{}")}${asks(5, "prompts/list", "{}")}${asks(6, "prompts/get", "{\"name\":\"persona\"}")}${asks(7, "prompts/get", "{\"name\":\"x\"}")}${asks(8, "sing", "{}")}${asks(9, "tools/call", "{\"name\":\"doctor\"}")}not json\n[{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"ping\"}]\n{\"jsonrpc\":\"2.0\",\"id\":\"a\\\"b\",\"method\":\"ping\"}\n", false)?
+            let lines = [l.clone() for l in said.lines()]
+            assert lines.len() == 12
+            assert lines[0].starts_with("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"prompts\":{},\"tools\":{}},\"serverInfo\":{\"name\":\"clanka\",") && lines[0].contains("call begin_turn")
+            assert lines[1].contains("\"protocolVersion\":\"2025-11-25\"") && lines[2] == "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{}}"
+            for name in ["begin_turn", "end_turn", "recall", "read_lore", "wake_up", "sleep"] { assert lines[3].contains("{\"name\":\"$name\",\"description\":\"") }
+            assert lines[3].contains("\"inputSchema\":{\"type\":\"object\",\"properties\":{\"reply\":{\"type\":\"string\",") && lines[3].contains("\"required\":[\"reply\"]}}") && lines[3].ends_with("\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}}")
+            let _ = std.json.Value.parse(lines[3])?
+            assert lines[4].contains("\"name\":\"persona\"") && lines[5].contains("\"role\":\"user\",\"content\":{\"type\":\"text\",\"text\":\"Honest.\\n\\n") && lines[5].contains("call begin_turn")
+            assert lines[6].contains("\"id\":7,\"error\":{\"code\":-32602,") && lines[7].contains("\"id\":8,\"error\":{\"code\":-32601,") && lines[8].contains("\"id\":9,\"error\":{\"code\":-32602,")
+            // MCP takes no null for an ID that couldn't be read.
+            assert lines[9].starts_with("{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,") && lines[10].starts_with("{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,")
+            assert lines[11] == "{\"jsonrpc\":\"2.0\",\"id\":\"a\\\"b\",\"result\":{}}"
+        }?
+    }
+}
+
+test "a turn is saved and then reflected on" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let place = nova(dir)?
+            let said = served(place, "${begins(1, "||Dad|| left")}${ends(2, "Oh \u{2014} when?")}${ends(3, "a notice")}${begins(4, "Still here?")}${calls(5, "wake_up", "because", "a b c")}${asks(6, "tools/call", "{\"name\":\"begin_turn\",\"arguments\":{\"message\":3}}")}${calls(7, "read_lore", "entry", "x")}${ends(8, "Yes.")}", true)?
+            assert told(said, 1) == (clanka.core.turn.UNHEARD_HINT.clone(), false) && told(said, 2) == ("Saved.", false)
+            assert told(said, 3).0.starts_with("No turn is open: call begin_turn") && told(said, 3).1
+            // The host replays what it was given, so a turn with nothing new is empty.
+            assert told(said, 4) == ("Nothing new comes to mind.", false) && told(said, 5) == ("You are awake already.", false)
+            // A call that says nothing leaves the turn open.
+            assert told(said, 6) == ("begin_turn takes `message`, a text.", true) && told(said, 7).0.contains("no entry \"x\"") && told(said, 7).1 && told(said, 8) == ("Saved.", false)
+            assert Asked.all().contains("left") && Asked.all().contains("Oh, when?")
+
+            // A goodnight and `sleep` both end the night, which is slept on behind.
+            let night = served(place, "${begins(1, "zz night")}${ends(2, "Night.")}${begins(3, "back")}${ends(4, "Hm.")}$SLEEP${begins(5, "again")}", true)?
+            assert told(night, 1).0.ends_with(clanka.core.turn.GOODNIGHT_HINT) && told(night, 2) == (ASLEEP.clone(), false) && told(night, 90) == (ASLEEP.clone(), false)
+            let c = place.open()?
+            defer clanka.core.Companion.close(move c)
+            assert c.unconsolidated()?.len() == 2 && c.session_in_progress()? is .Some(_)
+        }?
+    }
+}
+
+test "without a model turns are kept, and a night waits for one" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let place = nova(dir)?
+            let c = place.open()?
+            defer clanka.core.Companion.close(move c)
+            let tea = c.write(.Cli, clanka.core.Draft { kind: .Episode, level: .Normal, interpretation: "Dad drinks tea" })?
+            // No room for it in the turn's memory: only `recall` brings it up.
+            place.memory_tokens = 1
+            let said = served(place, "${begins(1, "hi")}${calls(2, "recall", "query", "dad")}${ends(3, "hello")}$SLEEP${begins(4, "zz")}${ends(5, "Night.")}${begins(6, "are you there?")}${begins(7, "~~ A kitchen.")}${ends(8, "It is quiet.")}", false)?
+            assert told(said, 1).0 == "Nothing new comes to mind." && told(said, 2) == ("- Dad drinks tea", false) && told(said, 3).0.starts_with("Saved. (No companion model")
+            assert told(said, 90).0.starts_with("Can't sleep: no companion model") && told(said, 90).1 && told(said, 5) == (WAITS.clone(), false)
+            // The turn the host never ended is dropped, and `~~` ends the
+            // conversation it was in. The dream goes on after its first reply.
+            assert told(said, 7).0.contains("somewhere you know") && told(said, 8) == ("Saved.", false)
+            assert c.unconsolidated()?.len() == 2 && c.dreaming()? is .None && c.memory(tea)?.recall_count > 0
+        }?
+    }
+}
+
+test "a dream wakes with the reply after a wake_up that quotes it" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let place = nova(dir)?
+            let said = served(place, "${calls(1, "wake_up", "because", "a bell rings under")}${begins(2, "~~ The tide takes the pier.")}${calls(3, "wake_up", "because", "the moon is red")}${ends(4, "I hold the rail.")}${begins(5, "A bell rings under the water.")}${calls(6, "wake_up", "because", "a bell rings under")}${ends(7, "I wake, cold.")}", true)?
+            assert told(said, 1).0.starts_with("No turn is open") && told(said, 1).1
+            assert told(said, 3) == (clanka.core.dream.STAY.clone(), false) && told(said, 4) == ("Saved.", false)
+            assert told(said, 6) == (clanka.core.dream.WAKING.clone(), false) && told(said, 7).0.starts_with("Saved. You woke")
+            let c = place.open()?
+            defer clanka.core.Companion.close(move c)
+            // What stays of it is decided behind, before the server is over.
+            assert c.unconsolidated()?.is_empty() && c.mood()? is .Some(mood) && mood.cause == "a bell under the water"
+            // In a dream, `sleep` is waking up.
+            assert told(served(place, "${begins(1, "~~ A pier.")}${ends(2, "I look.")}$SLEEP", true)?, 90) == (ASLEEP.clone(), false)
+            assert c.unconsolidated()?.is_empty() && clanka.core.row(c.db, "SELECT count(*) FROM mood_states", [])? is .Some(r) && clanka.core.int(r, 0)? == 2
+        }?
+    }
+}
+
+test "the doctor token freezes memory, and the model is told to keep nothing" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let place = nova(dir)?
+            let said = served(place, "${begins(4, "hi")}${begins(1, TOKEN)}${begins(2, "hello?")}${ends(3, "Memory frozen.")}", true)?
+            assert told(said, 1).0.contains("Do not call end_turn") && told(said, 2).0.starts_with("Memory is frozen by the doctor") && told(said, 3).0.starts_with("No turn is open")
+            let c = place.open()?
+            defer clanka.core.Companion.close(move c)
+            assert c.is_frozen()? && clanka.core.row(c.db, "SELECT count(*) FROM turns", [])? is .Some(r) && clanka.core.int(r, 0)? == 1
+            c.set_frozen(false)?
+            // Another chat, in Hermes, has the model talk as itself.
+            c.enter("telegram")?
+            assert told(served(place, begins(1, "hello?"), true)?, 1).0.contains("a Hermes chat is out of character")
+        }?
+    }
+}

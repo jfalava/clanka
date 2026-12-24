@@ -135,9 +135,7 @@ enum Job {
 pub fn converse(place: clanka.Place) -> Ended needs { Voice, Screen, clanka.core.Llm, clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { clanka.core.Error } {
     let c = place.open()?
     defer clanka.core.Companion.close(move c)
-    if c.persona is .Changed { .. } { fail clanka.core.Error.PersonaUnresolved }
-    let wrong = c.lore_problems()?
-    if !wrong.is_empty() { fail clanka.core.Error.LoreInvalid(wrong) }
+    c.talkable()?
     if c.is_frozen()? { return .Refused(FROZEN) }
     Screen.rest("idle", "Chatting with ${place.name}", "")
     let jobs = std.sync.Channel.unbounded<Job>()
@@ -181,10 +179,7 @@ priv fn talk(mut c: clanka.core.Companion, jobs: std.sync.Channel<Job>, name: st
         }
         if message == "/sleep" {
             let _ = c.drop_lost_dream()?
-            // In a dream, sleep is waking up.
-            let night = c.dreaming()?
-            if night is .None { night = c.session_in_progress()? }
-            if night is .Some(session) { c.close_night(session)? }
+            let _ = c.close_open()?
             return .Slept("")
         }
         match c.begin_turn(message)? {
@@ -325,7 +320,7 @@ priv fn speak(request: clanka.core.Request, name: str) -> clanka.core.Response n
 
 /// Does what the chat leaves behind it, one job at a time, until the chat is
 /// over. Returns how the last sleep went, if it ended the chat.
-priv fn write(jobs: std.sync.Channel<Job>, place: clanka.Place) -> Ended needs { Screen, clanka.core.Llm, clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+fn write(jobs: std.sync.Channel<Job>, place: clanka.Place) -> Ended needs { Screen, clanka.core.Llm, clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     // Reads the embedding model while the first message is typed.
     let _ = try clanka.core.Embedder.embed(place.name)
     let ended = Ended.Left

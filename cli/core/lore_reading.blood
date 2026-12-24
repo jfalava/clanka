@@ -24,6 +24,14 @@ pub fn Companion.lore_problems(c: Companion) -> Vec<str> needs { std.sys.Fs } fa
     out
 }
 
+/// Refuses a companion nobody can talk with as things are: its persona changed
+/// since its memories were written, or it would read its lore wrong.
+pub fn Companion.talkable(c: Companion) needs { std.sys.Fs } fails { Error } {
+    if c.persona is .Changed { .. } { fail Error.PersonaUnresolved }
+    let wrong = c.lore_problems()?
+    if !wrong.is_empty() { fail Error.LoreInvalid(wrong) }
+}
+
 pub fn Companion.may_read(c: Companion, id: str) -> bool needs { std.sys.Fs } fails { Error } {
     if c.soul.traits.lore.any({ g => clanka.core.lore.grants(g, id) }) { return true }
     row(c.db, "SELECT 1 FROM lore_earned WHERE entry = ?", [clanka.db.text(id)])? is .Some(_)

@@ -17,13 +17,16 @@ its argument. Most hosts take a command and a list of arguments:
   "mcpServers": {
     "nova": {
       "command": "clanka",
-      "args": ["mcp", "/home/you/.config/clanka/souls/<id>.md"]
+      "args": ["mcp", "/home/you/.config/clanka/souls/<id>.md"],
+      "env": { "CLANKA_MODEL_API_KEY": "sk-..." }
     }
   }
 }
 ```
 
 Use an absolute path: hosts start the command without a shell, so `~` is not expanded.
+For the same reason, give it the key of your [`[model]`](/configuration/#model) under
+`env`, by the name `api_key_env` has there. Leave `env` out without a `[model]`.
 
 The server also offers the persona as an MCP prompt. It tells the host's
 model who it is and how to use the tools.

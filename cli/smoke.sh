@@ -97,6 +97,9 @@ fails 2 "unrecognized subcommand" nope
 fails 1 "invalid soul" chat "$CLANKA_HOME/config/souls/bad.md"
 fails 2 "--budget" chat --budget lots "$CLANKA_HOME/config/souls/bad.md"
 says "Talk with a companion in the terminal" help chat
+says "Serve a companion to an MCP host" help mcp
+fails 1 "clanka embedding" mcp "$nova"
+fails 1 "memory tokens is 0" mcp --budget 0 "$nova"
 # answers <command> <words> <line...>: the server says the words back.
 answers() {
   server=$1 want=$2

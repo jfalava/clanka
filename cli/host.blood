@@ -167,12 +167,6 @@ priv fn placed(r: Asked) -> clanka.Place needs { std.sys.Env, std.sys.Fs } fails
     place
 }
 
-priv fn talkable(c: clanka.core.Companion) needs { std.sys.Fs } fails { clanka.core.Error } {
-    if c.persona is .Changed { .. } { fail clanka.core.Error.PersonaUnresolved }
-    let wrong = c.lore_problems()?
-    if !wrong.is_empty() { fail clanka.core.Error.LoreInvalid(wrong) }
-}
-
 /// Answers what the host asks of the chat, once a companion opened, until it
 /// asks nothing more.
 priv fn attend(chat: std.sync.Channel<Asked>, writer: std.sync.Channel<Asked>, env: std.sys.EnvMap) needs { Chatting, std.sys.Clock, std.tasks.Tasks } {
@@ -202,7 +196,7 @@ priv fn attended(chat: std.sync.Channel<Asked>, writer: std.sync.Channel<Asked>)
                 defer clanka.core.Companion.close(move c)
                 // The model's files are read now, not on the first message.
                 let ready = try {
-                    talkable(c)?
+                    c.talkable()?
                     let _ = clanka.core.Embedder.embed(place.name)?
                 }
                 if ready is .Err(e) {
@@ -246,7 +240,7 @@ priv fn answered(mut c: clanka.core.Companion, mut waiting: Option<clanka.core.O
             // can't be ended now: Hermes ends a blocked turn too, and its notice
             // would be kept as the answer to this one.
             waiting = .None
-            let (kind, context) = match c.begin_host_turn(of.message, of.first, of.chat)? {
+            let (kind, context) = match c.begin_host_turn(of.message, of.first, .Some(of.chat))? {
                 .Doctor => ("doctor", "")
                 .Frozen => ("frozen", "")
                 .OutOfCharacter => ("ooc_elsewhere", "")
@@ -290,10 +284,7 @@ priv fn answered(mut c: clanka.core.Companion, mut waiting: Option<clanka.core.O
         // of the chat came from there: then it wakes.
         "close" => {
             if !r.of<Closing>()?.wake_dream { let _ = c.drop_lost_dream()? }
-            let open = c.dreaming()?
-            if open is .None { open = c.session_in_progress()? }
-            if open is .Some(session) { c.close_night(session)? }
-            "${open is .Some(_)}"
+            "${c.close_open()?}"
         }
         "lore" => std.json.encode(clanka.chat.lore(mut c, r.of<Args>()?.args)?)
         "read_lore" => std.json.encode(c.read_lore(r.of<Entry>()?.entry)?)
