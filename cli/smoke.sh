@@ -117,6 +117,9 @@ says "was set up by clanka" hermes refresh --no-restart
 fails 1 "can't be a profile's name" hermes profile Nova "$nova"
 fails 1 "no clanka plugin at $HERMES_HOME/plugins/clanka" hermes profile nova "$nova"
 fails 1 "program status is off here" debug status progress
-fails 2 "unrecognized subcommand" diagnostics
+says "command.doctor." diagnostics
+says "not_frozen 1" diagnostics
+says "embedder 1" diagnostics
+fails 1 "is not a time" diagnostics --since soon
 says "installs nothing that does not match" help upgrade
 echo "clanka works"

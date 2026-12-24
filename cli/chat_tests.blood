@@ -91,9 +91,10 @@ test "a message whose reply failed goes out with the next, and only replies reac
     provide { Bench } {
         std.test.with_temp_dir("clanka") { dir =>
             let place = nova(dir)?
-            provide { Stage.Set([says("!503"), clanka.core.Response { cut: true, ..says("I'm so") }, says("\n\n I'm here \u{2014} sit down."), says("Always.")], []) } {
+            place.log = clanka.core.Log { file: .Some("$dir/log.jsonl"), by: "chat" }
+            provide { Stage.Set([says("!503"), clanka.core.Response { cut: true, ..says("I'm so") }, says("\n\n I'm here \u{2014} sit down."), says("Always."), says("")], []) } {
                 provide { Voice.Scripted, Llm.Scripted, Screen.Terminal(plain()) } {
-                    std.sys.Stdio.Capture.feed_text("my dad died\n\nhello?\nare you there?\nthanks")
+                    std.sys.Stdio.Capture.feed_text("my dad died\n\nhello?\nare you there?\nthanks\nbye")
                     assert converse(place)? is .Left
                     let asked = Stage.asked()
                     assert lines(asked[0]) == ["user: my dad died"]
@@ -107,6 +108,10 @@ test "a message whose reply failed goes out with the next, and only replies reac
                     assert notes.contains("clanka: no reply: 503\nclanka: Your message was kept") && notes.contains("clanka: no reply: the model's reply was cut off at its token limit\nclanka: Your message was kept")
                     // Leaving waits for the reflections on both replies.
                     assert Stage.reflected().len() == 2 && Stage.reflected()[1].messages[0].content.contains("thanks")
+                    let log = std.sys.Fs.read_text("$dir/log.jsonl")?.lines()
+                    assert log[0].contains("\"event\":\"open\"") && log[0].ends_with("\"created\":true}")
+                    assert log.filter({ line => line.contains("\"event\":\"reply\"") }).len() == 5
+                    for why in ["llm", "cut_off", "empty"] { assert log.filter({ line => line.contains("\"reply\"") && line.ends_with("\"error\":\"$why\"}") }).len() == 1 }
                 }
             }
         }?

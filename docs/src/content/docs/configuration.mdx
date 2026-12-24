@@ -7,20 +7,21 @@ sidebar:
 
 clanka reads one optional file, `config.toml`. Every section in it is
 optional, and an unknown section or key is an error. A file from 0.15 or
-before may still have `[keys]` or `[diagnostics]`: clanka keeps no log of what
-it does any more, so delete them.
+before may still have `[keys]` or `[diagnostics.upload]`, which are gone:
+delete them.
 
 ## Files
 
 On Linux:
 
-| Path                                    | What it holds                                                   |
-| --------------------------------------- | --------------------------------------------------------------- |
-| `~/.config/clanka/config.toml`          | The settings on this page.                                      |
-| `~/.config/clanka/souls/<id>.md`        | Each companion's `soul.md`.                                     |
-| `~/.config/clanka/lore/`                | The [lore](/lore/reading/), unless `[lore] dir` says otherwise. |
-| `~/.local/share/clanka/`                | The databases and the embedding model.                          |
-| `~/.local/share/clanka/snapshots/<id>/` | Each companion's [snapshots](/cli/doctor/#snapshot).            |
+| Path                                      | What it holds                                                   |
+| ----------------------------------------- | --------------------------------------------------------------- |
+| `~/.config/clanka/config.toml`            | The settings on this page.                                      |
+| `~/.config/clanka/souls/<id>.md`          | Each companion's `soul.md`.                                     |
+| `~/.config/clanka/lore/`                  | The [lore](/lore/reading/), unless `[lore] dir` says otherwise. |
+| `~/.local/share/clanka/`                  | The databases and the embedding model.                          |
+| `~/.local/share/clanka/snapshots/<id>/`   | Each companion's [snapshots](/cli/doctor/#snapshot).            |
+| `~/.local/share/clanka/diagnostics.jsonl` | The [diagnostics log](/cli/diagnostics/).                       |
 
 On macOS, config and data both live in
 `~/Library/Application Support/clanka`. [`CLANKA_HOME`](#clanka_home) moves both.
@@ -339,6 +340,24 @@ the one a restore takes of the present, which it always takes so the restore
 can be undone.
 
 - Default: `3`
+
+## `[diagnostics]`
+
+The [diagnostics log](/cli/diagnostics/), which counts what clanka did and
+holds nothing that was said. It never leaves this machine.
+
+```toml
+[diagnostics]
+enabled = false
+```
+
+### `enabled`
+
+`false` stops clanka from writing it. A log that is there already stays; delete
+the file to clear it. A program that has a companion open, such as the Hermes
+gateway, takes up a change when it restarts.
+
+- Default: `true`
 
 ## `[ui]`
 

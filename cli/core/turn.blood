@@ -99,6 +99,30 @@ pub fn Companion.begin_turn(mut c: Companion, message: str) -> Begin needs { Emb
 pub fn Companion.begin_host_turn(mut c: Companion, message: str, first: bool, chat: Option<str>) -> Begin needs { Embedder, Now, std.sys.Fs } fails { Error } { begun_turn(mut c, message, first, chat)? }
 
 priv fn begun_turn(mut c: Companion, message: str, first: bool, chat: Option<str>) -> Begin needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    let started = Now.ms()
+    let begun = try c.begun(message, first, chat)
+    c.note_begun(started, begun)
+    match begun { .Ok(turn) => turn.clone(), .Err(e) => fail e }
+}
+
+priv fn Companion.note_begun(c: Companion, started: i64, begun: Result<Begin, Error>) needs { Now, std.sys.Fs } {
+    let outcome = match begun { .Ok(.Doctor) => "doctor", .Ok(.Frozen) => "frozen", .Ok(.OutOfCharacter) => "ooc_elsewhere", .Ok(.AsItself(_)) => "ooc", .Ok(.Spent) => "spent", .Ok(.Open(_)) => "open", .Err(_) => "" }
+    let fields: Vec<(str, Field)> = [("ms", since(started)), ("outcome", .Word(outcome)), ("error", fault(begun))]
+    if begun is .Ok(.Open(t)) {
+        // The reply before this one failed, or its host never said what it was.
+        let before = try row(c.db, "SELECT role FROM kept_turns WHERE session_id = ? AND id < ? ORDER BY id DESC LIMIT 1", [.Int(t.session), .Int(t.user_turn)])
+        let unanswered = before is .Ok(.Some(r)) && (text(r, 0) ?? "") == "user"
+        let marks: Vec<str> = []
+        for (used, mark) in [(t.sleep || t.woken, "goodnight"), (t.dream, "dream"), (t.echo, "echo"), (t.unheard, "unheard"), (t.stretch is .Some(_), "stretch")] { if used { marks.push(mark.clone()) } }
+        for one in [
+            ("unanswered", Field.Yes(unanswered)), ("marks", .Words(marks)), ("message_tokens", .Count(tokens(t.message))), ("context_tokens", .Count(tokens(t.context.render())))
+            ("conversation_tokens", .Count(t.context.conversation_tokens)), ("omitted_turns", .Count(t.context.omitted_turns)), ("memories", .Count(t.context.memories.len())), ("hot_threads", .Count(t.context.hot_threads.len()))
+        ] { fields.push(one.clone()) }
+    }
+    c.note("turn_begin", fields)
+}
+
+priv fn Companion.begun(mut c: Companion, message: str, first: bool, chat: Option<str>) -> Begin needs { Embedder, Now, std.sys.Fs } fails { Error } {
     c.refresh()?
     if c.soul.is_doctor_token(message) {
         c.set_frozen(true)?
@@ -154,6 +178,14 @@ pub fn Companion.wake_in_turn(c: Companion, mut t: OpenTurn, because: str) -> st
 /// goodnight or a waking ends the night or the dream with it, so the next
 /// message starts a new conversation at once. Returns the reply's turn.
 pub fn Companion.end_turn(mut c: Companion, t: OpenTurn, reply: str) -> i64 needs { Now, std.sys.Fs } fails { Error } {
+    let started = Now.ms()
+    let ended = try c.ended(t, reply)
+    let tics = [tic.kind.word() for tic in clanka.core.tics.in_prose(reply)]
+    c.note("turn_end", [("ms", since(started)), ("reply_tokens", .Count(tokens(reply))), ("dashes", .Yes(clanka.core.tics.without_dashes(reply) != reply)), ("tics", .Words(tics)), ("recalled", .Count(t.recalled.len())), ("error", fault(ended))])
+    ended?
+}
+
+priv fn Companion.ended(mut c: Companion, t: OpenTurn, reply: str) -> i64 needs { Now, std.sys.Fs } fails { Error } {
     let turn = c.record_turn(t.session, .Companion, clanka.core.tics.without_dashes(reply))?
     c.mark_recalled(t.session, t.recalled)?
     if t.sleep || t.wake { c.close_night(t.session)? }

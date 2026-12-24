@@ -328,6 +328,8 @@ test "a reply cut off at the token limit runs nothing, and its exchange waits fo
                 Desk.put([cut.clone()])
                 let moving = exchange(c, "I moved to Lisbon.", "Lisbon!")?
                 assert failure(mut c, moving).contains("cut off") && c.last_turn_note()? is .None
+                // The model's failure, not the exchange's: it costs no try.
+                assert tally(c, "reflections WHERE state = 'failed' AND attempts = 0")? == 1
                 Desk.put([moved.clone(), note.clone()])
                 let (said, replied) = exchange(c, "hm", "hm?")?
                 assert c.reflect(said, replied)?.caught_up == 1 && c.memories()?.len() == 1 && c.last_turn_note()? is .Some(_)
@@ -442,6 +444,7 @@ test "a reflection that failed or never ran is caught up on with the next" {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)
+            c.log = Log { file: .Some("$dir/log.jsonl") }
             let one = exchange(c, "exchange one", "Hey")?
             Desk.set_trouble(.Down)
             assert failure(mut c, one) == "llm: the provider is down"
@@ -455,6 +458,8 @@ test "a reflection that failed or never ran is caught up on with the next" {
             let four = exchange(c, "exchange four", "Sure")?
             assert c.reflect(four.0, four.1)?.caught_up == 0 && about() == "one one two three four"
             assert tally(c, "reflections WHERE state = 'done'")? == 4
+            let passes = [if line.contains("\"name\":\"catch_up\"") { "late" } else { "own" } for line in std.sys.Fs.read_text("$dir/log.jsonl")?.lines()]
+            assert passes == ["own", "late", "late", "own", "own"]
         }?
     }
 }

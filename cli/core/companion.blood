@@ -69,6 +69,9 @@ pub linear struct Companion {
     /// was dreaming it is gone. Forgotten once it ends, since the doctor's
     /// delete-all lets session IDs start again.
     pub dream: Option<i64>
+    /// Where what this handle does is noted; nowhere until whoever opened it
+    /// says so.
+    pub log: Log
     /// Which file the database is, to notice when another took its place.
     priv file: Option<std.sys.FileId>
 }
@@ -94,7 +97,7 @@ priv fn open_with(data: str, soul: clanka.core.soul.Soul, searchable: bool) -> C
             fail e
         }
     }
-    Companion { db, soul: soul.clone(), path, persona, duplicate_similarity: DUPLICATE_SIMILARITY, ranking: Ranking {}, session_tokens: SESSION_TOKENS, memory_tokens: MEMORY_TOKENS, lore: .None, soul_path: .None, dream: .None, file: .None }
+    Companion { db, soul: soul.clone(), path, persona, duplicate_similarity: DUPLICATE_SIMILARITY, ranking: Ranking {}, session_tokens: SESSION_TOKENS, memory_tokens: MEMORY_TOKENS, lore: .None, soul_path: .None, dream: .None, log: Log {}, file: .None }
 }
 
 /// The companion of the soul.md at `soul_path`, for a handle that stays open.

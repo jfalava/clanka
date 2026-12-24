@@ -43,6 +43,27 @@ pub struct Outcome {
     pub ok: bool
     /// What the model was told: `ok: …` or `error: …`.
     pub result: str
+    /// Which kind of error it was, of one that failed.
+    pub kind: str = ""
+}
+
+/// What the model is asked to go over memory for.
+@derive(Copy, Eq)
+pub enum Pass {
+    Reflect
+    /// An earlier exchange, whose own reflection failed.
+    CatchUp
+    /// The lore of a night's last exchange.
+    Goodnight
+    Sleep
+    Wake
+    Reinterpret
+    /// The digest of a lore entry.
+    Digest
+}
+
+pub fn Pass.text(p: Pass) -> str {
+    match p { .Reflect => "reflect", .CatchUp => "catch_up", .Goodnight => "goodnight", .Sleep => "sleep", .Wake => "wake", .Reinterpret => "reinterpret", .Digest => "digest" }
 }
 
 /// What every prompt that writes memory says of time: "this morning" is wrong
@@ -62,7 +83,7 @@ pub fn Companion.reflect(mut c: Companion, user: i64, companion: i64) -> Reflect
     if row(c.db, "SELECT 1 FROM turns t JOIN sessions s ON s.id = t.session_id WHERE t.id = ? AND s.dream = 1", [.Int(companion)])? is .Some(_) { return Reflection {} }
     let caught_up: u64 = 0
     for (said, replied) in c.missed_reflections(companion)? {
-        let done = try c.reflect_once(said, replied)
+        let done = try c.reflect_once(.CatchUp, said, replied)
         if done is .Ok(r) { if r.rounds > 0 { caught_up += 1 } }
         if done is .Err(e) {
             if e is .Frozen { fail Error.Frozen }
@@ -71,21 +92,21 @@ pub fn Companion.reflect(mut c: Companion, user: i64, companion: i64) -> Reflect
             break
         }
     }
-    let reflection = c.reflect_once(user, companion)?
+    let reflection = c.reflect_once(.Reflect, user, companion)?
     reflection.caught_up = caught_up
     reflection
 }
 
-priv fn Companion.reflect_once(c: Companion, user: i64, companion: i64) -> Reflection needs { Llm, Embedder, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
+priv fn Companion.reflect_once(c: Companion, pass: Pass, user: i64, companion: i64) -> Reflection needs { Llm, Embedder, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
     let (exchange, said) = c.said_before(user, companion)?
     let replied = c.turn_text(companion, .Companion)?
     let .Some(claimed) = c.claim_reflection(user, companion)? else { return Reflection {} }
     let session = if row(c.db, "SELECT session_id FROM turns WHERE id = ?", [.Int(companion)])? is .Some(r) { int(r, 0)? } else { 0 }
     exchange.push(companion)
-    let result = try c.reflection(session, exchange, said, replied)
+    let result = try c.reflection(pass, session, exchange, said, replied)
     // An outage or a freeze is not the exchange's failure, so the try doesn't
     // count: an outage lasts several exchanges, and would use up each one's.
-    let refund = result is .Err(e) && e is .Frozen | .Llm(_)
+    let refund = result is .Err(e) && (e is .Frozen || e.is_the_models())
     let state = if result is .Ok(_) { "done" } else { "failed" }
     // Only while the claim is still this one: past the stale limit another
     // handle may have taken it over, and its result stands.
@@ -93,7 +114,7 @@ priv fn Companion.reflect_once(c: Companion, user: i64, companion: i64) -> Refle
     match result { .Ok(r) => r, .Err(e) => fail e }
 }
 
-priv fn Companion.reflection(c: Companion, session: i64, exchange: Vec<i64>, said: str, replied: str) -> Reflection needs { Llm, Embedder, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
+priv fn Companion.reflection(c: Companion, pass: Pass, session: i64, exchange: Vec<i64>, said: str, replied: str) -> Reflection needs { Llm, Embedder, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
     let prompt = c.reflection_prompt(exchange, said, replied)?
     let system = "${clanka.core.text.trim(c.soul.body)}\n\n${instructions(c.soul.traits.name)}"
     let spoken = "$said\n$replied"
@@ -107,7 +128,7 @@ priv fn Companion.reflection(c: Companion, session: i64, exchange: Vec<i64>, sai
     }
     let heard = Heard { session, user: said.clone(), reply: replied.clone() }
     let kept: u64 = 0
-    tool_loop(system, prompt, tools, most, [], { call => try c.reflection_call(call, exchange, spoken, heard, mut kept) })?
+    c.tool_loop(pass, system, prompt, tools, most, [], { call => try c.reflection_call(call, exchange, spoken, heard, mut kept) })?
 }
 
 priv fn Companion.reflection_call(c: Companion, call: Call, exchange: Vec<i64>, spoken: str, heard: Heard, mut kept: u64) -> str needs { Embedder, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
@@ -136,7 +157,7 @@ pub fn Companion.reflect_goodnight(c: Companion, session: i64) needs { Llm, Now,
     let from = Heard { session, user: said.clone(), reply: replied.clone() }
     let prompt = "$listed\n\nThe last exchange of the evening.\n\nWhat they said:\n$said\n\nWhat you replied, your words:\n$replied\n\nAdd to the lore everything this exchange did or showed about the world."
     let system = "${clanka.core.text.trim(c.soul.body)}\n\nYou are ${c.soul.traits.name}. The evening is over; nobody sees this. Put what the last exchange added to the world into its lore. Make every call in this one reply."
-    let result = try tool_loop(system, prompt, tools, std.u64.MAX, [], { call => try c.run_lore_tool(call, from) })
+    let result = try c.tool_loop(.Goodnight, system, prompt, tools, std.u64.MAX, [], { call => try c.run_lore_tool(call, from) })
     // Done either way: a full reflection made up for it later would keep
     // memories sleep keeps already.
     let _ = run(c.db, "UPDATE reflections SET state = 'done', updated_at = ? WHERE companion_turn_id = ? AND updated_at = ?", [.Int(Now.ms()), .Int(companion), .Int(claimed)])?
@@ -183,21 +204,35 @@ priv fn Companion.missed_reflections(c: Companion, companion: i64) -> Vec<(i64, 
 /// and hears back only when one failed, to fix it. Calls past `most` are
 /// refused unrun and end the loop. A refused call to one of the `optional`
 /// tools is not worth another round.
-pub fn tool_loop(system: str, prompt: str, tools: Vec<Tool>, most: u64, optional: Vec<str>, run: Call -> Result<str, Error>) -> Reflection needs { Llm } fails { Error } {
+pub fn Companion.tool_loop(c: Companion, pass: Pass, system: str, prompt: str, tools: Vec<Tool>, most: u64, optional: Vec<str>, run: Call -> Result<str, Error>) -> Reflection needs { Llm, Now, std.sys.Fs } fails { Error } {
+    let began = Now.ms()
+    let whole = Reflection {}
+    let ended = try rounds_of(system, prompt, tools, most, optional, run, mut whole)
+    // A tool the model made up is named by nothing of clanka's.
+    let refused = ["${if o.name == INVALID_REPLY { "reply" } else if tools.any({ t => t.name == o.name }) { o.name } else { "unknown" }}/${o.kind}" for o in whole.calls if !o.ok]
+    c.note("memory_pass", [
+        ("name", .Word(pass.text())), ("ms", since(began)), ("rounds", .Count(whole.rounds)), ("prompt_tokens", .Count(tokens(system) + tokens(prompt)))
+        ("ok", .Count(whole.calls.filter({ o => o.ok }).len())), ("refused", .Words(refused))
+        ("left_out", .Count(whole.calls.filter({ o => o.ok && o.result.contains(LEFT_OUT) }).len())), ("error", fault(ended))
+    ])
+    ended?
+    whole
+}
+
+/// The rounds themselves. `whole` holds what came of them, also when they fail.
+priv fn rounds_of(system: str, prompt: str, tools: Vec<Tool>, most: u64, optional: Vec<str>, run: Call -> Result<str, Error>, mut whole: Reflection) needs { Llm } fails { Error } {
     let json = !Llm.tool_calls()
     let system = if json { "$system\n\n${clanka.core.actions.protocol(tools)}" } else { system.clone() }
     let messages: Vec<Message> = [Message { role: .User, content: prompt.clone() }]
-    let done: Vec<Outcome> = []
-    let rounds: u64 = 0
     let corrected = false
-    while rounds < MAX_ROUNDS {
-        rounds += 1
+    while whole.rounds < MAX_ROUNDS {
+        whole.rounds += 1
         let response = Llm.complete(Request { system: system.clone(), messages: messages.clone(), tools: if json { [] } else { tools.clone() }, temperature: TEMPERATURE })?
         if response.cut {
             // What an earlier round did stands: failing now would do it twice.
-            if done.any({ o => o.ok }) { break }
+            if whole.calls.any({ o => o.ok }) { break }
             // Whatever calls came before the cut may lack the one that matters.
-            fail Error.Llm("the model's reply was cut off at its token limit")
+            fail cut_off()
         }
         let calls = response.calls.clone()
         if json {
@@ -206,7 +241,7 @@ pub fn tool_loop(system: str, prompt: str, tools: Vec<Tool>, most: u64, optional
                 // Nothing runs, and it may answer once more. A model that
                 // won't speak JSON twice isn't asked a third time: each ask
                 // sends the whole prompt again.
-                done.push(Outcome { name: INVALID_REPLY, ok: false, result: "error: ${e.why}" })
+                whole.calls.push(Outcome { name: INVALID_REPLY, ok: false, result: "error: ${e.why}", kind: "invalid" })
                 if corrected { break }
                 corrected = true
                 // Providers refuse an empty message, so an empty reply isn't shown.
@@ -220,33 +255,32 @@ pub fn tool_loop(system: str, prompt: str, tools: Vec<Tool>, most: u64, optional
         messages.push(Message { role: .Assistant, content: response.text.clone(), calls: if json { [] } else { calls.clone() } })
         // Only calls that ran count: a model fixing a refused one isn't
         // charged for the slip.
-        let worked = done.filter({ o => o.ok }).len()
+        let worked = whole.calls.filter({ o => o.ok }).len()
         let room = if most > worked { most - worked } else { 0 }
         let results: Vec<str> = []
         let failed = false
         for i in 0..calls.len() {
             let call = calls[i].clone()
             if i >= room {
-                done.push(Outcome { name: call.name, ok: false, result: "error: not run; $most calls is the most one reflection makes" })
+                whole.calls.push(Outcome { name: call.name, ok: false, result: "error: not run; $most calls is the most one reflection makes", kind: "too_many_calls" })
                 continue
             }
-            let (ok, result) = match run(call) {
-                .Ok(what) => (true, "ok: $what")
+            let (ok, result, kind) = match run(call) {
+                .Ok(what) => (true, "ok: $what", "")
                 .Err(e) => {
                     if not_the_models_doing(e) { fail e }
-                    (false, "error: ${e.message()}")
+                    (false, "error: ${e.message()}", e.kind())
                 }
             }
             if !ok && !optional.contains(call.name) { failed = true }
             if json { results.push("- ${call.name}: $result") } else { messages.push(Message { role: .Tool, content: result.clone(), answers: .Some(call.id.clone()) }) }
-            done.push(Outcome { name: call.name, ok, result })
+            whole.calls.push(Outcome { name: call.name, ok, result, kind })
         }
         // A round where all of them worked is the end: asking again would only
         // send the whole prompt for an empty reply.
         if !failed || calls.len() > room { break }
         if json { messages.push(Message { role: .User, content: "Results:\n${std.text.join(results, "\n")}\nReply with actions that fix what failed (the ones marked ok are done; don't repeat them), or {\"actions\": []} to leave it." }) }
     }
-    Reflection { rounds, calls: done }
 }
 
 /// A call that failed for where it ran, not what it asked: a freeze, another

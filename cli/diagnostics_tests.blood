@@ -1,0 +1,31 @@
+namespace clanka.diagnostics
+
+test "the report counts each kind of event by what its fields hold" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let file = "$dir/diagnostics.jsonl"
+            assert read(file, std.i64.MIN)?.lines() == ["No events."]
+            // From 0.12, which named a pass its own way.
+            std.sys.Fs.write("$dir/diagnostics.1.jsonl", std.bytes.of_str("{\"at\":1796919138318,\"event\":\"memory_pass\",\"pass\":\"sleep\",\"host\":\"hermes\",\"ms\":900,\"pid\":97528,\"version\":\"0.12.0\",\"companion\":\"aaaaaaaa\"}\n"))?
+            let lines: Vec<str> = ["cut off {\"at\":", "[1]", "{\"event\":\"x\"}"]
+            for ms in [40i64, 10, 30, 20] { lines.push("{\"at\":${1798070400000 + ms},\"event\":\"turn_begin\",\"host\":\"host\",\"version\":\"0.16.2\",\"companion\":\"bbbbbbbb\",\"ms\":$ms,\"first\":${ms == 30},\"unanswered\":false,\"memories\":0}") }
+            lines.push("{\"at\":1798156800000,\"event\":\"memory_pass\",\"host\":\"chat\",\"version\":\"0.16.2\",\"companion\":\"bbbbbbbb\",\"name\":\"sleep\",\"ms\":100,\"refused\":[\"drift/invalid\",\"sear/invalid\",\"sear/invalid\"],\"error\":\"cut_off\"}")
+            std.sys.Fs.write(file, std.bytes.of_str("${std.text.join(lines, "\n")}\n\n"))?
+            assert read(file, std.i64.MIN)?.lines() == [
+                "6 events from 2026-12-10 to 2026-12-25, 1 failed, 2 companions."
+                "Builds: chat 0.16.2, hermes 0.12.0, host 0.16.2."
+                "3 lines could not be read."
+                ""
+                "memory_pass.sleep: 2 (chat 1, hermes 1)"
+                "  error    cut_off 1"
+                "  refused  sear/invalid 2, drift/invalid 1"
+                "  ms       p50 100, p95 900, max 900"
+                ""
+                "turn_begin: 4 (host 4)"
+                "  first  1 of 4"
+                "  ms     p50 20, p95 40, max 40"
+            ]
+            assert read(file, 1_798_156_800_000)?.lines()[0] == "1 event from 2026-12-25 to 2026-12-25, 1 failed, 1 companion."
+        }?
+    }
+}

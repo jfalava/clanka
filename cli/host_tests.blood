@@ -48,6 +48,9 @@ test "a companion opens once it can be talked with, and says why it can't" {
             // The tools are fixed before any companion is open.
             let tools = to(served(dir, call(1, "tools", "{}"))?, 1)
             for name in ["wake_up", "read_lore", "clanka_ooc"] { assert tools.contains("{\"name\":\"$name\",") }
+            // Why none opened is in the log, a missing soul.md and a bad request included.
+            let log = std.sys.Fs.read_text("$dir/data/diagnostics.jsonl")?
+            for why in ["\"open\",\"host\":\"host\",\"version\":\"${clanka.VERSION}\",\"error\":\"io\"", "\"companion\":\"27d68623\",\"error\":\"persona_unresolved\"", "\"tool\",\"host\":\"host\",\"version\":\"${clanka.VERSION}\",\"companion\":\"27d68623\",\"name\":\"recall\",\"ms\":1000,\"error\":\"invalid\""] { assert log.contains(why) }
         }?
     }
 }

@@ -46,6 +46,7 @@ pub struct Order {
     priv apply: bool
     priv sleep: bool
     priv strike: bool
+    priv log: clanka.core.Log
     /// Only the chores that a host with the companion open doesn't notice.
     priv unattended: bool = false
 }
@@ -55,7 +56,7 @@ pub fn order(soul: Option<str>, apply: bool, sleep: bool, strike: bool) -> Order
     let embeds = clanka.config.embedded(config.embedding)
     let paths: Vec<str> = []
     if soul is .Some(path) { paths.push(path.clone()) } else { paths = clanka.memory.souls()? }
-    Order { subjects: [subject(config, path, embeds) for path in paths], lore: config.lore(), data: clanka.config.data(), embeds, everyone: soul is .None, apply, sleep, strike }
+    Order { subjects: [subject(config, path, embeds) for path in paths], lore: config.lore(), data: clanka.config.data(), embeds, everyone: soul is .None, apply, sleep, strike, log: config.log() }
 }
 
 priv fn subject(config: clanka.config.Config, path: str, embeds: bool) -> Subject needs { std.sys.Env, std.sys.Fs } {
@@ -80,6 +81,8 @@ pub bundle Chores = { Host, clanka.llm.Retries, clanka.Memory, clanka.core.Seeds
 
 /// The report as it is found.
 struct Found {
+    log: clanka.core.Log
+    unattended: bool
     sections: Vec<clanka.wire.TidySection> = []
     /// Whether a chore ran, so a cancel has something to answer.
     ran: bool = false
@@ -89,7 +92,30 @@ struct Found {
 }
 
 priv fn Found.head(mut f: Found, head: clanka.wire.TidyHead) { f.sections.push(clanka.wire.TidySection { head: head.clone(), chores: [] }) }
-priv fn Found.add(mut f: Found, chore: clanka.wire.Chore) { f.sections[f.sections.len() - 1].chores.push(chore.clone()) }
+priv fn Found.add(mut f: Found, chore: clanka.wire.Chore) needs { clanka.core.Now, std.sys.Fs } {
+    let section = f.sections.len() - 1
+    if ran(chore) is .Some((name, done, failed)) {
+        let id = if f.sections[section].head is .Companion { id, .. } { id.clone() } else { "" }
+        f.log.write("chore", id, [("name", .Word(name)), ("done", .Count(done)), ("failed", .Yes(failed)), ("unattended", .Yes(f.unattended))])
+    }
+    f.sections[section].chores.push(chore.clone())
+}
+
+/// A chore that was run: its name in the log, how much it did (memories, nights,
+/// lines, or bytes given back), and whether it failed.
+priv fn ran(c: clanka.wire.Chore) -> Option<(str, u64, bool)> {
+    .Some(match c {
+        .Rebuilt { memories } => ("reembed", memories, false)
+        .Slept { nights } => ("sleep", nights, false)
+        .SleepFailed { .. } => ("sleep", 0, true)
+        .Flushed { lines } => ("flush_lore", lines, false)
+        .FlushFailed { .. } => ("flush_lore", 0, true)
+        .Compacted { before, after } => ("compact", if before > after { before - after } else { 0 }, false)
+        .StruckRepeats { lines } => ("strike_repeats", lines, false)
+        .Skipped { step, .. } => (step.clone(), 0, true)
+        _ => return .None
+    })
+}
 
 priv fn busy(e: clanka.core.Error) -> bool {
     match e {
@@ -104,7 +130,7 @@ priv fn skipped(step: str, e: clanka.core.Error) -> clanka.wire.Chore { .Skipped
 /// Does the chores. A cancel before any of them ran is `Error.Cancelled`;
 /// after, the report so far.
 pub fn Order.report(o: Order) -> clanka.wire.TidyReport needs { Chores } fails { clanka.core.Error } {
-    let f = Found {}
+    let f = Found { log: o.log.clone(), unattended: o.unattended }
     let ids = o.lore.ids()?
     for s in o.subjects {
         if !Host.going() { f.stopped = true }

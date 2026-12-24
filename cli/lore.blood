@@ -117,7 +117,7 @@ pub fn checked(lore: clanka.core.lore.Lore) -> clanka.wire.LoreLint needs { std.
 pub fn lint(mut t: clanka.term.Term) -> bool needs { clanka.term.Machine } fails { clanka.Failed } {
     let found = try { checked(here()?)? } catch {
         clanka.Failed { message, .. } => fail clanka.failed(message)
-        e => fail clanka.failed(e.message())
+        e => fail clanka.failed_by(e)
     }
     for e in found.errors { t.print("error: $e") }
     for w in found.warnings { t.print("warning: $w") }

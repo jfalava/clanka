@@ -1,0 +1,131 @@
+namespace clanka.core
+
+// The diagnostics log: what clanka did, in numbers and words this code spells
+// out, one line of JSON per event in a file of this machine's. `clanka
+// diagnostics` counts what is in it.
+//
+// It never holds what was said, remembered or written by a model, a path or an
+// error's text, since a provider's error can quote the prompt: an error goes in
+// as its `kind`, and a tool a model made up as `unknown`.
+
+/// The log starts over past this size, and the full one is kept beside it.
+const MOST_BYTES: u64 = 8 * 1024 * 1024
+/// Longest word an event holds.
+const WORD_BYTES: u64 = 40
+
+/// What an event says of one thing.
+pub enum Field {
+    Count(u64)
+    Yes(bool)
+    /// Left out when it is empty, as an `error` is when nothing went wrong.
+    Word(str)
+    Words(Vec<str>)
+}
+
+/// Where events go, or nowhere.
+pub struct Log {
+    pub file: Option<str> = Option.None
+    /// The front end this is: `cli`, `chat`, `mcp`, `host` or `rpc`.
+    pub by: str = "cli"
+}
+
+/// The full log before the one at `file`.
+pub fn full_log(file: str) -> str { "${file.strip_suffix(".jsonl") ?? file}.1.jsonl" }
+
+/// Appends one event, about the companion `id` unless it is empty. Never fails:
+/// a log that can't be written must not cost a turn.
+pub fn Log.write(l: Log, event: str, id: str, fields: Vec<(str, Field)>) needs { Now, std.sys.Fs } {
+    let .Some(file) = l.file else { return }
+    let _ = try append(file, line(event, l.by, id, fields, Now.ms()))
+}
+
+pub fn Companion.note(c: Companion, event: str, fields: Vec<(str, Field)>) needs { Now, std.sys.Fs } { c.log.write(event, c.soul.traits.id, fields) }
+
+/// How long it has been since `began`, in milliseconds.
+pub fn since(began: i64) -> Field needs { Now } { .Count(std.num.max(Now.ms() - began, 0).to_u64()) }
+
+/// The `error` of how something went.
+pub fn fault<T>(got: Result<T, Error>) -> Field { .Word(if got is .Err(e) { e.kind() } else { "" }) }
+
+priv fn line(event: str, by: str, id: str, fields: Vec<(str, Field)>, at: i64) -> str {
+    let out = "{\"at\":$at,\"event\":\"$event\",\"host\":\"$by\",\"version\":\"${clanka.VERSION}\""
+    // The end of the ID: its start is when it was made, which two companions
+    // made in the same minute share.
+    if id.len() > 8 { out.push(",\"companion\":\"${id[id.len() - 8..]}\"") }
+    for (name, value) in fields {
+        let said = match value {
+            .Count(n) => "$n"
+            .Yes(yes) => "$yes"
+            .Word(word) => if word.is_empty() { continue } else { "\"${spelled(word)}\"" }
+            .Words(all) => "[${std.text.join(["\"${spelled(word)}\"" for word in all], ",")}]"
+        }
+        out.push(",\"$name\":$said")
+    }
+    "$out}\n"
+}
+
+/// `word`, if it can be one of clanka's own: whatever reaches the log by
+/// mistake, a sentence or a name stays out of it.
+priv fn spelled(word: str) -> str {
+    let plain = word.len() <= WORD_BYTES && word.skip_bytes(0, { b => b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '_' || b == '.' || b == '-' || b == '/' }) == word.len()
+    if plain { word.clone() } else { "unknown" }
+}
+
+/// Several processes append to one log. One that finds it full moves it aside
+/// and still writes there: whoever had it open does the same, and the next to
+/// open it starts a new one.
+priv fn append(file: str, line: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let log = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(file), .Append, 0o600)?
+    defer std.sys.Fs.close_quiet(move log)
+    // Let go of when the file closes.
+    std.sys.Fs.lock(log, .Exclusive)?
+    let there = try std.sys.Fs.stat(file)
+    if there is .Ok(found) { if found.len >= MOST_BYTES { std.sys.Fs.rename(file, full_log(file))? } }
+    std.sys.Fs.write_all(log, std.bytes.of_str(line))?
+}
+
+/// Which kind of error this is, as the log keeps it.
+pub fn Error.kind(e: Error) -> str {
+    match e {
+        .Store(why) => match why {
+            .NotADatabase { .. } => "not_a_database"
+            .SchemaTooNew { .. } => "schema_too_new"
+            .NoWal { .. } => "no_wal"
+            .Sqlite(held) => sqlite(held)
+        }
+        .Sqlite(why) => sqlite(why)
+        .Io { .. } => "io"
+        .DatabaseGone(_) => "database_gone"
+        .Soul(_) => "soul"
+        .CompanionMismatch { .. } => "companion_mismatch"
+        .EmbedderChanged { .. } => "embedder_changed"
+        .Frozen => "frozen"
+        .NotFrozen => "not_frozen"
+        .NotOutOfCharacter => "not_out_of_character"
+        .Archived => "archived"
+        .PersonaUnresolved => "persona_unresolved"
+        .SessionClosed(_) => "session_closed"
+        .NotFound(_) => "not_found"
+        .Duplicate { .. } => "duplicate"
+        .LevelDown { .. } => "level_down"
+        .Seared(_) => "seared"
+        .Invalid(_) => "invalid"
+        .Rule { name, .. } => name.clone()
+        .Lore(_) => "lore"
+        .LoreInvalid(_) => "lore_invalid"
+        .Embedder(_) => "embedder"
+        .Llm(_) => "llm"
+        .Unfinished { name, .. } => name.clone()
+        .Cancelled => "cancelled"
+    }
+}
+
+priv fn sqlite(e: clanka.db.Error) -> str {
+    match e.kind {
+        .Busy => "sqlite_busy"
+        .NotADatabase => "not_a_database"
+        .Constraint => "sqlite_constraint"
+        .Mismatch => "sqlite_mismatch"
+        .Other => "sqlite"
+    }
+}

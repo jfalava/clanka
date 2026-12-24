@@ -298,7 +298,7 @@ priv fn Companion.digest(c: Companion, entry: clanka.core.lore.Entry, session: O
     let earlier = if view.digest is .Some(d) { "\n\nThe digest so far:\n${d.text}" } else { "" }
     let listed = ["[${l.short()}] ${if l.kind == .Deed { "Deed" } else { "Note" }} by ${l.name} (${l.weight().label()}): ${l.text}" for l in view.lines]
     let prompt = "The entry ${entry.title} (${entry.id}), as its author wrote it:\n${entry.text}$earlier\n\nLines added since:\n${std.text.join(listed, "\n")}"
-    tool_loop(clanka.core.lore.KEEPER, prompt, [clanka.core.lore.digest_tool()], 1, [], { call => try c.fold(call, entry, view, session) })?
+    c.tool_loop(.Digest, clanka.core.lore.KEEPER, prompt, [clanka.core.lore.digest_tool()], 1, [], { call => try c.fold(call, entry, view, session) })?
 }
 
 /// Runs the keeper's `digest` call: the lines of `view` folded into one, which

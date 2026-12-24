@@ -44,6 +44,7 @@ pub enum Clanka {
         @cli.Command(positional: true) cases: str
     }
     Embedding
+    Diagnostics { @cli.Command(value_name: "WHEN") since: Option<str> }
     Upgrade { no_restart: bool }
     Debug { command: Debug }
     Hermes { command: Hermes }
@@ -219,6 +220,7 @@ priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.ter
         .Recall { soul, query } => clanka.memory.recall(mut t, soul, query)?
         .Eval { soul, cases } => return clanka.eval.run(mut t, soul, cases)?
         .Embedding => clanka.embedding.run(mut t)?
+        .Diagnostics(since) => clanka.diagnostics.run(mut t, since)?
         .Upgrade { no_restart } => clanka.upgrade.run(mut t, !no_restart)?
         .Debug(.Status { sample, end, delay_ms }) => clanka.debug.status(mut t, sample, end, delay_ms)?
         .Hermes(.Restart) => clanka.hermes.run(mut t)?
@@ -295,6 +297,17 @@ priv fn run_lore(mut t: clanka.term.Term, command: Lore) -> bool needs { clanka.
     true
 }
 
+/// The command `args` runs, as the diagnostics log names it: `doctor.log`.
+fn named(args: Vec<str>) -> str {
+    if args.len() > 1 { if clanka.help.of("${args[0]} ${args[1]}") is .Some(_) { return "${args[0]}.${args[1]}" } }
+    first_word(args)
+}
+
+priv fn note(args: Vec<str>, began: u64, well: bool, kind: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    let ms = (std.sys.Clock.now() - began) / 1_000_000
+    provide { clanka.core.Now.Live } { clanka.config.log().write("command", "", [("name", .Word(named(args))), ("ms", .Count(ms)), ("found", .Yes(!well && kind.is_empty())), ("error", .Word(kind.clone()))]) }
+}
+
 priv fn first_word(args: Vec<str>) -> str { if args.is_empty() { "" } else { args[0].clone() } }
 
 /// The exit status a usage error has, as clap's.
@@ -322,15 +335,18 @@ pub fn main() -> u8 needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc
         u => return cli.report(move u)
     }
     t.setting = clanka.config.glyphs()
+    let began = std.sys.Clock.now()
     try {
         let well = provide { std.tasks.PoolTasks, clanka.core.Now.Live, clanka.core.Seeds.Live, clanka.core.Models.In(clanka.config.models()), clanka.core.Embedder.Local(clanka.config.embedding()) } { run(mut t, command)? }
         let summary = t.summary.clone()
         t.close(if well { "done" } else { "error" }, summary)
+        note(args, began, well, "")
         if well { 0 } else { 1 }
     } catch {
         e => {
             t.close("error", e.message)
             t.failure(e.message)
+            note(args, began, false, e.kind)
             1
         }
     }

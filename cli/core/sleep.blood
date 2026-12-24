@@ -32,7 +32,9 @@ priv struct Night { ran: bool, episode: Option<i64>, drifted: Vec<(i64, f64)> }
 
 /// Sleeps on the session. Slow, since it calls the model.
 pub fn Companion.sleep(mut c: Companion, session: i64) -> SleepReport needs { Llm, Embedder, Now, Seeds, std.sys.Fs } fails { Error } {
+    let began = Now.ms()
     let slept = try c.sleep_on(session)
+    c.note("night", [("name", .Word("sleep")), ("ms", since(began)), ("error", fault(slept))])
     match slept {
         .Ok(report) => report
         .Err(e) => {
@@ -53,7 +55,7 @@ priv fn Companion.sleep_on(mut c: Companion, session: i64) -> SleepReport needs 
     let offers = c.drift_offers(session, c.soul.traits.drift)?
     let night = Night { ran: false, episode: .None, drifted: [] }
     let rounds = c.night_pass(session, offers, mut night)?
-    let episode = night.episode ?? fail Error.Llm("sleep ended without an episode; the night waits for another try")
+    let episode = night.episode ?? fail Error.Unfinished { name: "no_episode", why: "sleep ended without an episode; the night waits for another try" }
     mark_consolidated(c.db, session)?
     SleepReport { episode, escalated, cooled, drifted: night.drifted, rounds }
 }
@@ -68,11 +70,11 @@ priv fn Companion.night_pass(c: Companion, session: i64, offers: Vec<Offer>, mut
     while true {
         let prompt = c.sleep_prompt(session, offers, room)?
         // A section that is refused stays as it was: not worth a round.
-        let tried = try tool_loop(system, prompt, clanka.core.sleep.tools(), clanka.core.sleep.MAX_ACTIONS, ["write_section"], { call => try c.run_sleep_tool(call, session, offers, mut night) })
+        let tried = try c.tool_loop(.Sleep, system, prompt, clanka.core.sleep.tools(), clanka.core.sleep.MAX_ACTIONS, ["write_section"], { call => try c.run_sleep_tool(call, session, offers, mut night) })
         match tried {
             .Ok(r) => return r.rounds
             .Err(e) => {
-                if !(e is .Llm(_)) || night.ran || room != c.session_tokens { fail e }
+                if !e.is_the_models() || night.ran || room != c.session_tokens { fail e }
                 room = room / 2
             }
         }

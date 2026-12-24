@@ -1,0 +1,156 @@
+namespace clanka.diagnostics
+
+// `clanka diagnostics`: what the log of cli/core/diagnostics.blood holds,
+// counted. A field is counted by what it holds, so one that another build
+// writes is counted too.
+
+/// What every line says beside its event. `pid` is in those of 0.15 and before.
+const EVERY_LINE: [str; 6] = ["at", "event", "host", "version", "companion", "pid"]
+
+/// The events of one kind.
+struct Tally {
+    count: u64 = 0
+    hosts: std.OrderedMap<str, u64> = std.OrderedMap.new<str, u64>()
+    numbers: std.OrderedMap<str, Vec<f64>> = std.OrderedMap.new<str, Vec<f64>>()
+    flags: std.OrderedMap<str, u64> = std.OrderedMap.new<str, u64>()
+    words: std.OrderedMap<str, std.OrderedMap<str, u64>> = std.OrderedMap.new<str, std.OrderedMap<str, u64>>()
+}
+
+struct Report {
+    events: u64 = 0
+    /// Those that hold an `error`.
+    failed: u64 = 0
+    /// Lines that are no event: a write cut off, or a file edited by hand.
+    unreadable: u64 = 0
+    first: i64 = 0
+    last: i64 = 0
+    companions: std.Set<str> = Set.new<str>()
+    /// `<host> <version>` of every build that wrote one.
+    builds: std.Set<str> = Set.new<str>()
+    kinds: std.OrderedMap<str, Tally> = std.OrderedMap.new<str, Tally>()
+}
+
+priv fn bump(mut all: std.OrderedMap<str, u64>, key: str, by: u64) { all.insert(key.clone(), (all.get_cloned(key) ?? 0) + by) }
+
+priv fn Tally.add(mut t: Tally, field: str, value: std.json.Value) {
+    if value.as_bool() is .Some(yes) { return bump(mut t.flags, field, if yes { 1 } else { 0 }) }
+    if value.as_f64() is .Some(n) {
+        // Taken out and put back: a copy for every event is slow on a full log.
+        let all = t.numbers.remove(field) ?? []
+        all.push(n)
+        return t.numbers.insert(field.clone(), all)
+    }
+    if value.as_str() is .Some(word) {
+        let all = t.words.remove(field) ?? std.OrderedMap.new<str, u64>()
+        bump(mut all, word, 1)
+        return t.words.insert(field.clone(), all)
+    }
+    for item in clanka.core.json.items(value) { t.add(field, item) }
+}
+
+priv fn word(event: std.json.Value, key: str) -> str { (event.get(key) ?? std.json.Value.Null).as_str() ?? "" }
+
+priv fn Report.take(mut r: Report, line: str, since: i64) {
+    let event = std.json.Value.parse(line) ?? std.json.Value.Null
+    let at = (event.get("at") ?? std.json.Value.Null).as_i64()
+    let kind = word(event, "event")
+    let .Some(when) = at else { return r.unreadable += 1 }
+    if kind.is_empty() { return r.unreadable += 1 }
+    if when < since { return }
+    r.first = if r.events == 0 { when } else { std.num.min(r.first, when) }
+    r.last = std.num.max(r.last, when)
+    r.events += 1
+    if !word(event, "error").is_empty() { r.failed += 1 }
+    if !word(event, "companion").is_empty() { let _ = r.companions.insert(word(event, "companion")) }
+    let _ = r.builds.insert("${word(event, "host")} ${word(event, "version")}")
+    // Each pass, chore, tool and command on its own.
+    let split = if word(event, "name").is_empty() { "pass" } else { "name" }
+    let name = if word(event, split).is_empty() { kind } else { "$kind.${word(event, split)}" }
+    let tally = r.kinds.remove(name) ?? Tally {}
+    tally.count += 1
+    bump(mut tally.hosts, word(event, "host"), 1)
+    for (field, value) in clanka.core.json.fields(event) { if !EVERY_LINE.any({ f => f == field }) && field != split { tally.add(field, value) } }
+    r.kinds.insert(name, tally)
+}
+
+/// `1 event`, `2 events`.
+priv fn many(n: u64, what: str) -> str { "$n $what${if n == 1 { "" } else { "s" }}" }
+
+/// The events in the log at `file`, and in the full one before it, from `since`
+/// on.
+fn read(file: str, since: i64) -> Report needs { std.sys.Fs } fails { clanka.Failed } {
+    let r = Report {}
+    for path in [clanka.core.full_log(file), file.clone()] {
+        let text = try { std.text.from_utf8_lossy(std.sys.Fs.read(path)?) } catch {
+            e => if e.kind is .NotFound { continue } else { fail clanka.failed("reading $path: ${e.kind.message()}") }
+        }
+        for line in text.split("\n") { if !clanka.core.text.is_blank(line) { r.take(line, since) } }
+    }
+    r
+}
+
+/// The smallest of the sorted `values` that `percent` in 100 are at or below.
+priv fn at(values: Vec<f64>, percent: u64) -> str { clanka.core.text.number(values[std.num.max((values.len() * percent + 99) / 100, 1) - 1]) }
+
+/// `word 3, other 1`, the most frequent first.
+priv fn counted(all: std.OrderedMap<str, u64>) -> str {
+    let keys = [(key.clone(), all.get_cloned(key) ?? 0) for key in all.keys()]
+    keys.sort_by({ a, b => if a.1 == b.1 { a.0.cmp(b.0) } else { b.1.cmp(a.1) } })
+    std.text.join(["$key $n" for (key, n) in keys], ", ")
+}
+
+priv fn sorted(keys: Vec<str>) -> Vec<str> {
+    let out = keys.clone()
+    out.sort()
+    out
+}
+
+priv fn Tally.lines(t: Tally) -> Vec<str> {
+    let rows: Vec<(str, str)> = []
+    // What went wrong first.
+    if t.words.get_cloned("error") is .Some(errors) { rows.push(("error", counted(errors))) }
+    for field in sorted(t.words.keys()) { if field != "error" { rows.push((field.clone(), counted(t.words.get_cloned(field) ?? std.OrderedMap.new<str, u64>()))) } }
+    // What was never so, or always 0, is left out.
+    for field in sorted(t.flags.keys()) {
+        let yes = t.flags.get_cloned(field) ?? 0
+        if yes > 0 { rows.push((field.clone(), "$yes of ${t.count}")) }
+    }
+    for field in sorted(t.numbers.keys()) {
+        let values = t.numbers.get_cloned(field) ?? []
+        values.sort_by({ a, b => if a < b { std.Ordering.Less } else if a > b { std.Ordering.Greater } else { std.Ordering.Equal } })
+        if values[values.len() - 1] == 0.0 { continue }
+        rows.push((field.clone(), "p50 ${at(values, 50)}, p95 ${at(values, 95)}, max ${at(values, 100)}"))
+    }
+    let width: u64 = 0
+    for (field, _) in rows { width = std.num.max(width, field.len()) }
+    ["  $field${" ".repeat(width - field.len())}  $said" for (field, said) in rows]
+}
+
+fn Report.lines(r: Report) -> Vec<str> {
+    let out: Vec<str> = []
+    if r.events == 0 {
+        out.push("No events.")
+    } else {
+        out.push("${many(r.events, "event")} from ${clanka.when.date(r.first)} to ${clanka.when.date(r.last)}, ${r.failed} failed, ${many(r.companions.len(), "companion")}.")
+        out.push("Builds: ${std.text.join(sorted([b.clone() for b in r.builds.items_view()]), ", ")}.")
+    }
+    if r.unreadable > 0 { out.push("${many(r.unreadable, "line")} could not be read.") }
+    for kind in sorted(r.kinds.keys()) {
+        let tally = r.kinds.get_cloned(kind) ?? Tally {}
+        out.push("")
+        out.push("$kind: ${tally.count} (${counted(tally.hosts)})")
+        for line in tally.lines() { out.push(line.clone()) }
+    }
+    out
+}
+
+/// `clanka diagnostics`.
+pub fn run(mut t: clanka.term.Term, since: Option<str>) needs { clanka.term.Machine } fails { clanka.Failed } {
+    let config = try { clanka.config.load()? } catch { e => fail clanka.failed(e.message) }
+    let from = if since is .Some(when) { clanka.since(when)? } else { std.i64.MIN }
+    let file = clanka.config.log_file()
+    let report = read(file, from)?
+    t.print("Diagnostics are ${if config.log().file is .Some(_) { "on" } else { "off: `[diagnostics] enabled` is false in ${clanka.config.file()}" }}.")
+    t.print("Log: $file")
+    for line in report.lines() { t.print(line) }
+}

@@ -1,0 +1,96 @@
+namespace clanka.core
+
+/// A handle that notes what it does in `dir`.
+priv fn noting(dir: str) -> Companion needs { Embedder, Now, std.sys.Fs, std.sys.Clock } fails { Error } {
+    let c = begun(dir)?
+    c.log = Log { file: .Some("$dir/log.jsonl"), by: "chat" }
+    c
+}
+
+/// The noted events called `event`, without what every line says.
+priv fn noted(dir: str, event: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out: Vec<str> = []
+    for line in std.sys.Fs.read_text("$dir/log.jsonl")?.lines() {
+        if !line.contains("\"event\":\"$event\",\"host\":\"chat\",\"version\":\"${clanka.VERSION}\",\"companion\":\"27d68623\"") { continue }
+        out.push(line[(line.find("\"27d68623\"") ?? 0) + 11..line.len() - 1].clone())
+    }
+    out
+}
+
+test "the log says how a chat went and nothing that was said in it" {
+    provide { std.sys.Host, Embedder.Keywords, Now.Ticks, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = noting(dir)?
+            defer Companion.close(move c)
+            let _ = c.begin_turn("Mirela left me in Tallinn")? is .Open(_)
+            // The reply to that one never came.
+            let .Open(t) = c.begin_turn("zz are you there, wrenlike one?")? else { return }
+            let reply = c.end_turn(t, "I'm here \u{2014} breathe. That's not weakness. That's grief.")?
+            Desk.put([round([
+                ("remember", r#"{"type":"relationship","level":"normal","interpretation":"Mirela left them in Tallinn","facts":{"city":"Oslo"}}"#),
+                ("close_thread", r#"{"memory_id":9}"#),
+                ("call mirela", r#"{}"#),
+                ("mirela", r#"{}"#),
+            ])])
+            let _ = c.reflect(t.user_turn, reply)?
+
+            let begun = noted(dir, "turn_begin")?
+            assert begun.len() == 2 && begun[0].contains("\"outcome\":\"open\",\"unanswered\":false,\"marks\":[],\"message_tokens\":9,")
+            assert begun[1].contains("\"unanswered\":true,\"marks\":[\"goodnight\"],")
+            let ended = noted(dir, "turn_end")?
+            assert ended.len() == 1 && ended[0].ends_with("\"reply_tokens\":18,\"dashes\":true,\"tics\":[\"negation\"],\"recalled\":0")
+            let passes = noted(dir, "memory_pass")?
+            assert passes.len() == 1 && passes[0].starts_with("\"name\":\"reflect\",") && passes[0].contains("\"rounds\":2,")
+            // It named a tool of its own after someone: not even that is kept.
+            assert passes[0].ends_with("\"ok\":1,\"refused\":[\"close_thread/not_found\",\"unknown/invalid\",\"unknown/invalid\"],\"left_out\":1")
+            let all = std.text.ascii_lower_str(std.sys.Fs.read_text("$dir/log.jsonl")?)
+            for said in ["mirela", "tallinn", "oslo", "wrenlike", "grief", "breathe", "nova", std.text.ascii_lower_str(dir)] { assert !all.contains(said) }
+            assert (std.sys.Fs.stat("$dir/log.jsonl")?.mode.to_u32() & 0o777) == 0o600
+        }?
+    }
+}
+
+test "a night that is lost says why" {
+    provide { std.sys.Host, Embedder.Keywords, Now.Ticks, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = noting(dir)?
+            defer Companion.close(move c)
+            let s = c.open_session()?
+            let _ = c.record_turn(s, .User, "hello")?
+            // Cut off twice, silent, then the provider is down.
+            Desk.put([Response { cut: true }, Response { cut: true }])
+            assert (try c.sleep(s)) is .Err(.Unfinished { .. }) && (try c.sleep(s)) is .Err(.Unfinished { .. })
+            Desk.set_trouble(.Down)
+            assert (try c.sleep(s)) is .Err(.Llm(_))
+            let why = [line[(line.find("\"error\":") ?? line.len())..].clone() for line in noted(dir, "night")?]
+            assert why == ["\"error\":\"cut_off\"", "\"error\":\"no_episode\"", "\"error\":\"llm\""]
+            // It was tried again with half the night, both times it was cut off or down.
+            assert noted(dir, "memory_pass")?.len() == 5
+            Desk.set_trouble(.Nothing)
+            let (dream, _) = c.start_dream()?
+            assert (try c.wake(dream)) is .Err(.Unfinished { .. })
+            let woken = noted(dir, "night")?[3].clone()
+            assert woken.starts_with("\"name\":\"wake\",") && woken.ends_with("\"error\":\"no_mood\"")
+        }?
+    }
+}
+
+test "a full log is moved aside, and what could not be a word of clanka's stays out" {
+    provide { std.sys.Host, Now.Ticks } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let file = "$dir/log.jsonl"
+            let log = Log { file: .Some(file.clone()) }
+            let full = std.bytes.of_str("x".repeat(MOST_BYTES))
+            std.sys.Fs.write(file, full)?
+            log.write("a", "", [])
+            log.write("b", "", [("error", .Word("")), ("said", .Word("My dad died")), ("all", .Words(["Mirela", "m".repeat(WORD_BYTES + 1), "m-1"])), ("name", .Word("doctor.end-session"))])
+            assert std.sys.Fs.stat(full_log(file))?.len > MOST_BYTES && full_log(file) == "$dir/log.1.jsonl"
+            assert std.sys.Fs.read_text(file)? == "{\"at\":1700000001000,\"event\":\"b\",\"host\":\"cli\",\"version\":\"${clanka.VERSION}\",\"said\":\"unknown\",\"all\":[\"unknown\",\"unknown\",\"m-1\"],\"name\":\"doctor.end-session\"}\n"
+            // Off, and with nowhere to write: neither is anyone's trouble.
+            Log {}.write("c", "", [])
+            Log { file: .Some("$dir/gone/log.jsonl") }.write("c", "", [])
+            assert std.sys.Fs.list(dir)?.len() == 2
+            assert Error.kind(.Rule { name: "lore_private", why: "Mirela is private" }) == "lore_private"
+        }?
+    }
+}

@@ -59,6 +59,10 @@ test "each line is answered once, by the ID it had, and stdout holds nothing els
             assert !(std.sys.Fs.exists("$dir/data/$NOVA.db") ?? true)
             assert served(dir, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"overview\",\"params\":{\"companion\":\"nobody\"}}")?[0].contains("\"code\":-32602")
             assert ask(dir, "soul.sing", "")?.contains("\"code\":-32601,\"message\":\"no method \\\"soul.sing\\\"\"")
+            // The log has the requests that failed, and none that was answered.
+            let log = std.sys.Fs.read_text("$dir/data/diagnostics.jsonl")?.lines()
+            assert log.len() == 3 && log.all({ l => l.contains("\"event\":\"request\",\"host\":\"rpc\"") })
+            for (i, why) in [(0u64, "not_found"), (1, "invalid_params"), (2, "no_method")] { assert log[i].ends_with("\"error\":\"$why\"}") }
         }?
     }
 }
@@ -473,6 +477,9 @@ test "a cancelled request changes nothing, and a rebuild stops partway with the 
                 App.cancel("5")
                 for method in ["doctor.freeze", "doctor.snapshot", "doctor.reembed"] { assert code_of(dir, method, "") == CANCELLED }
             }
+            // Stopped on purpose, which is no failure to log.
+            let _ = provide { App.Late(0) } { served(dir, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"doctor.freeze\",\"params\":{\"companion\":\"$NOVA\"}}\n")? }
+            assert !(std.sys.Fs.exists("$dir/data/diagnostics.jsonl") ?? true)
             assert !c.is_frozen()? && ask(dir, "doctor.snapshots", "")? == "[]"
             // A cancel for a request that is over is not kept for the next.
             App.cancel("5")
@@ -532,7 +539,7 @@ const LATER: [(str, u64); 3] = [("upgrade", 4), ("hermes profile", 5), ("hermes 
 
 /// The commands that stay in the terminal, with everything under them.
 /// `doctor delete-all` is too easy to do by accident from a window.
-const CLI_ONLY: [str; 6] = ["chat", "mcp", "debug", "rpc", "host", "doctor delete-all"]
+const CLI_ONLY: [str; 7] = ["chat", "mcp", "debug", "rpc", "host", "diagnostics", "doctor delete-all"]
 
 /// The commands the help of `command` lists, as they are typed.
 priv fn listed(command: str) -> Vec<str> {

@@ -157,13 +157,24 @@ pub fn tools() -> str {
 
 /// Where the companion is that `r` opens, refused like a turn when it can't be
 /// talked with as things are.
-priv fn placed(r: Asked) -> clanka.Place needs { std.sys.Env, std.sys.Fs } fails { Refusal } {
+priv fn placed(r: Asked) -> clanka.Place needs { clanka.core.Now, std.sys.Env, std.sys.Fs } fails { Refusal } {
     let of = r.of<Opening>()?
     let config = try { clanka.config.load()? } catch { e => fail unset(e) }
-    let soul = try { clanka.core.soul.load(of.soul)? } catch { e => fail refusal(e) }
+    let log = config.log()
+    log.by = "host"
+    let soul = try { clanka.core.soul.load(of.soul)? } catch {
+        e => {
+            log.write("open", "", [("error", .Word(e.kind()))])
+            fail refusal(e)
+        }
+    }
     // The file's own settings are at fault unless the host gave worse.
     let place = try { clanka.place(config, of.soul, soul.traits.name, of.memory_tokens, of.session_tokens)? } catch { e => fail Refusal { message: e.message, kind: "config_invalid" } }
-    if !clanka.config.embedded(config.embedding) { fail Refusal { message: clanka.chat.NO_EMBEDDING.clone() } }
+    place.log = log
+    if !clanka.config.embedded(config.embedding) {
+        place.log.write("open", soul.traits.id, [("error", .Word("embedder"))])
+        fail Refusal { message: clanka.chat.NO_EMBEDDING.clone() }
+    }
     place
 }
 
@@ -195,10 +206,7 @@ priv fn attended(chat: std.sync.Channel<Asked>, writer: std.sync.Channel<Asked>)
             .Ok(c) => {
                 defer clanka.core.Companion.close(move c)
                 // The model's files are read now, not on the first message.
-                let ready = try {
-                    c.talkable()?
-                    let _ = clanka.core.Embedder.embed(place.name)?
-                }
+                let ready = try clanka.ready(c)
                 if ready is .Err(e) {
                     r.answer(.Err(refusal(e)))
                     continue
@@ -225,12 +233,28 @@ priv fn converse(mut c: clanka.core.Companion, chat: std.sync.Channel<Asked>) ne
 }
 
 priv fn answer(mut c: clanka.core.Companion, mut waiting: Option<clanka.core.OpenTurn>, r: Asked) -> str needs { Chatting, std.sys.Env } fails { Refusal } {
-    try { answered(mut c, mut waiting, r)? } catch {
-        Refusal { code, message, kind } => fail Refusal { code, message, kind }
-        clanka.Failed { message, .. } => fail Refusal { message }
-        e => fail refusal(e)
+    let began = clanka.core.Now.ms()
+    let went = ""
+    let got: Result<str, Refusal> = try { .Ok(answered(mut c, mut waiting, r)?) } catch {
+        Refusal { code, message, kind } => {
+            went = "invalid"
+            .Err(Refusal { code, message, kind })
+        }
+        clanka.Failed { message, kind, .. } => {
+            went = kind
+            .Err(Refusal { message })
+        }
+        e => {
+            went = e.kind()
+            .Err(refusal(e))
+        }
     }
+    if is_tool(r.method) { c.note("tool", [("name", .Word(r.method.clone())), ("ms", clanka.core.since(began)), ("error", .Word(went))]) }
+    got?
 }
+
+/// What the host's model calls, rather than the host itself.
+priv fn is_tool(method: str) -> bool { method == "recall" || method == "read_lore" || method == "wake_up" || method == "ooc_tool" }
 
 priv fn answered(mut c: clanka.core.Companion, mut waiting: Option<clanka.core.OpenTurn>, r: Asked) -> str needs { Chatting, std.sys.Env } fails { Refusal, clanka.Failed, clanka.core.Error } {
     match r.method {

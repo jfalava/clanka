@@ -100,13 +100,15 @@ test "a night with no episode waits for another pass, and nothing drifts twice i
             assert done.len() == 1 && done[0] is .Slept(r) && r.drifted.is_empty()
             assert c.unconsolidated()?.is_empty() && c.memory(id)?.interpretation == "Laura likes some music"
 
-            // Three passes the model failed, and the night is left.
+            // Three passes the model failed, one way or another, and the night
+            // is left.
             let lost = c.open_session()?
             Desk.set_trouble(.Down)
-            for _ in 0u64..3 {
-                assert !sleepless(mut c, lost).is_empty()
-            }
-            assert c.unconsolidated()?.is_empty()
+            assert !sleepless(mut c, lost).is_empty()
+            Desk.set_trouble(.Nothing)
+            Desk.put([Response { cut: true }, Response { cut: true }])
+            assert sleepless(mut c, lost).contains("cut off") && c.unconsolidated()? == [lost]
+            assert sleepless(mut c, lost).contains("without an episode") && c.unconsolidated()?.is_empty()
         }?
     }
 }

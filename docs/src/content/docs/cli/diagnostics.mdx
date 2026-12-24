@@ -1,0 +1,126 @@
+---
+title: diagnostics
+description: Count what clanka did on this machine, how long it took and what failed.
+---
+
+```sh
+clanka diagnostics [--since <when>]
+```
+
+clanka notes what it does in a local file, the diagnostics log, one line of
+JSON per event. `clanka diagnostics` counts what is in it, so a problem in real
+use shows up afterwards: a night that was lost, a reply that was cut off, a
+write the model keeps having refused, a turn that takes seconds to begin.
+
+```sh
+clanka diagnostics --since 2d
+```
+
+```text
+Diagnostics are on.
+Log: /home/you/.local/share/clanka/diagnostics.jsonl
+214 events from 2026-12-23 to 2026-12-24, 3 failed, 1 companion.
+Builds: cli 0.16.1, host 0.16.1.
+
+memory_pass.reflect: 41 (host 41)
+  error          llm 1
+  refused        remember/duplicate 4, close_thread/not_found 1
+  ms             p50 2100, p95 6400, max 9800
+  ok             p50 1, p95 3, max 4
+  prompt_tokens  p50 2380, p95 3105, max 3410
+  rounds         p50 1, p95 2, max 3
+
+night.sleep: 3 (host 3)
+  error  cut_off 1
+  ms     p50 14200, p95 31800, max 31800
+```
+
+## What is kept
+
+An event holds numbers, yes or no, and words clanka spells out itself, such as
+the kind of an error or the name of a tool. Every line also says when it was,
+the build, the front end (`cli`, `chat`, `mcp`, `rpc`, or `host` for a program
+such as Hermes) and the last eight characters of the companion's ID.
+
+An event never holds what was said, a memory, a soul, a path or the text of an
+error. A provider's error can quote the prompt, so only its kind is kept, and a
+tool name the model made up is kept as `unknown`.
+
+Nothing sends the log anywhere. It stays on this machine, and only you can
+read it.
+
+| Event           | When                                              | What it says                                                                                                                                                                                                              |
+| --------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open`          | A companion didn't open, or opened with no memory | The `error`, or `created` for a new database.                                                                                                                                                                             |
+| `turn_begin`    | A message was recorded and recalled on            | Its `outcome` (`open`, `frozen`, `doctor`, `ooc`, `ooc_elsewhere` or `spent`), the `marks` it used, the size of the message, the context and the conversation, and `unanswered` when the message before it got no reply.  |
+| `reply`         | The model wrote a reply in `clanka chat`          | How long it took, and the `error` when there was none: `empty`, `cut_off` or `llm`.                                                                                                                                       |
+| `turn_end`      | A reply was recorded                              | Its size, its [prose tics](/cli/tics/) by kind, whether it had em `dashes` to take out, and the memories `recalled`.                                                                                                      |
+| `tool`          | The model called a tool while it replied          | Which one, such as `recall`, `read_lore` or `wake_up`.                                                                                                                                                                    |
+| `memory_pass`   | The model went over memory                        | For what: `reflect`, `catch_up` for an exchange whose own reflection failed, `goodnight`, `sleep`, `wake`, `reinterpret` or `digest`. The calls that ran (`ok`), each `refused` one as `tool/kind`, and facts `left_out`. |
+| `night`         | A night was slept on, or a dream woken from       | How long it took, and the `error` when it was not. That night waits for another try.                                                                                                                                      |
+| `dream_dropped` | A dream ended without waking                      | Whether it was `lost`: the program that was dreaming it had gone.                                                                                                                                                         |
+| `chore`         | [`clanka tidy`](/cli/tidy/) ran a chore           | Which one, whether it `failed`, and how much was `done`: memories, nights, lines or bytes given back.                                                                                                                     |
+| `command`       | A `clanka` command ended                          | Its name, how long it took, and `found` when it worked and found something wrong.                                                                                                                                         |
+| `request`       | A request of the clanka app failed                | Its method and the `error`.                                                                                                                                                                                               |
+
+Sizes are in estimated tokens, as in [`[memory]`](/configuration/#memory).
+
+Some errors say more than their name:
+
+- `cut_off` is a reply that ran into the token limit. In a `memory_pass`,
+  nothing of it was kept.
+- `no_episode` and `no_mood` are a night or a dream the model went over
+  without writing what one must leave.
+- `persona_unresolved` is a soul.md that changed since its memories were
+  written. [`clanka soul`](/cli/soul/) settles it.
+- `embedder` is an embedding model that isn't there or can't be read.
+  [`clanka embedding`](/cli/embedding/) downloads it.
+- `database_gone` is a database that was deleted or replaced while a program
+  had it open. An `open` with `created` for a companion that had events before
+  is the empty database that took its place.
+
+A program that replies with its own model, such as Hermes, doesn't tell clanka
+how that went, so it has no `reply` events: look at `unanswered`. Its memory
+model's failures are all `llm`, since it doesn't say when a reply was cut off.
+
+## The report
+
+Under each kind of event, the errors come first. Then:
+
+- A word has how often it came up.
+- A yes or no has how often it was yes.
+- A number has its median (`p50`), the value 95 in 100 are at or below (`p95`)
+  and its largest. `ms` is how long the event took.
+
+A number that was always 0, or a yes that never was, is left out.
+
+`Builds` lists the builds each front end ran. Two for one front end, or a
+`host` that differs from `cli`, can be a program that has not restarted since
+an [upgrade](/cli/upgrade/).
+
+## Flags
+
+### `--since <when>`
+
+Only count events from then on: how long ago (`45m`, `6h`, `2d`), or a time in
+UTC (`2026-03-09` or `2026-03-09T14:30:05`).
+
+- Default: every event in the log
+
+## The log
+
+The log is `diagnostics.jsonl` in the
+[data directory](/configuration/#files). Read it with any tool that reads JSON
+lines:
+
+```sh
+grep '"error"' ~/.local/share/clanka/diagnostics.jsonl
+```
+
+At 8 MB it starts over, and the full one is kept beside it as
+`diagnostics.1.jsonl` until the next one is full. The report reads both.
+Deleting the files clears the log.
+
+[`[diagnostics] enabled = false`](/configuration/#diagnostics) stops clanka
+from writing it. clanka also writes none while config.toml doesn't load, since
+that file may be what turns it off.
