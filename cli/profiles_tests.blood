@@ -45,10 +45,11 @@ priv fn plain() -> clanka.term.Term {
     clanka.term.Term { out: paint, err: paint, setting: "ascii", reports: false }
 }
 
+priv fn vars(dir: str) -> std.sys.EnvMap { std.sys.EnvMap.from([("HOME", dir.clone()), ("PATH", "$dir/bin"), ("HERMES_HOME", "$dir/hermes/profiles/nova")]) ?? std.sys.EnvMap.empty() }
+
 /// `clanka hermes profile` there, or `refresh` with no name: why it failed.
 priv fn why(dir: str, name: str, runs: Runs, restart: bool) -> str needs { std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.sys.ProcSys, std.tasks.Tasks } {
-    let vars = std.sys.EnvMap.from([("HOME", dir.clone()), ("PATH", "$dir/bin"), ("HERMES_HOME", "$dir/hermes/profiles/nova")]) ?? std.sys.EnvMap.empty()
-    provide { std.sys.Env.Fixed(vars) } {
+    provide { std.sys.Env.Fixed(vars(dir)) } {
         let t = plain()
         try {
             if name.is_empty() { refresh(mut t, restart)? } else { make(mut t, name, "$dir/soul.md", runs)? }
@@ -131,10 +132,13 @@ test "the memory is written at the replies' effort unless it has one, and a flag
                 if !replies.is_empty() { settings.push((EFFORT.clone(), replies.clone())) }
                 if !memory.is_empty() { settings.push((MEMORY_EFFORT.clone(), memory.clone())) }
                 settled(dir, "nova", settings)?
-                assert why(dir, "nova", Runs {}, false) == ""
-                assert "$replies $memory ${clanka.core.text.trim(text("$nova/$MEMORY_EFFORT"))}" == "$replies $memory $then"
+                // This step alone: setting a whole profile up starts hermes 40 times.
+                provide { std.sys.Env.Fixed(vars(dir)), clanka.chat.Screen.Terminal(plain()) } { Work { hermes: clanka.hermes.here(), name: "nova" }.memory_follows_replies()? }
+                assert "$replies $memory ${text("$nova/$MEMORY_EFFORT").strip_suffix("\n") ?? ""}" == "$replies $memory $then"
                 assert clanka.core.text.trim(text("$nova/$EFFORT")) == replies
             }
+            settled(dir, "iris", [(EFFORT.clone(), "\"high\"")])?
+            assert why(dir, "iris", Runs {}, false) == "" && text("$dir/hermes/profiles/iris/$MEMORY_EFFORT") == "high\n"
             settled(dir, "eva", [("model.provider", "\"custom\""), ("model.base_url", "\"http://proxy\""), ("model.default", "\"m.1\""), (EFFORT_BY_MODEL.clone(), "{\"m.1\": \"low\"}")])?
             assert why(dir, "eva", Runs { provider: .Some("Custom"), effort: .Some(.Max) }, false) == ""
             let warned = std.sys.Stdio.Capture.stderr_text()?
