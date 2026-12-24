@@ -6,7 +6,7 @@
 # compatibility before 1.0, so another may not build this. Building needs
 # Clang 16 or newer; on a Mac, macOS 15 and the Xcode Command Line Tools.
 set -eu
-version=0.0.21
+version=0.0.22
 blood=$HOME/.blood/toolchains/v$version/blood
 if [ ! -x "$blood" ]; then
   installer=$(mktemp)
