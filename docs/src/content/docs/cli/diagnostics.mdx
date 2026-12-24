@@ -138,7 +138,11 @@ url = "https://diagnostics.example.com/v1/events"
 ```
 
 Sending is off until you set this. The endpoint is yours, or one that someone
-you trust runs for you: clanka has none of its own. With it set, clanka also
+you trust runs for you. clanka's repository has one to deploy
+([`ingest/`](https://github.com/jfalava/clanka/tree/main/ingest), with
+[how to](https://github.com/jfalava/clanka/blob/main/iac/README.md#deploying-your-own)):
+a Cloudflare Worker that asks for a token, takes nothing but events and keeps
+them for 90 days. With `url` set, clanka also
 sends at the end of each conversation: when `clanka chat` or `clanka mcp`
 exits, and after a companion on Hermes sleeps. That takes four seconds at
 most, and never fails the conversation.

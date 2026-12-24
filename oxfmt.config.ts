@@ -41,6 +41,7 @@ export default defineConfig({
   ignorePatterns: [
     "docs/**",
     "iac/**",
+    "ingest/**",
     "crates/**",
     ".cargo/**",
     "Cargo.toml",

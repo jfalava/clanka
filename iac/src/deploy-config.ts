@@ -1,7 +1,8 @@
-// What a deployment of this stack is: the names of its Workers and its
-// hostname. Everything lives in the deploying account, so a clone in another
+// What a deployment of this stack is: the names of its Workers and database, and
+// its hostname. Everything lives in the deploying account, so a clone in another
 // account deploys its own copy; a second deployment in the same account needs a
-// `name` of its own, or it takes over the first one's Workers.
+// `name` of its own, or it takes over the first one's Workers
+// and database.
 //
 // CLANKA_DEPLOY_CONFIG holds the config itself (JSON, starting with `{`) or
 // names its file; unset, the file is clanka.deploy.json in the directory
@@ -16,7 +17,7 @@ import { resolve } from "node:path";
 import { Schema } from "effect";
 
 const DeployFile = Schema.Struct({
-  /** What every Worker is named after: `<name>-router` and so on. */
+  /** What every Worker and the database are named after: `<name>-router` and so on. */
   name: Schema.optional(Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9-]{0,30}$/))),
   /** The router's hostname, in a zone of the account. None: its workers.dev URL. */
   domain: Schema.optional(Schema.String.check(Schema.isMinLength(1))),
