@@ -44,6 +44,8 @@ pub fn of(command: str) -> Option<str> {
         "eval" => .Some(EVAL)
         "embedding" => .Some(EMBEDDING)
         "hermes" => .Some(HERMES)
+        "hermes profile" => .Some(HERMES_PROFILE)
+        "hermes refresh" => .Some(HERMES_REFRESH)
         "hermes restart" => .Some(HERMES_RESTART)
         "lore" => .Some(LORE)
         "lore new" => .Some(LORE_NEW)
@@ -864,6 +866,66 @@ Example:
   clanka hermes profile nova ~/.config/clanka/souls/<id>.md
   hermes -p nova chat
   clanka hermes refresh"##
+
+const HERMES_PROFILE: str = r##"Make a Hermes profile that is one companion and nothing else.
+
+clanka's tools are the only toolset on every platform, listed directly rather than behind Hermes's tool-search bridge; Hermes's own memory, user profile, coding brief, toolchain probe and agent-style guidance are off; the terminal and Telegram notes are a line each; clanka may send messages, so /sleep can say goodnight for the user; photos go to the model as images (`model.supports_vision`), not as a note to look at them with a tool the profile doesn't have; and SOUL.md is the persona. Each turn then carries the persona and the conversation instead of Hermes's whole toolbox: on Haiku the system prompt and tools went from about 19k tokens on a stock profile to about 1.2k. The root's own `providers:`, model aliases, reasoning overrides and `model_overrides` are copied in, as is `auxiliary.title_generation.model_upgrade_enabled` when the root has it off, and the keys those providers read are copied from ~/.hermes/.env into the profile's, since a profile loads only its own .env. Run it again after editing the persona to refresh SOUL.md; a toolset you added next to clanka on a platform (`hermes -p <profile> config set platform_toolsets.telegram '[clanka, image_gen]'`) is kept. A gateway already serving the profile re-reads its config on its own.
+
+A new profile runs on the root's model. --provider, --model and --effort put this companion on its own, for its replies and its memory alike. Hermes passes a plugin's model call none of the profile's effort, so --effort also sets it for the plugin's memory task (`auxiliary.clanka_memory.reasoning_effort`). Without the flags the profile keeps what it has, so running the command again never moves it; only a memory task with no effort takes the one the replies have.
+
+Usage: clanka hermes profile [OPTIONS] <PROFILE> <SOUL>
+
+Arguments:
+  <PROFILE>
+          The Hermes profile to make or refresh (lower case, one word)
+
+  <SOUL>
+          The companion's soul.md, as printed by `clanka init`
+
+Options:
+      --model <MODEL>
+          The model this companion runs on, as its provider names it; the one the profile has when unset
+
+      --provider <PROVIDER>
+          The Hermes provider that model is asked at (`model.provider`), when it is not the profile's
+
+      --effort <EFFORT>
+          How hard the model thinks, before a reply (`agent.reasoning_effort`) and when it writes memory; the profile's when unset. A model takes the levels it knows
+
+          Possible values:
+          - none:    No thinking, on a model that can go without
+          - minimal
+          - low
+          - medium
+          - high
+          - xhigh
+          - max
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Example:
+  clanka hermes profile nova ~/.config/clanka/souls/<id>.md
+  clanka hermes profile nova ~/.config/clanka/souls/<id>.md \
+      --provider anthropic --model claude-haiku-5-5 --effort low
+  hermes -p nova chat"##
+
+const HERMES_REFRESH: str = r##"Bring every profile clanka made up to the installed plugin, then restart the gateway.
+
+hermes/install.sh (hermes\install.ps1 on Windows) and `clanka upgrade` replace the plugin under plugins/clanka in Hermes's root and run this, because each profile runs a copy of its own and a running gateway keeps the build it loaded. A profile with a soul in its clanka settings gets what `clanka hermes profile` does with that soul, on the model and the effort it has, and its memory task takes the replies' effort when it has none of its own; any other profile is left alone, and one that is Nightshade, the soul-writing agent clanka no longer makes, is named with how to delete it. A profile that fails is named, the rest are still done, and the command fails. The restart is `systemctl --user restart` of the running hermes-gateway and hermes-serve units where systemd runs them, which interrupts live sessions without asking, and `hermes gateway restart` otherwise, which asks first.
+
+Usage: clanka hermes refresh [OPTIONS]
+
+Options:
+      --no-restart
+          Leave the gateway running the build it loaded
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Example:
+  clanka hermes refresh
+  clanka hermes refresh --no-restart"##
 
 const HERMES_RESTART: str = r##"Restart the Hermes gateway, so it opens every companion again as it is on disk.
 

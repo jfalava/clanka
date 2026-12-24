@@ -1,5 +1,5 @@
 //! The little the engine reads of this machine: which symbols config.toml asks
-//! for, a file's checksum, and the efforts a model takes.
+//! for, and a file's checksum.
 
 use crate::ui::GlyphSetting;
 use anyhow::{Context, Result};
@@ -38,35 +38,6 @@ fn config_file() -> Option<PathBuf> {
             .to_owned(),
     };
     Some(config.join("config.toml"))
-}
-
-/// How hard a model thinks before it answers: the levels of the
-/// OpenAI-compatible `reasoning_effort`, which are Hermes's too. A model takes
-/// the ones it knows; which those are is between it and its endpoint.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum Effort {
-    /// No thinking, on a model that can go without.
-    None,
-    Minimal,
-    Low,
-    Medium,
-    High,
-    Xhigh,
-    Max,
-}
-
-impl Effort {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::Minimal => "minimal",
-            Self::Low => "low",
-            Self::Medium => "medium",
-            Self::High => "high",
-            Self::Xhigh => "xhigh",
-            Self::Max => "max",
-        }
-    }
 }
 
 /// The SHA-256 of a file's contents, as lowercase hex.

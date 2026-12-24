@@ -11,7 +11,7 @@ Documentation: <https://clanka.jfa.dev>
 | Path                 | What it is                                                                                                         |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `cli`                | The `clanka` command, in Blood: set up companions, move and repair them, and chat, on its own memory engine.       |
-| `crates/cli`         | `clanka-engine`, in Rust, which the command runs for the rest: Hermes profiles and upgrades.                       |
+| `crates/cli`         | `clanka-engine`, in Rust, which the command runs for the rest: upgrades and debugging.                            |
 | `crates/protocol`    | The messages `clanka rpc` and the app exchange: JSON-RPC 2.0 over stdio.                                           |
 | `crates/app`         | The macOS app, on [Rune](https://github.com/anomalyco/rune): companions here and on other machines over SSH.       |
 | `hermes/`            | The Hermes Agent plugin, Python on Hermes's SDK that runs `clanka host`, and its installer.                        |

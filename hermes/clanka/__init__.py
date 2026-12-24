@@ -136,7 +136,7 @@ logger = logging.getLogger(__name__)
 MAX_TOKENS = 2048
 # The auxiliary task memory is written through: its config block holds the
 # effort the model writes memory at. `clanka hermes profile` writes that key,
-# so crates/cli/src/hermes.rs names this task too.
+# so cli/profiles.blood names this task too.
 MEMORY_TASK = "clanka_memory"
 # Longest one memory-writing request may take, in seconds: the limit clanka's
 # own client gives a request (cli/llm.blood). A model thinking at a high

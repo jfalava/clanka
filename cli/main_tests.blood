@@ -10,7 +10,7 @@ test "help is asked before, after and with --help" {
 
 test "the engine runs what replaces the files it runs from" {
     assert engine_runs(["upgrade"]) && !engine_runs(["mcp", "a.md"]) && !engine_runs(["rpc"]) && !engine_runs(["chat", "a.md"]) && !engine_runs(["tidy", "--unattended"])
-    assert !engine_runs(["doctor", "delete", "a.md", "3"]) && !engine_runs(["tidy"]) && !engine_runs([])
+    assert !engine_runs(["doctor", "delete", "a.md", "3"]) && !engine_runs(["hermes", "refresh"]) && !engine_runs([])
 }
 
 test "an age is counted from the time of day, not from when the machine started" {

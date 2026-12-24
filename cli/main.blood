@@ -115,7 +115,17 @@ pub enum Doctor {
 }
 
 @derive(cli.Command)
-pub enum Hermes { Restart }
+pub enum Hermes {
+    Profile {
+        @cli.Command(positional: true) profile: str
+        @cli.Command(positional: true) soul: str
+        model: Option<str>
+        provider: Option<str>
+        effort: Option<clanka.profiles.Effort>
+    }
+    Refresh { no_restart: bool }
+    Restart
+}
 
 @derive(cli.Command)
 pub enum Lore {
@@ -153,12 +163,7 @@ pub enum Lore {
 /// Whether the engine runs this command itself.
 pub fn engine_runs(words: Vec<str>) -> bool {
     if words.is_empty() { return false }
-    let second = if words.len() > 1 { words[1].clone() } else { "" }
-    match words[0] {
-        "upgrade" | "debug" => true
-        "hermes" => second == "profile" || second == "refresh"
-        _ => false
-    }
+    words[0] == "upgrade" || words[0] == "debug"
 }
 
 /// The command `args` asks help for, if it does: `clanka help doctor log`,
@@ -211,6 +216,8 @@ priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.ter
         .Eval { soul, cases } => return clanka.eval.run(mut t, soul, cases)?
         .Embedding => clanka.embedding.run(mut t)?
         .Hermes(.Restart) => clanka.hermes.run(mut t)?
+        .Hermes(.Refresh { no_restart }) => clanka.profiles.refresh(mut t, !no_restart)?
+        .Hermes(.Profile { profile, soul, model, provider, effort }) => clanka.profiles.make(mut t, profile, soul, clanka.profiles.Runs { model: model.clone(), provider: provider.clone(), effort })?
         .Tidy { soul, apply, sleep, strike_repeats, unattended } => return clanka.tidy.run(mut t, soul, apply, sleep, strike_repeats, unattended)?
         .Soul(command) => return run_soul(mut t, command)?
         .Doctor(command) => run_doctor(mut t, command)?

@@ -111,6 +111,12 @@ answers rpc '"name":"Nova"' '{"jsonrpc":"2.0","id":1,"method":"list"}'
 answers rpc '"setting":"english"' '{"jsonrpc":"2.0","id":1,"method":"embedding.state"}'
 answers host '"name":"wake_up"' '{"jsonrpc":"2.0","id":1,"method":"tools"}'
 answers host 'clanka embedding' '{"jsonrpc":"2.0","id":1,"method":"open","params":{"soul":"'"$nova"'"}}'
+# On a Hermes of its own, which has no profile and runs nothing.
+HERMES_HOME=$CLANKA_HOME/hermes
+export HERMES_HOME
+says "was set up by clanka" hermes refresh --no-restart
+fails 1 "can't be a profile's name" hermes profile Nova "$nova"
+fails 1 "no clanka plugin at $HERMES_HOME/plugins/clanka" hermes profile nova "$nova"
 # The engine runs what is still its own.
 fails 1 "program status is off here" debug status progress
 fails 2 "unrecognized subcommand" diagnostics

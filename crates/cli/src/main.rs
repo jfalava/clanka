@@ -6,7 +6,6 @@ use clanka::status::{self, Outcome};
 use clap::builder::styling::Styles;
 use clap::{Parser, Subcommand};
 use std::ffi::OsString;
-use std::path::PathBuf;
 use std::process::ExitCode;
 
 mod debug;
@@ -53,21 +52,6 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Run companions on Hermes, a profile per companion.
-    ///
-    /// Needs the clanka plugin that hermes/install.sh (hermes\install.ps1 on Windows)
-    /// installs under plugins/clanka in Hermes's root (~/.hermes, %LOCALAPPDATA%\hermes on
-    /// Windows), and `hermes` on PATH. The commands drive the Hermes CLI
-    /// and are safe to run again: they set the same values and rewrite the profile's
-    /// SOUL.md. They work the same from a shell and from an agent's terminal inside Hermes.
-    #[command(after_long_help = "Example:\n  \
-        clanka hermes profile nova ~/.config/clanka/souls/<id>.md\n  \
-        hermes -p nova chat\n  \
-        clanka hermes refresh")]
-    Hermes {
-        #[command(subcommand)]
-        command: HermesCommand,
-    },
     /// Replace this clanka with the latest release on GitHub, and the Hermes plugin with it.
     ///
     /// Downloads the release for this machine (Linux on x86_64 or arm64, macOS on Apple
@@ -132,82 +116,6 @@ enum DebugCommand {
     },
 }
 
-const SOUL_HELP: &str = "The companion's soul.md, as printed by `clanka init`";
-
-#[derive(Subcommand)]
-enum HermesCommand {
-    /// Make a Hermes profile that is one companion and nothing else.
-    ///
-    /// clanka's tools are the only toolset on every platform, listed directly rather
-    /// than behind Hermes's tool-search bridge; Hermes's own memory, user profile, coding
-    /// brief, toolchain probe and agent-style guidance are off; the terminal and Telegram
-    /// notes are a line each; clanka may send messages, so /sleep can say goodnight for
-    /// the user; photos go to the model as images (`model.supports_vision`), not as a note
-    /// to look at them with a tool the profile doesn't have; and SOUL.md is the persona.
-    /// Each turn then carries the
-    /// persona and the conversation instead of Hermes's whole toolbox: on Haiku the system
-    /// prompt and tools went from about 19k tokens on a stock profile to about 1.2k. The
-    /// root's own `providers:`, model aliases, reasoning overrides and `model_overrides`
-    /// are copied in, as is `auxiliary.title_generation.model_upgrade_enabled` when the
-    /// root has it off, and the keys those providers read are copied from ~/.hermes/.env
-    /// into the profile's, since a profile loads only its own .env. Run it again after
-    /// editing the persona to refresh SOUL.md; a toolset you added next to clanka on a
-    /// platform (`hermes -p <profile>
-    /// config set platform_toolsets.telegram '[clanka, image_gen]'`) is kept. A gateway
-    /// already serving the profile re-reads its config on its own.
-    ///
-    /// A new profile runs on the root's model. --provider, --model and --effort put this
-    /// companion on its own, for its replies and its memory alike. Hermes passes a
-    /// plugin's model call none of the profile's effort, so --effort also sets it for the
-    /// plugin's memory task (`auxiliary.clanka_memory.reasoning_effort`). Without the
-    /// flags the profile keeps what it has, so running the command again never moves it;
-    /// only a memory task with no effort takes the one the replies have.
-    #[command(after_long_help = "Example:\n  \
-        clanka hermes profile nova ~/.config/clanka/souls/<id>.md\n  \
-        clanka hermes profile nova ~/.config/clanka/souls/<id>.md \\\n      \
-        --provider anthropic --model claude-haiku-5-5 --effort low\n  \
-        hermes -p nova chat")]
-    Profile {
-        /// The Hermes profile to make or refresh (lower case, one word).
-        profile: String,
-        #[arg(help = SOUL_HELP)]
-        soul: PathBuf,
-        /// The model this companion runs on, as its provider names it; the one the
-        /// profile has when unset.
-        #[arg(long)]
-        model: Option<String>,
-        /// The Hermes provider that model is asked at (`model.provider`), when it is not
-        /// the profile's.
-        #[arg(long)]
-        provider: Option<String>,
-        /// How hard the model thinks, before a reply (`agent.reasoning_effort`) and when
-        /// it writes memory; the profile's when unset. A model takes the levels it knows.
-        #[arg(long, value_enum)]
-        effort: Option<clanka::setup::Effort>,
-    },
-    /// Bring every profile clanka made up to the installed plugin, then restart the
-    /// gateway.
-    ///
-    /// hermes/install.sh (hermes\install.ps1 on Windows) and `clanka upgrade` replace the
-    /// plugin under plugins/clanka in Hermes's root and run this, because each profile runs a copy of its own and a running gateway keeps the build
-    /// it loaded. A profile with a soul in its clanka settings gets what `clanka hermes
-    /// profile` does with that soul, on the model and the effort it has, and its memory
-    /// task takes the replies' effort when it has none of its own; any other profile is
-    /// left alone, and one that is Nightshade, the soul-writing agent clanka no longer
-    /// makes, is named with how to delete it. A profile that fails is named, the rest
-    /// are still done, and the command fails. The restart is `systemctl --user restart` of the running hermes-gateway and hermes-serve
-    /// units where systemd runs them, which interrupts live sessions without asking, and
-    /// `hermes gateway restart` otherwise, which asks first.
-    #[command(after_long_help = "Example:\n  \
-        clanka hermes refresh\n  \
-        clanka hermes refresh --no-restart")]
-    Refresh {
-        /// Leave the gateway running the build it loaded.
-        #[arg(long)]
-        no_restart: bool,
-    },
-}
-
 /// `clanka <command> help` prints that command's help on every command, not
 /// only on those with subcommands, so `clanka init help` explains init instead
 /// of creating a companion named "help".
@@ -265,27 +173,6 @@ fn stop_on_interrupt(session: status::Session) {
 
 fn run(command: Command) -> Result<()> {
     match command {
-        Command::Hermes {
-            command:
-                HermesCommand::Profile {
-                    profile,
-                    soul,
-                    model,
-                    provider,
-                    effort,
-                },
-        } => {
-            status::phase(&format!("Setting up the {profile} profile"));
-            let runs = hermes::Runs {
-                provider: provider.as_deref(),
-                model: model.as_deref(),
-                effort,
-            };
-            hermes::profile(&profile, &soul, runs)
-        }
-        Command::Hermes {
-            command: HermesCommand::Refresh { no_restart },
-        } => hermes::refresh(!no_restart),
         Command::Upgrade { no_restart } => upgrade::run(!no_restart),
         Command::Debug {
             command:
@@ -323,8 +210,8 @@ mod tests {
         };
         for line in [
             "clanka upgrade help",
-            "clanka hermes help",
-            "clanka help hermes help",
+            "clanka debug help",
+            "clanka help debug help",
         ] {
             let err = parse(line).expect_err(line);
             assert_eq!(err.kind(), ErrorKind::DisplayHelp, "{line}");
