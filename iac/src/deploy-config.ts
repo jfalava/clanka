@@ -20,6 +20,13 @@ const DeployFile = Schema.Struct({
   name: Schema.optional(Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9-]{0,30}$/))),
   /** The router's hostname, in a zone of the account. None: its workers.dev URL. */
   domain: Schema.optional(Schema.String.check(Schema.isMinLength(1))),
+  /**
+   * Read by the stack `stable` had up to 0.15, and by nothing here. Workers Builds has one
+   * CLANKA_DEPLOY_CONFIG for whatever commit it builds, so the value that stack needs must not
+   * fail this one. Both go once the variable no longer sets them.
+   */
+  docs: Schema.optional(Schema.Unknown),
+  access: Schema.optional(Schema.Unknown),
 });
 
 export interface DeployConfig {

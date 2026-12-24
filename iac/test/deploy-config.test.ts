@@ -64,6 +64,19 @@ test("CLANKA_DEPLOY_CONFIG can hold the config itself, as Workers Builds sets it
   }
 });
 
+test("the config of the stack before 0.16 still deploys, without the parts that are gone", () => {
+  const json = JSON.stringify({
+    domain: "clanka.jfa.example",
+    docs: true,
+    access: { teamDomain: "team.cloudflareaccess.com", aud: "0".repeat(64) },
+  });
+  expect(loadDeployConfig({ CLANKA_DEPLOY_CONFIG: json }, directory())).toEqual({
+    name: "clanka",
+    domain: "clanka.jfa.example",
+    source: "CLANKA_DEPLOY_CONFIG",
+  });
+});
+
 test("a named file that is missing, a typo or a malformed value is an error, not a default", () => {
   const dir = directory({
     "typo.json": JSON.stringify({ domian: "clanka.example.com" }),
