@@ -1205,6 +1205,9 @@ Options:
       --since <WHEN>
           Only events from then on: an age like `45m`, `6h` or `2d`, or a UTC date or time
 
+      --json
+          Print the report as one JSON object, with the build, the system and the log's path
+
   -h, --help
           Print help (see a summary with '-h')
 

@@ -44,7 +44,10 @@ pub enum Clanka {
         @cli.Command(positional: true) cases: str
     }
     Embedding
-    Diagnostics { @cli.Command(value_name: "WHEN") since: Option<str> }
+    Diagnostics {
+        @cli.Command(value_name: "WHEN") since: Option<str>
+        json: bool
+    }
     Upgrade { no_restart: bool }
     Debug { command: Debug }
     Hermes { command: Hermes }
@@ -220,7 +223,7 @@ priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.ter
         .Recall { soul, query } => clanka.memory.recall(mut t, soul, query)?
         .Eval { soul, cases } => return clanka.eval.run(mut t, soul, cases)?
         .Embedding => clanka.embedding.run(mut t)?
-        .Diagnostics(since) => clanka.diagnostics.run(mut t, since)?
+        .Diagnostics { since, json } => clanka.diagnostics.run(mut t, since, json)?
         .Upgrade { no_restart } => clanka.upgrade.run(mut t, !no_restart)?
         .Debug(.Status { sample, end, delay_ms }) => clanka.debug.status(mut t, sample, end, delay_ms)?
         .Hermes(.Restart) => clanka.hermes.run(mut t)?

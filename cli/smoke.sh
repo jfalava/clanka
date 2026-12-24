@@ -120,6 +120,7 @@ fails 1 "program status is off here" debug status progress
 says "command.doctor." diagnostics
 says "not_frozen 1" diagnostics
 says "embedder 1" diagnostics
+says '"embedder": 1' diagnostics --json
 fails 1 "is not a time" diagnostics --since soon
 says "installs nothing that does not match" help upgrade
 echo "clanka works"

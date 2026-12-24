@@ -136,6 +136,12 @@ priv fn row(event: std.json.Value) -> str {
     out
 }
 
+priv fn ranked(values: Vec<f64>) -> Vec<f64> {
+    let out = values.clone()
+    out.sort_by({ a, b => if a < b { std.Ordering.Less } else if a > b { std.Ordering.Greater } else { std.Ordering.Equal } })
+    out
+}
+
 /// The smallest of the sorted `values` that `percent` in 100 are at or below.
 priv fn at(values: Vec<f64>, percent: u64) -> str { clanka.core.text.number(values[std.num.max((values.len() * percent + 99) / 100, 1) - 1]) }
 
@@ -163,8 +169,7 @@ priv fn Tally.lines(t: Tally) -> Vec<str> {
         if yes > 0 { rows.push((field.clone(), "$yes of ${t.count}")) }
     }
     for field in sorted(t.numbers.keys()) {
-        let values = t.numbers.get_cloned(field) ?? []
-        values.sort_by({ a, b => if a < b { std.Ordering.Less } else if a > b { std.Ordering.Greater } else { std.Ordering.Equal } })
+        let values = ranked(t.numbers.get_cloned(field) ?? [])
         if values[values.len() - 1] == 0.0 { continue }
         rows.push((field.clone(), "p50 ${at(values, 50)}, p95 ${at(values, 95)}, max ${at(values, 100)}"))
     }
@@ -191,12 +196,53 @@ fn Report.lines(r: Report) -> Vec<str> {
     out
 }
 
+/// `all` as a JSON object, its keys in order.
+priv fn object<T: std.Clone>(all: std.OrderedMap<str, T>, say: T -> str) -> str {
+    let fields: Vec<str> = []
+    for key in sorted(all.keys()) { if all.get_cloned(key) is .Some(value) { fields.push("${std.json.encode(key)}:${say(value)}") } }
+    "{${std.text.join(fields, ",")}}"
+}
+
+priv fn spread(values: Vec<f64>) -> str {
+    let all = ranked(values)
+    "{\"p50\":${at(all, 50)},\"p95\":${at(all, 95)},\"max\":${at(all, 100)},\"zero\":${all.filter({ n => n == 0.0 }).len()}}"
+}
+
+priv fn Tally.json(t: Tally) -> str {
+    "{\"count\":${t.count},\"hosts\":${object(t.hosts, { n => "$n" })},\"numbers\":${object(t.numbers, { all => spread(all) })},\"flags\":${object(t.flags, { n => "$n" })},\"words\":${object(t.words, { all => object(all, { n => "$n" }) })}}"
+}
+
+/// All of the report, with what its lines leave out: a yes that never was and a
+/// number that was always 0. The fields are those `--json` had up to 0.15.
+fn Report.json(r: Report) -> str {
+    let versions = std.OrderedMap.new<str, Vec<str>>()
+    for build in sorted([b.clone() for b in r.builds.items_view()]) {
+        let cut = build.find(" ") ?? 0
+        let of = versions.remove(build[..cut]) ?? []
+        of.push(build[cut + 1..].clone())
+        versions.insert(build[..cut].clone(), of)
+    }
+    let (first, last) = if r.events == 0 { ("null", "null") } else { ("${r.first}", "${r.last}") }
+    "{\"events\":${r.events},\"failed\":${r.failed},\"unreadable\":${r.unreadable},\"first\":$first,\"last\":$last,\"companions\":${r.companions.len()},\"versions\":${object(versions, { all => std.json.encode(all) })},\"kinds\":${object(r.kinds, { k => k.json() })}}"
+}
+
+/// The system and the processor this runs on.
+priv fn machine() -> (str, str) needs { std.sys.Env } {
+    let os = match std.os.target() { .Linux => "linux", .MacOs => "macos", _ => "other" }
+    let arch = match std.os.host_arch() { .Some(.X86_64) => "x86_64", .Some(.Aarch64) => "aarch64", _ => "other" }
+    (os.clone(), arch.clone())
+}
+
 /// `clanka diagnostics`.
-pub fn run(mut t: clanka.term.Term, since: Option<str>) needs { clanka.term.Machine } fails { clanka.Failed } {
+pub fn run(mut t: clanka.term.Term, since: Option<str>, json: bool) needs { clanka.term.Machine } fails { clanka.Failed } {
     let config = try { clanka.config.load()? } catch { e => fail clanka.failed(e.message) }
     let from = if since is .Some(when) { clanka.since(when)? } else { std.i64.MIN }
     let file = clanka.config.log_file()
     let report = read(file, from)?
+    if json {
+        let (os, arch) = machine()
+        return t.print(clanka.pretty("{\"clanka\":\"${clanka.VERSION}\",\"os\":\"$os\",\"arch\":\"$arch\",\"enabled\":${config.log().file is .Some(_)},\"log\":${std.json.encode(file)},\"report\":${report.json()}}"))
+    }
     t.print("Diagnostics are ${if config.log().file is .Some(_) { "on" } else { "off: `[diagnostics] enabled` is false in ${clanka.config.file()}" }}.")
     t.print("Log: $file")
     for line in report.lines() { t.print(line) }

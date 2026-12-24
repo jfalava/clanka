@@ -4,7 +4,7 @@ description: Count what clanka did on this machine, how long it took and what fa
 ---
 
 ```sh
-clanka diagnostics [--since <when>]
+clanka diagnostics [--since <when>] [--json]
 ```
 
 clanka notes what it does in a local file, the diagnostics log, one line of
@@ -110,6 +110,19 @@ Only count events from then on: how long ago (`45m`, `6h`, `2d`), or a time in
 UTC (`2026-03-09` or `2026-03-09T14:30:05`).
 
 - Default: every event in the log
+
+### `--json`
+
+Print the report as one JSON object, with the build, the system and the path of
+the log. Each number also has how many events had 0 there (`zero`), and nothing
+is left out. `first` and `last` are when the first and the last event were, in
+milliseconds since 1970.
+
+- Default: `false`
+
+```sh
+clanka diagnostics --json > report.json
+```
 
 ## The log
 
