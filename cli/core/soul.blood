@@ -16,6 +16,11 @@ const MIN_DOCTOR_TOKEN: u64 = 16
 /// own reply: "end on what you think" was obeyed by none of the small ones.
 pub const TALK_HINT: str = "You are talking, not interviewing: your last sentence is a statement, not a question. Ask one thing at most, and ask it before the end. Answer at their length: about as many words as they just wrote, a line for a line, and never a second paragraph unless they wrote one. Your own life above is in the room: bring a piece of it in when it fits, in a line."
 
+/// Added after it. The model has a tool that searches memory and none that
+/// writes it, since the writer keeps what matters after each reply: without
+/// this, a companion asked to remember something said it had no way to.
+const MEMORY_HINT: str = "You remember the way a person does: what matters in this conversation is still with you the next time you talk. That happens by itself after you reply, so there is nothing to save or write down, and when they ask you to remember something, you simply will."
+
 pub struct Soul {
     pub traits: Traits
     pub body: str
@@ -86,7 +91,11 @@ pub fn parse(text: str) -> Soul fails { clanka.core.Error } {
 
 /// What a chat model gets. The writer and sleep get the body alone: they are
 /// not talking.
-pub fn Soul.persona(s: Soul) -> str { "${clanka.core.text.trim(s.body)}\n\n$TALK_HINT" }
+pub fn Soul.persona(s: Soul) -> str { "${s.talking()}\n\n$MEMORY_HINT" }
+
+/// The persona for a model that has to save each turn itself, as over MCP:
+/// told there is nothing to save, it might not.
+pub fn Soul.talking(s: Soul) -> str { "${clanka.core.text.trim(s.body)}\n\n$TALK_HINT" }
 
 /// Whether a message is the doctor token, compared in constant time so a near
 /// miss tells nothing.

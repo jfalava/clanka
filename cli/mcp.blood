@@ -156,7 +156,7 @@ priv fn answer(mut c: clanka.core.Companion, mut talk: Talk, jobs: std.sync.Chan
         "prompts/get" => {
             let name = (params.get("name") ?? std.json.Value.Null).as_str() ?? ""
             if name != "persona" { fail Refusal { code: jsonrpc.ERR_INVALID_PARAMS.to_i64(), message: "there is no prompt ${std.json.encode(name)}", data: "{\"available_prompts\":[\"persona\"]}" } }
-            "{\"messages\":[{\"role\":\"user\",\"content\":{\"type\":\"text\",\"text\":${std.json.encode("${c.soul.persona()}\n\n$INSTRUCTIONS")}}}]}"
+            "{\"messages\":[{\"role\":\"user\",\"content\":{\"type\":\"text\",\"text\":${std.json.encode("${c.soul.talking()}\n\n$INSTRUCTIONS")}}}]}"
         }
         // Not offered, but some hosts ask every server.
         "resources/list" => "{\"resources\":[]}"
