@@ -55,6 +55,21 @@ test "a companion opens once it can be talked with, and says why it can't" {
     }
 }
 
+test "what only the host saw is logged, whether or not a companion is open" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            settle_in(dir, "Honest.")?
+            let head = "{\"jsonrpc\":\"2.0\",\"method\":\"note\",\"params\":{\"soul\":\"$dir/nova.md\""
+            let said = served(dir, "$head,\"event\":\"open\",\"error\":\"timeout\",\"ms\":20000}}\n${opens(dir)}$head,\"event\":\"reply\",\"error\":\"HTTP 529: Dad called\",\"ms\":7}}\n$head,\"event\":\"turn_end\",\"error\":\"x\",\"ms\":7}}\n")?
+            // No answer: nothing waits for one.
+            assert said.len() == 1 && said[0].contains("\"protocol\":$PROTOCOL")
+            let by = "\"host\":\"host\",\"version\":\"${clanka.VERSION}\",\"companion\":\"27d68623\""
+            let log = [line.clone() for line in std.sys.Fs.read_text("$dir/data/diagnostics.jsonl")?.lines() if !line.contains("\"created\":true")]
+            assert log.len() == 2 && log[0].ends_with("\"event\":\"open\",$by,\"ms\":20000,\"error\":\"timeout\"}") && log[1].ends_with("\"event\":\"reply\",$by,\"ms\":7,\"error\":\"unknown\"}")
+        }?
+    }
+}
+
 test "a turn is opened, answered and remembered with the host's model" {
     provide { Machine } {
         std.test.with_temp_dir("clanka") { dir =>
@@ -70,6 +85,17 @@ test "a turn is opened, answered and remembered with the host's model" {
             let asked = served(dir, "${opens(dir)}$reflect{\"jsonrpc\":\"2.0\",\"id\":70,\"result\":\"late\"}\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":${std.json.encode(kept)}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":\"{\\\"actions\\\":[]}\"}\n")?
             assert asked.any({ l => l.starts_with("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"model\",\"params\":{\"system\":") && l.contains("\"messages\":[{\"role\":\"user\",") && l.contains("Oh, when?") && l.ends_with("\"temperature\":0.2}}") })
             assert to(asked, 2) == "\"result\":{\"ok\":1,\"refused\":[\"close_thread: error: memory 9 not found\"],\"left_out\":[],\"caught_up\":0}"
+            // One that had no text says why, and the log keeps no more than that.
+            for (data, kind) in [(",\"data\":{\"kind\":\"timeout\"}", "timeout"), ("", "llm")] {
+                let _ = served(dir, "${opens(dir)}${turn(2, "Mum called", true, "a")}${call(3, "end_turn", "{\"reply\":\"And?\"}")}")?
+                let turns = to(served(dir, "${opens(dir)}${turn(2, "hm", false, "a")}${call(3, "end_turn", "{\"reply\":\"Hm.\"}")}")?, 3)
+                let companion = turns[(turns.find("\"companion\":") ?? 0) + 12..turns.find(",\"consolidates") ?? 0].clone()
+                let user = turns[(turns.find("\"user\":") ?? 0) + 7..turns.find(",\"companion") ?? 0].clone()
+                let no = [("{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32000,\"message\":\"it took 181s\"$data}}\n") for id in 1u64..5]
+                assert to(served(dir, "${opens(dir)}${call(2, "reflect", "{\"user\":$user,\"companion\":$companion}")}${std.text.join(no, "")}")?, 2).contains("llm: host model: it took 181s")
+                let log = std.sys.Fs.read_text("$dir/data/diagnostics.jsonl")?
+                assert log.contains("\"name\":\"reflect\"") && log.contains("\"error\":\"$kind\"}") && !log.contains("181s")
+            }
             let found = served(dir, "${opens(dir)}${turn(2, "zz night", false, "a")}${call(3, "recall", "{\"query\":\"dad\"}")}${call(4, "close", "{\"wake_dream\":false}")}${call(5, "close", "{\"wake_dream\":false}")}${call(6, "triage", "{}")}")?
             assert to(found, 2).starts_with("\"result\":{\"kind\":\"goodnight\",") && to(found, 3) == "\"result\":[\"Dad called\"]" && to(found, 4) == "\"result\":true" && to(found, 5) == "\"result\":false" && to(found, 6).contains("1 night waits")
 

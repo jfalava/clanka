@@ -49,10 +49,18 @@ the program to compare with its own, with the companion's `name` and the
 | `triage`         |                                             | `/triage`                                                              |
 | `without_dashes` | `reply`                                     | The reply as it is recorded, without em dashes                         |
 | `check_config`   |                                             | `null`, or why config.toml is refused now                              |
+| `note`           | `soul`, `event`, `error`, `ms`              | Nothing                                                                |
 
 `chat` is the program's own name for the conversation, so two of them with
 one companion are told apart out of character. `first` is true when the
 model has seen nothing of the conversation yet, and gets the whole context.
+
+`note` puts what only the program saw in the
+[diagnostics log](/cli/diagnostics/). Send it without an `id`: it has no
+answer, and works before `open` has one. `event` is `open`, when memory took
+too long to open and whoever waited gave up, or `reply`, when a request to the
+program's own model failed. `error` is a word of lower-case letters, such as
+`timeout`, and `ms` how long it had taken.
 
 `begin_turn` answers one of these kinds. Only the last three open a turn
 that `end_turn` records:
@@ -92,6 +100,7 @@ When clanka needs the model it sends a request of its own:
 ```
 
 Answer with the model's text as the `result`, or an `error` when it failed.
+An error whose `data.kind` is `timeout` says that it ran out of time.
 A reflection or a night that failed waits for another try. Only one question
 is out at a time.
 

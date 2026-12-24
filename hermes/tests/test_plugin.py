@@ -104,6 +104,12 @@ class Hermes:
         settle()
         return kept
 
+    def request_failed(self, reason, seconds):
+        """What Hermes says when the provider fails its request for a reply."""
+        times = {"started_at": 0, "ended_at": seconds, "api_duration": seconds}
+        error = {"type": "Error", "message": "HTTP 529: Dad called"}
+        self.host.fire_hook(model.request.failed, {**times, "provider": "p", "api_call_count": 1, "reason": reason, "error": error})
+
     def close(self, reason, chat="a", platform="tui"):
         self.host.fire_hook(session.close, {"session_id": chat, "platform": platform, "reason": reason})
         settle()
@@ -316,6 +322,34 @@ class Plugin(unittest.TestCase):
         hermes.send("hi")
         self.assertIsNone(hermes.blocked)
 
+    def test_what_ran_out_of_time_or_failed_is_in_clankas_log(self):
+        # An embedding model slow to load, as on a machine that is swapping.
+        (self.home / "bin").mkdir()
+        slow = self.home / "bin/clanka"
+        slow.write_text(f'#!/bin/sh\nsleep 2\nexec "{BUILT}/clanka" "$@"\n')
+        slow.chmod(0o755)
+        hermes = self.hermes()
+        with mock.patch.dict(os.environ, {"CLANKA_BIN_DIR": str(self.home / "bin")}), mock.patch("clanka.OPEN_TIMEOUT", 0.5):
+            hermes.send("Dad called")
+        self.assertIn("Memory has not opened yet", hermes.blocked)
+        hermes.send("Dad called")
+        self.assertIsNone(hermes.blocked)
+        hermes.request_failed("timeout", 91.5)
+        hermes.request_failed(None, 1)
+        # The writer's model, as a provider's client says it and Hermes passes it on.
+        class APITimeoutError(Exception):
+            pass
+
+        for error in (APITimeoutError("Dad called"), ValueError("Dad called")):
+            hermes.llm._responder = mock.Mock(side_effect=error)
+            hermes.reply("Oh.")
+            hermes.send("yes")
+        text = (self.home / "data/diagnostics.jsonl").read_text()
+        said = [(e["event"], e["ms"], e["error"]) for e in map(json.loads, text.splitlines()) if e.get("error")]
+        self.assertEqual(said[:3], [("open", 500, "timeout"), ("reply", 91500, "timeout"), ("reply", 1000, "unknown")])
+        self.assertEqual([(event, error) for event, _, error in said[3:]][:2], [("memory_pass", "timeout"), ("memory_pass", "llm")])
+        self.assertNotIn("Dad", text)
+
     def test_a_host_that_dies_is_started_again(self):
         hermes = self.hermes()
         hermes.send("hi")
@@ -339,8 +373,9 @@ class Plugin(unittest.TestCase):
             go.wait(20)
             return actions()
 
-        memory = Memory(str(self.home / "nova.md"), None, None)
+        memory = Memory()
         self.addCleanup(memory.close)
+        memory.open(str(self.home / "nova.md"), None, None)
         memory.call("begin_turn", message="hi", first=True, chat="a")
         ended = memory.call("end_turn", reply="Hi.")
         read = []

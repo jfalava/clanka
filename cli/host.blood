@@ -14,7 +14,7 @@ namespace clanka.host
 // many seconds, and never hold up a turn.
 
 /// Raise it with any change to a method; hermes/clanka/memory.py has the same.
-pub const PROTOCOL: u64 = 1
+pub const PROTOCOL: u64 = 2
 
 const PARSE: i64 = -32700
 const NO_METHOD: i64 = -32601
@@ -39,7 +39,7 @@ priv fn refusal(e: clanka.core.Error) -> Refusal { Refusal { message: e.message(
 priv fn unset(e: clanka.config.Error) -> Refusal { Refusal { message: e.message.clone(), kind: "config_invalid" } }
 
 /// What the host's model answered, by the question's number.
-struct Answer { id: u64, said: Result<str, str> }
+struct Answer { id: u64, said: Result<str, clanka.core.Error> }
 
 /// The host, at the other end of the pipes.
 pub shareable service Host {
@@ -73,7 +73,7 @@ layer Host.Piped(answers: std.sync.Channel<Answer>): Host needs { std.sys.Stdio 
             if got.id != id { continue }
             match got.said {
                 .Ok(text) => return text.clone()
-                .Err(why) => fail clanka.core.Error.Llm("host model: $why")
+                .Err(e) => fail e.clone()
             }
         }
     }
@@ -142,6 +142,8 @@ priv struct Typed { chat: str, args: str }
 priv struct Told { text: str, then: str, persona: Option<Vec<str>> = .None }
 @derive(std.Json)
 priv struct Call { arguments: str }
+@derive(std.Json)
+priv struct Noted { soul: str, event: str, error: str, ms: u64 }
 @derive(std.Json)
 priv struct Exchange { user: i64, companion: i64 }
 @derive(std.Json)
@@ -381,24 +383,41 @@ priv fn remember(mut c: clanka.core.Companion, name: str, r: Asked) -> str needs
     }
 }
 
+/// What only the host saw, for the diagnostics log: that memory was too slow to
+/// open for whoever waited, or that a request to its reply model failed. Taken
+/// as it is heard, since the companion may still be opening.
+priv fn note(params: str) needs { clanka.core.Now, std.sys.Env, std.sys.Fs } {
+    let n = try { std.json.decode<Noted>(params)? } catch { _ => return }
+    if n.event != "open" && n.event != "reply" { return }
+    let log = clanka.config.log()
+    log.by = "host"
+    let id = if (try clanka.core.soul.load(n.soul)) is .Ok(soul) { soul.traits.id.clone() } else { "" }
+    log.write(n.event, id, [("ms", .Count(n.ms)), ("error", .Word(n.error))])
+}
+
+/// Why the host's model gave no text.
+fn no_text(error: std.json.Value) -> clanka.core.Error {
+    let why = "host model: ${(error.get("message") ?? std.json.Value.Null).as_str() ?? "it gave no text"}"
+    let data = error.get("data") ?? std.json.Value.Null
+    if (data.get("kind") ?? std.json.Value.Null).as_str() == .Some("timeout") { clanka.core.out_of_time(why) } else { .Llm(why) }
+}
+
 /// Takes in one line from the host: a request, or an answer of its model.
-priv fn hear(line: str, chat: std.sync.Channel<Asked>, writer: std.sync.Channel<Asked>, answers: std.sync.Channel<Answer>) needs { Host } {
+priv fn hear(line: str, chat: std.sync.Channel<Asked>, writer: std.sync.Channel<Asked>, answers: std.sync.Channel<Answer>) needs { Host, clanka.core.Now, std.sys.Env, std.sys.Fs } {
     if clanka.core.text.is_blank(line) { return }
     let heard = try { std.json.Value.parse(line)? } catch { bad => return Host.send(failure("null", Refusal { code: PARSE, message: bad.format() })) }
     let id = heard.get("id") ?? std.json.Value.Null
     if (heard.get("method") ?? std.json.Value.Null).as_str() is .Some(method) {
         let params = "{}"
         if (try heard.get("params")) is .Ok(p) { params = p.encode() }
+        if method == "note" { return note(params) }
         let r = Asked { id: id.encode(), method: method.clone(), params }
         let _ = if is_slow(method) { writer.send(r) } else { chat.send(r) }
         return
     }
-    let said: Result<str, str> = match (heard.get("result") ?? std.json.Value.Null).as_str() {
+    let said: Result<str, clanka.core.Error> = match (heard.get("result") ?? std.json.Value.Null).as_str() {
         .Some(text) => .Ok(text.clone())
-        .None => {
-            let error = heard.get("error") ?? std.json.Value.Null
-            .Err((error.get("message") ?? std.json.Value.Null).as_str() ?? "it gave no text")
-        }
+        .None => .Err(no_text(heard.get("error") ?? std.json.Value.Null))
     }
     let _ = answers.send(Answer { id: id.as_u64() ?? 0, said })
 }

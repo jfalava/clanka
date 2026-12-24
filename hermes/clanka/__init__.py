@@ -118,6 +118,7 @@ from hermes_sdk import (
 )
 from hermes_sdk.hooks import (
     AddContext,
+    ApiFailed,
     BlockTurn,
     SessionClosing,
     SessionReset,
@@ -350,6 +351,8 @@ class Companion:
         self._services = services
         self._opening: concurrent.futures.Future | None = None
         self._open_lock = threading.Lock()
+        # The last memory started, open yet or not: it takes notes either way.
+        self._started: Memory | None = None
         # Reflections and sleep run one at a time, in order, off the turn thread.
         self._work_lock = threading.Lock()
         self._sleep_requested = False
@@ -376,7 +379,21 @@ class Companion:
                     raise RuntimeError("set plugins.entries.clanka.settings.soul to the companion's soul.md")
                 opening = self._opening = concurrent.futures.Future()
                 threading.Thread(target=self._open, args=(opening, soul), name="clanka-open", daemon=True).start()
-        return opening.result(timeout)
+        try:
+            return opening.result(timeout)
+        except concurrent.futures.TimeoutError:
+            if not opening.done():
+                self.note("open", "timeout", timeout)
+            raise
+
+    def note(self, event: str, error: str, seconds: float) -> None:
+        """Notes in clanka's diagnostics log what clanka can't see itself. What
+        ran out of time or failed is never worse for it."""
+        try:
+            if self._started is not None:
+                self._started.note(self._soul(), event, error, seconds)
+        except Exception:
+            logger.debug("clanka: %s %s was not noted", event, error, exc_info=True)
 
     def _open_memory(self) -> Memory | None:
         """The memory, if it is open already."""
@@ -388,7 +405,9 @@ class Companion:
 
     def _open(self, opening: concurrent.futures.Future, soul: str) -> None:
         try:
-            opening.set_result(Memory(soul, self._tokens("memory_tokens"), self._tokens("session_tokens")))
+            memory = self._started = Memory()
+            memory.open(soul, self._tokens("memory_tokens"), self._tokens("session_tokens"))
+            opening.set_result(memory)
         except BaseException as e:
             opening.set_exception(e)
 
@@ -930,6 +949,14 @@ def before_start(ctx: HookContext, event: TurnInput) -> BlockTurn | AddContext |
 @plugin.on(model.output)
 def output(ctx: HookContext, event: ModelOutput) -> str | None:
     return _of(ctx).rewrite(event.response_text)
+
+
+@plugin.on(model.request.failed)
+def request_failed(ctx: HookContext, event: ApiFailed) -> None:
+    # Hermes may try again, so one reply can fail several times. The reason is
+    # one of Hermes's own words, such as `timeout` or `rate_limit`, and the time
+    # runs from the first try.
+    _of(ctx).note("reply", event.reason or "unknown", event.api_duration)
 
 
 @plugin.on(turn.reply_ready)

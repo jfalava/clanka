@@ -49,19 +49,19 @@ tool name the model made up is kept as `unknown`.
 Nothing sends the log anywhere. It stays on this machine, and only you can
 read it.
 
-| Event           | When                                              | What it says                                                                                                                                                                                                              |
-| --------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `open`          | A companion didn't open, or opened with no memory | The `error`, or `created` for a new database.                                                                                                                                                                             |
-| `turn_begin`    | A message was recorded and recalled on            | Its `outcome` (`open`, `frozen`, `doctor`, `ooc`, `ooc_elsewhere` or `spent`), the `marks` it used, the size of the message, the context and the conversation, and `unanswered` when the message before it got no reply.  |
-| `reply`         | The model wrote a reply in `clanka chat`          | How long it took, and the `error` when there was none: `empty`, `cut_off` or `llm`.                                                                                                                                       |
-| `turn_end`      | A reply was recorded                              | Its size, its [prose tics](/cli/tics/) by kind, whether it had em `dashes` to take out, and the memories `recalled`.                                                                                                      |
-| `tool`          | The model called a tool while it replied          | Which one, such as `recall`, `read_lore` or `wake_up`.                                                                                                                                                                    |
-| `memory_pass`   | The model went over memory                        | For what: `reflect`, `catch_up` for an exchange whose own reflection failed, `goodnight`, `sleep`, `wake`, `reinterpret` or `digest`. The calls that ran (`ok`), each `refused` one as `tool/kind`, and facts `left_out`. |
-| `night`         | A night was slept on, or a dream woken from       | How long it took, and the `error` when it was not. That night waits for another try.                                                                                                                                      |
-| `dream_dropped` | A dream ended without waking                      | Whether it was `lost`: the program that was dreaming it had gone.                                                                                                                                                         |
-| `chore`         | [`clanka tidy`](/cli/tidy/) ran a chore           | Which one, whether it `failed`, and how much was `done`: memories, nights, lines or bytes given back.                                                                                                                     |
-| `command`       | A `clanka` command ended                          | Its name, how long it took, and `found` when it worked and found something wrong.                                                                                                                                         |
-| `request`       | A request of the clanka app failed                | Its method and the `error`.                                                                                                                                                                                               |
+| Event           | When                                                                         | What it says                                                                                                                                                                                                              |
+| --------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open`          | A companion didn't open, or opened with no memory                            | The `error`, or `created` for a new database. `timeout` is a message or a command that stopped waiting for it, after `ms`.                                                                                                |
+| `turn_begin`    | A message was recorded and recalled on                                       | Its `outcome` (`open`, `frozen`, `doctor`, `ooc`, `ooc_elsewhere` or `spent`), the `marks` it used, the size of the message, the context and the conversation, and `unanswered` when the message before it got no reply.  |
+| `reply`         | The model was asked for a reply in `clanka chat`, or failed at one in Hermes | How long it took, and the `error`: `empty`, `cut_off`, `timeout` or `llm`. From Hermes only the failed requests, by Hermes's own word for why, such as `timeout`, `rate_limit` or `overloaded`.                           |
+| `turn_end`      | A reply was recorded                                                         | Its size, its [prose tics](/cli/tics/) by kind, whether it had em `dashes` to take out, and the memories `recalled`.                                                                                                      |
+| `tool`          | The model called a tool while it replied                                     | Which one, such as `recall`, `read_lore` or `wake_up`.                                                                                                                                                                    |
+| `memory_pass`   | The model went over memory                                                   | For what: `reflect`, `catch_up` for an exchange whose own reflection failed, `goodnight`, `sleep`, `wake`, `reinterpret` or `digest`. The calls that ran (`ok`), each `refused` one as `tool/kind`, and facts `left_out`. |
+| `night`         | A night was slept on, or a dream woken from                                  | How long it took, and the `error` when it was not. That night waits for another try.                                                                                                                                      |
+| `dream_dropped` | A dream ended without waking                                                 | Whether it was `lost`: the program that was dreaming it had gone.                                                                                                                                                         |
+| `chore`         | [`clanka tidy`](/cli/tidy/) ran a chore                                      | Which one, whether it `failed`, and how much was `done`: memories, nights, lines or bytes given back.                                                                                                                     |
+| `command`       | A `clanka` command ended                                                     | Its name, how long it took, and `found` when it worked and found something wrong.                                                                                                                                         |
+| `request`       | A request of the clanka app failed                                           | Its method and the `error`.                                                                                                                                                                                               |
 
 Sizes are in estimated tokens, as in [`[memory]`](/configuration/#memory).
 
@@ -69,6 +69,7 @@ Some errors say more than their name:
 
 - `cut_off` is a reply that ran into the token limit. In a `memory_pass`,
   nothing of it was kept.
+- `timeout` is a model that didn't answer in time.
 - `no_episode` and `no_mood` are a night or a dream the model went over
   without writing what one must leave.
 - `persona_unresolved` is a soul.md that changed since its memories were
@@ -79,9 +80,12 @@ Some errors say more than their name:
   had it open. An `open` with `created` for a companion that had events before
   is the empty database that took its place.
 
-A program that replies with its own model, such as Hermes, doesn't tell clanka
-how that went, so it has no `reply` events: look at `unanswered`. Its memory
-model's failures are all `llm`, since it doesn't say when a reply was cut off.
+Hermes replies with its own model and tries a failed request again, so one
+reply can have several `reply` events, and one that worked has none. Their
+`ms` counts from the reply's first try, with the waits in between. A message
+that got no reply at all shows as `unanswered` on the next `turn_begin`. Hermes
+doesn't say when its model's words for memory were cut off, so those count as
+`llm` or as writes that were `refused`.
 
 ## The report
 

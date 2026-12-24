@@ -9,6 +9,7 @@ provides_tools:
   - recall_memory
   - wake_up
 provides_hooks:
+  - api_request_error
   - on_session_delete
   - on_session_finalize
   - on_session_reset

@@ -49,6 +49,9 @@ pub fn key(model: clanka.config.Model) -> str needs { std.sys.Env } fails { clan
 
 priv fn failed(why: str) -> clanka.core.Error { .Llm(why.clone()) }
 
+/// `failed`, unless the time ran out.
+priv fn broken(e: http.ClientError, why: str) -> clanka.core.Error { if e is .Request { kind: .Timeout { .. }, .. } { clanka.core.out_of_time(why) } else { failed(why) } }
+
 pub fn Client.complete(c: Client, request: clanka.core.Request) -> clanka.core.Response needs { Retries, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { clanka.core.Error } {
     let s = c.send(request, false)?
     defer http.HttpStream.close(move s)
@@ -85,7 +88,7 @@ pub fn Client.stream(c: Client, request: clanka.core.Request, on_text: str -> ()
 }
 
 priv fn Client.chunk(c: Client, mut s: http.HttpStream) -> Option<Vec<u8>> needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { clanka.core.Error } {
-    try { s.next_chunk()? } catch { e => fail failed("reading the model's reply: ${e.describe()}") }
+    try { s.next_chunk()? } catch { e => fail broken(e, "reading the model's reply: ${e.describe()}") }
 }
 
 /// Posts `asked` and returns the answer once its status says it is one, trying
@@ -110,7 +113,7 @@ priv fn Client.send(c: Client, asked: clanka.core.Request, stream: bool) -> http
         }
         let timeout = http.ClientTimeout { connect_ms: left, headers_ms: left, total_ms: left, idle_ms: left }
         let opened = try http.HttpStream.open(request.with_timeout(timeout), config)
-        let (why, again, pause): (str, bool, Option<u64>) = match move opened {
+        let (wrong, why, again, pause): (clanka.core.Error, str, bool, Option<u64>) = match move opened {
             .Ok(s) => {
                 if s.is_ok() { return move s }
                 let status = s.status()
@@ -121,12 +124,16 @@ priv fn Client.send(c: Client, asked: clanka.core.Request, stream: bool) -> http
                     c.untempered.store(true, .SeqCst)
                     continue
                 }
-                ("$url: HTTP $status: $said", may_pass(status) && (pause ?? 0) <= MAX_RETRY_AFTER_MS, pause)
+                let why = "$url: HTTP $status: $said"
+                (failed(why), why, may_pass(status) && (pause ?? 0) <= MAX_RETRY_AFTER_MS, pause)
             }
-            .Err(e) => ("$url: ${e.describe()}", unreached(e), .None)
+            .Err(e) => {
+                let why = "$url: ${e.describe()}"
+                (broken(e, why), why, unreached(e), .None)
+            }
         }
         let wait = delay(c.backoff_ms, attempt, pause)
-        if !again || attempt == ATTEMPTS || (std.sys.Clock.now() - began) / 1_000_000 + wait >= c.limit_ms { fail failed(why) }
+        if !again || attempt == ATTEMPTS || (std.sys.Clock.now() - began) / 1_000_000 + wait >= c.limit_ms { fail wrong }
         Retries.waiting(.Some("$why; trying again in ${std.text.fmt_f64_fixed(wait.to_f64() / 1000.0, 1)}s"))
         std.time.sleep(std.time.millis(wait.to_i64()))
         Retries.waiting(.None)
