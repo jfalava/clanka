@@ -125,7 +125,7 @@ pub fn draft(mut t: clanka.term.Term, name: str, brief: str, rounds: u64, writer
         if writer is .Some(command) {
             provide { clanka.draft.Llm.Command(command) } { clanka.chat.watched({ => try drafted(name, brief, rounds) })? }
         } else if model is .Some(m) {
-            let client = try { clanka.llm.client(m)? } catch { e => fail clanka.failed(e.message()) }
+            let client = try { clanka.llm.client(m)? } catch { e => fail clanka.failed_by(e) }
             asked(client, name, brief, rounds)?
         } else {
             ""

@@ -27,7 +27,8 @@ fn serve(listener: std.os.Fd, replies: Vec<Vec<str>>) -> Vec<str> needs { std.sy
         if read.is_empty() { return asked }
         asked.push(std.text.from_utf8_lossy(read.view_of()))
         for piece in pieces {
-            std.sys.Net.send(peer, std.bytes.of_str(piece))?
+            // A client that gave up on it has gone.
+            if (try std.sys.Net.send(peer, std.bytes.of_str(piece))) is .Err(_) { break }
             std.time.sleep(std.time.millis(5))
         }
     }
@@ -51,7 +52,7 @@ priv fn hello() -> clanka.core.Request {
 
 /// What came of asking a provider that gives `replies`: the reply or why there
 /// is none, the pieces it came in, and the requests.
-priv struct Asked { text: str, pieces: Vec<str>, requests: Vec<str> }
+priv struct Asked { text: str, kind: str, pieces: Vec<str>, requests: Vec<str> }
 
 priv fn ask(replies: Vec<Vec<str>>, streamed: bool, backoff_ms: u64, limit_ms: u64) -> Asked needs { Wire } fails { std.sys.IoError } {
     let loopback = std.sys.Ipv4Addr.from_bits(0x7f000001)
@@ -63,13 +64,19 @@ priv fn ask(replies: Vec<Vec<str>>, streamed: bool, backoff_ms: u64, limit_ms: u
     let pieces: Vec<str> = []
     scope {
         let served = fork { serve(listener, replies)? }
+        let kind = ""
         let text = try {
             if streamed { client.stream(hello(), { piece => pieces.push(piece.clone()) })?.text } else { client.complete(hello())?.text }
-        } catch { e => e.message() }
+        } catch {
+            e => {
+                kind = e.kind()
+                e.message()
+            }
+        }
         let told: Result<(), std.sys.IoError> = try { std.sys.Net.close(std.sys.Net.connect(std.sys.SocketAddr.v4(loopback, port), .None)?)? }
         let requests = match std.tasks.Task.join(move served) { .Ok(all) => all, .Err(e) => fail e }
         told?
-        Asked { text, pieces, requests }
+        Asked { text, kind, pieces, requests }
     }
 }
 
@@ -88,7 +95,8 @@ test "a passing failure is tried again, with a word about each wait" {
 test "a request the provider rejects, or answers much later, fails at once" {
     provide { Wire } {
         // Only one answer is served: a second try would find nobody.
-        assert ask([[reply("401 Unauthorized", "", "bad key")]], false, 1, 180_000)?.text.ends_with(": HTTP 401: bad key")
+        let refused = ask([[reply("401 Unauthorized", "", "bad key")]], false, 1, 180_000)?
+        assert refused.text.ends_with(": HTTP 401: bad key") && refused.kind == "llm"
         assert ask([[reply("429 Too Many Requests", "Retry-After: 3600\r\n", "slow down")]], false, 1, 180_000)?.text.ends_with(": HTTP 429: slow down")
         // The first wait would pass the limit.
         assert ask([[reply("500 Internal Server Error", "", "down")]], false, 30_000, 30_000)?.text.ends_with(": HTTP 500: down")
@@ -112,6 +120,19 @@ test "tries stop after the last one" {
         let down: Vec<str> = [reply("500 Internal Server Error", "", "down")]
         let a = ask([down.clone(), down.clone(), down.clone(), down.clone()], false, 1, 180_000)?
         assert a.text.ends_with(": HTTP 500: down") && a.requests.len() == ATTEMPTS
+    }
+}
+
+test "a model that takes too long is told from one that failed" {
+    provide { Wire } {
+        // It begins to answer, then dawdles; or says nothing at all.
+        let dawdling: Vec<str> = ["HTTP/1.1 200 OK\r\nContent-Length: 200\r\n\r\n"]
+        for _ in 0u64..200 { dawdling.push("x") }
+        let silent: Vec<str> = ["" for _ in 0u64..200]
+        for pieces in [dawdling, silent] {
+            let a = ask([pieces.clone()], false, 1, 150)?
+            assert a.kind == "timeout" && a.text.starts_with("llm: ")
+        }
     }
 }
 

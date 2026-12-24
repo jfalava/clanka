@@ -285,7 +285,7 @@ pub fn Companion.reinterpret(c: Companion, ids: Vec<i64>, told: (u64, u64) -> ()
         let end = std.num.min(at + REREAD_AT_ONCE, ids.len())
         let some = ids.slice(at, end)
         let done: Vec<i64> = []
-        let part = tool_loop(system, std.text.join(listed.slice(at, end), "\n\n"), [REINTERPRET], clanka.core.sleep.MAX_ACTIONS, [], { call => try c.reread(call, some, mut done) })?
+        let part = c.tool_loop(.Reinterpret, system, std.text.join(listed.slice(at, end), "\n\n"), [REINTERPRET], clanka.core.sleep.MAX_ACTIONS, [], { call => try c.reread(call, some, mut done) })?
         whole.rounds += part.rounds
         for o in part.calls { whole.calls.push(o.clone()) }
         at = end

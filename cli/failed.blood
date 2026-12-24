@@ -5,7 +5,10 @@ pub struct Failed {
     pub message: str
     /// Nothing went wrong: it isn't done as things are, and nothing changed.
     pub refused: bool = false
+    /// What the diagnostics log calls it.
+    pub kind: str = "other"
 }
 
 pub fn failed(message: str) -> Failed { Failed { message: message.clone() } }
-pub fn refused(message: str) -> Failed { Failed { message: message.clone(), refused: true } }
+pub fn refused(message: str) -> Failed { Failed { message: message.clone(), refused: true, kind: "refused" } }
+pub fn failed_by(e: clanka.core.Error) -> Failed { Failed { message: e.message(), kind: e.kind() } }

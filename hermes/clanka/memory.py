@@ -20,7 +20,7 @@ from queue import SimpleQueue
 logger = logging.getLogger(__name__)
 
 # The same number as in cli/host.blood; raise both with any change to a method.
-PROTOCOL = 1
+PROTOCOL = 2
 
 Model = Callable[[dict], str]
 
@@ -44,12 +44,22 @@ def _clanka() -> str:
     return found
 
 
+def _timed_out(error: BaseException | None) -> bool:
+    """Whether a model call ran out of time. Each provider's client has an
+    exception of its own for it, which Hermes passes on or wraps."""
+    while error is not None:
+        if isinstance(error, TimeoutError) or "Timeout" in type(error).__name__:
+            return True
+        error = error.__cause__
+    return False
+
+
 class Memory:
-    """One open companion. Any thread may call it: the chat's calls are answered
+    """One companion, once it is ``open``. Any thread may call it: the chat's calls are answered
     while a slow one (``reflect``, ``consolidate``, ``update_persona``) waits
     for its model. One slow call at a time."""
 
-    def __init__(self, soul: str, memory_tokens: int | None, session_tokens: int | None) -> None:
+    def __init__(self) -> None:
         # A session of its own: Ctrl-C in a chat stops the reply, not this.
         self._process = subprocess.Popen(
             [_clanka(), "host"],
@@ -66,6 +76,9 @@ class Memory:
         self.alive = True
         for target in (self._hear, self._log):
             threading.Thread(target=target, name="clanka-host", daemon=True).start()
+
+    def open(self, soul: str, memory_tokens: int | None, session_tokens: int | None) -> None:
+        """Loads the embedding model first, so it can take long."""
         try:
             opened = self.call("open", soul=soul, memory_tokens=memory_tokens, session_tokens=session_tokens)
             if opened["protocol"] != PROTOCOL:
@@ -99,6 +112,14 @@ class Memory:
             raise Refused(error["message"], (error.get("data") or {}).get("kind", "other"))
         return said["result"]
 
+    def note(self, soul: str, event: str, error: str, seconds: float) -> None:
+        """Has clanka's diagnostics log say what only Hermes saw. ``event`` is
+        ``open`` or ``reply``, and ``error`` one fixed word, never an error's
+        text. Works while memory is still opening, and waits for nothing."""
+        params = {"soul": soul, "event": event, "error": error, "ms": round(seconds * 1000)}
+        with self._lock:
+            self._send({"method": "note", "params": params})
+
     def close(self) -> None:
         """Lets it finish what it was asked and end."""
         with self._lock:
@@ -113,7 +134,8 @@ class Memory:
             return {"id": asked["id"], "result": model(asked["params"])}
         except Exception as e:
             logger.warning("clanka: the memory model failed: %s", e)
-            return {"id": asked["id"], "error": {"code": -32000, "message": f"{type(e).__name__}: {e}"}}
+            data = {"kind": "timeout" if _timed_out(e) else "other"}
+            return {"id": asked["id"], "error": {"code": -32000, "message": f"{type(e).__name__}: {e}", "data": data}}
 
     def _send(self, message: dict) -> None:
         # One that has ended is noticed by `_hear`, which lets every caller go.

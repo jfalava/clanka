@@ -17,6 +17,7 @@ pub struct Place {
     pub memory_tokens: u64
     pub lore: clanka.core.lore.Lore
     pub snapshots_kept: u64
+    pub log: clanka.core.Log = clanka.core.Log {}
 }
 
 /// The companion of the soul.md `soul`. Nothing is opened yet.
@@ -42,6 +43,7 @@ pub fn place(config: clanka.config.Config, soul: str, name: str, budget: Option<
     if lore.tokens == 0 { fail clanka.failed("$file: [lore] tokens is 0; lore needs some room") }
     Place {
         lore
+        log: config.log()
         snapshots_kept: config.snapshots_kept
         data: clanka.config.data()
         soul: soul.clone()
@@ -55,13 +57,31 @@ pub fn place(config: clanka.config.Config, soul: str, name: str, budget: Option<
 
 /// One handle to the companion, which whoever opened it closes.
 pub fn Place.open(p: Place) -> clanka.core.Companion needs { clanka.core.Embedder, clanka.core.Now, std.sys.Fs, std.sys.Clock } fails { clanka.core.Error } {
-    let c = clanka.core.open_file(p.data, p.soul)?
+    let c = try { clanka.core.open_file(p.data, p.soul)? } catch {
+        e => {
+            let id = if (try clanka.core.soul.load(p.soul)) is .Ok(soul) { soul.traits.id.clone() } else { "" }
+            p.log.write("open", id, [("error", .Word(e.kind()))])
+            fail e
+        }
+    }
     c.duplicate_similarity = p.duplicate_similarity
     c.ranking = p.ranking.clone()
     c.session_tokens = p.session_tokens
     c.memory_tokens = p.memory_tokens
     c.lore = .Some(p.lore.clone())
+    c.log = p.log.clone()
+    // One that had a memory before has lost it.
+    if c.persona is .New { c.note("open", [("created", .Yes(true))]) }
     c
+}
+
+/// Refuses a companion that can't be talked with, for a program that would
+/// otherwise find out on the first message. Reads the embedding model's files.
+pub fn ready(c: clanka.core.Companion) needs { Memory, std.sys.Fs } fails { clanka.core.Error } {
+    c.talkable()?
+    let read = try clanka.core.Embedder.embed(c.soul.traits.name)
+    if read is .Err(e) { c.note("open", [("error", .Word(e.kind()))]) }
+    let _ = read?
 }
 
 /// The companion of the soul.md `soul`, open for a command.
@@ -70,10 +90,10 @@ pub fn opened(soul: str) -> clanka.core.Companion needs { Memory, std.sys.Env, s
 }
 
 pub fn open_at(place: Place) -> clanka.core.Companion needs { Memory, std.sys.Fs, std.sys.Clock } fails { clanka.Failed } {
-    try { place.open()? } catch { e => fail clanka.failed(e.message()) }
+    try { place.open()? } catch { e => fail clanka.failed_by(e) }
 }
 
 /// What the memory engine answered, its failure as a command's.
 pub fn done<T: std.Clone>(got: Result<T, clanka.core.Error>) -> T fails { clanka.Failed } {
-    match got { .Ok(v) => v.clone(), .Err(e) => fail clanka.failed(e.message()) }
+    match got { .Ok(v) => v.clone(), .Err(e) => fail clanka.failed_by(e) }
 }

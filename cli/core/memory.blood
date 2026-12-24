@@ -175,7 +175,7 @@ priv fn to_consolidate(db: clanka.db.Db, session: i64) -> bool needs { std.sys.F
 /// Counts a pass the model failed. A freeze or a database error isn't the
 /// night's fault.
 priv fn count_failed_pass(db: clanka.db.Db, session: i64, e: Error) needs { std.sys.Fs } {
-    if e is .Llm(_) { let _ = try run(db, "UPDATE sessions SET consolidation_attempts = consolidation_attempts + 1 WHERE id = ? AND ended_by = 'sleep' AND consolidated_at IS NULL", [.Int(session)]) }
+    if e.is_the_models() { let _ = try run(db, "UPDATE sessions SET consolidation_attempts = consolidation_attempts + 1 WHERE id = ? AND ended_by = 'sleep' AND consolidated_at IS NULL", [.Int(session)]) }
 }
 
 priv fn mark_consolidated(db: clanka.db.Db, session: i64) needs { Now, std.sys.Fs } fails { Error } {

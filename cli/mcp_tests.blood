@@ -87,7 +87,7 @@ test "a host is answered as the protocol says" {
             for name in ["begin_turn", "end_turn", "recall", "read_lore", "wake_up", "sleep"] { assert lines[3].contains("{\"name\":\"$name\",\"description\":\"") }
             assert lines[3].contains("\"inputSchema\":{\"type\":\"object\",\"properties\":{\"reply\":{\"type\":\"string\",") && lines[3].contains("\"required\":[\"reply\"]}}") && lines[3].ends_with("\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}}")
             let _ = std.json.Value.parse(lines[3])?
-            assert lines[4].contains("\"name\":\"persona\"") && lines[5].contains("\"role\":\"user\",\"content\":{\"type\":\"text\",\"text\":\"Honest.\\n\\n") && lines[5].contains("call begin_turn")
+            assert lines[4].contains("\"name\":\"persona\"") && lines[5].contains("\"role\":\"user\",\"content\":{\"type\":\"text\",\"text\":\"Honest.\\n\\n") && lines[5].contains("call begin_turn") && !lines[5].contains("nothing to save")
             assert lines[6].contains("\"id\":7,\"error\":{\"code\":-32602,") && lines[7].contains("\"id\":8,\"error\":{\"code\":-32601,") && lines[8].contains("\"id\":9,\"error\":{\"code\":-32602,")
             // MCP takes no null for an ID that couldn't be read.
             assert lines[9].starts_with("{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,") && lines[10].starts_with("{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,")

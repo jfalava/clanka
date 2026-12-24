@@ -14,7 +14,7 @@ namespace clanka.host
 // many seconds, and never hold up a turn.
 
 /// Raise it with any change to a method; hermes/clanka/memory.py has the same.
-pub const PROTOCOL: u64 = 1
+pub const PROTOCOL: u64 = 2
 
 const PARSE: i64 = -32700
 const NO_METHOD: i64 = -32601
@@ -39,7 +39,7 @@ priv fn refusal(e: clanka.core.Error) -> Refusal { Refusal { message: e.message(
 priv fn unset(e: clanka.config.Error) -> Refusal { Refusal { message: e.message.clone(), kind: "config_invalid" } }
 
 /// What the host's model answered, by the question's number.
-struct Answer { id: u64, said: Result<str, str> }
+struct Answer { id: u64, said: Result<str, clanka.core.Error> }
 
 /// The host, at the other end of the pipes.
 pub shareable service Host {
@@ -73,7 +73,7 @@ layer Host.Piped(answers: std.sync.Channel<Answer>): Host needs { std.sys.Stdio 
             if got.id != id { continue }
             match got.said {
                 .Ok(text) => return text.clone()
-                .Err(why) => fail clanka.core.Error.Llm("host model: $why")
+                .Err(e) => fail e.clone()
             }
         }
     }
@@ -143,6 +143,8 @@ priv struct Told { text: str, then: str, persona: Option<Vec<str>> = .None }
 @derive(std.Json)
 priv struct Call { arguments: str }
 @derive(std.Json)
+priv struct Noted { soul: str, event: str, error: str, ms: u64 }
+@derive(std.Json)
 priv struct Exchange { user: i64, companion: i64 }
 @derive(std.Json)
 priv struct Reflected { ok: u64, refused: Vec<str>, left_out: Vec<str>, caught_up: u64 }
@@ -157,13 +159,24 @@ pub fn tools() -> str {
 
 /// Where the companion is that `r` opens, refused like a turn when it can't be
 /// talked with as things are.
-priv fn placed(r: Asked) -> clanka.Place needs { std.sys.Env, std.sys.Fs } fails { Refusal } {
+priv fn placed(r: Asked) -> clanka.Place needs { clanka.core.Now, std.sys.Env, std.sys.Fs } fails { Refusal } {
     let of = r.of<Opening>()?
     let config = try { clanka.config.load()? } catch { e => fail unset(e) }
-    let soul = try { clanka.core.soul.load(of.soul)? } catch { e => fail refusal(e) }
+    let log = config.log()
+    log.by = "host"
+    let soul = try { clanka.core.soul.load(of.soul)? } catch {
+        e => {
+            log.write("open", "", [("error", .Word(e.kind()))])
+            fail refusal(e)
+        }
+    }
     // The file's own settings are at fault unless the host gave worse.
     let place = try { clanka.place(config, of.soul, soul.traits.name, of.memory_tokens, of.session_tokens)? } catch { e => fail Refusal { message: e.message, kind: "config_invalid" } }
-    if !clanka.config.embedded(config.embedding) { fail Refusal { message: clanka.chat.NO_EMBEDDING.clone() } }
+    place.log = log
+    if !clanka.config.embedded(config.embedding) {
+        place.log.write("open", soul.traits.id, [("error", .Word("embedder"))])
+        fail Refusal { message: clanka.chat.NO_EMBEDDING.clone() }
+    }
     place
 }
 
@@ -195,10 +208,7 @@ priv fn attended(chat: std.sync.Channel<Asked>, writer: std.sync.Channel<Asked>)
             .Ok(c) => {
                 defer clanka.core.Companion.close(move c)
                 // The model's files are read now, not on the first message.
-                let ready = try {
-                    c.talkable()?
-                    let _ = clanka.core.Embedder.embed(place.name)?
-                }
+                let ready = try clanka.ready(c)
                 if ready is .Err(e) {
                     r.answer(.Err(refusal(e)))
                     continue
@@ -225,12 +235,28 @@ priv fn converse(mut c: clanka.core.Companion, chat: std.sync.Channel<Asked>) ne
 }
 
 priv fn answer(mut c: clanka.core.Companion, mut waiting: Option<clanka.core.OpenTurn>, r: Asked) -> str needs { Chatting, std.sys.Env } fails { Refusal } {
-    try { answered(mut c, mut waiting, r)? } catch {
-        Refusal { code, message, kind } => fail Refusal { code, message, kind }
-        clanka.Failed { message, .. } => fail Refusal { message }
-        e => fail refusal(e)
+    let began = clanka.core.Now.ms()
+    let went = ""
+    let got: Result<str, Refusal> = try { .Ok(answered(mut c, mut waiting, r)?) } catch {
+        Refusal { code, message, kind } => {
+            went = "invalid"
+            .Err(Refusal { code, message, kind })
+        }
+        clanka.Failed { message, kind, .. } => {
+            went = kind
+            .Err(Refusal { message })
+        }
+        e => {
+            went = e.kind()
+            .Err(refusal(e))
+        }
     }
+    if is_tool(r.method) { c.note("tool", [("name", .Word(r.method.clone())), ("ms", clanka.core.since(began)), ("error", .Word(went))]) }
+    got?
 }
+
+/// What the host's model calls, rather than the host itself.
+priv fn is_tool(method: str) -> bool { method == "recall" || method == "read_lore" || method == "wake_up" || method == "ooc_tool" }
 
 priv fn answered(mut c: clanka.core.Companion, mut waiting: Option<clanka.core.OpenTurn>, r: Asked) -> str needs { Chatting, std.sys.Env } fails { Refusal, clanka.Failed, clanka.core.Error } {
     match r.method {
@@ -357,24 +383,41 @@ priv fn remember(mut c: clanka.core.Companion, name: str, r: Asked) -> str needs
     }
 }
 
+/// What only the host saw, for the diagnostics log: that memory was too slow to
+/// open for whoever waited, or that a request to its reply model failed. Taken
+/// as it is heard, since the companion may still be opening.
+priv fn note(params: str) needs { clanka.core.Now, std.sys.Env, std.sys.Fs } {
+    let n = try { std.json.decode<Noted>(params)? } catch { _ => return }
+    if n.event != "open" && n.event != "reply" { return }
+    let log = clanka.config.log()
+    log.by = "host"
+    let id = if (try clanka.core.soul.load(n.soul)) is .Ok(soul) { soul.traits.id.clone() } else { "" }
+    log.write(n.event, id, [("ms", .Count(n.ms)), ("error", .Word(n.error))])
+}
+
+/// Why the host's model gave no text.
+fn no_text(error: std.json.Value) -> clanka.core.Error {
+    let why = "host model: ${(error.get("message") ?? std.json.Value.Null).as_str() ?? "it gave no text"}"
+    let data = error.get("data") ?? std.json.Value.Null
+    if (data.get("kind") ?? std.json.Value.Null).as_str() == .Some("timeout") { clanka.core.out_of_time(why) } else { .Llm(why) }
+}
+
 /// Takes in one line from the host: a request, or an answer of its model.
-priv fn hear(line: str, chat: std.sync.Channel<Asked>, writer: std.sync.Channel<Asked>, answers: std.sync.Channel<Answer>) needs { Host } {
+priv fn hear(line: str, chat: std.sync.Channel<Asked>, writer: std.sync.Channel<Asked>, answers: std.sync.Channel<Answer>) needs { Host, clanka.core.Now, std.sys.Env, std.sys.Fs } {
     if clanka.core.text.is_blank(line) { return }
     let heard = try { std.json.Value.parse(line)? } catch { bad => return Host.send(failure("null", Refusal { code: PARSE, message: bad.format() })) }
     let id = heard.get("id") ?? std.json.Value.Null
     if (heard.get("method") ?? std.json.Value.Null).as_str() is .Some(method) {
         let params = "{}"
         if (try heard.get("params")) is .Ok(p) { params = p.encode() }
+        if method == "note" { return note(params) }
         let r = Asked { id: id.encode(), method: method.clone(), params }
         let _ = if is_slow(method) { writer.send(r) } else { chat.send(r) }
         return
     }
-    let said: Result<str, str> = match (heard.get("result") ?? std.json.Value.Null).as_str() {
+    let said: Result<str, clanka.core.Error> = match (heard.get("result") ?? std.json.Value.Null).as_str() {
         .Some(text) => .Ok(text.clone())
-        .None => {
-            let error = heard.get("error") ?? std.json.Value.Null
-            .Err((error.get("message") ?? std.json.Value.Null).as_str() ?? "it gave no text")
-        }
+        .None => .Err(no_text(heard.get("error") ?? std.json.Value.Null))
     }
     let _ = answers.send(Answer { id: id.as_u64() ?? 0, said })
 }

@@ -43,6 +43,13 @@ test "every chore has its words" {
     let printed = lines(report)
     for i in 0..expected.len() { assert printed[i] == expected[i] }
     assert printed.len() == expected.len()
+    // The log has what ran: no more of it, and no error's text.
+    let all: Vec<(str, u64, bool)> = []
+    for section in report.sections { for chore in section.chores { if ran(chore) is .Some(what) { all.push(what.clone()) } } }
+    assert all == [
+        ("reembed", 3, false), ("rebuilding", 0, true), ("rebuilding", 0, true), ("opening", 0, true), ("opening", 0, true), ("compacting", 0, true), ("compacting", 0, true)
+        ("sleep", 2, false), ("sleep", 0, true), ("flush_lore", 5, false), ("flush_lore", 0, true), ("compact", 2_097_152, false), ("strike_repeats", 2, false)
+    ]
 }
 
 const NOVA: str = "01a2a373-c7cc-777e-9839-af5727d68623"

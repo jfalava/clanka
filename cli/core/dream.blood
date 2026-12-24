@@ -98,6 +98,8 @@ pub fn Companion.start_dream(mut c: Companion) -> (i64, Option<i64>) needs { Now
 pub fn Companion.drop_dream(mut c: Companion) -> Option<i64> needs { Now, std.sys.Fs } fails { Error } {
     let .Some(dream) = c.dreaming()? else { return .None }
     let _ = run(c.db, "UPDATE sessions SET ended_at = ? WHERE id = ? AND ended_at IS NULL", [.Int(Now.ms()), .Int(dream)])?
+    // One of another handle's is lost: whoever was dreaming it is gone.
+    c.note("dream_dropped", [("lost", .Yes(c.dream != .Some(dream)))])
     if c.dream == .Some(dream) { c.dream = .None }
     .Some(dream)
 }
@@ -113,7 +115,9 @@ pub fn Companion.drop_lost_dream(mut c: Companion) -> Option<i64> needs { Now, s
 /// it calls the model. Any handle may wake a dream. A pass that settles no mood
 /// is no waking, and waits for another.
 pub fn Companion.wake(mut c: Companion, session: i64) -> WakeReport needs { Llm, Embedder, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
+    let began = Now.ms()
     let woken = try c.wake_from(session)
+    c.note("night", [("name", .Word("wake")), ("ms", since(began)), ("error", fault(woken))])
     match woken {
         .Ok(report) => report
         .Err(e) => {
@@ -132,7 +136,7 @@ priv fn Companion.wake_from(mut c: Companion, session: i64) -> WakeReport needs 
     let offers = c.drift_offers(session, clanka.core.dream.exaggerate(c.soul.traits.drift))?
     let waking = Waking { calls: 0, mood: false, fragments: [], seared: .None, faded: [], thread: .None, drifted: [] }
     let rounds = c.waking_pass(session, offers, mut waking)?
-    if !waking.mood { fail Error.Llm("woke without settling a mood; the dream waits for another try") }
+    if !waking.mood { fail Error.Unfinished { name: "no_mood", why: "woke without settling a mood; the dream waits for another try" } }
     mark_consolidated(c.db, session)?
     WakeReport { fragments: waking.fragments, seared: waking.seared, faded: waking.faded, thread: waking.thread, drifted: waking.drifted, rounds }
 }
@@ -152,7 +156,7 @@ priv fn Companion.waking_pass(c: Companion, session: i64, offers: Vec<Offer>, mu
     let heard = Heard { session, user: std.text.join(said, "\n"), reply: "", dream: true }
     // Its own calls are capped here, not by the loop, which would stop at the
     // cap: lore's have none.
-    tool_loop(system, prompt, tools, std.u64.MAX, [], { call => try c.waking_call(call, session, offers, heard, mut waking) })?.rounds
+    c.tool_loop(.Wake, system, prompt, tools, std.u64.MAX, [], { call => try c.waking_call(call, session, offers, heard, mut waking) })?.rounds
 }
 
 priv fn Companion.waking_call(c: Companion, call: Call, session: i64, offers: Vec<Offer>, heard: Heard, mut waking: Waking) -> str needs { Embedder, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {

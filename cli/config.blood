@@ -17,6 +17,8 @@ pub struct Config {
     pub memory_tokens: u64
     /// How many snapshots taken without being asked each companion keeps.
     pub snapshots_kept: u64
+    /// `[diagnostics] enabled`.
+    priv logs: bool
     /// `[lore]`. Its directory is in the config directory unless it says where.
     priv lore_dir: str
     priv lore_tokens: u64
@@ -100,7 +102,7 @@ pub fn parse(text: str) -> Config fails { Error } {
         toml.Error { line, msg, .. } => fail Error { message: "line ${line + 1}: $msg" }
     }
     let top = Part { name: "", table: .Some(file) }
-    top.only(["model", "companions", "embedding", "recall", "ui", "session", "memory", "lore", "snapshots"])?
+    top.only(["model", "companions", "embedding", "recall", "ui", "session", "memory", "lore", "snapshots", "diagnostics"])?
 
     let _ = top.part("ui", ["glyphs"])?.word("glyphs", GLYPHS)?
     let lore = top.part("lore", ["dir", "tokens"])?
@@ -116,6 +118,7 @@ pub fn parse(text: str) -> Config fails { Error } {
         session_tokens: top.part("session", ["tokens"])?.count("tokens")? ?? clanka.core.SESSION_TOKENS
         memory_tokens: top.part("memory", ["tokens"])?.count("tokens")? ?? clanka.core.MEMORY_TOKENS
         snapshots_kept: top.part("snapshots", ["keep"])?.count("keep")? ?? 3
+        logs: top.part("diagnostics", ["enabled"])?.yes("enabled")? ?? true
         lore_dir: lore.text("dir")? ?? "lore"
         lore_tokens: lore.count("tokens")? ?? clanka.core.lore.TOKENS
     }
@@ -127,6 +130,18 @@ pub fn parse(text: str) -> Config fails { Error } {
 /// is its soul's to say.
 pub fn Config.lore(c: Config) -> clanka.core.lore.Lore needs { std.sys.Env } {
     clanka.core.lore.Lore { dir: if std.path.is_abs(c.lore_dir) { c.lore_dir.clone() } else { std.path.join(dir(), c.lore_dir) }, tokens: c.lore_tokens }
+}
+
+/// The diagnostics log's file, kept or not.
+pub fn log_file() -> str needs { std.sys.Env } { std.path.join(data(), "diagnostics.jsonl") }
+
+pub fn Config.log(c: Config) -> clanka.core.Log needs { std.sys.Env } { clanka.core.Log { file: if c.logs { .Some(log_file()) } else { .None } } }
+
+/// The log, for what no companion was opened for. A config.toml that doesn't
+/// load may have turned it off, so nothing is noted.
+pub fn log() -> clanka.core.Log needs { std.sys.Env, std.sys.Fs } {
+    let config = try load()
+    if config is .Ok(c) { c.log() } else { clanka.core.Log {} }
 }
 
 /// The model the companion `id` talks and remembers with: `[model]`, with
@@ -257,6 +272,10 @@ priv fn Part.word(p: Part, key: str, words: [str]) -> Option<str> fails { Error 
     let .Some(given) = p.text(key)? else { return .None }
     for word in words { if word == given { return .Some(given) } }
     fail p.wrong(key, "one of ${std.text.join([w.clone() for w in words], ", ")}")
+}
+
+priv fn Part.yes(p: Part, key: str) -> Option<bool> fails { Error } {
+    match p.value(key) { .None => .None, .Some(.Bool { v }) => .Some(v), .Some(_) => fail p.wrong(key, "true or false") }
 }
 
 priv fn Part.count(p: Part, key: str) -> Option<u64> fails { Error } {

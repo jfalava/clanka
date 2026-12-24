@@ -257,7 +257,7 @@ priv fn Work.level(w: Work, key: str) -> Option<str> needs { clanka.chat.Screen,
 /// Gives the memory task the effort the profile's replies have, unless it has
 /// one of its own: an effort set by hand, or before the plugin had the task,
 /// is otherwise one memory is not written at.
-priv fn Work.memory_follows_replies(w: Work) needs { clanka.chat.Screen, std.sys.Process } fails { clanka.Failed } {
+fn Work.memory_follows_replies(w: Work) needs { clanka.chat.Screen, std.sys.Process } fails { clanka.Failed } {
     let .Some(effort) = w.level(EFFORT)? else { return }
     if w.level(MEMORY_EFFORT)? is .None { w.set(MEMORY_EFFORT, effort)? }
 }

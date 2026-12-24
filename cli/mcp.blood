@@ -129,13 +129,16 @@ priv fn called(mut c: clanka.core.Companion, mut talk: Talk, jobs: std.sync.Chan
         let arguments = params.get("arguments") ?? std.json.Value.Null
         given = (arguments.get(takes) ?? std.json.Value.Null).as_str()
     }
-    let (said, wrong) = match given {
-        .None => ("$name takes `$takes`, a text.", true)
-        .Some(text) => try { (call(mut c, mut talk, jobs, name, text)?, false) } catch {
-            clanka.Failed { message, .. } => (message, true)
-            e => (e.message(), true)
+    let began = clanka.core.Now.ms()
+    let (said, wrong, kind) = match given {
+        .None => ("$name takes `$takes`, a text.", true, "invalid")
+        .Some(text) => try { (call(mut c, mut talk, jobs, name, text)?, false, "") } catch {
+            clanka.Failed { message, kind, .. } => (message, true, kind)
+            e => (e.message(), true, e.kind())
         }
     }
+    // A turn's begin and end note themselves.
+    if !name.ends_with("_turn") { c.note("tool", [("name", .Word(name)), ("ms", clanka.core.since(began)), ("error", .Word(kind))]) }
     "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(said)}}],\"isError\":$wrong}"
 }
 
@@ -153,7 +156,7 @@ priv fn answer(mut c: clanka.core.Companion, mut talk: Talk, jobs: std.sync.Chan
         "prompts/get" => {
             let name = (params.get("name") ?? std.json.Value.Null).as_str() ?? ""
             if name != "persona" { fail Refusal { code: jsonrpc.ERR_INVALID_PARAMS.to_i64(), message: "there is no prompt ${std.json.encode(name)}", data: "{\"available_prompts\":[\"persona\"]}" } }
-            "{\"messages\":[{\"role\":\"user\",\"content\":{\"type\":\"text\",\"text\":${std.json.encode("${c.soul.persona()}\n\n$INSTRUCTIONS")}}}]}"
+            "{\"messages\":[{\"role\":\"user\",\"content\":{\"type\":\"text\",\"text\":${std.json.encode("${c.soul.talking()}\n\n$INSTRUCTIONS")}}}]}"
         }
         // Not offered, but some hosts ask every server.
         "resources/list" => "{\"resources\":[]}"
@@ -233,13 +236,14 @@ pub fn run(mut t: clanka.term.Term, soul: str, budget: Option<u64>, session_toke
     let config = try { clanka.config.load()? } catch { e => fail clanka.failed(e.message) }
     let who = clanka.done(try clanka.core.soul.load(soul))?
     let place = clanka.place(config, soul, who.traits.name, budget, session_tokens)?
+    place.log.by = "mcp"
     let model = config.model_for(who.traits.id)
     let client: Option<clanka.llm.Client> = if model is .Some(_) { .Some(clanka.chat.model_of(config, who)?) } else { .None }
-    if !clanka.config.embedded(config.embedding) { fail clanka.failed(clanka.chat.NO_EMBEDDING) }
+    if !clanka.config.embedded(config.embedding) { fail clanka.Failed { message: clanka.chat.NO_EMBEDDING.clone(), kind: "embedder" } }
     let c = clanka.open_at(place)?
     defer clanka.core.Companion.close(move c)
     // The model's files are read now: a host shows a server that doesn't start.
-    clanka.done(try { c.talkable()?; let _ = clanka.core.Embedder.embed(place.name)? })?
+    clanka.done(try clanka.ready(c))?
     match client {
         .None => {
             t.note("clanka: no [model] in ${clanka.config.file()}, so turns are recorded but never reflected on and sleep is unavailable.")

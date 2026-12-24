@@ -191,17 +191,20 @@ priv fn talk(mut c: clanka.core.Companion, jobs: std.sync.Channel<Job>, name: st
             // Only a host's chat is ever out of character itself.
             .OutOfCharacter | .AsItself(_) | .Spent => return .Refused("memory is frozen while a Hermes chat is out of character; `/ooc resume` there, or `clanka doctor unfreeze`")
             .Open(t) => {
+                let asked = clanka.core.Now.ms()
                 let answered = try answer(c, mut t, name)
+                let nothing = answered is .Ok(text) && text.is_empty()
+                c.note("reply", [("ms", clanka.core.since(asked)), ("error", if nothing { .Word("empty") } else { clanka.core.fault(answered) })])
                 let reply = match answered {
                     .Ok(text) => text
                     // The message is recorded already: the next reply answers
                     // both, and the reflection on that exchange reads both.
-                    .Err(.Llm(why)) => {
+                    .Err(e) => {
+                        let why = match e { .Llm(why) => why.clone(), .Unfinished { why, .. } => why.clone(), _ => fail e }
                         Screen.say("clanka: no reply: $why\nclanka: $KEPT")
                         Screen.rest("error", "No reply from $name", why)
                         continue
                     }
-                    .Err(e) => fail e
                 }
                 if reply.is_empty() {
                     let why = "the model sent an empty reply"
@@ -259,7 +262,10 @@ priv fn answer(c: clanka.core.Companion, mut t: clanka.core.OpenTurn, name: str)
         if got.calls.is_empty() || round == TOOL_ROUNDS { return std.text.join(said, "\n\n") }
         round += 1
         let woke: Option<str> = .None
-        if clanka.core.turn.wake_call(got.calls) is .Some(because) { woke = .Some(c.wake_in_turn(mut t, because)?) }
+        if clanka.core.turn.wake_call(got.calls) is .Some(because) {
+            woke = .Some(c.wake_in_turn(mut t, because)?)
+            c.note("tool", [("name", .Word("wake_up"))])
+        }
         request.messages.push(clanka.core.Message { role: .Assistant, content: got.text.clone(), calls: got.calls.clone() })
         for call in got.calls {
             let answer = match call.name {
@@ -267,7 +273,9 @@ priv fn answer(c: clanka.core.Companion, mut t: clanka.core.OpenTurn, name: str)
                 "read_lore" => {
                     let arguments = std.json.Value.parse(call.arguments) ?? std.json.Value.Null
                     let entry = (arguments.get("entry") ?? std.json.Value.Null).as_str() ?? ""
-                    try { c.read_lore(entry)? } catch { e => "error: ${e.message()}" }
+                    let read = try c.read_lore(entry)
+                    c.note("tool", [("name", .Word("read_lore")), ("error", clanka.core.fault(read))])
+                    match read { .Ok(text) => text.clone(), .Err(e) => "error: ${e.message()}" }
                 }
                 _ => "error: there is no tool ${call.name}"
             }
@@ -317,7 +325,7 @@ priv fn speak(request: clanka.core.Request, name: str) -> clanka.core.Response n
     if started { Screen.write("${dashless.finish().trim_end()}\n") }
     let response = match got { .Ok(response) => response, .Err(e) => fail e }
     // Half a reply is none: kept, it would be remembered as all that was said.
-    if response.cut { fail clanka.core.Error.Llm("the model's reply was cut off at its token limit") }
+    if response.cut { fail clanka.core.cut_off() }
     response
 }
 
@@ -421,9 +429,9 @@ pub const NO_EMBEDDING: str = "the embedding model is not here yet; run `clanka 
 /// embedding model: what the companion then writes couldn't be kept.
 pub fn model_of(config: clanka.config.Config, who: clanka.core.soul.Soul) -> clanka.llm.Client needs { std.sys.Env, std.sys.Fs } fails { clanka.Failed } {
     let model = config.model_for(who.traits.id) ?? fail clanka.failed("no companion model configured; add a [model] section to ${clanka.config.file()}")
-    let client = try { clanka.llm.client(model)? } catch { e => fail clanka.failed(e.message()) }
+    let client = try { clanka.llm.client(model)? } catch { e => fail clanka.failed_by(e) }
     if !clanka.config.embedded(config.embedding) {
-        fail clanka.failed(NO_EMBEDDING)
+        fail clanka.Failed { message: NO_EMBEDDING.clone(), kind: "embedder" }
     }
     client
 }
@@ -453,6 +461,7 @@ pub fn run(mut t: clanka.term.Term, soul: str, budget: Option<u64>, session_toke
     let who = clanka.done(try clanka.core.soul.load(soul))?
     let client = model_of(config, who)?
     let place = clanka.place(config, soul, who.traits.name, budget, session_tokens)?
+    place.log.by = "chat"
     // Asked for now, since the live row is drawn where nothing can look.
     if t.err.marks { let _ = t.set() }
     provide { Screen.Terminal(t) } {
@@ -480,7 +489,7 @@ pub fn run(mut t: clanka.term.Term, soul: str, budget: Option<u64>, session_toke
             }
             .Err(e) => {
                 Screen.close("error", e.message())
-                fail clanka.failed(e.message())
+                fail clanka.failed_by(e)
             }
         }
     }

@@ -1,5 +1,5 @@
 name: clanka
-version: "0.16.1"
+version: "0.16.2"
 description: Long-term memory for a chat companion, written by the same model it chats with.
 requires_hermes: ">=1.1.0"
 provides_tools:
@@ -9,6 +9,7 @@ provides_tools:
   - recall_memory
   - wake_up
 provides_hooks:
+  - api_request_error
   - on_session_delete
   - on_session_finalize
   - on_session_reset

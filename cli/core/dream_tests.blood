@@ -85,6 +85,7 @@ test "a dream ends the conversation, and one nobody is dreaming is dropped" {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)
+            c.log = Log { file: .Some("$dir/log.jsonl") }
             let night = c.open_session()?
             assert c.session_in_progress()? is .None
             let _ = c.record_turn(night, .User, "hi")?
@@ -104,7 +105,11 @@ test "a dream ends the conversation, and one nobody is dreaming is dropped" {
             assert c.drop_lost_dream()? is .None
             let other = begun(dir)?
             defer Companion.close(move other)
+            other.log = c.log.clone()
             assert other.drop_lost_dream()? == .Some(dream) && c.dreaming()? is .None
+            // Only the second one's dreamer was gone.
+            let dropped = [line.ends_with("\"lost\":true}") for line in std.sys.Fs.read_text("$dir/log.jsonl")?.lines() if line.contains("\"dream_dropped\"")]
+            assert dropped == [false, true]
             assert tally(c, "sessions WHERE id = $dream AND ended_at IS NOT NULL AND ended_by IS NULL")? == 1 && tally(c, "memories")? == 0
             assert (try c.record_echo(c.open_session()?, "Years ago")) is .Err(_)
             assert Desk.asked().is_empty()

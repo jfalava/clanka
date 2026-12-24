@@ -176,7 +176,7 @@ pub fn restore(mut t: clanka.term.Term, soul: str, name: str) needs { clanka.ter
     let plan = try { c.restore_plan(name)? } catch {
         e => {
             clanka.core.Companion.close(move c)
-            fail clanka.failed(e.message())
+            fail clanka.failed_by(e)
         }
     }
     let done = clanka.done(try clanka.core.Companion.restore(move c, name, place.snapshots_kept))?

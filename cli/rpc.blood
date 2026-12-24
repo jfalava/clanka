@@ -127,6 +127,7 @@ priv fn placed(given: str) -> clanka.Place needs { std.sys.Env, std.sys.Fs } fai
         clanka.config.Error { message } => fail internal(message)
         clanka.Failed { message, .. } => fail internal(message)
     }
+    place.log.by = "rpc"
     if !(std.sys.Fs.exists(std.path.join(place.data, "${soul.traits.id}.db")) ?? false) {
         fail Refusal { code: NOT_FOUND, message: "${place.name} has never been opened, so it has no memory yet" }
     }
@@ -658,12 +659,22 @@ priv fn work(asked: std.sync.Channel<Asked>, env: std.sys.EnvMap) needs { App, c
         loop {
             let r = try { asked.recv()? } catch { std.sync.ChannelClosed {} => return }
             // config.toml may name another model by now.
+            let began = clanka.core.Now.ms()
+            let kind = ""
             let got = provide { clanka.core.Embedder.Local(clanka.config.embedding()) } {
                 try { "{\"jsonrpc\":\"2.0\",\"id\":${r.id},\"result\":${answer(r)?}}" } catch {
-                    Refusal { code, message } => failure(r.id, Refusal { code, message })
-                    e => failure(r.id, refusal(e))
+                    Refusal { code, message } => {
+                        kind = match code { NOT_FOUND => "not_found", CANCELLED => "cancelled", INVALID_PARAMS => "invalid_params", INTERNAL => "internal", NO_METHOD => "no_method", _ => "refused" }
+                        failure(r.id, Refusal { code, message })
+                    }
+                    e => {
+                        kind = e.kind()
+                        failure(r.id, refusal(e))
+                    }
                 }
             }
+            // The app asks often, and what went well is of no use here.
+            if !kind.is_empty() && kind != "cancelled" { clanka.core.Log { by: "rpc", ..clanka.config.log() }.write("request", "", [("name", .Word(r.method)), ("ms", clanka.core.since(began)), ("error", .Word(kind))]) }
             App.over(r.id)
             App.send(got)
         }

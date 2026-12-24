@@ -21,8 +21,8 @@ pub enum Error {
     LevelDown { current: clanka.core.words.Level, requested: clanka.core.words.Level }
     Seared(i64)
     Invalid(str)
-    /// A write refused by a named rule. Diagnostics record the rule, which
-    /// says nothing of what was written.
+    /// A write refused by a named rule. The diagnostics log keeps the name,
+    /// which says nothing of what was written.
     Rule { name: str, why: str }
     /// An entry or a line of the lore that isn't there or can't be read.
     Lore(str)
@@ -30,6 +30,9 @@ pub enum Error {
     LoreInvalid(Vec<str>)
     Embedder(str)
     Llm(str)
+    /// The model didn't do all that was asked of it: cut off, out of time, or
+    /// done without the call that matters. The log keeps the name.
+    Unfinished { name: str, why: str }
     /// Whoever asked for it stopped it, and nothing changed.
     Cancelled
 }
@@ -59,6 +62,14 @@ pub fn Error.message(e: Error) -> str {
         .LoreInvalid(all) => "the lore this companion reads has errors; fix them (`clanka lore lint` lists them), then reopen the companion:\n${std.text.join(all, "\n")}"
         .Embedder(why) => "embedder: $why"
         .Llm(why) => "llm: $why"
+        .Unfinished { why, .. } => "llm: $why"
         .Cancelled => "cancelled"
     }
 }
+
+/// Whether the model is why, rather than the memory it was asked about.
+pub fn Error.is_the_models(e: Error) -> bool { e is .Llm(_) | .Unfinished { .. } }
+
+pub fn out_of_time(why: str) -> Error { .Unfinished { name: "timeout", why: why.clone() } }
+
+pub fn cut_off() -> Error { .Unfinished { name: "cut_off", why: "the model's reply was cut off at its token limit" } }
