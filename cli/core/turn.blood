@@ -79,7 +79,7 @@ pub fn OpenTurn.hints(t: OpenTurn) -> Vec<str> {
 
 /// The turn's memory as one text for a host to put before the model, which has
 /// the persona and the conversation already. Empty when nothing is new.
-pub fn OpenTurn.for_host(t: OpenTurn) -> str {
+pub fn OpenTurn.for_host(t: OpenTurn) -> str needs { Now } {
     let parts: Vec<str> = [clanka.core.text.trim(Context { persona: "", turns: [], ..t.context.clone() }.render())]
     if t.resumed && !t.context.turns.is_empty() {
         let said = ["(${if turn.speaker == .User { "them" } else { "you" }}) ${turn.content}" for turn in t.context.turns]

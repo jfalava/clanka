@@ -48,7 +48,7 @@ pub fn Companion.check_facts(c: Companion) -> Vec<FactIssue> needs { std.sys.Fs 
             out.push(FactIssue { memory: m.id, fact: .None })
             continue
         }
-        let said = c.source_text(m.id, false)?
+        let said = c.source_text(m.id)?
         for (key, value) in m.known() {
             if !said_verbatim(said, value) { out.push(FactIssue { memory: m.id, fact: .Some((key.clone(), value.clone())) }) }
         }
@@ -275,7 +275,7 @@ pub fn Companion.reinterpret(c: Companion, ids: Vec<i64>, told: (u64, u64) -> ()
         let m = c.memory(id)?
         if m.level == .Seared { fail Error.Seared(id) }
         if m.turns.is_empty() { fail invalid("memory $id cites no turns to re-read") }
-        listed.push("#$id [${m.kind.text()}, ${m.level.text()}] ${m.interpretation}\nWhat was said:\n${c.source_text(id, true)?}")
+        listed.push("#$id [${m.kind.text()}, ${m.level.text()}] ${m.interpretation}\nWhat was said:\n${c.heard_for(id)?}")
     }
     let system = "${clanka.core.text.trim(c.soul.body)}\n\n${rereading(c.soul.traits.name)}"
     let whole = Reflection {}
@@ -292,6 +292,16 @@ pub fn Companion.reinterpret(c: Companion, ids: Vec<i64>, told: (u64, u64) -> ()
         told(at, ids.len())
     }
     whole
+}
+
+/// The turns a memory cites as the companion heard them, each with its day: a
+/// memory that replaced another cites days far apart.
+priv fn Companion.heard_for(c: Companion, id: i64) -> str needs { Now, std.sys.Fs } fails { Error } {
+    let lines: Vec<str> = []
+    for r in rows(c.db, "SELECT t.role, t.content, t.created_at FROM memory_sources s JOIN turns t ON t.id = s.turn_id WHERE s.memory_id = ? ORDER BY t.id", [.Int(id)])? {
+        lines.push("(${if text(r, 0)? == "user" { "user" } else { "you" }}, ${day(int(r, 2)?)}) ${heard(text(r, 1)?)}")
+    }
+    std.text.join(lines, "\n")
 }
 
 /// "Update" after a persona change: the new persona is accepted and the
@@ -348,4 +358,4 @@ priv fn Companion.reread(c: Companion, call: Call, some: Vec<i64>, mut done: Vec
 
 const REINTERPRET: Tool = Tool { name: "reinterpret", description: "How you see one of the listed memories now.", parameters: r#"{"properties":{"interpretation":{"type":"string"},"memory_id":{"type":"integer"}},"required":["memory_id","interpretation"],"type":"object"}"# }
 
-priv fn rereading(name: str) -> str { "You are $name. Something went wrong with how you remember some things, so you are re-reading what was really said. For each memory listed, call reinterpret with the memory as you would keep it now: in first person, in one or two plain sentences, what happened or what they told you and how you felt about it in a few words. Keep to what was said: their feelings and reasons are the ones they said, and the memory doesn't say what it meant. Make every call in this one reply; you hear back only if one fails." }
+priv fn rereading(name: str) -> str { "You are $name. Something went wrong with how you remember some things, so you are re-reading what was really said. For each memory listed, call reinterpret with the memory as you would keep it now: in first person, in one or two plain sentences, what happened or what they told you and how you felt about it in a few words. Keep to what was said: their feelings and reasons are the ones they said, and the memory doesn't say what it meant. $DATES Make every call in this one reply; you hear back only if one fails." }

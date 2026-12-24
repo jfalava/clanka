@@ -54,12 +54,15 @@ pub struct Context {
     /// later turns of a host that replays it.
     pub dream: Option<str>
     pub lore: Option<str> = Option.None
-    pub sections: Vec<(clanka.core.words.Section, str)>
+    /// Each with the day it was written, for a soul with a sense of time.
+    pub sections: Vec<(clanka.core.words.Section, str, Option<str>)>
     /// With any shift from time away already in it.
     pub mood: Option<Mood>
     pub time_away: Option<TimeAway>
     /// Now, for a soul with a sense of time.
     pub today: Option<i64>
+    /// The day it is, once a day in a chat that is replayed.
+    pub day: Option<str>
     pub turn_note: Option<str>
     pub told: Vec<Memory>
     pub hot_threads: Vec<Memory>
@@ -134,17 +137,21 @@ priv fn built(c: Companion, message: str, budget: u64, ranking: Ranking, seen: O
     let dream: Option<str> = if dreaming && seen is .None { .Some(clanka.core.dream.hint(c.soul)) } else { .None }
     let left = Budget { total: budget, used: tokens(persona) + tokens(message) + tokens(dream.clone() ?? "") }
 
-    let sections: Vec<(clanka.core.words.Section, str)> = []
+    // A dream has no time in it: no time away, no ages.
+    let today: Option<i64> = if dreaming { .None } else { c.today() }
+    let sections: Vec<(clanka.core.words.Section, str, Option<str>)> = []
     for section in [clanka.core.words.Section.AboutUser, clanka.core.words.Section.Relationship] {
         let content = c.section(section)? ?? ""
         if clanka.core.text.is_blank(content) { continue }
         if !c.news(seen, "SELECT max(created_at) FROM soul_section_versions WHERE name = ?", [clanka.db.text(section.text())])? { continue }
-        if !left.take(shown_section(section, content)) { break }
-        sections.push((section, content))
+        let from: Option<str> = if today is .Some(now) { c.section_from(section, now)? } else { .None }
+        if !left.take(shown_section(section, content, from)) { break }
+        sections.push((section, content, from))
     }
 
-    // A dream has no time in it: no time away, no ages.
-    let today: Option<i64> = if dreaming { .None } else { c.today() }
+    let day: Option<str> = if today is .Some(now) { .Some(day(now)) } else { .None }
+    if seen is .Some(s) { if day == .Some(clanka.core.day(s.since)) { day = .None } }
+    if day is .Some(d) { if !left.take(shown_day(d)) { day = .None } }
     let mood = c.mood()?
     let time_away: Option<TimeAway> = .None
     if !dreaming { if mood is .Some(m) { if c.missed(m)? is .Some((shifted, away)) {
@@ -217,6 +224,7 @@ priv fn built(c: Companion, message: str, budget: u64, ranking: Ranking, seen: O
         mood
         time_away
         today
+        day
         turn_note
         told
         hot_threads
@@ -264,11 +272,12 @@ priv fn Companion.missed(c: Companion, m: Mood) -> Option<(Mood, TimeAway)> need
 }
 
 /// All but the turns, for the system prompt.
-pub fn Context.render(x: Context) -> str {
+pub fn Context.render(x: Context) -> str needs { Now } {
     let out: Vec<str> = [x.persona.clone()]
     if x.dream is .Some(d) { out.push(d.clone()) }
     if x.lore is .Some(l) { out.push(l.clone()) }
-    for (section, content) in x.sections { out.push(shown_section(section, content)) }
+    if x.day is .Some(d) { out.push(shown_day(d)) }
+    for (section, content, from) in x.sections { out.push(shown_section(section, content, from)) }
     if !x.told.is_empty() { out.push("What the person you're talking to has told you about themselves:\n${std.text.join([shown(m, x.today) for m in x.told], "\n")}") }
     if x.mood is .Some(m) { out.push(shown_mood(m)) }
     if x.turn_note is .Some(n) { out.push(shown_note(n)) }
@@ -284,25 +293,27 @@ pub fn Context.render(x: Context) -> str {
     std.text.join(out, "\n\n")
 }
 
-priv fn shown_section(section: clanka.core.words.Section, content: str) -> str {
-    "## ${match section { .AboutUser => "About the user", .Relationship => "Your relationship" }}\n${clanka.core.text.trim(content)}"
+priv fn shown_section(section: clanka.core.words.Section, content: str, from: Option<str>) -> str {
+    let written = if from is .Some(d) { " ($d)" } else { "" }
+    "## ${match section { .AboutUser => "About the user", .Relationship => "Your relationship" }}$written\n${clanka.core.text.trim(content)}"
 }
+
+// A memory's "this morning" was read as today's, even marked "(yesterday)".
+priv fn shown_day(day: str) -> str { "Today is $day. What you remember with a day beside it is as you put it that day: its \"today\", \"this morning\" or \"tomorrow\" is counted from then, not from now." }
 
 priv fn shown_mood(m: Mood) -> str { "Your mood: valence ${signed(m.valence)}, energy ${signed(m.energy)}, warmth toward the user ${signed(m.warmth)}. Why: ${m.cause}" }
 
 priv fn shown_note(note: str) -> str { "Your note from last turn: $note" }
 
-priv fn shown(m: Memory, today: Option<i64>) -> str {
-    let ago = ""
-    // What a dream left has no date.
-    if !m.dreamt { if today is .Some(now) { if age(now, m.occurred_at ?? m.created_at) is .Some(a) { ago = "($a) " } } }
+priv fn shown(m: Memory, today: Option<i64>) -> str needs { Now } {
+    let from = if today is .Some(now) { if m.from(now) is .Some(d) { "($d) " } else { "" } } else { "" }
     let burned = if m.level != .Seared { "" } else if m.dreamt { " (you learned this in a dream, and it is burned into you)" } else { " (this one is burned into you)" }
     let facts = ""
     if m.facts != "{}" {
         let object = std.json.Value.parse(m.facts) ?? std.json.Value.Null
         facts = " [${std.text.join(["$key: ${value.as_str() ?? clanka.core.json.encode(value)}" for (key, value) in clanka.core.json.fields(object)], ", ")}]"
     }
-    "- $ago${m.interpretation}$burned$facts"
+    "- $from${m.interpretation}$burned$facts"
 }
 
 /// Now, for a soul with a sense of time: it also knows how long ago it kept
@@ -324,12 +335,32 @@ pub fn Companion.all_of(c: Companion, sql: str, args: Vec<clanka.db.Value>) -> V
     out
 }
 
-/// How long ago, as a person would say it. Nothing for the last day: what was
-/// kept tonight needs no date.
-pub fn age(now: i64, then: i64) -> Option<str> {
-    let days = (now - then) / 86_400_000
+/// The day it was here at `ms`: Wednesday 23 December 2026.
+pub fn day(ms: i64) -> str needs { Now } {
+    let date = std.time.at_offset(std.time.Timestamp { ns: ms * 1_000_000 }, Now.ahead(ms)).date
+    "${std.time.weekday_long(std.time.weekday(date))} ${date.day.to_u64()} ${std.time.month_long(date.month)} ${date.year}"
+}
+
+/// The day a memory is from and how long ago that is. Nothing for one from
+/// today, or for what a dream left, which has no date.
+pub fn Memory.from(m: Memory, now: i64) -> Option<str> needs { Now } {
+    if m.dreamt { .None } else { dated(now, m.occurred_at ?? m.created_at) }
+}
+
+/// The day it was at `then` and how long before `now`. Nothing for today.
+pub fn dated(now: i64, then: i64) -> Option<str> needs { Now } {
+    if age(now, then) is .Some(ago) { .Some("${day(then)}, $ago") } else { .None }
+}
+
+/// How long ago, as a person would say it: by the calendar, so last night is
+/// yesterday however few hours have passed. Nothing for today.
+pub fn age(now: i64, then: i64) -> Option<str> needs { Now } {
+    let days = date_number(now) - date_number(then)
     if days < 1 { return .None }
     if days == 1 { return .Some("yesterday") }
     let (n, unit) = if days < 14 { (days, "day") } else if days < 61 { (days / 7, "week") } else if days < 730 { (days * 12 / 365, "month") } else { (days / 365, "year") }
     .Some("$n $unit${if n == 1 { "" } else { "s" }} ago")
 }
+
+/// The days from 1970 to the date it was here at `ms`.
+priv fn date_number(ms: i64) -> i64 needs { Now } { (ms + Now.ahead(ms) * 1000) / 86_400_000 }

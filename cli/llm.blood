@@ -81,7 +81,7 @@ pub fn Client.stream(c: Client, request: clanka.core.Request, on_text: str -> ()
         }
     }
     heard.end(on_text)?
-    clanka.core.Response { text: heard.text }
+    clanka.core.Response { text: heard.text, cut: heard.cut }
 }
 
 priv fn Client.chunk(c: Client, mut s: http.HttpStream) -> Option<Vec<u8>> needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { clanka.core.Error } {
@@ -204,7 +204,8 @@ priv fn first(v: std.json.Value) -> std.json.Value { v.at(0) ?? .Null }
 /// An answer that came whole.
 priv fn answer(text: str) -> clanka.core.Response fails { clanka.core.Error } {
     let value = std.json.Value.parse(text) ?? fail failed("unexpected response (not JSON): $text")
-    let message = field(first(field(value, "choices")), "message")
+    let choice = first(field(value, "choices"))
+    let message = field(choice, "message")
     if message.is_null() { fail failed("unexpected response (no choices[0].message): $text") }
     let calls: Vec<clanka.core.Call> = []
     for call in clanka.core.json.items(field(message, "tool_calls")) {
@@ -217,7 +218,7 @@ priv fn answer(text: str) -> clanka.core.Response fails { clanka.core.Error } {
             arguments: if arguments.is_null() { "{}" } else { arguments.as_str() ?? clanka.core.json.encode(arguments) }
         })
     }
-    clanka.core.Response { text: field(message, "content").as_str() ?? "", calls }
+    clanka.core.Response { text: field(message, "content").as_str() ?? "", calls, cut: field(choice, "finish_reason").as_str() == .Some("length") }
 }
 
 /// A streamed answer, read a line at a time from bytes cut anywhere.
@@ -230,6 +231,8 @@ struct Heard {
     events: bool = false
     /// The model said why it stopped.
     finished: bool = false
+    /// It was out of tokens.
+    cut: bool = false
     /// Nothing more is to come.
     done: bool = false
 }
@@ -254,7 +257,9 @@ fn Heard.end(mut h: Heard, on_text: str -> ()) fails { clanka.core.Error } {
     if !h.events {
         // An endpoint that ignores `stream` answers whole, and some send an
         // error with status 200: both read like any answer that wasn't streamed.
-        h.text = answer(clanka.core.text.trim(h.plain))?.text
+        let whole = answer(clanka.core.text.trim(h.plain))?
+        h.text = whole.text
+        h.cut = whole.cut
         if !h.text.is_empty() { on_text(h.text) }
         return
     }
@@ -281,7 +286,9 @@ priv fn Heard.line(mut h: Heard, ended: str, on_text: str -> ()) fails { clanka.
     if !field(value, "error").is_null() { fail failed("the model stopped mid-reply: $data") }
     let choice = first(field(value, "choices"))
     let piece = field(field(choice, "delta"), "content").as_str() ?? ""
-    if !field(choice, "finish_reason").is_null() { h.finished = true }
+    let why = field(choice, "finish_reason")
+    if !why.is_null() { h.finished = true }
+    if why.as_str() == .Some("length") { h.cut = true }
     if piece.is_empty() { return }
     h.text.push(piece)
     on_text(piece)

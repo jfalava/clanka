@@ -133,13 +133,19 @@ test "a streamed reply arrives in pieces, however the wire cuts it" {
 
 /// What a whole stream reads as, and the pieces.
 priv fn streamed(body: str) -> (str, Vec<str>) {
+    let (text, pieces, _) = heard_out(body)
+    (text, pieces)
+}
+
+/// The same, and whether it was cut off at the token limit.
+priv fn heard_out(body: str) -> (str, Vec<str>, bool) {
     let h = Heard {}
     let pieces: Vec<str> = []
     try {
         h.push(std.bytes.of_str(body), { piece => pieces.push(piece.clone()) })?
         h.end({ piece => pieces.push(piece.clone()) })?
-        (h.text.clone(), pieces)
-    } catch { e => (e.message(), pieces) }
+        (h.text.clone(), pieces, h.cut)
+    } catch { e => (e.message(), pieces, false) }
 }
 
 test "a stream must say it finished, and an answer that is no stream is read whole" {
@@ -149,6 +155,12 @@ test "a stream must say it finished, and an answer that is no stream is read who
     // without a last newline.
     assert streamed("${HEL}data: {\"choices\":[{\"delta\":{\"content\":\"lo\"},\"finish_reason\":\"stop\"}]}") == ("hello", ["hel", "lo"])
     assert streamed(OK) == ("hello", ["hello"])
+    // Out of tokens, it finished and is not whole; a last [DONE] or a chunk of
+    // usage after it changes nothing.
+    let long = r#"data: {"choices":[{"delta":{},"finish_reason":"length"}]}"#
+    assert heard_out("$HEL$long\n\ndata: {\"choices\":[]}\n\ndata: [DONE]\n\n") == ("hel", ["hel"], true)
+    assert heard_out(r#"{"choices":[{"finish_reason":"length","message":{"content":"hel"}}]}"#) == ("hel", ["hel"], true)
+    assert !heard_out("${HEL}data: [DONE]\n\n").2
     let (refused, _) = streamed(r#"{"error":{"message":"overloaded"}}"#)
     assert refused.contains("overloaded")
     let (stopped, pieces) = streamed("${HEL}data: {\"error\":{\"message\":\"overloaded\"}}\n\n")
@@ -172,5 +184,8 @@ test "a tool call goes out and comes back in the endpoint's shape" {
     assert sent.contains(r#""tools":[{"function":{"description":"d","name":"set_mood","parameters":{"type":"object"}},"type":"function"}]"#)
     // Some providers send the arguments as an object, or leave them out.
     let got = answer(r#"{"choices":[{"message":{"content":null,"tool_calls":[{"id":"c2","function":{"name":"remember","arguments":{"a":1}}},{"id":"c3","function":{"name":"rest"}}]}}]}"#)?
-    assert got.text == "" && got.calls.len() == 2 && got.calls[0].id == "c2" && got.calls[0].arguments == r#"{"a":1}"# && got.calls[1].arguments == "{}"
+    assert got.text == "" && got.calls.len() == 2 && got.calls[0].id == "c2" && got.calls[0].arguments == r#"{"a":1}"# && got.calls[1].arguments == "{}" && !got.cut
+    // Out of tokens, thinking included: no text, no calls, and that is said.
+    assert answer(r#"{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":""}}]}"#)?.cut
+    assert !answer(r#"{"choices":[{"finish_reason":"tool_calls","message":{"content":"x"}}]}"#)?.cut
 }

@@ -28,6 +28,9 @@ arrive whole instead of as they are written. On a terminal that shows
 [program status](/cli/#program-status), such as Rex, the tab says whether the
 companion is replying or has replied.
 
+A reply that fails, or that the model's token limit cuts off, counts as none:
+the chat says why, keeps your message, and the next reply answers it too.
+
 It refuses to start without the model's API key in the environment, or before
 the embedding model is downloaded ([`clanka embedding`](/cli/embedding/)). The
 model's endpoint has to speak TLS 1.3 over IPv4; one on your own machine may be
@@ -76,7 +79,7 @@ no model is called.
 
 ```text
 you> /triage
-clanka 0.16.0 triage for Nova
+clanka 0.16.1 triage for Nova
 Now: awake, in a conversation; 1 night waits to be slept on.
 ```
 

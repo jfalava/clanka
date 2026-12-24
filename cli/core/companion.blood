@@ -14,10 +14,16 @@ pub shareable service Embedder {
 
 /// The time of day. Only timestamps and time away use it: what fades does so
 /// by how much came after, never by the clock.
-pub shareable service Now default Now.Live { fn ms() -> i64 }
+pub shareable service Now default Now.Live {
+    fn ms() -> i64
+    /// How many seconds this machine's clocks are ahead of UTC at `ms`.
+    fn ahead(ms: i64) -> i64
+}
 
 pub layer Now.Live: Now needs { std.sys.Clock } {
     fn ms() -> i64 { std.sys.Clock.wall().ns / 1_000_000 }
+    // A machine that doesn't know its zone is on UTC.
+    fn ahead(ms: i64) -> i64 { std.sys.Clock.zone_offset(std.time.Timestamp { ns: ms * 1_000_000 }) ?? 0 }
 }
 
 /// Where a night's drift comes from: each draw's seed is kept with it.

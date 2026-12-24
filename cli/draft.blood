@@ -31,7 +31,9 @@ pub fn write(name: str, brief: str, rounds: u64, told: Round -> ()) -> str needs
     loop {
         round += 1
         told(.Writing { round, of: last })
-        let body = clanka.soul.unfenced(clanka.core.Llm.complete(clanka.core.Request { system: system.clone(), messages: messages.clone(), tools: [], temperature: TEMPERATURE })?.text)
+        let reply = clanka.core.Llm.complete(clanka.core.Request { system: system.clone(), messages: messages.clone(), tools: [], temperature: TEMPERATURE })?
+        if reply.cut { fail clanka.core.Error.Llm("the model's reply was cut off at its token limit, before the soul was finished") }
+        let body = clanka.soul.unfenced(reply.text)
         let warnings = lint(name, body).warnings
         told(.Written { round, words: clanka.core.text.words(body).len(), warnings: warnings.len() })
         if warnings.is_empty() || round == last { return body }

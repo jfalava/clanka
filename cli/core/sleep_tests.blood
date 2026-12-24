@@ -61,6 +61,7 @@ test "a night keeps one episode, and only what came up in it drifts" {
             assert near(r.drifted[0].1, 0.296626) && near(r.drifted[1].1, 0.177976) && near(r.drifted[2].1, 0.074156)
 
             let prompt = Desk.asked()[0].messages[0].content.clone()
+            assert prompt.starts_with("Tonight's conversation, on ${day(talked)}:\n") && day(talked) != day(Hands.now())
             assert prompt.contains("#$faint [faint, drift 0.30] Laura likes jazz") && prompt.contains("(user) Laura called again")
             assert prompt.contains("Kept tonight, already:\n#$tonight [episode, normal] Laura wants Sam at her concert") && !prompt.contains("My sister Laura called")
 
@@ -106,6 +107,20 @@ test "a night with no episode waits for another pass, and nothing drifts twice i
                 assert !sleepless(mut c, lost).is_empty()
             }
             assert c.unconsolidated()?.is_empty()
+        }?
+    }
+}
+
+test "a correction cut off after the episode was written doesn't undo the night" {
+    provide { std.sys.Host, Embedder.Keywords, Bed, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let s = c.open_session()?
+            // The drift is refused, so it is asked to fix it, and is cut off.
+            Desk.put([round([EPISODE, drift(99, "Laura likes noise")]), Response { cut: true }])
+            assert c.sleep(s)?.rounds == 2
+            assert c.unconsolidated()?.is_empty() && tally(c, "memories WHERE type = 'episode'")? == 1
         }?
     }
 }

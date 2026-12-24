@@ -59,8 +59,9 @@ priv fn Companion.sleep_on(mut c: Companion, session: i64) -> SleepReport needs 
 }
 
 /// The model's part, and the rounds it took. A prompt too large for the model
-/// fails its first call; that is tried once more with half the night, which
-/// costs one call instead of every retry.
+/// fails its first call, and one it thinks about for too long is cut off; that
+/// is tried once more with half the night, which costs one call instead of
+/// every retry.
 priv fn Companion.night_pass(c: Companion, session: i64, offers: Vec<Offer>, mut night: Night) -> u64 needs { Llm, Embedder, Now, std.sys.Fs } fails { Error } {
     let system = "${clanka.core.text.trim(c.soul.body)}\n\n${clanka.core.sleep.instructions(c.soul.traits.name)}"
     let room = c.session_tokens
@@ -132,7 +133,7 @@ pub fn Companion.drift_offers(c: Companion, session: i64, drift: f64) -> Vec<Off
 }
 
 /// The night's prompt, with the newest `room` estimated tokens of it.
-priv fn Companion.sleep_prompt(c: Companion, session: i64, offers: Vec<Offer>, room: u64) -> str needs { std.sys.Fs } fails { Error } {
+priv fn Companion.sleep_prompt(c: Companion, session: i64, offers: Vec<Offer>, room: u64) -> str needs { Now, std.sys.Fs } fails { Error } {
     let user = c.user_name()? ?? "user"
     let turns: Vec<str> = []
     for r in rows(c.db, "SELECT role, content FROM kept_turns WHERE session_id = ? ORDER BY id", [.Int(session)])? {
@@ -145,11 +146,11 @@ priv fn Companion.sleep_prompt(c: Companion, session: i64, offers: Vec<Offer>, r
     let already: Vec<str> = []
     if earlier > 0 { already.push("($earlier kept earlier tonight are left out)") }
     for i in earlier..kept.len() { already.push(listing(c.memory(kept[i])?, .None)) }
+    // The day it was, not the one it is slept on.
+    let night = c.last_turn_at(session)? ?? Now.ms()
     let sections: Vec<str> = []
-    for section in [clanka.core.words.Section.AboutUser, clanka.core.words.Section.Relationship] {
-        sections.push("Section ${section.text()} (current):\n${or_none(c.section(section)? ?? "")}")
-    }
-    "Tonight's conversation:\n${std.text.join(clanka.core.sleep.newest_that_fit(turns, room), "\n")}\n\nKept tonight, already:\n${or_nothing(already)}\n\nWhat they told you about themselves, kept on its own:\n${or_nothing([listing(m, .None) for m in c.told()?])}\n\n${std.text.join(sections, "\n\n")}\n\nYour mood now: ${c.mood_line()?}\n\nMemories that came up tonight:\n${c.drift_listing(offers)?}"
+    for section in [clanka.core.words.Section.AboutUser, clanka.core.words.Section.Relationship] { sections.push(c.shown_to_writer(section, night)?) }
+    "Tonight's conversation, on ${day(night)}:\n${std.text.join(clanka.core.sleep.newest_that_fit(turns, room), "\n")}\n\nKept tonight, already:\n${or_nothing(already)}\n\nWhat they told you about themselves, kept on its own:\n${or_nothing([listing(m, .Some(night)) for m in c.told()?])}\n\n${std.text.join(sections, "\n\n")}\n\nYour mood now: ${c.mood_line()?}\n\nMemories that came up tonight:\n${c.drift_listing(offers)?}"
 }
 
 priv fn or_nothing(lines: Vec<str>) -> str { if lines.is_empty() { "(nothing)" } else { std.text.join(lines, "\n") } }
@@ -239,7 +240,7 @@ priv fn Companion.supersede_told(c: Companion, call: Call, session: i64) -> str 
         turns.push(int(r, 0)?)
         spoken.push(heard(text(r, 1)?))
     }
-    let earlier = c.source_text(old.id, false)?
+    let earlier = c.source_text(old.id)?
     let level = if m.level.is_empty() { old.level } else { level_named(m.level)? }
     let (draft, note) = m.draft(old.kind, level, turns, std.text.join(spoken, "\n"), .Some((old.turns.clone(), earlier)))
     "memory ${c.supersede(.Sleep, old.id, draft)?} replaces ${old.id}$note"
@@ -327,7 +328,9 @@ pub fn instructions(name: str) -> str {
     """
     You are $name, falling asleep after tonight's conversation. Nobody sees this.
 
-    Call write_episode once with tonight, in first person, in under 45 words: what you talked about, in a few words, and how it left you. The details are kept already, under Kept tonight; don't repeat them, and don't say what the night meant or what it says about them. Call settle_mood once with how you are left feeling. If tonight changed what you know about the user or about your relationship, call write_section with the whole section rewritten in a few lines, under ${clanka.core.SECTION_MAX_CHARS} characters: what stays true of them, as facts and what they have said about themselves, not your reading of them or what happened tonight; what they told you about themselves is kept on its own, so the section doesn't repeat it. If tonight changed one of those things, call supersede on that memory with how it is now, in their words. Unless the user told you their own gender or pronouns, now or before, call them by name or "they", never "he" or "she": the people they talk about don't tell you theirs.
+    Call write_episode once with tonight, in first person, in under 45 words: what you talked about, in a few words, and how it left you. The details are kept already, under Kept tonight; don't repeat them, and don't say what the night meant or what it says about them. Call settle_mood once with how you are left feeling.
+
+    Then hold tonight against what you knew, line by line: what they told you about themselves, and both sections. A line is out of date when tonight changed or corrected any part of it, or shows that what it was waiting for has happened. Leave none of those standing, or you will say it to them as if it were still so. For each memory with such a line, call supersede with how it is now, in their words. For each section with one, and when tonight gave you something new to know, call write_section with the whole section rewritten in a few lines, under ${clanka.core.SECTION_MAX_CHARS} characters: what stays true of them, as facts and what they have said about themselves, not your reading of them or what happened tonight; what they told you about themselves is kept on its own, so the section doesn't repeat it. The relationship section is how the two of you are with each other. Neither section says what you are waiting to hear or mean to ask: that is an open thread, which closes when it is answered, and a section would go on waiting. ${clanka.core.DATES} Unless the user told you their own gender or pronouns, now or before, call them by name or "they", never "he" or "she": the people they talk about don't tell you theirs.
 
     The memories that came up tonight may shift as you sleep. For each one listed, call drift with how you now remember it, changed by about its drift amount (0 is the same, 1 is quite different) and coloured by how tonight felt. Drift changes details, emphasis and how sure you are, in plain words like the memory's own; it doesn't add what the memory meant or what it says about them. Vivid memories only blur in detail. Never change names, dates or places. Make every call in this one reply; you hear back only if one fails.
     """
@@ -336,8 +339,8 @@ pub fn instructions(name: str) -> str {
 pub fn tools() -> Vec<clanka.core.Tool> {
     [
         clanka.core.Tool { name: "write_episode", description: "Tonight in under 45 words: what you talked about and how it left you. Once.", parameters: r#"{"properties":{"interpretation":{"type":"string"},"level":{"enum":["faint","normal","vivid","seared"],"type":"string"},"valence":{"description":"How tonight feels to you.","maximum":1,"minimum":-1,"type":"number"}},"required":["interpretation"],"type":"object"}"# },
-        clanka.core.Tool { name: "write_section", description: "Rewrite what you know about the user (about_user) or about your relationship, when tonight changed it. Replaces the whole section. A few lines, under 2000 characters.", parameters: r#"{"properties":{"content":{"maxLength":2000,"type":"string"},"section":{"enum":["about_user","relationship"],"type":"string"}},"required":["section","content"],"type":"object"}"# },
-        clanka.core.Tool { name: "supersede", description: "Something they told you about themselves changed tonight: replace that memory with how it is now. A seared one can't be replaced.", parameters: r#"{"properties":{"facts":{"additionalProperties":{"type":"string"},"description":"Names, dates and places, each copied exactly from what the user said.","type":"object"},"interpretation":{"maxLength":300,"type":"string"},"memory_id":{"type":"integer"}},"required":["memory_id","interpretation"],"type":"object"}"# },
+        clanka.core.Tool { name: "write_section", description: "Rewrite what you know about the user (about_user) or about your relationship, when tonight changed it or a line of it is out of date. Replaces the whole section. A few lines, under 2000 characters.", parameters: r#"{"properties":{"content":{"maxLength":2000,"type":"string"},"section":{"enum":["about_user","relationship"],"type":"string"}},"required":["section","content"],"type":"object"}"# },
+        clanka.core.Tool { name: "supersede", description: "Something they told you about themselves is out of date after tonight: replace that memory with how it is now. One call for each memory that says it. A seared one can't be replaced.", parameters: r#"{"properties":{"facts":{"additionalProperties":{"type":"string"},"description":"Names, dates and places, each copied exactly from what the user said.","type":"object"},"interpretation":{"maxLength":300,"type":"string"},"memory_id":{"type":"integer"}},"required":["memory_id","interpretation"],"type":"object"}"# },
         clanka.core.Tool { name: "settle_mood", description: "How you are left feeling as you fall asleep. Once.", parameters: r#"{"properties":{"cause":{"description":"One line on why.","type":"string"},"energy":{"description":"Tired to lively.","maximum":1,"minimum":-1,"type":"number"},"valence":{"description":"Bad to good mood.","maximum":1,"minimum":-1,"type":"number"},"warmth":{"description":"Cold to warm toward the user.","maximum":1,"minimum":-1,"type":"number"}},"required":["valence","energy","warmth","cause"],"type":"object"}"# },
         clanka.core.Tool { name: "drift", description: "How you now remember one of tonight's memories.", parameters: r#"{"properties":{"interpretation":{"type":"string"},"memory_id":{"type":"integer"}},"required":["memory_id","interpretation"],"type":"object"}"# }
     ]

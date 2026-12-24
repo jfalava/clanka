@@ -267,7 +267,7 @@ test "a re-reading rewrites the memories listed from what was heard, and nothing
             assert r.calls[4].result == "error: invalid write: interpretation is empty"
 
             let asked = Desk.asked()[0].clone()
-            assert asked.system.starts_with("Honest.\n\nYou are Nova.") && asked.messages[0].content == "#$wrong [user_fact, vivid] Laura hates Sam\nWhat was said:\n(user) Laura said it was loud.\n(you) Poor Laura.\n\n#$other [user_fact, normal] Laura was loud\nWhat was said:\n(user) Laura said it was loud."
+            assert asked.system.starts_with("Honest.\n\nYou are Nova.") && asked.messages[0].content == "#$wrong [user_fact, vivid] Laura hates Sam\nWhat was said:\n(user, Tuesday 14 November 2023) Laura said it was loud.\n(you, Tuesday 14 November 2023) Poor Laura.\n\n#$other [user_fact, normal] Laura was loud\nWhat was said:\n(user, Tuesday 14 November 2023) Laura said it was loud."
 
             let now = c.memory(wrong)?
             assert now.interpretation == "The concert was too loud for Laura" && now.level == .Vivid && now.facts == "{\"who\":\"Laura\"}"

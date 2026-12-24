@@ -77,10 +77,10 @@ priv fn type_of(p: std.json.Value) -> str {
     }
 }
 
-/// The reply's actions as tool calls. An empty reply is nothing to do, not a
-/// reply to correct.
+/// The reply's actions as tool calls. Nothing to do is an empty list of them:
+/// an empty reply is a model that ran out of tokens while it was thinking.
 pub fn parse(text: str, tools: Vec<clanka.core.Tool>) -> Vec<clanka.core.Call> fails { Refused } {
-    if clanka.core.text.is_blank(text) { return [] }
+    if clanka.core.text.is_blank(text) { fail Refused { why: "the reply is empty" } }
     let calls: Vec<clanka.core.Call> = []
     for a in find_reply(without_thinking(text))? {
         if !tools.any({ t => t.name == a.tool }) { fail Refused { why: "there is no tool called ${std.json.encode(a.tool)}" } }
@@ -111,7 +111,12 @@ priv fn find_reply(text: str) -> Vec<Action> fails { Refused } {
         if c != '{' && c != '[' { continue }
         // Always repaired: a second "tool" key is valid JSON that would
         // otherwise read as the last action alone.
-        let .Some(value) = first_value(repair(text[at..])) else { continue }
+        let .Some(value) = first_value(repair(text[at..])) else {
+            // Read on, and the first action of a list that was cut off would
+            // pass for the whole reply.
+            if c == '[' && text[past_space(text, at + 1)..].starts_with("{") { fail Refused { why: "the list of actions is broken or was cut off before its end" } }
+            continue
+        }
         // A stray bracket in prose reads as something else: keep looking, but
         // if nothing fits, say what was wrong with the first likely one.
         let likely = c == '{' || value.at_view(0) is .Some(v) && v.is_object()
