@@ -60,4 +60,7 @@ fi
 # Left alone, Blood builds for the macOS it runs on and for recent CPUs only. 13.4 is
 # what ONNX Runtime was built for.
 export MACOSX_DEPLOYMENT_TARGET=13.4 BLOOD_CPU=generic
+# The packages package.lock pins, which Blood does not fetch by itself. Not
+# before `pkg`, which is what mends a lock that no longer fits.
+[ "${1-}" = pkg ] || "$blood" pkg fetch >/dev/null
 exec "$blood" "$@"
