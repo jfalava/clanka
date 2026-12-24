@@ -176,8 +176,7 @@ priv fn join(front: str, body: str) -> str { "+++\n$front\n+++\n${clanka.core.te
 /// The key a frontmatter line sets.
 priv fn key(line: str) -> str {
     let at = line.find("=") ?? return ""
-    let name = clanka.core.text.trim(line[..at].clone())
-    if name.starts_with("#") { "" } else { name }
+    clanka.core.text.trim(line[..at].clone())
 }
 
 /// soul.md with a proposal in it: a new body or, for a trait, whose value the

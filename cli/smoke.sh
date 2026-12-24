@@ -97,15 +97,18 @@ fails 2 "unrecognized subcommand" nope
 fails 1 "invalid soul" chat "$CLANKA_HOME/config/souls/bad.md"
 fails 2 "--budget" chat --budget lots "$CLANKA_HOME/config/souls/bad.md"
 says "Talk with a companion in the terminal" help chat
+# answers <command> <words> <line...>: the server says the words back.
 answers() {
-  want=$1
-  shift
-  got=$(printf '%s\n' "$@" | "$clanka" rpc)
-  case $got in *"$want"*) ;; *) echo "rpc: got: $got" >&2 && exit 1 ;; esac
+  server=$1 want=$2
+  shift 2
+  got=$(printf '%s\n' "$@" | "$clanka" "$server")
+  case $got in *"$want"*) ;; *) echo "$server: got: $got" >&2 && exit 1 ;; esac
 }
-answers '"id":1,"result":{"protocol":' '{"jsonrpc":"2.0","id":1,"method":"hello"}'
-answers '"name":"Nova"' '{"jsonrpc":"2.0","id":1,"method":"list"}'
-answers '"setting":"english"' '{"jsonrpc":"2.0","id":1,"method":"embedding.state"}'
+answers rpc '"id":1,"result":{"protocol":' '{"jsonrpc":"2.0","id":1,"method":"hello"}'
+answers rpc '"name":"Nova"' '{"jsonrpc":"2.0","id":1,"method":"list"}'
+answers rpc '"setting":"english"' '{"jsonrpc":"2.0","id":1,"method":"embedding.state"}'
+answers host '"name":"wake_up"' '{"jsonrpc":"2.0","id":1,"method":"tools"}'
+answers host 'clanka embedding' '{"jsonrpc":"2.0","id":1,"method":"open","params":{"soul":"'"$nova"'"}}'
 # The engine runs what is still its own.
 says "No events." diagnostics
 echo "clanka and its engine work together"

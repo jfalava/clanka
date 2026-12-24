@@ -532,7 +532,7 @@ const LATER: [(str, u64); 3] = [("upgrade", 4), ("hermes profile", 5), ("hermes 
 
 /// The commands that stay in the terminal, with everything under them.
 /// `doctor delete-all` is too easy to do by accident from a window.
-const CLI_ONLY: [str; 6] = ["chat", "mcp", "debug", "diagnostics", "rpc", "doctor delete-all"]
+const CLI_ONLY: [str; 7] = ["chat", "mcp", "debug", "diagnostics", "rpc", "host", "doctor delete-all"]
 
 /// The commands the help of `command` lists, as they are typed.
 priv fn listed(command: str) -> Vec<str> {

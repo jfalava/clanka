@@ -120,6 +120,10 @@ test "every kind of change is kept as it was given, described and applied" {
             assert m.facts == "{\"sister\":\"Laura\"}" && m.turns == [said] && m.level == .Vivid && m.urgency is .Some(.Hot) && m.valence == .Some(-0.5) && c.memory_versions(m.id)?[0].reason == "ooc"
             // The user's level goes down too, and the new words are what recall finds.
             assert c.apply(2)? == "Memory #$old rewritten." && c.memory(old)?.level == .Faint && ids(c, "dad")?.contains(old) && [v.reason.clone() for v in c.memory_versions(old)?] == ["written", "ooc", "ooc"]
+            // What was fine when it was filed is refused once the user seared it.
+            let softer = filed(c, "{\"kind\":\"rewrite_memory\",\"memory\":$old,\"interpretation\":\"Dad stayed\"}")?
+            let _ = c.apply(filed(c, "{\"kind\":\"rewrite_memory\",\"memory\":$old,\"level\":\"seared\"}")?)?
+            assert (try c.apply(softer)) is .Err(.Seared(_)) && c.memory(old)?.interpretation == "Dad left the concert"
             let again = filed(c, "{\"kind\":\"resolve_thread\",\"memory\":$asked}")?
             assert c.apply(3)? == "Thread #$asked resolved." && (try c.apply(again)) is .Err(_) && (try filed(c, "{\"kind\":\"resolve_thread\",\"memory\":$asked}")) is .Err(_)
             assert c.apply(filed(c, "{\"kind\":\"reopen_thread\",\"memory\":$asked}")?)? == "Thread #$asked open again." && c.memory(asked)?.resolved_at is .None
@@ -355,10 +359,12 @@ test "the evidence says which turn each write came after, and what became of it"
                 if c.lore is .Some(lore) {
                     lore.append("mill", [deed.clone()], .None)?
                     let _ = lore.strike("mill", deed.short())?
+                    let own = clanka.core.lore.Line { text: "It stands.", ..clanka.core.lore.line(.Note, "nova", "Nova")? }
+                    lore.append("mill", [own.clone(), clanka.core.lore.Line { line: .Some(own.id.clone()), ..clanka.core.lore.line(.Retract, "nova", "Nova")? }], .None)?
                 }
             }
             let mill = answer_to(c, "{\"action\":\"lore\",\"entry\":\"mill\"}")
-            assert mill.starts_with("# The mill\naliases: wheel\nopens: \nsealed: false\nNova may read it.\n\nIt grinds.\n\nLedger, oldest first:\n[") && mill.contains("] deed by Nova, told, 2023-11-14 (struck): It burned.\n") && mill.contains("] strike by the user, ")
+            assert mill.starts_with("# The mill\naliases: wheel\nopens: \nsealed: false\nNova may read it.\n\nIt grinds.\n\nLedger, oldest first:\n[") && mill.contains("] deed by Nova, told, 2023-11-14 (struck): It burned.\n") && mill.contains("] strike by the user, ") && mill.contains(" (struck): It stands.\n")
             assert answer_to(c, "{\"action\":\"lore\",\"entry\":\"nowhere\"}") == "lore: there is no entry nowhere"
             assert answer_to(c, "{\"action\":\"dance\"}").contains("no action") && answer_to(c, "[]").contains("not a JSON object") && answer_to(c, "{\"action\":\"propose\"}").contains("needs a change")
             assert answer_to(c, "{\"action\":\"propose\",\"change\":{\"kind\":\"delete_memory\",\"memory\":$ill}}").contains("one-line reason")

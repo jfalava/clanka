@@ -35,6 +35,7 @@ pub fn of(command: str) -> Option<str> {
         "memories" => .Some(MEMORIES)
         "tics" => .Some(TICS)
         "rpc" => .Some(RPC)
+        "host" => .Some(HOST)
         "list" => .Some(LIST)
         "export" => .Some(EXPORT)
         "import" => .Some(IMPORT)
@@ -117,6 +118,7 @@ Commands:
   recall       Print what one query brings up from memory, with the numbers behind the order
   eval         Measure recall over a file of queries and what each should bring up
   rpc          Serve this machine's companions to the clanka app, on stdin and stdout
+  host         Remember for a program that has its own model, on stdin and stdout
   embedding    Download the embedding model config.toml names, if it is not here yet
   hermes       Run companions on Hermes, a profile per companion
   upgrade      Replace this clanka with the latest release on GitHub, and the Hermes plugin with it
@@ -764,6 +766,16 @@ Options:
 
 Example, as the app runs it:
   ssh oci-box clanka rpc"##
+
+const HOST: str = r##"Remember for a program that has its own model, on stdin and stdout.
+
+The Hermes plugin starts it, one for the companion it talks as. The program keeps the persona and the conversation and asks for what to put before its model on each turn; clanka asks that same model for the words memories are written in, so a companion remembers with the model it chats with, and no [model] section is needed. It speaks JSON-RPC 2.0 both ways, one message per line, and runs until stdin closes. Not for typing at.
+
+Usage: clanka host
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')"##
 
 const EVAL: str = r##"Measure recall over a file of queries and what each should bring up.
 

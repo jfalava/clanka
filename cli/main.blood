@@ -24,6 +24,7 @@ pub enum Clanka {
         json: bool
     }
     Rpc
+    Host
     List
     Export {
         @cli.Command(positional: true) soul: str
@@ -195,6 +196,7 @@ priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.ter
         .Init { name, from } => clanka.soul.init(mut t, name, from)?
         .Chat { soul, budget, session_tokens } => return clanka.chat.run(mut t, soul, budget, session_tokens)?
         .Rpc => clanka.rpc.run()
+        .Host => clanka.host.run()
         .Memories(soul) => clanka.memory.memories(mut t, soul)?
         .Tics { replies, json } => clanka.memory.tics(mut t, replies, json)?
         .List => clanka.memory.list(mut t)?

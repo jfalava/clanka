@@ -1,0 +1,95 @@
+namespace clanka.host
+
+priv bundle Machine = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, std.tasks.PoolTasks, clanka.core.Embedder.Keywords, clanka.core.Now.Ticks, clanka.core.Seeds.Live }
+
+priv fn settle_in(dir: str, persona: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$dir/config")?
+    std.sys.Fs.write("$dir/nova.md", std.bytes.of_str("+++\nid = \"01a2a373-c7cc-777e-9839-af5727d68623\"\nname = \"Nova\"\ncontrariness = 0.6\npersistence = 0.7\ntime_sense = false\nrecall_window = 2\ndrift = 0.4\ntired_at = 0.7\nsleep_at = 0.9\npushback_window = 20\ndoctor_token = \"5f1c0e2a9b7d4c3e8a6f\"\n+++\n$persona\n"))?
+    let models = "$dir/data/models/${clanka.core.embed.Choice.English.id()}"
+    std.sys.Fs.make_dir_all(models)?
+    for name in ["model.onnx", "tokenizer.json"] { std.sys.Fs.write("$models/$name", std.bytes.of_str("x"))? }
+}
+
+priv fn call(id: u64, method: str, params: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"$method\",\"params\":$params}\n" }
+priv fn turn(id: u64, message: str, first: bool, chat: str) -> str { call(id, "begin_turn", "{\"message\":${std.json.encode(message)},\"first\":$first,\"chat\":\"$chat\"}") }
+priv fn ooc(id: u64, args: str) -> str { call(id, "ooc", "{\"chat\":\"a\",\"args\":${std.json.encode(args)}}") }
+priv fn opens(dir: str) -> str { call(1, "open", "{\"soul\":\"$dir/nova.md\"}") }
+
+/// What the host gets back when `lines` is all it ever sends, a message a line.
+priv fn served(dir: str, lines: str) -> Vec<str> needs { clanka.Memory, clanka.core.Seeds, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks } fails { std.Malformed } {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.feed_text(lines)
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("CLANKA_HOME", dir.clone()), ("HOME", dir.clone())]) ?? std.sys.EnvMap.empty()) } { run() }
+    [line.clone() for line in std.sys.Stdio.Capture.stdout_text()?.lines()]
+}
+
+/// The answer to the request `id`, without its wrapping.
+priv fn to(said: Vec<str>, id: u64) -> str {
+    let head = "{\"jsonrpc\":\"2.0\",\"id\":$id,"
+    for line in said { if line.starts_with(head) && !line.contains("\"method\":") { return line[head.len()..line.len() - 1].clone() } }
+    "nothing"
+}
+
+test "a companion opens once it can be talked with, and says why it can't" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            settle_in(dir, "Honest.")?
+            std.sys.Fs.write("$dir/config/config.toml", std.bytes.of_str("nope"))?
+            assert to(served(dir, opens(dir))?, 1).ends_with("\"data\":{\"kind\":\"config_invalid\"}}")
+            std.sys.Fs.remove("$dir/config/config.toml")?
+            // One that failed is asked for again, on the same pipes.
+            let said = served(dir, "${call(1, "recall", "{\"query\":\"x\"}")}${call(2, "open", "{\"soul\":\"$dir/gone.md\"}")}not json\n\n${call(3, "open", "{\"soul\":\"$dir/nova.md\",\"session_tokens\":0}")}${call(4, "open", "{\"soul\":\"$dir/nova.md\"}")}${call(5, "open", "{\"soul\":\"$dir/nova.md\"}")}${call(6, "sing", "{}")}${call(7, "recall", "{}")}")?
+            assert said.len() == 8 && to(said, 1).contains("no companion is open") && to(said, 2).contains("\"error\"") && to(said, 3).contains("session tokens is 0")
+            assert to(said, 4) == "\"result\":{\"protocol\":$PROTOCOL,\"name\":\"Nova\",\"persona\":${std.json.encode(clanka.core.soul.load("$dir/nova.md")?.persona())}}"
+            assert to(said, 5).contains("open already") && to(said, 6).contains("\"code\":-32601") && to(said, 7).contains("\"code\":-32602")
+            assert said.any({ l => l.starts_with("{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700") })
+            settle_in(dir, "Kind.")?
+            assert to(served(dir, opens(dir))?, 1).contains("\"kind\":\"persona_unresolved\"")
+            // The tools are fixed before any companion is open.
+            let tools = to(served(dir, call(1, "tools", "{}"))?, 1)
+            for name in ["wake_up", "read_lore", "clanka_ooc"] { assert tools.contains("{\"name\":\"$name\",") }
+        }?
+    }
+}
+
+test "a turn is opened, answered and remembered with the host's model" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            settle_in(dir, "Honest.")?
+            let said = served(dir, "${opens(dir)}${call(2, "end_turn", "{\"reply\":\"x\"}")}${turn(3, "Dad ||left|| called", true, "a")}${call(4, "end_turn", "{\"reply\":\"Oh \u{2014} when?\"}")}${call(5, "end_turn", "{\"reply\":\"a notice\"}")}${call(6, "without_dashes", "{\"reply\":\"a \u{2014} b\"}")}")?
+            assert to(said, 2) == "\"result\":null" && to(said, 3) == "\"result\":{\"kind\":\"open\",\"context\":${std.json.encode(clanka.core.turn.UNHEARD_HINT)}}"
+            assert to(said, 4) == "\"result\":{\"user\":1,\"companion\":2,\"consolidates\":false}" && to(said, 5) == "\"result\":null" && to(said, 6) == "\"result\":\"a, b\""
+
+            // Its model is asked over the same pipes, and what is remembered is
+            // what it said. An answer to nothing that was asked is passed over.
+            let reflect = call(2, "reflect", "{\"user\":1,\"companion\":2}")
+            let kept = "{\"actions\":[{\"tool\":\"remember\",\"arguments\":{\"type\":\"relationship\",\"level\":\"normal\",\"interpretation\":\"Dad called\"}},{\"tool\":\"close_thread\",\"arguments\":{\"memory_id\":9}}]}"
+            let asked = served(dir, "${opens(dir)}$reflect{\"jsonrpc\":\"2.0\",\"id\":70,\"result\":\"late\"}\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":${std.json.encode(kept)}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":\"{\\\"actions\\\":[]}\"}\n")?
+            assert asked.any({ l => l.starts_with("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"model\",\"params\":{\"system\":") && l.contains("\"messages\":[{\"role\":\"user\",") && l.contains("Oh, when?") && l.ends_with("\"temperature\":0.2}}") })
+            assert to(asked, 2) == "\"result\":{\"ok\":1,\"refused\":[\"close_thread: error: memory 9 not found\"],\"left_out\":[],\"caught_up\":0}"
+            let found = served(dir, "${opens(dir)}${turn(2, "zz night", false, "a")}${call(3, "recall", "{\"query\":\"dad\"}")}${call(4, "close", "{\"wake_dream\":false}")}${call(5, "close", "{\"wake_dream\":false}")}${call(6, "triage", "{}")}")?
+            assert to(found, 2).starts_with("\"result\":{\"kind\":\"goodnight\",") && to(found, 3) == "\"result\":[\"Dad called\"]" && to(found, 4) == "\"result\":true" && to(found, 5) == "\"result\":false" && to(found, 6).contains("1 night waits")
+
+            // The model failed, first over the goodbye and then over the night, or the host left while it was asked: the night waits.
+            let busy = "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":1,\"message\":\"busy\"}}\n"
+            let failed = to(served(dir, "${opens(dir)}${call(2, "consolidate", "{}")}$busy{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":1,\"message\":\"busy\"}}\n")?, 2)
+            assert failed.contains("llm: host model: busy")
+            assert to(served(dir, "${opens(dir)}${call(2, "consolidate", "{}")}")?, 2).contains("the host is gone")
+        }?
+    }
+}
+
+test "a chat goes out of character and back over the pipes" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            settle_in(dir, "Honest.")?
+            let change = "{\"action\":\"propose\",\"reason\":\"flat\",\"change\":{\"kind\":\"soul_body\",\"body\":\"# Nova\\n\\nYou are blunt.\\n\\n## Core values\\n- never lies to the user\"}}"
+            let said = served(dir, "${opens(dir)}${turn(2, "hi", true, "a")}${ooc(3, "")}${call(4, "ooc_chat", "{}")}${turn(5, "hi", true, "a")}${turn(6, "hi", true, "b")}${call(7, "ooc_tool", "{\"arguments\":${std.json.encode(change)}}")}${ooc(8, "apply 1 soul confirm update")}${ooc(9, "sleep")}${turn(10, "hi", true, "a")}${ooc(11, "dance")}${call(12, "ooc_chat", "{}")}${call(13, "resumed", "{}")}")?
+            assert to(said, 3).contains("Out of character. Memory is frozen") && to(said, 3).ends_with("\"then\":\"\",\"persona\":null}") && to(said, 4) == "\"result\":\"a\""
+            assert to(said, 5).starts_with("\"result\":{\"kind\":\"ooc\",\"context\":\"OUT OF CHARACTER") && to(said, 6) == "\"result\":{\"kind\":\"ooc_elsewhere\",\"context\":\"\"}" && to(said, 7).contains("Filed as proposal 1")
+            assert to(said, 8).contains("\"then\":\"update\",\"persona\":[\"Honest.") && to(said, 8).contains("\",\"# Nova\\n\\nYou are blunt.") && to(said, 9).contains("\"then\":\"sleep\"")
+            assert to(said, 10).contains("\"kind\":\"spent\"") && to(said, 11).contains("this chat is not out of character") && to(said, 12) == "\"result\":null" && to(said, 13) == "\"result\":false"
+            assert to(served(dir, "${opens(dir)}${call(2, "update_persona", "{}")}")?, 2) == "\"result\":0"
+        }?
+    }
+}

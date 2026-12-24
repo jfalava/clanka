@@ -1,0 +1,109 @@
+---
+title: host
+description: Remember for a program that has its own model, as JSON-RPC 2.0 on stdin and stdout.
+---
+
+```sh
+clanka host
+```
+
+How a program that already talks with a model gives it a companion's memory.
+The [Hermes plugin](/plugins/hermes/) is one: it starts a `clanka host` for
+the companion it talks as and ends it by closing stdin. You don't type at it.
+
+The program keeps the persona and the conversation. Before each reply it asks
+clanka what to put before its model, and after it hands the reply back.
+clanka asks that same model for the words memories are written in, over the
+same pipes, so a companion remembers with the model it chats with and
+config.toml needs no [`[model]`](/configuration/#model).
+
+## The protocol
+
+[JSON-RPC 2.0](https://www.jsonrpc.org/specification), one message per line
+in UTF-8, both ways. stdout carries nothing else.
+
+`open` comes first, and only `tools` works before it. One that failed can be
+sent again once its cause is fixed. It answers the `protocol` version, for
+the program to compare with its own, with the companion's `name` and the
+`persona` to use as the system prompt.
+
+| Method           | Parameters                                  | Answers                                                                |
+| ---------------- | ------------------------------------------- | ---------------------------------------------------------------------- |
+| `open`           | `soul`, `memory_tokens?`, `session_tokens?` | `protocol`, `name`, `persona`                                          |
+| `tools`          |                                             | The tools for the program's model: `name`, `description`, `parameters` |
+| `begin_turn`     | `message`, `first`, `chat`                  | `kind` and the `context` to add                                        |
+| `end_turn`       | `reply`                                     | `user`, `companion`, `consolidates`, or `null` when no turn is open    |
+| `reflect`        | `user`, `companion`                         | `ok`, `refused`, `left_out`, `caught_up`                               |
+| `consolidate`    |                                             | A line for each night or dream it slept on                             |
+| `recall`         | `query`                                     | What it brings to mind, a text each                                    |
+| `wake_up`        | `because`                                   | `wakes`, and the `note` for the model                                  |
+| `read_lore`      | `entry`                                     | The [lore](/lore/reading/) entry as the companion reads it             |
+| `close`          | `wake_dream`                                | Whether a conversation was open                                        |
+| `drop_dream`     |                                             | Whether a dream was dropped                                            |
+| `resumed`        |                                             | Whether the open conversation goes on from an earlier one              |
+| `ooc`            | `chat`, `args`                              | `/ooc`: `text`, `then` (`sleep`, `update` or nothing), `persona`       |
+| `ooc_chat`       |                                             | The chat that is out of character, or `null`                           |
+| `ooc_tool`       | `arguments`                                 | What the out-of-character tool answers the model                       |
+| `update_persona` |                                             | How many changes for the new persona were refused                      |
+| `lore`           | `args`                                      | `/lore`                                                                |
+| `triage`         |                                             | `/triage`                                                              |
+| `without_dashes` | `reply`                                     | The reply as it is recorded, without em dashes                         |
+| `check_config`   |                                             | `null`, or why config.toml is refused now                              |
+
+`chat` is the program's own name for the conversation, so two of them with
+one companion are told apart out of character. `first` is true when the
+model has seen nothing of the conversation yet, and gets the whole context.
+
+`begin_turn` answers one of these kinds. Only the last three open a turn
+that `end_turn` records:
+
+| Kind            | Means                                                             |
+| --------------- | ----------------------------------------------------------------- |
+| `doctor`        | The message holds the doctor token; nothing is recorded           |
+| `frozen`        | The doctor froze the memory                                       |
+| `ooc`           | This chat is out of character; `context` is for the model there   |
+| `ooc_elsewhere` | Another chat of the companion is out of character                 |
+| `spent`         | The conversation is too long to go on; it has to sleep first      |
+| `goodnight`     | The message says goodnight (`zz`): the turn ends the conversation |
+| `waking`        | The message ends a dream                                          |
+| `open`          | Any other message                                                 |
+
+`reflect`, `consolidate` and `update_persona` call the model, and are
+answered one at a time in the order they came. Everything else is answered
+beside them, so memory being written never holds up the next message. Call
+`consolidate` after an `end_turn` that says `consolidates`, and when the
+program starts, for a night an earlier one left.
+
+### Its model
+
+When clanka needs the model it sends a request of its own:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "model",
+  "params": {
+    "system": "…",
+    "messages": [{ "role": "user", "content": "…" }],
+    "temperature": 0.2
+  }
+}
+```
+
+Answer with the model's text as the `result`, or an `error` when it failed.
+A reflection or a night that failed waits for another try. Only one question
+is out at a time.
+
+### Errors
+
+An error's `data.kind` says what the person has to do:
+
+| Kind                 | Means                                                                            |
+| -------------------- | -------------------------------------------------------------------------------- |
+| `persona_unresolved` | The soul.md's persona changed; [settle it](/cli/soul/#continue) first            |
+| `lore_invalid`       | [`clanka lore lint`](/cli/lore/#lint) has the errors                             |
+| `config_invalid`     | config.toml, or a setting given to `open`, is refused                            |
+| `embedder_changed`   | The vectors are another model's: [`clanka doctor reembed`](/cli/doctor/#reembed) |
+| `database_gone`      | The database was replaced or removed; start `clanka host` again                  |
+| `other`              | The message says it all                                                          |

@@ -11,8 +11,6 @@ namespace clanka.chat
 // companion wakes, the chat goes on awake while what stays of the dream is
 // decided. Leaving mid-dream drops it. A companion with lore to read may call
 // `read_lore` in any reply, which then arrives whole too.
-//
-// Not here yet: the diagnostics log.
 
 /// Replies are in character, not bookkeeping, so warmer than the writer's 0.2.
 const TEMPERATURE: f64 = 0.8
@@ -232,7 +230,7 @@ priv fn talk(mut c: clanka.core.Companion, jobs: std.sync.Channel<Job>, name: st
 /// `/lore`, with what followed it: nothing lists the entries the companion knows
 /// of, `<id>` opens one and shows it as the companion reads it, and
 /// `strike <id> <line>` hides a companion's line from every reader.
-priv fn lore(mut c: clanka.core.Companion, args: str) -> str needs { clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process } fails { clanka.core.Error } {
+pub fn lore(mut c: clanka.core.Companion, args: str) -> str needs { clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process } fails { clanka.core.Error } {
     // A grant added since the last turn counts already.
     c.refresh()?
     let all = c.lore ?? fail clanka.core.Error.Lore("no lore is set up here")
@@ -383,7 +381,8 @@ priv fn settle(mut c: clanka.core.Companion, name: str) -> Ended needs { Screen,
     .Slept(std.text.join(said, " "))
 }
 
-priv fn left_by(name: str, one: clanka.core.Consolidated) -> str {
+/// What a night or a dream left, in a line: only numbers, never anything said.
+pub fn left_by(name: str, one: clanka.core.Consolidated) -> str {
     match one {
         .Slept(r) => {
             let cooled = if r.cooled.is_empty() { "" } else { ", ${r.cooled.len()} left alone weigh less" }
@@ -398,7 +397,7 @@ priv fn left_by(name: str, one: clanka.core.Consolidated) -> str {
 
 /// `/triage`: what the companion is at now. Only yes or no and numbers, never
 /// anything said or remembered: it is meant to be pasted where anyone reads it.
-priv fn triage(c: clanka.core.Companion) -> str needs { std.sys.Fs } fails { clanka.core.Error } {
+pub fn triage(c: clanka.core.Companion) -> str needs { std.sys.Fs } fails { clanka.core.Error } {
     let ooc = clanka.core.row(c.db, "SELECT doctor_frozen FROM ooc_sessions WHERE ended_at IS NULL LIMIT 1", [])?
     let state = if ooc is .Some(r) {
         if clanka.core.int(r, 0)? == 1 { "out of character (/ooc), and frozen by the doctor" } else { "out of character (/ooc), memory frozen meanwhile" }
@@ -412,7 +411,7 @@ priv fn triage(c: clanka.core.Companion) -> str needs { std.sys.Fs } fails { cla
         "no conversation open"
     }
     let waiting = match c.unconsolidated()?.len() { 0 => "", 1 => "; 1 night waits to be slept on", n => "; $n nights wait to be slept on" }
-    "clanka ${clanka.VERSION} triage for ${c.soul.traits.name}\nNow: $state$waiting.\nThis chat writes no diagnostics log, so there are no events."
+    "clanka ${clanka.VERSION} triage for ${c.soul.traits.name}\nNow: $state$waiting."
 }
 
 /// What a chat needs of the machine beyond what every command does.

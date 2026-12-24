@@ -118,6 +118,9 @@
     "/cli/hermes",
     "/cli/hermes/index.md",
     "/cli/hermes/index.mdx",
+    "/cli/host",
+    "/cli/host/index.md",
+    "/cli/host/index.mdx",
     "/cli/import",
     "/cli/import/index.md",
     "/cli/import/index.mdx",
@@ -226,6 +229,7 @@
     "/og/cli/eval.png",
     "/og/cli/export.png",
     "/og/cli/hermes.png",
+    "/og/cli/host.png",
     "/og/cli/import.png",
     "/og/cli/init.png",
     "/og/cli/list.png",
@@ -287,5 +291,5 @@
     "docs": ""
   },
   "opaqueNamespaces": [],
-  "builtAt": "2026-12-23T18:20:25.561Z"
+  "builtAt": "2026-12-24T01:13:54.379Z"
 }
