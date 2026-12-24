@@ -18,7 +18,7 @@ priv fn in_world(dir: str, more: str, entries: Vec<(str, str, str, str)>) -> Com
 }
 
 /// What naming nothing or something in `message` puts in the context.
-priv fn told_of(c: Companion, message: str) -> str needs { Now, std.sys.Fs } fails { Error } { c.lore_context(c.open_session()?, message)? ?? "" }
+priv fn told_of(c: Companion, message: str) -> str needs { Now, std.sys.Fs } fails { Error } { c.lore_context(c.open_session()?, message, true)? ?? "" }
 
 /// Why an entry can't be read, or nothing.
 priv fn unread(c: Companion, query: str) -> str needs { Now, std.sys.Fs } {

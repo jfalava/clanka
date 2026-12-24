@@ -1,5 +1,13 @@
 namespace clanka.core
 
+/// Begins a turn that is expected to open in a host's chat.
+priv fn hosted(mut c: Companion, message: str, first: bool, chat: str) -> OpenTurn needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    match c.begin_host_turn(message, first, chat)? {
+        .Open(t) => t
+        _ => fail invalid("the turn did not open")
+    }
+}
+
 /// Begins a turn that is expected to open.
 priv fn opened(mut c: Companion, message: str) -> OpenTurn needs { Embedder, Now, std.sys.Fs } fails { Error } {
     match c.begin_turn(message)? {
@@ -128,4 +136,51 @@ test "a reply's wake_up call is read for the words it quotes" {
     assert clanka.core.turn.wake_call([]) is .None && clanka.core.turn.wake_call([called("read_lore", "{\"because\":\"x\"}")]) is .None
     assert clanka.core.turn.wake_call([called("read_lore", "{}"), called("wake_up", "{\"because\":\"the sea is glass\"}")]) == .Some("the sea is glass")
     assert clanka.core.turn.wake_call([called("wake_up", "{not json")]) == .Some("")
+}
+
+test "a host's chat is given everything once, then only what is new" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = in_world(dir, "lore = [\"mill\", \"manor\"]", [("mill", "The mill", "", "It grinds."), ("manor", "The manor", "", "Cold.")])?
+            defer Companion.close(move c)
+            let _ = c.write(.Writer, draft(.Episode, "Laura visited"))?
+            c.write_section(.Writer, .AboutUser, "Has a sister")?
+            let first = hosted(mut c, "Laura saw the mill ||at night||", true, "a")?
+            let given = first.for_host()
+            // The host has the persona and the conversation.
+            assert !given.contains("Honest.") && given.starts_with("## Lore") && given.contains("It grinds.") && given.contains("- manor: The manor") && given.contains("Has a sister") && given.contains("- Laura visited") && given.ends_with(clanka.core.turn.UNHEARD_HINT)
+            let _ = c.end_turn(first, "When?")?
+            let again = hosted(mut c, "Laura saw the mill", false, "a")?
+            assert again.for_host() == "" && again.recalled.is_empty()
+            let _ = c.end_turn(again, "So you said.")?
+            // The user edits the entry; the rest is still old.
+            std.sys.Fs.write("$dir/lore/mill.md", std.bytes.of_str(std.sys.Fs.read_text("$dir/lore/mill.md")?.replace("It grinds.", "It burned.")))?
+            let newer = hosted(mut c, ">>2 And?", false, "a")?
+            let told = newer.for_host()
+            assert told.contains("It burned.") && !told.contains("The manor") && !told.contains("sister") && told.ends_with(clanka.core.turn.stretch_hint(2))
+            let _ = c.end_turn(newer, "Gone.")?
+            // A new chat of the same conversation has seen nothing.
+            assert hosted(mut c, "hi", true, "b")?.for_host().contains("Has a sister")
+        }?
+    }
+}
+
+test "a chat out of character talks with the model, and its conversation goes on in another" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let _ = c.end_turn(hosted(mut c, "Dad ||left|| called", true, "a")?, "And?")?
+            c.enter("a")?
+            assert c.begin_host_turn("why?", false, "a")? is .AsItself(told) && told.starts_with("OUT OF CHARACTER")
+            assert c.begin_host_turn("why?", false, "a")? is .AsItself(told) && told.starts_with("Still out of character")
+            assert c.begin_host_turn("hi", true, "b")? is .OutOfCharacter && c.begin_turn("hi")? is .OutOfCharacter
+            let _ = c.leave(.Resume)?
+            assert c.begin_host_turn("hi", false, "a")? is .Spent && c.exchanges()?.len() == 1
+            let next = hosted(mut c, "So", true, "b")?
+            assert next.for_host().contains("which you can't see):\n(them) Dad ||left|| called\n(you) And?\n\nWords between ||")
+            let _ = c.end_turn(next, "So?")?
+            assert !hosted(mut c, "Well", true, "c")?.for_host().contains("The conversation so far")
+        }?
+    }
 }

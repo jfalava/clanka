@@ -80,10 +80,14 @@ priv fn Companion.open_entry(c: Companion, session: i64, entry: clanka.core.lore
     commit(c.db)?
 }
 
-/// Notes what of an open entry the model was shown, for a host that replays its
-/// history.
-priv fn Companion.mark_shown(c: Companion, session: i64, id: str, shown: str) needs { std.sys.Fs } fails { Error } {
-    let _ = run(c.db, "UPDATE lore_open SET shown = ? WHERE session_id = ? AND entry = ?", [clanka.db.text(clanka.core.soul.sha256(shown)), .Int(session), clanka.db.text(id)])?
+/// Notes what of an open entry the model is shown, for a host that replays its
+/// history. Whether it is new to it.
+priv fn Companion.mark_shown(c: Companion, session: i64, id: str, shown: str) -> bool needs { std.sys.Fs } fails { Error } {
+    let hash = clanka.core.soul.sha256(shown)
+    let was: Option<str> = .None
+    if row(c.db, "SELECT shown FROM lore_open WHERE session_id = ? AND entry = ?", [.Int(session), clanka.db.text(id)])? is .Some(r) { was = opt_text(r, 0)? }
+    let _ = run(c.db, "UPDATE lore_open SET shown = ? WHERE session_id = ? AND entry = ?", [clanka.db.text(hash), .Int(session), clanka.db.text(id)])?
+    was != .Some(hash)
 }
 
 /// Whether the entry changed since the companion last read it: the user's text,
@@ -130,8 +134,9 @@ pub fn Companion.read_lore(c: Companion, query: str) -> str needs { Now, std.sys
 
 /// The lore part of a turn's context: entries the message names open first, then
 /// every open entry within the allotment, read most recently first, and an index
-/// of the others.
-pub fn Companion.lore_context(c: Companion, session: i64, message: str) -> Option<str> needs { Now, std.sys.Fs } fails { Error } {
+/// of the others. A host replays what it was given, so after a chat's `first`
+/// turn an entry is shown again only once it changed, and the index not at all.
+pub fn Companion.lore_context(c: Companion, session: i64, message: str, first: bool) -> Option<str> needs { Now, std.sys.Fs } fails { Error } {
     let .Some(lore) = c.lore else { return .None }
     let readable = c.readable_lore()?
     if readable.is_empty() { return .None }
@@ -150,8 +155,7 @@ pub fn Companion.lore_context(c: Companion, session: i64, message: str) -> Optio
         if c.read_entry(entry, left)? is .Some(shown) {
             listed.push(entry.id.clone())
             left = less(left, tokens(shown) + 1)
-            c.mark_shown(session, entry.id, shown)?
-            out.push(shown)
+            if c.mark_shown(session, entry.id, shown)? || first { out.push(shown) }
         } else {
             // No room beside what was read more recently: it closes until it is
             // named again. Said only when it doesn't fit even alone.
@@ -161,7 +165,7 @@ pub fn Companion.lore_context(c: Companion, session: i64, message: str) -> Optio
     }
     if !closed.is_empty() { out.push("Too long to keep in mind: ${std.text.join(closed, ", ")}.") }
     let index: Vec<str> = []
-    for entry in readable {
+    for entry in if first { readable } else { [] } {
         if index.len() == INDEX_LIMIT { break }
         if listed.contains(entry.id) || closed.contains(entry.id) { continue }
         let line = "- ${entry.id}: ${entry.title}${if c.changed_since_read(entry)? { " (changed since you read it)" } else { "" }}"

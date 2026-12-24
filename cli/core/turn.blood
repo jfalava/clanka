@@ -8,8 +8,11 @@ namespace clanka.core
 // `>>N` asks for a reply of about N paragraphs. Anywhere in a waking message,
 // text between a pair of `||` is said out of earshot.
 //
-// Not here yet: what a host that keeps its own history needs, and what
-// crates/cli notes in the diagnostics log.
+// A front end like `clanka chat` leaves the history to the database: every turn
+// gets the whole context (`begin_turn`). A host like Hermes keeps the persona and
+// the history itself and replays all it was given on every later turn, so one
+// carries only what the model hasn't seen yet (`begin_host_turn`,
+// `OpenTurn.for_host`).
 
 /// What came of a message.
 pub enum Begin {
@@ -18,8 +21,14 @@ pub enum Begin {
     Doctor
     /// Memory is frozen by the doctor: nothing is recorded.
     Frozen
-    /// The same, while a host's chat is out of character.
+    /// The same, while another chat, in a host, is out of character.
     OutOfCharacter
+    /// This chat is out of character: nothing is recorded, and the model
+    /// answers as itself, told this.
+    AsItself(str)
+    /// This chat was out of character and that ended. It never goes back to the
+    /// roleplay: its history holds the model talking as itself.
+    Spent
     Open(OpenTurn)
 }
 
@@ -48,6 +57,9 @@ pub struct OpenTurn {
     pub woken: bool
     /// Paragraphs `>>N` asked for.
     pub stretch: Option<u64>
+    /// A host's new chat goes on with a conversation resumed from out of
+    /// character, none of which is in its history.
+    pub resumed: bool
 }
 
 /// Whether `end_turn` leaves a night or a dream to `consolidate`.
@@ -65,16 +77,36 @@ pub fn OpenTurn.hints(t: OpenTurn) -> Vec<str> {
     out
 }
 
+/// The turn's memory as one text for a host to put before the model, which has
+/// the persona and the conversation already. Empty when nothing is new.
+pub fn OpenTurn.for_host(t: OpenTurn) -> str {
+    let parts: Vec<str> = [clanka.core.text.trim(Context { persona: "", turns: [], ..t.context.clone() }.render())]
+    if t.resumed && !t.context.turns.is_empty() {
+        let said = ["(${if turn.speaker == .User { "them" } else { "you" }}) ${turn.content}" for turn in t.context.turns]
+        parts.push("The conversation so far, before this message (it went on in another chat, which you can't see):\n${std.text.join(said, "\n")}")
+    }
+    for hint in t.hints() { parts.push(hint.clone()) }
+    std.text.join([p.clone() for p in parts if !p.is_empty()], "\n\n")
+}
+
 /// Assembles the turn's memory and records the user's message. A dream another
 /// handle left open is lost, and dropped first; this one's goes on.
-pub fn Companion.begin_turn(mut c: Companion, message: str) -> Begin needs { Embedder, Now, std.sys.Fs } fails { Error } {
+pub fn Companion.begin_turn(mut c: Companion, message: str) -> Begin needs { Embedder, Now, std.sys.Fs } fails { Error } { begun_turn(mut c, message, true, .None)? }
+
+/// `begin_turn` for a host, in its chat `chat`. On the chat's `first` turn the
+/// model has seen nothing yet; a conversation outlives a host's chats, so only
+/// the host knows.
+pub fn Companion.begin_host_turn(mut c: Companion, message: str, first: bool, chat: str) -> Begin needs { Embedder, Now, std.sys.Fs } fails { Error } { begun_turn(mut c, message, first, .Some(chat.clone()))? }
+
+priv fn begun_turn(mut c: Companion, message: str, first: bool, chat: Option<str>) -> Begin needs { Embedder, Now, std.sys.Fs } fails { Error } {
     c.refresh()?
     if c.soul.is_doctor_token(message) {
         c.set_frozen(true)?
         return .Doctor
     }
-    if row(c.db, "SELECT 1 FROM ooc_sessions WHERE ended_at IS NULL LIMIT 1", [])? is .Some(_) { return .OutOfCharacter }
+    if c.stretch()? is .Some(open) { return if chat == .Some(open.chat) { .AsItself(c.ooc_turn()?) } else { .OutOfCharacter } }
     if c.is_frozen()? { return .Frozen }
+    if chat is .Some(name) { if c.is_spent(name)? { return .Spent } }
     let _ = c.drop_lost_dream()?
     let (goodnight, awake) = clanka.core.turn.goodnight(message)
     let (asleep, unmarked) = clanka.core.turn.falls_asleep(awake)
@@ -88,22 +120,24 @@ pub fn Companion.begin_turn(mut c: Companion, message: str) -> Begin needs { Emb
     let dream = dreaming is .Some(_)
     let (echo, scene) = if dream { clanka.core.turn.echo(unmarked) } else { (false, unmarked) }
     let (stretch, said) = clanka.core.turn.stretch(scene)
-    let context = c.assemble(said, c.memory_tokens, c.ranking)?
+    let context = if first { c.assemble(said, c.memory_tokens, c.ranking)? } else { c.assemble_new(said, c.memory_tokens, c.ranking)? }
     // In a dream, goodnight wakes the companion, as filling the allowance does.
     if goodnight && dream { context.spent = true }
-    let unheard = !dream && (heard(said) != said || context.turns.any({ t => heard(t.content) != t.content }))
+    // A host replays the rule with the turn that needed it.
+    let unheard = !dream && (heard(said) != said || (first && context.turns.any({ t => heard(t.content) != t.content })))
     let session = if dreaming is .Some(id) { id } else { c.open_session()? }
     // Reference, not memory: lore that can't be read is left out of the turn, and
     // doesn't fail it.
-    let lore = try c.lore_context(session, said)
+    let lore = try c.lore_context(session, said, first)
     if lore is .Ok(shown) { context.lore = shown.clone() }
+    let resumed = first && chat is .Some(_) && c.is_resumed()?
     let user_turn = if echo { c.record_echo(session, said)? } else { c.record_turn(session, .User, said)? }
     let recalled: Vec<i64> = []
     for m in context.told { recalled.push(m.id) }
     for m in context.hot_threads { recalled.push(m.id) }
     for r in context.memories { recalled.push(r.memory.id) }
     let wake = dream && context.spent
-    .Open(OpenTurn { context, message: said, session, user_turn, recalled, dream, wake, sleep: goodnight && !dream, closed, echo, unheard, woken: goodnight && dream, stretch })
+    .Open(OpenTurn { context, message: said, session, user_turn, recalled, dream, wake, sleep: goodnight && !dream, closed, echo, unheard, woken: goodnight && dream, stretch, resumed })
 }
 
 /// Answers the companion's `wake_up` call in this turn; when it wakes, the

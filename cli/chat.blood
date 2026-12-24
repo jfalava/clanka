@@ -195,7 +195,8 @@ priv fn talk(mut c: clanka.core.Companion, jobs: std.sync.Channel<Job>, name: st
                 return .Left
             }
             .Frozen => return .Refused(FROZEN)
-            .OutOfCharacter => return .Refused("memory is frozen while a Hermes chat is out of character; `/ooc resume` there, or `clanka doctor unfreeze`")
+            // Only a host's chat is ever out of character itself.
+            .OutOfCharacter | .AsItself(_) | .Spent => return .Refused("memory is frozen while a Hermes chat is out of character; `/ooc resume` there, or `clanka doctor unfreeze`")
             .Open(t) => {
                 let answered = try answer(c, mut t, name)
                 let reply = match answered {
