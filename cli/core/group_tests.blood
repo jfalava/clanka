@@ -499,6 +499,14 @@ test "a consequence drawn in another's words is cut from what the user told, and
             assert r.calls[0].result == "ok: memory 1; left out \"so I keep them out of anything I bake\": another's words"
             assert c.memory(1)?.interpretation == "Jorge told me he is allergic to walnuts. I want to be careful."
 
+            // Words that claim nothing are nobody's.
+            for (note, ok) in [("Ask to hear the ones with names, like a story", true), ("Ask who is staying", false)] {
+                let said = grouped(mut c, [user("Hm."), by("@bee", "Hear the names in my story, the ones staying.")], false)?
+                let back = c.end_turn(said, "Yes?")?
+                Desk.put([round([("leave_note", "{\"note\":\"$note\"}")]), round([])])
+                assert [o.ok for o in c.reflect(said.user_turn, back)?.calls] == [ok]
+            }
+
             // A fact in bee's words still refuses it, as does a "but"; a memory replaced is cut too.
             let more = grouped(mut c, [user("I'm allergic to cashews."), by("@bee", "Not in anything I bake, then. He swims.")], false)?
             let answered = c.end_turn(more, "Noted.")?

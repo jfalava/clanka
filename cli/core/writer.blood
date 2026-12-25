@@ -276,7 +276,7 @@ const PLAIN: str = "about above across again also always another around because 
 /// Words anyone uses, which say nothing of whom they are about: a companion that
 /// was glad to know, or will keep it in mind, needs them for itself. Matched
 /// whole, since as stems they would let more through ("hope", "hopeless").
-const EVERYDAY: str = "anybody anyone anything asked asking bring careful enough ever everybody everyone everything fine free glad good great group happen happened heard hope hoped hopes keep keeping keeps kind little look looking mention mentioned mind nice nobody nothing offer offered part place question remember remembered right room seen somebody someone something suggest sure thing things time times well whatever whenever"
+const EVERYDAY: str = "anybody anyone anything asked asking bring careful enough ever everybody everyone everything fine free glad good great group happen happened hear heard hearing hears hope hoped hopes keep keeping keeps kind little look looking mention mentioned mind name named names nice nobody nothing offer offered ones part place question remember remembered right room seen somebody someone something stories story suggest sure thing things time times well whatever whenever"
 
 /// Words a name follows or comes before when someone is spoken to.
 const GREETING: str = "you your yours you're you've you'll you'd thanks thank hello hi hey morning afternoon evening night goodnight welcome sorry please"
