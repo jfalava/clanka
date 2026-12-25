@@ -138,6 +138,7 @@ test "an entry is started once, under a stub's own name, and written only when i
             // Git commits nothing for a person it has no name for.
             let _ = git(l.dir, ["config", "user.name", "Sam"])?
             let _ = git(l.dir, ["config", "user.email", "sam@example.com"])?
+            l.write("city/old-mill", MOONROT.replace("moonrot", "mill"))?
             l.write("mill", MOONROT)?
             assert l.uncommitted(["mill", "nowhere"]) is .None
             // With no name for the user, the entry is written and that is said.
