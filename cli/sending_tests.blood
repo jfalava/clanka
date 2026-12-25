@@ -1,0 +1,152 @@
+namespace clanka.diagnostics
+
+priv bundle Wire = { std.sys.Host, std.tasks.PoolTasks }
+
+/// What a send came to, and the requests it took, against an endpoint on this
+/// machine that answers each with the next of `replies`: an empty one is a second
+/// of silence.
+priv struct Went { said: str, requests: Vec<str> }
+
+priv fn sent(file: str, token: str, replies: Vec<str>, within_ms: Option<u64>) -> Went needs { Wire } fails { std.sys.IoError } {
+    let loopback = std.sys.Ipv4Addr.from_bits(0x7f000001)
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(loopback, 0), std.sys.ListenOptions { backlog: 4 })?
+    defer std.sys.Net.close(move listener) ?? ()
+    let port = std.sys.Net.local_port(listener)?
+    let to = Upload { url: "http://127.0.0.1:$port/ingest", token: token.clone() }
+    scope {
+        let served = fork { clanka.llm.serve(listener, [if r.is_empty() { ["" for _ in 0u64..200] } else { [r.clone()] } for r in replies])? }
+        let said = try { "${send(file, to, within_ms)?}" } catch { e => e.message.replace("$port", "PORT") }
+        let told: Result<(), std.sys.IoError> = try { std.sys.Net.close(std.sys.Net.connect(std.sys.SocketAddr.v4(loopback, port), .None)?)? }
+        let requests = match std.tasks.Task.join(move served) { .Ok(all) => all, .Err(e) => fail e }
+        // Nobody listens any more when every reply was used.
+        let _ = told
+        Went { said, requests }
+    }
+}
+
+priv fn yes() -> str { clanka.llm.reply("204 No Content", "", "") }
+
+/// The events of a request, a line each.
+priv fn carried(request: str) -> Vec<str> { [l.clone() for l in request[(request.find("\r\n\r\n") ?? 0) + 4..].lines()] }
+
+priv fn numbered(from: u64, to: u64) -> str { std.text.join(["{\"at\":$n,\"event\":\"command\"}\n" for n in from..to], "") }
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write(path, std.bytes.of_str(text))? }
+
+test "each event goes once, in batches, with who sent it" {
+    provide { Wire } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let file = "$dir/diagnostics.jsonl"
+            // Nothing to send is no reason to name the machine.
+            assert sent(file, "", [yes()], .None)?.said == "0" && std.sys.Fs.list(dir)?.is_empty()
+
+            // Neither what is no event nor a line still being written is one.
+            put(file, "${numbered(1, 500)}cut off {\"at\":\n[1]\n${numbered(500, 502)}{\"at\":502,\"eve")?
+            assert waiting(file)? == 501
+            let first = sent(file, "t0ken", [yes(), yes(), yes()], .None)?
+            assert first.said == "501" && first.requests.len() == 2
+            let head = std.text.lower(first.requests[0][..first.requests[0].find("\r\n\r\n") ?? 0].clone())
+            assert head.starts_with("post /ingest http/1.1\r\n") && head.contains("\r\ncontent-type: application/x-ndjson") && head.contains("\r\nauthorization: bearer t0ken") && head.contains("\r\nuser-agent: clanka/${clanka.VERSION}")
+            let (one, two) = (carried(first.requests[0]), carried(first.requests[1]))
+            assert one.len() == BATCH && two.len() == 1
+            let id = std.sys.Fs.read_text("$dir/diagnostics.id")?
+            let (os, arch) = machine()
+            assert id.len() == 32 && one[499] == "{\"at\":500,\"event\":\"command\",\"install\":\"$id\",\"os\":\"$os\",\"arch\":\"$arch\"}" && two[0].starts_with("{\"at\":501,")
+            assert waiting(file)? == 0 && sent(file, "t0ken", [yes()], .None)?.requests.is_empty()
+
+            // The rest of that line comes, and goes as the same machine's.
+            put(file, "${numbered(1, 500)}cut off {\"at\":\n[1]\n${numbered(500, 503)}")?
+            let last = sent(file, "", [yes(), yes()], .None)?
+            assert last.said == "1" && last.requests.len() == 1 && carried(last.requests[0])[0].starts_with("{\"at\":502,\"event\":\"command\",\"install\":\"$id\"")
+            assert !std.text.lower(last.requests[0]).contains("authorization")
+        }?
+    }
+}
+
+test "what is refused goes again, and a log that started over is sent to its end" {
+    provide { Wire } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let file = "$dir/diagnostics.jsonl"
+            put(file, numbered(1, 602))?
+            // The first request went, so only the second goes again.
+            let refused = sent(file, "s3cret", [yes(), clanka.llm.reply("401 Unauthorized", "", "unknown token\n")], .None)?
+            assert refused.said == "http://127.0.0.1:PORT/ingest: HTTP 401: unknown token" && waiting(file)? == 101
+            let again = sent(file, "s3cret", [yes(), yes()], .None)?
+            assert again.said == "101" && carried(again.requests[0]) == carried(refused.requests[1])
+            // A redirect would hand the token on.
+            put(file, numbered(1, 603))?
+            assert sent(file, "s3cret", [clanka.llm.reply("302 Found", "Location: http://127.0.0.1:9/\r\n", "")], .None)?.said.contains("HTTP 302")
+
+            // The log fills and starts over with one event left in it.
+            std.sys.Fs.rename(file, clanka.core.full_log(file))?
+            put(file, numbered(700, 702))?
+            assert waiting(file)? == 3
+            let over = sent(file, "", [yes(), yes(), yes()], .None)?
+            assert over.said == "3" && carried(over.requests[0]).len() == 1 && carried(over.requests[0])[0].starts_with("{\"at\":602,") && carried(over.requests[1]).len() == 2
+            assert waiting(file)? == 0
+            // Twice since: all there is was never sent.
+            put(clanka.core.full_log(file), numbered(800, 802))?
+            put(file, numbered(900, 903))?
+            assert waiting(file)? == 5
+            // Cleared by hand down to less than was sent of it.
+            assert sent(file, "", [yes(), yes(), yes()], .None)?.said == "5"
+            put(file, numbered(900, 901))?
+            assert waiting(file)? == 0
+        }?
+    }
+}
+
+test "a send that ran out of time leaves the rest for the next" {
+    provide { Wire } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let file = "$dir/diagnostics.jsonl"
+            put(file, numbered(1, 3))?
+            assert sent(file, "", [yes()], .Some(0))?.said == "0" && waiting(file)? == 2
+            // An endpoint that takes the request and never answers.
+            let began = std.sys.Clock.now()
+            let silent = sent(file, "", [""], .Some(300))?
+            assert silent.said.starts_with("POST http://127.0.0.1:PORT/ingest: timed out") && waiting(file)? == 2
+            assert (std.sys.Clock.now() - began) / 1_000_000 >= 300
+        }?
+    }
+}
+
+priv bundle Machine = { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Signals.Live, std.sys.Stdio.Capture }
+
+/// What `clanka diagnostics token` prints, or why it failed.
+priv fn token_said(new: bool, clear: bool, typed: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.sys.Stdio.CaptureControl } fails { std.Malformed } {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.feed_text(typed)
+    let paint = clanka.term.Paint { marks: false, color: false }
+    let t = clanka.term.Term { out: paint, err: paint, setting: "ascii", reports: false }
+    try {
+        token(mut t, new, clear)?
+        std.sys.Stdio.Capture.stdout_text()?
+    } catch {
+        clanka.Failed { message, .. } => message
+        std.Malformed { .. } => "no text"
+    }
+}
+
+test "a token is kept for its owner alone and never shown" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("CLANKA_HOME", dir.clone())]) ?? std.sys.EnvMap.empty()) } {
+                let file = clanka.config.log_file()
+                assert token_in(file)? == "" && token_said(false, true, "")? == "There was no upload token to drop.\n"
+                let said = token_said(true, false, "")?.lines()
+                let made = token_in(file)?
+                assert made.len() == 64 && said.len() == 2 && said[0] == "Stored a new upload token in $dir/data/diagnostics.token." && said[1] == clanka.core.soul.sha256(made)
+                assert std.sys.Fs.stat(token_file(file))?.mode.to_u32() & 0o777 == 0o600
+                // One that was given, a line of what is typed.
+                assert token_said(false, false, " g1ven~ \nnot this\n")? == "Stored the upload token in $dir/data/diagnostics.token.\n" && token_in(file)? == "g1ven~"
+                for bad in ["", "\n", "two words\n", "t\u{f6}ken\n", "a\tb\n"] { assert token_said(false, false, bad)?.contains("nothing was stored") && token_in(file)? == "g1ven~" }
+                assert token_said(false, true, "")? == "Dropped the upload token.\n" && token_in(file)? == ""
+                // One that others may have read is not used.
+                std.sys.Fs.close(std.sys.Fs.open_mode_os(std.path.OsPath.from_str(token_file(file)), .CreateNew, 0o644)?)?
+                let why = try { token_in(file)? } catch { e => e.message }
+                assert why.starts_with("others can read $dir")
+            }
+        }?
+    }
+}

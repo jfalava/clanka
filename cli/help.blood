@@ -59,6 +59,8 @@ pub fn of(command: str) -> Option<str> {
         "lore redigest" => .Some(LORE_REDIGEST)
         "tidy" => .Some(TIDY)
         "diagnostics" => .Some(DIAGNOSTICS)
+        "diagnostics send" => .Some(DIAGNOSTICS_SEND)
+        "diagnostics token" => .Some(DIAGNOSTICS_TOKEN)
         "upgrade" => .Some(UPGRADE)
         "debug" => .Some(DEBUG)
         "debug status" => .Some(DEBUG_STATUS)
@@ -618,7 +620,7 @@ Example:
 
 const CHAT: str = r##"Talk with a companion in the terminal, on its [model].
 
-Needs a [model] section in ~/.config/clanka/config.toml (base_url, model and api_key_env, which names the environment variable holding the key). A [companions.<id>] section there puts one companion on a model, an effort or an endpoint of its own. Type a message and press Enter; each reply is remembered in the background. Send /sleep to end the conversation and turn it into memories, or send the soul's doctor_token to freeze the memory and quit without recording anything. Send /triage to see the companion's state, without any conversation text, and /lore to list or read the lore it may read (`/lore <id>`, `/lore strike <id> <line>`). Refuses to start if the persona changed since its memories were written, or if the lore it reads has an error `clanka lore lint` reports.
+Needs a [model] section in ~/.config/clanka/config.toml (base_url, model and api_key_env, which names the environment variable holding the key). A [companions.<id>] section there puts one companion on a model, an effort or an endpoint of its own. Type a message and press Enter; each reply is remembered in the background. Send /sleep to end the conversation and turn it into memories, or send the soul's doctor_token to freeze the memory and quit without recording anything. Send /triage to see the companion's state and last diagnostics events, without any conversation text, and /lore to list or read the lore it may read (`/lore <id>`, `/lore strike <id> <line>`). Refuses to start if the persona changed since its memories were written, or if the lore it reads has an error `clanka lore lint` reports.
 
 Markers at the start of a message: `zz` says goodnight: the companion answers it and falls asleep, as on /sleep. `>>N` asks for a reply of about N paragraphs. `~~` starts a dream, ending the conversation first if one is going on: what you write is what happens to the companion, as "you", and it lives it without knowing it dreams. In a dream, `<<` shows it an echo of the past. It wakes when it chooses to, when the dream fills the session, or on /sleep or `zz`; only fragments and its mood stay, and at most one thing an echo showed that you had also written while it was awake. Leaving mid-dream keeps nothing of it. `>>`, `~~` and `<<` work with a space after them or without. Anywhere in a waking message, text between || and || is said out of the companion's earshot: it plays along without hearing it, and never keeps it.
 
@@ -1195,21 +1197,76 @@ Example:
 
 const DIAGNOSTICS: str = r##"Count what clanka did on this machine, how long it took and what failed.
 
-clanka notes what it does in diagnostics.jsonl in its data directory, one line of JSON per event: turns, replies, reflections, nights, chores and commands. An event holds numbers, yes or no, and words clanka spells out itself, such as the kind of an error. It never holds what was said, a memory, a path or an error's text, and nothing sends the file anywhere. `[diagnostics] enabled = false` in config.toml stops it. At 8 MB the log starts over, and the full one is kept beside it.
+clanka notes what it does in diagnostics.jsonl in its data directory, one line of JSON per event: turns, replies, reflections, nights, chores and commands. An event holds numbers, yes or no, and words clanka spells out itself, such as the kind of an error. It never holds what was said, a memory, a path or an error's text. Nothing is sent anywhere unless you set `[diagnostics.upload]` in config.toml (see `clanka diagnostics send`). `[diagnostics] enabled = false` in config.toml stops it. At 8 MB the log starts over, and the full one is kept beside it.
 
 Under each kind, a number has its median (p50), the value 95 in 100 are at or below (p95) and its largest; a yes or no, how often it was yes; a word, how often it came up. A number that was always 0, or a yes that never was, is left out.
 
-Usage: clanka diagnostics [OPTIONS]
+Usage: clanka diagnostics [OPTIONS] [COMMAND]
+
+Commands:
+  send   Send the events not sent yet to the endpoint config.toml names
+  token  Make the token the endpoint asks for, put away one you were given, or drop it
 
 Options:
       --since <WHEN>
           Only events from then on: an age like `45m`, `6h` or `2d`, or a UTC date or time
+
+      --json
+          Print the report as one JSON object, with the build, the system and the log's path
 
   -h, --help
           Print help (see a summary with '-h')
 
 Example:
   clanka diagnostics --since 1d"##
+
+const DIAGNOSTICS_SEND: str = r##"Send the events not sent yet to the endpoint config.toml names.
+
+Sending is off until you turn it on: put `[diagnostics.upload]` in config.toml with the `url` of an endpoint, and make or put away its token with `clanka diagnostics token` if it asks for one. The endpoint is yours, or one someone you trust runs for you. With it set, clanka also sends at the end of each conversation: when `chat` or `mcp` exits, and when a companion on Hermes falls asleep. That takes four seconds at most; what doesn't fit goes with the next send.
+
+A send is a POST of one JSON object per line (NDJSON), at most 500 lines a request, with `Authorization: Bearer <token>` when a token was put away. Each line is an event of the log as it is, plus `install` (a random name for this machine, made on the first send and kept in diagnostics.id beside the log), `os` and `arch`. clanka remembers how far it got in diagnostics.sent, so an event is sent once; when a request fails, it and everything after it go with the next send. An endpoint should take the same line twice without counting it twice: that happens when its answer is lost.
+
+Usage: clanka diagnostics send
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Example config.toml:
+  [diagnostics.upload]
+  url = "https://diagnostics.example.com/v1/events"
+
+Then:
+  clanka diagnostics token --new   # only for an endpoint that asks for one
+  clanka diagnostics send"##
+
+const DIAGNOSTICS_TOKEN: str = r##"Make the token the endpoint asks for, put away one you were given, or drop it.
+
+The token is kept in diagnostics.token beside the log, a file only you can read. It is never in config.toml.
+
+With --new, clanka makes the token itself and prints its SHA-256 hash. Give the hash to whoever runs the endpoint, so it knows the token when it comes. The hash says nothing else about the token, so it can go in an issue or an email; the token never leaves this machine except with a send.
+
+Without --new, clanka reads a token the endpoint's owner gave you from standard input, one line. Typed at a terminal, the token shows as you paste it.
+
+Every send from then on carries the token as `Authorization: Bearer <token>` to whatever `url` `[diagnostics.upload]` names, so drop it before you point `url` at another endpoint. A new token replaces the one before it, which the endpoint then no longer hears from.
+
+Usage: clanka diagnostics token [OPTIONS]
+
+Options:
+      --new
+          Make a new random token instead of reading one, and print its hash
+
+      --clear
+          Drop the token instead of reading one
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Example:
+  clanka diagnostics token --new         # makes one, prints its hash
+  clanka diagnostics token               # asks for one you were given
+  clanka diagnostics token < token.txt
+  clanka diagnostics token --clear"##
 
 const DEBUG: str = r##"Send sample program status, to see how a terminal shows it.
 

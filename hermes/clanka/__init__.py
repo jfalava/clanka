@@ -37,8 +37,8 @@ A plugin on Hermes's Python SDK (``hermes_sdk``). The memory itself is a
   ``/sleep [words]`` sends that message for the user, which
   needs ``plugins.entries.clanka.allow_gateway_injection`` (``clanka hermes
   profile`` sets it).
-- ``/triage`` answers with what the companion is at, counts and fixed words
-  only; no turn, no model call.
+- ``/triage`` answers with what the companion is at and its last diagnostics
+  events, counts and fixed words only; no turn, no model call.
 - ``/lore`` lists the lore entries the companion may read, ``/lore <id>``
   shows one as the companion reads it (and opens it for the conversation),
   and ``/lore strike <id> <line>`` hides a companion's line from every
@@ -1106,7 +1106,7 @@ def sleep_command(ctx: CommandContext, raw_args: str) -> str | None:
     )
 
 
-@plugin.command("triage", "What the companion is at: awake, dreaming, frozen or asleep. No chat text")
+@plugin.command("triage", "What the companion is at and did lately. No chat text")
 def triage_command(ctx: CommandContext, raw_args: str) -> str:
     return _of(ctx).command("triage")
 

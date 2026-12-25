@@ -91,14 +91,12 @@ yourself.
 
 `/triage` answers with the companion's state now: in a conversation, dreaming,
 frozen, out of character or none open, and how many nights wait to be slept
-on. It never shows what was said or remembered, so it is safe in a group chat
-and in a bug report. Hermes answers it without a turn: the companion never
-reads it, and nothing is recorded.
-
-```text
-clanka 0.16.2 triage for Nova
-Now: no conversation open; 1 night waits to be slept on.
-```
+on. Then its last 15 [diagnostics events](/cli/diagnostics/#what-is-kept), such
+as the markers a message used, a request Hermes's model failed and how each pass
+over memory went. It holds only counts and fixed words, never what was said or
+remembered, so it is safe in a group chat and in a bug report. Hermes answers
+it without a turn: the companion never reads it, and nothing is recorded. See
+[`/triage`](/cli/chat/#triage) for an example.
 
 ## Lore
 

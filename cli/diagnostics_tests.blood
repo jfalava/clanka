@@ -5,6 +5,7 @@ test "the report counts each kind of event by what its fields hold" {
         std.test.with_temp_dir("clanka") { dir =>
             let file = "$dir/diagnostics.jsonl"
             assert read(file, std.i64.MIN)?.lines() == ["No events."]
+            assert read(file, std.i64.MIN)?.json() == "{\"events\":0,\"failed\":0,\"unreadable\":0,\"first\":null,\"last\":null,\"companions\":0,\"versions\":{},\"kinds\":{}}"
             // From 0.12, which named a pass its own way.
             std.sys.Fs.write("$dir/diagnostics.1.jsonl", std.bytes.of_str("{\"at\":1796919138318,\"event\":\"memory_pass\",\"pass\":\"sleep\",\"host\":\"hermes\",\"ms\":900,\"pid\":97528,\"version\":\"0.12.0\",\"companion\":\"aaaaaaaa\"}\n"))?
             let lines: Vec<str> = ["cut off {\"at\":", "[1]", "{\"event\":\"x\"}"]
@@ -25,6 +26,20 @@ test "the report counts each kind of event by what its fields hold" {
                 "  first  1 of 4"
                 "  ms     p50 20, p95 40, max 40"
             ]
+            // With what was always 0 and never so.
+            assert read(file, std.i64.MIN)?.json() == std.text.join([
+                r#"{"events":6,"failed":1,"unreadable":3,"first":1796919138318,"last":1798156800000,"companions":2,"versions":{"chat":["0.16.2"],"hermes":["0.12.0"],"host":["0.16.2"]},"kinds":{"#
+                r#""memory_pass.sleep":{"count":2,"hosts":{"chat":1,"hermes":1},"numbers":{"ms":{"p50":100,"p95":900,"max":900,"zero":0}},"flags":{},"words":{"error":{"cut_off":1},"refused":{"drift/invalid":1,"sear/invalid":2}}},"#
+                r#""turn_begin":{"count":4,"hosts":{"host":4},"numbers":{"memories":{"p50":0,"p95":0,"max":0,"zero":4},"ms":{"p50":20,"p95":40,"max":40,"zero":0}},"flags":{"first":1,"unanswered":0},"words":{}}}}"#
+            ], "")
+            // The latest of one companion, over both files and never of the other.
+            let night = "12-25 00:00:00 memory_pass.sleep error=cut_off host=chat ms=100 refused=drift/invalid,sear/invalid,sear/invalid"
+            assert latest(file, "0da7e000-0000-7000-8000-0000bbbbbbbb", 3)? == ["12-24 00:00:00 turn_begin first host=host ms=30", "12-24 00:00:00 turn_begin host=host ms=20", night]
+            assert latest(file, "0da7e000-0000-7000-8000-0000bbbbbbbb", 15)?.len() == 5
+            assert latest(file, "0da7e000-0000-7000-8000-0000aaaaaaaa", 15)? == ["12-10 16:12:18 memory_pass.sleep host=hermes ms=900"]
+            std.sys.Fs.write(file, std.bytes.of_str("{\"at\":1798156800000,\"event\":\"turn_end\",\"companion\":\"aaaaaaaa\"}\n"))?
+            assert latest(file, "0da7e000-0000-7000-8000-0000aaaaaaaa", 15)? == ["12-10 16:12:18 memory_pass.sleep host=hermes ms=900", "12-25 00:00:00 turn_end"]
+            std.sys.Fs.write(file, std.bytes.of_str("${std.text.join(lines, "\n")}\n\n"))?
             assert read(file, 1_798_156_800_000)?.lines()[0] == "1 event from 2026-12-25 to 2026-12-25, 1 failed, 1 companion."
         }?
     }

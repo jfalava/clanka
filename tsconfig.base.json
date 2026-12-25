@@ -21,7 +21,10 @@
         // `effect-tsgo tsrs --noEmit` reports these diagnostics in the same pass as type
         // errors. The exit policy stays at the plugin's default: errors and warnings fail
         // the typecheck, suggestions do not.
-        "name": "@effect/language-service"
+        "name": "@effect/language-service",
+        // Unstable Effect v4 modules the console's API and its client are built on, by design.
+        // Any other unstable API fails unstableApiUsage.
+        "allowedUnstableApis": ["effect/http", "effect/http-api"]
       }
     ]
   }

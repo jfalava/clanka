@@ -182,11 +182,11 @@ priv fn placed(r: Asked) -> clanka.Place needs { clanka.core.Now, std.sys.Env, s
 
 /// Answers what the host asks of the chat, once a companion opened, until it
 /// asks nothing more.
-priv fn attend(chat: std.sync.Channel<Asked>, writer: std.sync.Channel<Asked>, env: std.sys.EnvMap) needs { Chatting, std.sys.Clock, std.tasks.Tasks } {
+priv fn attend(chat: std.sync.Channel<Asked>, writer: std.sync.Channel<Asked>, env: std.sys.EnvMap) needs { Chatting, clanka.llm.Online, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
     provide { std.sys.Env.Fixed(env.clone()) } { attended(chat, writer) }
 }
 
-priv fn attended(chat: std.sync.Channel<Asked>, writer: std.sync.Channel<Asked>) needs { Chatting, std.sys.Env, std.sys.Clock, std.tasks.Tasks } {
+priv fn attended(chat: std.sync.Channel<Asked>, writer: std.sync.Channel<Asked>) needs { Chatting, clanka.llm.Online, std.sys.Env, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
     loop {
         let r = try { chat.recv()? } catch { std.sync.ChannelClosed {} => return }
         if r.method == "tools" {
@@ -342,13 +342,15 @@ priv fn answered(mut c: clanka.core.Companion, mut waiting: Option<clanka.core.O
 priv fn is_slow(method: str) -> bool { method == "reflect" || method == "consolidate" || method == "update_persona" }
 
 /// The slow requests, one at a time and in order, with the host's model.
-priv fn write(writer: std.sync.Channel<Asked>, place: clanka.Place) needs { Chatting, std.sys.Clock } {
+priv fn write(writer: std.sync.Channel<Asked>, place: clanka.Place) needs { Chatting, clanka.llm.Online, std.sys.Clock, std.sys.Env, std.sys.Stdio } {
     match try place.open() {
         .Ok(c) => {
             defer clanka.core.Companion.close(move c)
             loop {
                 let r = try { writer.recv()? } catch { std.sync.ChannelClosed {} => return }
                 r.answer(try written(mut c, place.name, r))
+                // The chat is over, and the host has its answer.
+                if r.method == "consolidate" { if clanka.diagnostics.send_after() is .Some(why) { let _ = try std.sys.Stdio.write_err_bytes("$why\n") } }
             }
         }
         .Err(e) => loop {
@@ -424,7 +426,7 @@ priv fn hear(line: str, chat: std.sync.Channel<Asked>, writer: std.sync.Channel<
 
 /// `clanka host`: until stdin ends. A question still out then has no answer, and
 /// the night or the exchange it was for waits for the next time.
-pub fn run() needs { clanka.Memory, clanka.core.Seeds, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+pub fn run() needs { clanka.Memory, clanka.core.Seeds, clanka.llm.Online, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
     let env = std.sys.Env.snapshot()
     let chat = std.sync.Channel.unbounded<Asked>()
     defer std.sync.Channel.release(move chat)

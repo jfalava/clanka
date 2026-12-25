@@ -50,12 +50,22 @@ priv fn Tally.add(mut t: Tally, field: str, value: std.json.Value) {
 
 priv fn word(event: std.json.Value, key: str) -> str { (event.get(key) ?? std.json.Value.Null).as_str() ?? "" }
 
+/// What an event is counted as, each pass, chore, tool and command on its own,
+/// and the field that told them apart.
+priv fn named(event: std.json.Value) -> (str, str) {
+    let split = if word(event, "name").is_empty() { "pass" } else { "name" }
+    let kind = word(event, "event")
+    (if word(event, split).is_empty() { kind } else { "$kind.${word(event, split)}" }, split)
+}
+
+/// Whether a line of the log is one, and not a write cut off.
+fn is_event(read: std.json.Value) -> bool { (read.get("at") ?? std.json.Value.Null).as_i64() is .Some(_) && !word(read, "event").is_empty() }
+
 priv fn Report.take(mut r: Report, line: str, since: i64) {
     let event = std.json.Value.parse(line) ?? std.json.Value.Null
     let at = (event.get("at") ?? std.json.Value.Null).as_i64()
-    let kind = word(event, "event")
     let .Some(when) = at else { return r.unreadable += 1 }
-    if kind.is_empty() { return r.unreadable += 1 }
+    if !is_event(event) { return r.unreadable += 1 }
     if when < since { return }
     r.first = if r.events == 0 { when } else { std.num.min(r.first, when) }
     r.last = std.num.max(r.last, when)
@@ -63,9 +73,7 @@ priv fn Report.take(mut r: Report, line: str, since: i64) {
     if !word(event, "error").is_empty() { r.failed += 1 }
     if !word(event, "companion").is_empty() { let _ = r.companions.insert(word(event, "companion")) }
     let _ = r.builds.insert("${word(event, "host")} ${word(event, "version")}")
-    // Each pass, chore, tool and command on its own.
-    let split = if word(event, "name").is_empty() { "pass" } else { "name" }
-    let name = if word(event, split).is_empty() { kind } else { "$kind.${word(event, split)}" }
+    let (name, split) = named(event)
     let tally = r.kinds.remove(name) ?? Tally {}
     tally.count += 1
     bump(mut tally.hosts, word(event, "host"), 1)
@@ -74,19 +82,66 @@ priv fn Report.take(mut r: Report, line: str, since: i64) {
 }
 
 /// `1 event`, `2 events`.
-priv fn many(n: u64, what: str) -> str { "$n $what${if n == 1 { "" } else { "s" }}" }
+fn many(n: u64, what: str) -> str { "$n $what${if n == 1 { "" } else { "s" }}" }
 
 /// The events in the log at `file`, and in the full one before it, from `since`
 /// on.
 fn read(file: str, since: i64) -> Report needs { std.sys.Fs } fails { clanka.Failed } {
     let r = Report {}
     for path in [clanka.core.full_log(file), file.clone()] {
-        let text = try { std.text.from_utf8_lossy(std.sys.Fs.read(path)?) } catch {
-            e => if e.kind is .NotFound { continue } else { fail clanka.failed("reading $path: ${e.kind.message()}") }
-        }
+        let text = try { held(path)? } catch { e => fail clanka.failed("reading $path: ${e.kind.message()}") }
         for line in text.split("\n") { if !clanka.core.text.is_blank(line) { r.take(line, since) } }
     }
     r
+}
+
+/// What a log holds; nothing when it isn't there.
+priv fn held(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { std.text.from_utf8_lossy(std.sys.Fs.read(path)?) } catch { e => if e.kind is .NotFound { "" } else { fail e } }
+}
+
+/// The last `most` events about the companion `id` in the log at `file` and the
+/// full one before it, a line each, the oldest first. For `/triage`, which is
+/// read in group chats: it says no more than the log does.
+pub fn latest(file: str, id: str, most: u64) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let short = id[std.num.max(id.len(), 8) - 8..].clone()
+    let found: Vec<str> = []
+    for path in [file.clone(), clanka.core.full_log(file)] {
+        let lines = held(path)?.split("\n")
+        for i in 0..lines.len() {
+            if found.len() == most { break }
+            let line = lines[lines.len() - 1 - i]
+            // Only what may be about this one is parsed: a full log is long.
+            if !line.contains(short) { continue }
+            let event = std.json.Value.parse(line) ?? std.json.Value.Null
+            if word(event, "companion") == short { found.push(row(event)) }
+        }
+    }
+    [found[found.len() - 1 - i].clone() for i in 0..found.len()]
+}
+
+/// `12-24 21:03:25 memory_pass.sleep host=chat ms=900`: a yes by its name alone;
+/// a no, a 0 and an empty list left out.
+priv fn row(event: std.json.Value) -> str {
+    let (kind, split) = named(event)
+    let when = clanka.when.date_time((event.get("at") ?? std.json.Value.Null).as_i64() ?? 0).replace("T", " ")
+    let out = "${when[5..]} $kind"
+    for (field, value) in clanka.core.json.fields(event) {
+        if field == split || field != "host" && EVERY_LINE.any({ f => f == field }) { continue }
+        if value.as_bool() is .Some(yes) {
+            if yes { out.push(" $field") }
+            continue
+        }
+        let said = if value.as_f64() is .Some(n) { if n == 0.0 { "" } else { clanka.core.text.number(n) } } else { value.as_str() ?? std.text.join([item.as_str() ?? "" for item in clanka.core.json.items(value)], ",") }
+        if !said.is_empty() { out.push(" $field=$said") }
+    }
+    out
+}
+
+priv fn ranked(values: Vec<f64>) -> Vec<f64> {
+    let out = values.clone()
+    out.sort_by({ a, b => if a < b { std.Ordering.Less } else if a > b { std.Ordering.Greater } else { std.Ordering.Equal } })
+    out
 }
 
 /// The smallest of the sorted `values` that `percent` in 100 are at or below.
@@ -116,8 +171,7 @@ priv fn Tally.lines(t: Tally) -> Vec<str> {
         if yes > 0 { rows.push((field.clone(), "$yes of ${t.count}")) }
     }
     for field in sorted(t.numbers.keys()) {
-        let values = t.numbers.get_cloned(field) ?? []
-        values.sort_by({ a, b => if a < b { std.Ordering.Less } else if a > b { std.Ordering.Greater } else { std.Ordering.Equal } })
+        let values = ranked(t.numbers.get_cloned(field) ?? [])
         if values[values.len() - 1] == 0.0 { continue }
         rows.push((field.clone(), "p50 ${at(values, 50)}, p95 ${at(values, 95)}, max ${at(values, 100)}"))
     }
@@ -144,13 +198,56 @@ fn Report.lines(r: Report) -> Vec<str> {
     out
 }
 
+/// `all` as a JSON object, its keys in order.
+priv fn object<T: std.Clone>(all: std.OrderedMap<str, T>, say: T -> str) -> str {
+    let fields: Vec<str> = []
+    for key in sorted(all.keys()) { if all.get_cloned(key) is .Some(value) { fields.push("${std.json.encode(key)}:${say(value)}") } }
+    "{${std.text.join(fields, ",")}}"
+}
+
+priv fn spread(values: Vec<f64>) -> str {
+    let all = ranked(values)
+    "{\"p50\":${at(all, 50)},\"p95\":${at(all, 95)},\"max\":${at(all, 100)},\"zero\":${all.filter({ n => n == 0.0 }).len()}}"
+}
+
+priv fn Tally.json(t: Tally) -> str {
+    "{\"count\":${t.count},\"hosts\":${object(t.hosts, { n => "$n" })},\"numbers\":${object(t.numbers, { all => spread(all) })},\"flags\":${object(t.flags, { n => "$n" })},\"words\":${object(t.words, { all => object(all, { n => "$n" }) })}}"
+}
+
+/// All of the report, with what its lines leave out: a yes that never was and a
+/// number that was always 0. The fields are those `--json` had up to 0.15.
+fn Report.json(r: Report) -> str {
+    let versions = std.OrderedMap.new<str, Vec<str>>()
+    for build in sorted([b.clone() for b in r.builds.items_view()]) {
+        let cut = build.find(" ") ?? 0
+        let of = versions.remove(build[..cut]) ?? []
+        of.push(build[cut + 1..].clone())
+        versions.insert(build[..cut].clone(), of)
+    }
+    let (first, last) = if r.events == 0 { ("null", "null") } else { ("${r.first}", "${r.last}") }
+    "{\"events\":${r.events},\"failed\":${r.failed},\"unreadable\":${r.unreadable},\"first\":$first,\"last\":$last,\"companions\":${r.companions.len()},\"versions\":${object(versions, { all => std.json.encode(all) })},\"kinds\":${object(r.kinds, { k => k.json() })}}"
+}
+
+/// The system and the processor this runs on.
+fn machine() -> (str, str) needs { std.sys.Env } {
+    let os = match std.os.target() { .Linux => "linux", .MacOs => "macos", _ => "other" }
+    let arch = match std.os.host_arch() { .Some(.X86_64) => "x86_64", .Some(.Aarch64) => "aarch64", _ => "other" }
+    (os.clone(), arch.clone())
+}
+
 /// `clanka diagnostics`.
-pub fn run(mut t: clanka.term.Term, since: Option<str>) needs { clanka.term.Machine } fails { clanka.Failed } {
+pub fn run(mut t: clanka.term.Term, since: Option<str>, json: bool) needs { clanka.term.Machine } fails { clanka.Failed } {
     let config = try { clanka.config.load()? } catch { e => fail clanka.failed(e.message) }
     let from = if since is .Some(when) { clanka.since(when)? } else { std.i64.MIN }
     let file = clanka.config.log_file()
     let report = read(file, from)?
+    let left: u64 = if config.upload is .Some(_) { waiting(file)? } else { 0 }
+    if json {
+        let (os, arch) = machine()
+        return t.print(clanka.pretty("{\"clanka\":\"${clanka.VERSION}\",\"os\":\"$os\",\"arch\":\"$arch\",\"enabled\":${config.log().file is .Some(_)},\"log\":${std.json.encode(file)},\"upload\":${std.json.encode(config.upload)},\"unsent\":${if config.upload is .Some(_) { "$left" } else { "null" }},\"report\":${report.json()}}"))
+    }
     t.print("Diagnostics are ${if config.log().file is .Some(_) { "on" } else { "off: `[diagnostics] enabled` is false in ${clanka.config.file()}" }}.")
     t.print("Log: $file")
+    t.print(if config.upload is .Some(url) { "Sends to $url: ${many(left, "event")} not sent yet." } else { "Sent nowhere: there is no [diagnostics.upload] in config.toml." })
     for line in report.lines() { t.print(line) }
 }

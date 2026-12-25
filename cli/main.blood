@@ -2,7 +2,7 @@ namespace clanka
 
 // `clanka`: the commands a person types.
 
-pub const VERSION: str = "0.16.2"
+pub const VERSION: str = "0.16.3"
 
 @derive(cli.Command)
 pub enum Clanka {
@@ -44,7 +44,7 @@ pub enum Clanka {
         @cli.Command(positional: true) cases: str
     }
     Embedding
-    Diagnostics { @cli.Command(value_name: "WHEN") since: Option<str> }
+    Diagnostics { command: Diagnostics }
     Upgrade { no_restart: bool }
     Debug { command: Debug }
     Hermes { command: Hermes }
@@ -127,6 +127,20 @@ pub enum Hermes {
     }
     Refresh { no_restart: bool }
     Restart
+}
+
+@derive(cli.Command)
+pub enum Diagnostics {
+    /// `clanka diagnostics` alone.
+    @cli.Command(root: true) Report {
+        @cli.Command(value_name: "WHEN") since: Option<str>
+        json: bool
+    }
+    Send
+    Token {
+        @cli.Command(conflicts: "clear") new: bool
+        clear: bool
+    }
 }
 
 @derive(cli.Command)
@@ -220,7 +234,9 @@ priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.ter
         .Recall { soul, query } => clanka.memory.recall(mut t, soul, query)?
         .Eval { soul, cases } => return clanka.eval.run(mut t, soul, cases)?
         .Embedding => clanka.embedding.run(mut t)?
-        .Diagnostics(since) => clanka.diagnostics.run(mut t, since)?
+        .Diagnostics(.Report { since, json }) => clanka.diagnostics.run(mut t, since, json)?
+        .Diagnostics(.Send) => clanka.diagnostics.send_now(mut t)?
+        .Diagnostics(.Token { new, clear }) => clanka.diagnostics.token(mut t, new, clear)?
         .Upgrade { no_restart } => clanka.upgrade.run(mut t, !no_restart)?
         .Debug(.Status { sample, end, delay_ms }) => clanka.debug.status(mut t, sample, end, delay_ms)?
         .Hermes(.Restart) => clanka.hermes.run(mut t)?

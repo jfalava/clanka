@@ -58,7 +58,7 @@ test "a setting misspelt, of the wrong kind or out of its words is refused" {
     for bad in [
         "[recall]\nlimits = 3\n", "[recal]\nlimit = 3\n", "[recall]\nlimit = -1\n", "[recall]\nlimit = 3.0\n", "[recall]\nlevel_weights = [1, 1, 1]\n"
         "[ui]\nglyphs = \"emoji\"\n", "[lore]\ntokens = \"many\"\n", "[snapshots]\nkeep = -1\n", "[embedding]\nmodel = \"klingon\"\n"
-        "[diagnostics]\nenabled = \"no\"\n", "[diagnostics.upload]\nurl = \"https://example.com\"\n"
+        "[diagnostics]\nenabled = \"no\"\n", "[diagnostics.upload]\n", "[diagnostics.upload]\nurl = \"example.com\"\n", "[diagnostics.upload]\nurl = \"https://example.com\"\ntoken = \"t\"\n"
         "[model]\nmodel = \"m\"\n", "model = \"m\"\n", "[session\n"
         "$SHARED[companions.nova]\nmodel = \"its-own\"\n", "$SHARED[companions.$NAMED]\nmodle = \"its-own\"\n", "$SHARED[companions.$NAMED]\neffort = \"hgih\"\n"
     ] {
@@ -79,5 +79,7 @@ test "the diagnostics log is beside the databases unless config.toml turns it of
     provide { std.sys.SystemEnv } {
         assert parse("")?.log().file == .Some(std.path.join(data(), "diagnostics.jsonl"))
         assert parse("[diagnostics]\nenabled = false\n")?.log().file is .None
+        assert parse("[diagnostics]\nenabled = true\n")?.upload is .None
+        assert parse("[diagnostics.upload]\nurl = \"https://example.com/ingest\"\n")?.upload == .Some("https://example.com/ingest")
     }
 }

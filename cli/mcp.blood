@@ -244,7 +244,14 @@ pub fn run(mut t: clanka.term.Term, soul: str, budget: Option<u64>, session_toke
     defer clanka.core.Companion.close(move c)
     // The model's files are read now: a host shows a server that doesn't start.
     clanka.done(try clanka.ready(c))?
-    match client {
+    let went = try serve(mut t, mut c, move client, place)
+    if clanka.diagnostics.send_after() is .Some(why) { t.note(why) }
+    went?
+}
+
+/// The server itself, until the host is gone.
+priv fn serve(mut t: clanka.term.Term, mut c: clanka.core.Companion, move client: Option<clanka.llm.Client>, place: clanka.Place) needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
+    match move client {
         .None => {
             t.note("clanka: no [model] in ${clanka.config.file()}, so turns are recorded but never reflected on and sleep is unavailable.")
             let jobs = std.sync.Channel.unbounded<clanka.chat.Job>()

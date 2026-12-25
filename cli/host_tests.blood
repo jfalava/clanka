@@ -1,6 +1,6 @@
 namespace clanka.host
 
-priv bundle Machine = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, std.tasks.PoolTasks, clanka.core.Embedder.Keywords, clanka.core.Now.Ticks, clanka.core.Seeds.Live }
+priv bundle Machine = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Dns.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.TlsRoots.Live, std.sys.Random.Live, std.sys.Stdio.Capture, std.tasks.PoolTasks, clanka.core.Embedder.Keywords, clanka.core.Now.Ticks, clanka.core.Seeds.Live }
 
 priv fn settle_in(dir: str, persona: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all("$dir/config")?
@@ -16,7 +16,7 @@ priv fn ooc(id: u64, args: str) -> str { call(id, "ooc", "{\"chat\":\"a\",\"args
 priv fn opens(dir: str) -> str { call(1, "open", "{\"soul\":\"$dir/nova.md\"}") }
 
 /// What the host gets back when `lines` is all it ever sends, a message a line.
-priv fn served(dir: str, lines: str) -> Vec<str> needs { clanka.Memory, clanka.core.Seeds, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks } fails { std.Malformed } {
+priv fn served(dir: str, lines: str) -> Vec<str> needs { clanka.Memory, clanka.llm.Online, clanka.core.Seeds, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks } fails { std.Malformed } {
     std.sys.Stdio.Capture.clear_stdout()
     std.sys.Stdio.Capture.feed_text(lines)
     provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("CLANKA_HOME", dir.clone()), ("HOME", dir.clone())]) ?? std.sys.EnvMap.empty()) } { run() }
@@ -70,6 +70,33 @@ test "what only the host saw is logged, whether or not a companion is open" {
     }
 }
 
+test "the log goes to the endpoint config.toml names once a night was seen to, unless it is off" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            settle_in(dir, "Honest.")?
+            let loopback = std.sys.Ipv4Addr.from_bits(0x7f000001)
+            let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(loopback, 0), std.sys.ListenOptions { backlog: 4 })?
+            defer std.sys.Net.close(move listener) ?? ()
+            let port = std.sys.Net.local_port(listener)?
+            // Something to send, so the log being off is why nothing is sent.
+            std.sys.Fs.write("$dir/data/diagnostics.jsonl", std.bytes.of_str("{\"at\":1,\"event\":\"old\"}\n"))?
+            let asked: Vec<str> = []
+            for on in [false, true] {
+                std.sys.Fs.write("$dir/config/config.toml", std.bytes.of_str("[diagnostics]\nenabled = $on\n[diagnostics.upload]\nurl = \"http://127.0.0.1:$port/\"\n"))?
+                scope {
+                    let endpoint = fork { clanka.llm.serve(listener, [[clanka.llm.reply("204 No Content", "", "")], [""]])? }
+                    let said = try served(dir, "${opens(dir)}${turn(2, "Dad called", true, "a")}${call(3, "end_turn", "{\"reply\":\"When?\"}")}${call(4, "consolidate", "{}")}")
+                    // Tells the endpoint that nobody else comes.
+                    let _: Result<(), std.sys.IoError> = try { std.sys.Net.close(std.sys.Net.connect(std.sys.SocketAddr.v4(loopback, port), .None)?)? }
+                    match std.tasks.Task.join(move endpoint) { .Ok(all) => for one in all { asked.push(one.clone()) }, .Err(e) => fail e }
+                    assert to(said?, 4) == "\"result\":[]"
+                }
+            }
+            assert asked.len() == 1 && asked[0].contains("\"event\":\"old\"") && asked[0].contains("\"event\":\"turn_begin\"") && asked[0].contains("\"install\":\"") && !asked[0].contains("Dad")
+        }?
+    }
+}
+
 test "a turn is opened, answered and remembered with the host's model" {
     provide { Machine } {
         std.test.with_temp_dir("clanka") { dir =>
@@ -98,6 +125,8 @@ test "a turn is opened, answered and remembered with the host's model" {
             }
             let found = served(dir, "${opens(dir)}${turn(2, "zz night", false, "a")}${call(3, "recall", "{\"query\":\"dad\"}")}${call(4, "close", "{\"wake_dream\":false}")}${call(5, "close", "{\"wake_dream\":false}")}${call(6, "triage", "{}")}")?
             assert to(found, 2).starts_with("\"result\":{\"kind\":\"goodnight\",") && to(found, 3) == "\"result\":[\"Dad called\"]" && to(found, 4) == "\"result\":true" && to(found, 5) == "\"result\":false" && to(found, 6).contains("1 night waits")
+            let lately = to(found, 6)
+            assert lately.contains(" marks=goodnight ") && lately.contains(" turn_end ") && !lately.contains("Dad") && !lately.contains(dir)
 
             // The model failed, first over the goodbye and then over the night, or the host left while it was asked: the night waits.
             let busy = "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":1,\"message\":\"busy\"}}\n"

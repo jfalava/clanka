@@ -7,6 +7,13 @@ path = "**"
 SPDX-FileCopyrightText = "2026 Jorge Fernando Álava"
 SPDX-License-Identifier = "AGPL-3.0-only"
 
+# Copied from the foldcn registry (https://foldcn.elianiva.com,
+# github.com/elianiva/foldcn) and restyled; they keep its MIT license.
+[[annotations]]
+path = ["admin/src/components/ui/**", "admin/src/lib/icons.ts", "admin/src/lib/utils.ts"]
+SPDX-FileCopyrightText = ["2026 elianiva", "2026 Jorge Fernando Álava"]
+SPDX-License-Identifier = "MIT"
+
 # Installed from the Nimbus docs registry (@cloudflare/nimbus-docs), MIT.
 [[annotations]]
 path = "docs/src/components/ui/**"
