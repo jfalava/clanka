@@ -115,6 +115,13 @@ jobs:
         with:
           path: cli/vendor/onnxruntime
           key: onnxruntime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cli/blood.sh') }}
+      # Blood and the packages cli/package.lock pins, for the same reason and with the same check.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.blood/toolchains
+            ~/.cache/blood/v1/pkgs
+          key: blood-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cli/blood.sh', 'cli/package.lock') }}
       - run: cli/blood.sh check
       - run: cli/blood.sh test
       - run: cli/blood.sh build -o ../target/debug/clanka
@@ -133,6 +140,14 @@ jobs:
         with:
           path: cli/vendor/onnxruntime
           key: onnxruntime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cli/blood.sh') }}
+      # Not on the owner's Mac: it has them, and this would unpack over the ones he uses.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ runner.environment == 'github-hosted' }}
+        with:
+          path: |
+            ~/.blood/toolchains
+            ~/.cache/blood/v1/pkgs
+          key: blood-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cli/blood.sh', 'cli/package.lock') }}
       - run: cli/blood.sh check
       - run: cli/blood.sh test
       - run: cli/blood.sh build -o ../target/debug/clanka
