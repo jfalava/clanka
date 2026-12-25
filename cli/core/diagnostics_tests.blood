@@ -1,7 +1,7 @@
 namespace clanka.core
 
 /// A handle that notes what it does in `dir`.
-priv fn noting(dir: str) -> Companion needs { Embedder, Now, std.sys.Fs, std.sys.Clock } fails { Error } {
+priv fn noting(dir: str) -> Companion needs { Embedder, Now, std.sys.Fs, std.sys.Clock, clanka.keys.Keys } fails { Error } {
     let c = begun(dir)?
     c.log = Log { file: .Some("$dir/log.jsonl"), by: "chat" }
     c
@@ -18,7 +18,7 @@ priv fn noted(dir: str, event: str) -> Vec<str> needs { std.sys.Fs } fails { std
 }
 
 test "the log says how a chat went and nothing that was said in it" {
-    provide { std.sys.Host, Embedder.Keywords, Now.Ticks, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+    provide { std.sys.Host, Embedder.Keywords, Now.Ticks, Desk.Kept, Seeds.Live, Llm.Read(true), clanka.keys.Keys.Same } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = noting(dir)?
             defer Companion.close(move c)
@@ -51,7 +51,7 @@ test "the log says how a chat went and nothing that was said in it" {
 }
 
 test "a night that is lost says why" {
-    provide { std.sys.Host, Embedder.Keywords, Now.Ticks, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+    provide { std.sys.Host, Embedder.Keywords, Now.Ticks, Desk.Kept, Seeds.Live, Llm.Read(true), clanka.keys.Keys.Same } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = noting(dir)?
             defer Companion.close(move c)
@@ -76,7 +76,7 @@ test "a night that is lost says why" {
 }
 
 test "a full log is moved aside, and what could not be a word of clanka's stays out" {
-    provide { std.sys.Host, Now.Ticks } {
+    provide { std.sys.Host, Now.Ticks, clanka.keys.Keys.Same } {
         std.test.with_temp_dir("clanka") { dir =>
             let file = "$dir/log.jsonl"
             let log = Log { file: .Some(file.clone()) }

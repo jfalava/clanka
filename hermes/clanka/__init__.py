@@ -259,6 +259,11 @@ _WHY = {
     "has, so nothing was sent. If they were just rebuilt, restart the Hermes gateway "
     "(`clanka hermes restart`); if config.toml names a new model, `clanka doctor reembed` "
     "rebuilds them. Then say that again.",
+    "no_key": "The memory is encrypted and its key is not where config.toml's `[keys]` says "
+    "keys are kept, so nothing was sent. `clanka tidy` names the companion; put its key back, "
+    "then say that again.",
+    "key": "The key to the memory could not be read, so nothing was sent. On a Mac, unlock the "
+    "login keychain. `clanka tidy` says more.",
     "config_invalid": "config.toml has an error, so nothing was sent. `clanka tidy` shows it; "
     "fix it, then say that again.",
     "missing": "clanka itself is not installed where Hermes looks for it, `~/.local/bin` and "
@@ -810,7 +815,7 @@ class Companion:
             return memory.call(method, **params)
         except Refused as e:
             logger.warning("clanka: /%s: %s", method, e)
-            return NOTICE + f"{method}: {e}"
+            return NOTICE + str(e)
 
     def ooc(self, here: SessionService, chat: str, args: str) -> str:
         # Everything that changes memory or the soul is here, typed by the

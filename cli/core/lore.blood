@@ -382,9 +382,24 @@ priv fn Lore.commit(l: Lore, file: str, message: str, author: Option<(str, str)>
     if l.git([], ["add", "--", file.clone()]) { let _ = l.git(who, ["commit", "--no-verify", "-q", "-m", message.clone(), "--only", "--", file.clone()]) }
 }
 
-/// Whether git did it: in the lore's directory, with no hooks, no signing and
-/// no prompts. env sets what git reads of its environment beside the rest.
-priv fn Lore.git(l: Lore, set: Vec<str>, args: Vec<str>) -> bool needs { std.sys.Process } {
+/// Why changes to these entries are in their files but in no commit; none when
+/// they are, or when no record is kept.
+pub fn Lore.uncommitted(l: Lore, ids: Vec<str>) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    if ids.is_empty() || !l.has_git() { return .None }
+    let args: Vec<str> = ["status", "--porcelain", "--"]
+    for id in ids { for file in ["$id.md", "$id$LEDGER"] { args.push(file.clone()) } }
+    if l.asked([], args) is .Some(left) { if left.is_empty() { return .None } }
+    let why = if l.git([], ["var", "GIT_COMMITTER_IDENT"]) { "git refused; `git status` there may say why" } else { "git has no name and email for you. Set them with `git config --global user.name` and `git config --global user.email`" }
+    .Some("the change is saved but not committed in ${l.dir}: $why")
+}
+
+/// Whether git did it.
+priv fn Lore.git(l: Lore, set: Vec<str>, args: Vec<str>) -> bool needs { std.sys.Process } { l.asked(set, args) is .Some(_) }
+
+/// What git said, if it did it: in the lore's directory, with no hooks, no
+/// signing and no prompts. env sets what git reads of its environment beside
+/// the rest.
+priv fn Lore.asked(l: Lore, set: Vec<str>, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
     let cmd = std.sys.command("env")
     std.sys.in_dir(mut cmd, l.dir)
     std.sys.arg(mut cmd, "GIT_TERMINAL_PROMPT=0")
@@ -392,7 +407,8 @@ priv fn Lore.git(l: Lore, set: Vec<str>, args: Vec<str>) -> bool needs { std.sys
     for a in ["git", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"] { std.sys.arg(mut cmd, a) }
     for a in args { std.sys.arg(mut cmd, a) }
     let done = try std.sys.Process.run_status(cmd)
-    done is .Ok(out) && out.status is .Code(0)
+    if done is .Ok(out) { if out.status is .Code(0) { return .Some(out.stdout.clone()) } }
+    .None
 }
 
 /// Strikes a companion's line for the user: it is hidden from every reader.

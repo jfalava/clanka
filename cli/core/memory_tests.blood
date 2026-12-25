@@ -20,13 +20,13 @@ layer Now.Ticks: Now {
     fn ahead(_: i64) -> i64 { 0 }
 }
 
-bundle Bench = { std.sys.Host, Embedder.Keywords, Now.Ticks }
+bundle Bench = { std.sys.Host, Embedder.Keywords, Now.Ticks, clanka.keys.Keys.Same }
 
 priv fn nova(body: str) -> clanka.core.soul.Soul fails { Error } {
     clanka.core.soul.parse("+++\nid = \"01a2a373-c7cc-777e-9839-af5727d68623\"\nname = \"Nova\"\ncontrariness = 0.6\npersistence = 0.7\ntime_sense = true\nrecall_window = 2\ndrift = 0.4\ntired_at = 0.7\nsleep_at = 0.9\npushback_window = 20\ndoctor_token = \"5f1c0e2a9b7d4c3e8a6f\"\n+++\n$body\n")?
 }
 
-priv fn begun(dir: str) -> Companion needs { Embedder, Now, std.sys.Fs, std.sys.Clock } fails { Error } { open(dir, nova("Honest.")?)? }
+priv fn begun(dir: str) -> Companion needs { Embedder, Now, std.sys.Fs, std.sys.Clock, clanka.keys.Keys } fails { Error } { open(dir, nova("Honest.")?)? }
 
 priv fn draft(kind: clanka.core.words.Kind, words: str) -> Draft { Draft { kind, level: .Normal, interpretation: words.clone() } }
 

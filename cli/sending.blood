@@ -198,15 +198,24 @@ pub fn send_now(mut t: clanka.term.Term) needs { clanka.term.Machine, clanka.llm
 
 /// The send at the end of a conversation, for an owner who asked for the log to
 /// be sent. Why it didn't work, if so: that costs nothing, since the events go
-/// with the next one.
-pub fn send_after() -> Option<str> needs { clanka.llm.Online, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+/// with the next one. The log has it too, from the front end `by`.
+pub fn send_after(by: str) -> Option<str> needs { clanka.llm.Online, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     let config = try { clanka.config.load()? } catch { _ => return .None }
     let .Some(url) = config.upload else { return .None }
-    let .Some(file) = config.log().file else { return .None }
+    let log = clanka.core.Log { by: by.clone(), ..config.log() }
+    let .Some(file) = log.file else { return .None }
+    let began = std.sys.Clock.now()
     try {
         let _ = send(file, Upload { url: url.clone(), token: token_in(file)? }, .Some(QUIET_MS))?
         .None
-    } catch { e => .Some("clanka: diagnostics were not sent: ${e.message}") }
+    } catch {
+        e => {
+            // Only a failure: a send that worked would leave itself to send.
+            let ms = (std.sys.Clock.now() - began) / 1_000_000
+            provide { clanka.core.Now.Live } { log.write("send", "", [("ms", .Count(ms)), ("error", .Word(e.kind.clone()))]) }
+            .Some("clanka: diagnostics were not sent: ${e.message}")
+        }
+    }
 }
 
 /// `clanka diagnostics token`: the token a send carries, made here or read from

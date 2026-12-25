@@ -324,6 +324,7 @@ priv fn Found.lore(mut f: Found, o: Order) needs { Chores } fails { clanka.core.
         lore.strike_repeated(repeated)?
         f.ran = true
         f.add(.StruckRepeats { lines: repeated.len() })
+        if lore.uncommitted([r.entry.clone() for r in repeated]) is .Some(why) { f.add(.LoreLint { problem: why }) }
     } else {
         for r in repeated { f.add(.Repeated { entry: r.entry.clone(), name: r.line.name.clone(), line: r.line.short(), earlier: r.earlier.short() }) }
     }

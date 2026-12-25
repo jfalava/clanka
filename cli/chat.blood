@@ -132,7 +132,7 @@ enum Job {
 
 /// Talks until the person leaves, the companion sleeps or something fails, and
 /// waits for what is still being written.
-pub fn converse(place: clanka.Place) -> Ended needs { Voice, Screen, clanka.core.Llm, clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { clanka.core.Error } {
+pub fn converse(place: clanka.Place) -> Ended needs { Voice, Screen, clanka.core.Llm, clanka.Memory, clanka.core.Seeds, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { clanka.core.Error } {
     let c = place.open()?
     defer clanka.core.Companion.close(move c)
     c.talkable()?
@@ -331,7 +331,7 @@ priv fn speak(request: clanka.core.Request, name: str) -> clanka.core.Response n
 
 /// Does what the chat leaves behind it, one job at a time, until the chat is
 /// over. Returns how the last sleep went, if it ended the chat.
-fn write(jobs: std.sync.Channel<Job>, place: clanka.Place) -> Ended needs { Screen, clanka.core.Llm, clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+fn write(jobs: std.sync.Channel<Job>, place: clanka.Place) -> Ended needs { Screen, clanka.core.Llm, clanka.Memory, clanka.core.Seeds, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     // Reads the embedding model while the first message is typed.
     let _ = try clanka.core.Embedder.embed(place.name)
     let ended = Ended.Left
@@ -374,7 +374,7 @@ priv fn rest(jobs: std.sync.Channel<Job>) needs { Screen } { if jobs.len() == 0 
 
 /// Sleeps on every night and wakes from every dream that ended, and says what
 /// each left.
-priv fn settle(mut c: clanka.core.Companion, name: str) -> Ended needs { Screen, clanka.core.Llm, clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process } {
+priv fn settle(mut c: clanka.core.Companion, name: str) -> Ended needs { Screen, clanka.core.Llm, clanka.Memory, clanka.core.Seeds, std.sys.Fs, std.sys.Process } {
     let done = try { c.consolidate()? } catch {
         e => {
             let why = "$name couldn't settle the night: ${e.message()}. It is tried again next time."
@@ -450,11 +450,14 @@ pub fn model_of(config: clanka.config.Config, who: clanka.core.soul.Soul) -> cla
 /// Does `work` for a command that is not a chat, with the live row moving
 /// meanwhile. The command's own `Term` named the step before `Screen` took it
 /// up, so its last report still says how the command went.
-pub fn watched<T: std.Clone>(work: () -> Result<T, clanka.core.Error>) -> T needs { Screen, std.sys.ProcSys, std.sys.Signals, std.tasks.Tasks } fails { clanka.Failed } {
+pub fn watched<T: std.Clone>(work: () -> Result<T, clanka.core.Error>) -> T needs { Screen, std.sys.ProcSys, std.sys.Signals, std.tasks.Tasks } fails { clanka.Failed } { watched_or(work, { => })? }
+
+/// `watched`, with `stopped` run when Ctrl-C ends clanka: no `defer` is.
+pub fn watched_or<T: std.Clone>(work: () -> Result<T, clanka.core.Error>, stopped: () -> ()) -> T needs { Screen, std.sys.ProcSys, std.sys.Signals, std.tasks.Tasks } fails { clanka.Failed } {
     let over = std.sync.WaitFlag.new()
     defer over.close()
     let done: Result<T, clanka.core.Error> = scope {
-        let row = fork { tick(over) }
+        let row = fork { tick(over, stopped) }
         let done = work()
         over.notify_all()
         std.tasks.Task.join_ok(move row)
@@ -476,7 +479,7 @@ pub fn run(mut t: clanka.term.Term, soul: str, budget: Option<u64>, session_toke
     // Asked for now, since the live row is drawn where nothing can look.
     if t.err.marks { let _ = t.set() }
     let went = try in_terminal(t, client, place)
-    if clanka.diagnostics.send_after() is .Some(why) { t.note(why) }
+    if clanka.diagnostics.send_after("chat") is .Some(why) { t.note(why) }
     went?
 }
 
@@ -491,7 +494,7 @@ priv fn in_terminal(t: clanka.term.Term, client: clanka.llm.Client, place: clank
                 over.notify_all()
                 ended
             }
-            tick(over)
+            tick(over, { => })
             std.tasks.Task.join_ok(move chat)
         }
         match ended {
@@ -531,7 +534,7 @@ const TICK: u64 = 100_000_000
 /// Keeps the live row moving until the chat is `over`, and ends clanka on
 /// Ctrl-C: SQLite undoes a write that was cut short, as on any crash, and a
 /// dream left open is dropped by whoever opens the companion next.
-priv fn tick(over: std.sync.WaitFlag) needs { Screen, std.sys.ProcSys, std.sys.Signals } {
+priv fn tick(over: std.sync.WaitFlag, stopped: () -> ()) needs { Screen, std.sys.ProcSys, std.sys.Signals } {
     let opened = try std.sys.Signals.open([.Int])
     match move opened {
         .Ok(signals) => {
@@ -543,6 +546,7 @@ priv fn tick(over: std.sync.WaitFlag) needs { Screen, std.sys.ProcSys, std.sys.S
                 let stop = try { std.sys.Signals.try_recv(signals)? } catch { _ => .None }
                 if stop is .Some(_) {
                     Screen.close("idle", "")
+                    stopped()
                     std.sys.ProcSys._exit(INTERRUPTED)
                 }
                 if ended { break }

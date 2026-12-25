@@ -43,7 +43,7 @@ pub fn framing(name: str) -> str {
     - {"kind": "delete_memory", "memory": 12}
     - {"kind": "resolve_thread", "memory": 12} or {"kind": "reopen_thread", "memory": 12}
     - {"kind": "section", "section": "about_user" or "relationship", "content": "..."}: the whole new text.
-    - {"kind": "soul_body", "body": "..."}: the whole new persona, everything after the frontmatter. Keep the notes in it unless they are wrong.
+    - {"kind": "soul_body", "edits": [{"old": "...", "new": "..."}]}: edits to the persona. Read it with the soul action first: each old is text copied exactly from there, long enough to be found only once, and new replaces it. Everything else stays as it is, so never retype the rest. To add a line, repeat the line before it in both. What stands above besides the persona is not in it and can't be changed.
     - {"kind": "trait", "name": "persistence", "direction": "raise" or "lower"}: say which way from what the turns show; the user picks the value. time_sense takes "value": true or false instead.
 
     The traits:
@@ -183,8 +183,9 @@ priv fn Companion.shown_memory(c: Companion, id: i64) -> str needs { Now, std.sy
     std.text.join(out, "\n\n")
 }
 
-/// The persona as written, with the notes no model sees in the roleplay.
-priv fn Companion.shown_soul(c: Companion) -> str needs { std.sys.Fs } fails { Error } {
+/// The persona as written in soul.md, with the notes no model sees in the
+/// roleplay.
+fn Companion.written_persona(c: Companion) -> str needs { std.sys.Fs } fails { Error } {
     let body = c.soul.body.clone()
     if c.soul_path is .Some(path) {
         let whole = try { std.sys.Fs.read_text(path)? } catch {
@@ -193,7 +194,11 @@ priv fn Companion.shown_soul(c: Companion) -> str needs { std.sys.Fs } fails { E
         }
         if whole.starts_with("+++") { if clanka.core.text.frontmatter(whole.replace("\r\n", "\n")) is .Some((_, written)) { body = written.clone() } }
     }
-    "The persona as written, its notes (<!-- -->, which no model sees in the roleplay) included:\n\n${clanka.core.text.trim(body)}\n\nThe traits that set how ${c.soul.traits.name} behaves, whose values only the user sees:\n${clanka.core.ooc.TRAITS}"
+    clanka.core.text.trim(body)
+}
+
+priv fn Companion.shown_soul(c: Companion) -> str needs { std.sys.Fs } fails { Error } {
+    "The persona as written, its notes (<!-- -->, which no model sees in the roleplay) included:\n\n${c.written_persona()?}\n\nThe traits that set how ${c.soul.traits.name} behaves, whose values only the user sees:\n${clanka.core.ooc.TRAITS}"
 }
 
 /// Every lore entry, whether the companion may read it or not.

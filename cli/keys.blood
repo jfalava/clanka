@@ -1,0 +1,170 @@
+namespace clanka.keys
+
+// Where the key of each companion's database is kept, by the companion's ID:
+// the login keychain on macOS, or a file only its owner can read.
+
+pub struct Error { pub message: str }
+
+/// Finding no key is an answer, and any trouble in looking is a failure: a
+/// caller that took one for the other would make a second key, which opens
+/// nothing.
+pub shareable service Keys {
+    fn find(id: str) -> Option<clanka.sealed.Key> fails { Error }
+    /// Keeps `key` unless the companion has one, and says which it has now.
+    /// One that is there is never replaced.
+    fn keep(id: str, key: clanka.sealed.Key) -> clanka.sealed.Key fails { Error }
+    /// Random bytes, for a new key and for what sealing takes.
+    fn random(n: u64) -> Vec<u8> fails { Error }
+}
+
+/// The companion's key, made when it has none: only for a database that is
+/// not sealed yet.
+pub fn wanted(id: str) -> clanka.sealed.Key needs { Keys } fails { Error } {
+    if Keys.find(id)? is .Some(key) { return key }
+    let new = clanka.sealed.key(Keys.random(32)?[..]) ?? fail Error { message: "no random bytes to make a key of" }
+    Keys.keep(id, new)?
+}
+
+priv fn drawn(n: u64) -> Vec<u8> needs { std.sys.Random } fails { Error } {
+    try { std.sys.Random.bytes(n)? } catch { _ => fail Error { message: "the system gives no random bytes" } }
+}
+
+/// The keychain's own program. An item that clanka stored itself would ask
+/// for a password again after every upgrade, since the keychain knows a
+/// program by its signature; this one's stays the same.
+pub const SECURITY: str = "/usr/bin/security"
+/// Not `clanka`, which 0.15 and before kept other keys under.
+pub const SERVICE: str = "clanka-companion"
+/// What `security` ends with when there is no such item.
+const MISSING: u8 = 44
+/// How long the keychain may take: it can stop to ask for a password.
+const PATIENCE_NS: u64 = 60_000_000_000
+
+pub layer Keys.Keychain(program: str): Keys needs { std.sys.Process, std.sys.Random } {
+    fn random(n: u64) -> Vec<u8> fails { Error } { drawn(n)? }
+    fn find(id: str) -> Option<clanka.sealed.Key> fails { Error } { looked_up(program, id)? }
+    fn keep(id: str, key: clanka.sealed.Key) -> clanka.sealed.Key fails { Error } {
+        stored(program, id, key)?
+    }
+}
+
+/// What `[keys] store` names.
+@derive(Copy, Eq)
+pub enum Store { Unset, Keychain, File }
+
+/// The store config.toml names; `dir` is where the files are.
+pub layer Keys.In(store: Store, dir: str): Keys needs { std.sys.Fs, std.sys.Process, std.sys.Random } {
+    fn random(n: u64) -> Vec<u8> fails { Error } { drawn(n)? }
+    fn find(id: str) -> Option<clanka.sealed.Key> fails { Error } { if store == .Keychain { looked_up(SECURITY, id)? } else { read(dir, id)? } }
+    fn keep(id: str, key: clanka.sealed.Key) -> clanka.sealed.Key fails { Error } { if store == .Keychain { stored(SECURITY, id, key)? } else { filed(dir, id, key)? } }
+}
+
+/// The directory `dir` with a file for each, `<id>.key`.
+pub layer Keys.Files(dir: str): Keys needs { std.sys.Fs, std.sys.Random } {
+    fn random(n: u64) -> Vec<u8> fails { Error } { drawn(n)? }
+    fn find(id: str) -> Option<clanka.sealed.Key> fails { Error } { read(dir, id)? }
+    fn keep(id: str, key: clanka.sealed.Key) -> clanka.sealed.Key fails { Error } {
+        filed(dir, id, key)?
+    }
+}
+
+priv fn stored(program: str, id: str, key: clanka.sealed.Key) -> clanka.sealed.Key needs { std.sys.Process } fails { Error } {
+    if looked_up(program, id)? is .Some(had) { return had }
+    let said = added(program, "add-generic-password -s $SERVICE -a $id -w ${hex(key)}\n")?
+    // Read back, whatever it said: another process may have been first, and
+    // `security -i` need not end with its command's status.
+    looked_up(program, id)? ?? fail Error { message: "the keychain did not keep the key of $id: $said" }
+}
+
+priv fn filed(dir: str, id: str, key: clanka.sealed.Key) -> clanka.sealed.Key needs { std.sys.Fs } fails { Error } {
+    if read(dir, id)? is .Some(had) { return had }
+    write(dir, id, key)?
+    read(dir, id)? ?? fail Error { message: "$dir did not keep the key of $id" }
+}
+
+fn hex(key: clanka.sealed.Key) -> str {
+    let bytes: Vec<u8> = []
+    for b in key.bytes { bytes.push(b) }
+    std.text.to_hex(bytes)
+}
+
+priv fn unhex(text: str) -> Option<clanka.sealed.Key> {
+    let bytes = try { std.text.from_hex(clanka.core.text.trim(text))? } catch { _ => return .None }
+    clanka.sealed.key(bytes[..])
+}
+
+/// Refuses what is no ID before it becomes part of a command or a path.
+priv fn checked(id: str) fails { Error } {
+    let same = try { "${std.Uuid.parse(id)?}" == id } catch { _ => false }
+    if !same { fail Error { message: "${clanka.quoted(id)} is not a companion's ID" } }
+}
+
+priv fn looked_up(program: str, id: str) -> Option<clanka.sealed.Key> needs { std.sys.Process } fails { Error } {
+    checked(id)?
+    let cmd = std.sys.command(program)
+    for a in ["find-generic-password", "-s", SERVICE, "-a", id.clone(), "-w"] { std.sys.arg(mut cmd, a) }
+    std.sys.timeout(mut cmd, PATIENCE_NS)
+    let out = try { std.sys.Process.run_status(cmd)? } catch { e => fail Error { message: "$program did not start: ${e.kind.message()}" } }
+    if out.timed_out { fail Error { message: "the keychain did not answer for the key of $id; unlock it and try again" } }
+    match out.status {
+        .Code(0) => {}
+        .Code(MISSING) => return .None
+        // Never what it printed on stdout, which may be the key.
+        _ => fail Error { message: "the keychain did not give the key of $id: ${clanka.core.text.trim(out.stderr)}" }
+    }
+    .Some(unhex(out.stdout) ?? fail Error { message: "what the keychain has for $id is no key" })
+}
+
+/// Has `security` read `line` from stdin, since any process can read another's
+/// arguments. Says what it complained of.
+priv fn added(program: str, line: str) -> str needs { std.sys.Process } fails { Error } {
+    let cmd = std.sys.command(program)
+    std.sys.arg(mut cmd, "-i")
+    let child = try { std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())? } catch { e => fail Error { message: "$program did not start: ${e.kind.message()}" } }
+    let _ = try child.write_all(std.bytes.of_str(line).view_of())
+    child.close_stdin()
+    let out = try { std.sys.IoChild.close(move child)? } catch { e => fail Error { message: "$program failed: ${e.kind.message()}" } }
+    clanka.core.text.trim(out.stderr)
+}
+
+priv fn read(dir: str, id: str) -> Option<clanka.sealed.Key> needs { std.sys.Fs } fails { Error } {
+    checked(id)?
+    let path = std.path.join(dir, "$id.key")
+    let text = try {
+        let mode = std.sys.Fs.stat(path)?.mode & 0o777
+        if mode & 0o077 != 0 { fail Error { message: "$path can be read by others; run `chmod 600` on it" } }
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound { return .None } else { fail Error { message: "reading $path: ${kind.message()}" } }
+        std.Malformed { .. } => ""
+        Error { message } => fail Error { message }
+    }
+    .Some(unhex(text) ?? fail Error { message: "$path holds no key" })
+}
+
+/// Written whole beside its name, then linked to it: a link never takes the
+/// place of a file, and nobody reads half a key.
+priv fn write(dir: str, id: str, key: clanka.sealed.Key) needs { std.sys.Fs } fails { Error } {
+    let path = std.path.join(dir, "$id.key")
+    // Two processes never share this one: each has a key of its own.
+    let part = "$path.${hex(key)[..8]}.part"
+    try {
+        try { std.sys.Fs.make_dir_all(std.path.parent(dir) ?? ".")?; std.sys.Fs.create_dir_mode(dir, 0o700)? } catch { e => if !(e.kind is .Exists) { fail e } }
+        {
+            let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(part), .CreateNew, 0o600)?
+            defer std.sys.close_quiet(move file)
+            std.sys.Fs.write_all(file, std.bytes.of_str("${hex(key)}\n").view_of())?
+            std.sys.Fs.sync(file, .Stable)?
+        }
+        let linked = try std.sys.Fs.link_os(std.path.OsPath.from_str(part), std.path.OsPath.from_str(path))
+        std.sys.Fs.remove(part)?
+        if linked is .Err(e) { if !(e.kind is .Exists) { fail e } }
+        // Before anything is sealed with it.
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))?
+    } catch {
+        e => {
+            let _ = try std.sys.Fs.remove(part)
+            fail Error { message: "writing $path: ${e.kind.message()}" }
+        }
+    }
+}

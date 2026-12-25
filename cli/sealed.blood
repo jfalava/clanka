@@ -1,0 +1,514 @@
+namespace clanka.sealed
+
+// Encrypted database files, under bsqlite: a layer over `std.sys.Fs` that
+// keeps what bsqlite reads and writes sealed on disk, so bsqlite itself knows
+// nothing of it.
+//
+// A file is a row of units, each sealed on its own with AES-256-GCM under a
+// new nonce: 12 bytes of nonce, 16 of tag, then as many bytes as were sealed.
+// A unit is what bsqlite writes in one piece, so nothing written before is
+// ever sealed again to add to it, and a crash costs what it costs SQLite:
+//
+//   the database   PROLOGUE bytes in the clear, then a page a unit
+//   its log        the header, then a frame a unit
+//   any other      BLOCK bytes a unit: a rollback journal, spilled pages
+//
+// The index beside the log (`-shm`) holds page numbers only, and is mapped
+// into memory by every process, so it is left as it is.
+//
+// What a unit is and where it belongs is sealed with it, so none can be moved.
+// Whoever can write the file can still put an older copy of it back.
+
+const MAGIC: str = "clanka sealed 1\n"
+/// What tells an unencrypted database.
+const PLAIN: str = "SQLite format 3\0"
+/// The magic, the salt this file's keys are made with, a proof of the key, and
+/// bytes kept for later.
+pub const PROLOGUE: u64 = 64
+const SALT: u64 = 16
+const PROOF: u64 = 16
+const NONCE: u64 = 12
+/// What sealing adds to a unit.
+const EXTRA: u64 = 28
+/// The page size of every database bsqlite makes.
+const PAGE: u64 = 4096
+const BLOCK: u64 = 4096
+const LOG_HEADER: u64 = 32
+const FRAME: u64 = 24 + PAGE
+/// How often a page that doesn't open is read again: another process may be
+/// writing it.
+const TRIES: u64 = 5
+
+/// A companion's key: 32 random bytes.
+pub struct Key { pub bytes: [u8; 32] }
+
+pub fn key(bytes: [u8]) -> Option<Key> {
+    if bytes.len != 32 { return .None }
+    let out: [u8; 32] = [0; 32]
+    for i in 0u64..32 { out[i] = bytes[i] }
+    .Some(Key { bytes: out })
+}
+
+/// What a database's first bytes say it is.
+@derive(Copy, Eq)
+pub enum Form { Empty, Plain, Sealed, Unknown }
+
+pub fn form(path: str) -> Form needs { std.sys.Fs } fails { std.sys.IoError } {
+    let head = std.bytes.Bytes.new()
+    {
+        let file = try { std.sys.Fs.open(path, .Read)? } catch { e => if e.kind is .NotFound { return .Empty } else { fail e } }
+        defer std.sys.close_quiet(move file)
+        while head.len() < PROLOGUE { if std.sys.Fs.read_at(file, head.len(), PROLOGUE - head.len(), mut head)? == 0 { break } }
+    }
+    if head.is_empty() { return .Empty }
+    if head.len() < PROLOGUE {
+        // What a crash left of a prologue: nothing came after it, and `begun`
+        // writes it again.
+        let n = std.num.min(head.len(), 16)
+        return if head.view_range(0, n).eq(std.bytes.of_str(MAGIC).view_of()[..n]) { .Empty } else { .Unknown }
+    }
+    if head.view_range(0, 16).eq(std.bytes.of_str(PLAIN).view_of()) { return .Plain }
+    if head.view_range(0, 16).eq(std.bytes.of_str(MAGIC).view_of()) { .Sealed } else { .Unknown }
+}
+
+/// What a file is to the layer.
+@derive(Copy, Eq)
+enum Part { Clear, Main, Log, Other }
+
+/// An open file: what it is, and where the next sequential read or write goes.
+struct Held { part: Part, at: u64 = 0 }
+
+/// The keys of one database file and what is open of it.
+pub struct Vault {
+    path: str
+    /// Where `path` leads.
+    whole: str
+    main: std.crypto.AesGcmKey
+    log: std.crypto.AesGcmKey
+    other: std.crypto.AesGcmKey
+    /// Nonces are ChaCha20's blocks under this, random for each vault.
+    seed: [u8; 32]
+    drawn: u64 = 0
+    held: Map<i32, Held> = Map.new()
+}
+
+pub enum Refused {
+    /// It was sealed with another key.
+    WrongKey
+    Io(std.sys.IoError)
+}
+
+priv fn derived(key: Key, salt: [u8], what: str, len: u64) -> Vec<u8> {
+    let prk = std.crypto.hkdf_sha256_extract(salt, key.bytes[..])
+    std.crypto.hkdf_sha256_expand(prk[..], std.bytes.of_str("clanka sealed 1 $what").view_of(), len) ?? []
+}
+
+priv fn cipher(key: Key, salt: [u8], what: str) -> std.crypto.AesGcmKey fails { std.sys.IoError } {
+    std.crypto.AesGcmKey.new(derived(key, salt, what, 32)[..]) ?? fail std.sys.io(.Invalid, "")
+}
+
+/// The first bytes of a new sealed database. `random` has 16 bytes.
+priv fn prologue(key: Key, random: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(PROLOGUE)
+    out.push_str(MAGIC)
+    out.push_bytes(random)
+    out.push_bytes(derived(key, random, "proof", PROOF)[..])
+    out.resize(PROLOGUE, 0)
+    out
+}
+
+/// The vault of the database at `path`, which gets its prologue here when it
+/// is new. `random` is 48 fresh random bytes.
+pub fn vault(path: str, key: Key, random: [u8]) -> Vault needs { std.sys.Fs } fails { Refused } {
+    let head = try { begun(path, key, random[..SALT])? } catch { e => fail Refused.Io(e) }
+    let salt = head.view_range(16, 16 + SALT)
+    if !std.crypto.ct_eq(derived(key, salt, "proof", PROOF)[..], head.view_range(32, 32 + PROOF)) { fail Refused.WrongKey }
+    let seed: [u8; 32] = [0; 32]
+    for i in 0u64..32 { seed[i] = random[SALT + i] }
+    try {
+        Vault {
+            path: path.clone()
+            whole: std.sys.Fs.resolve(path)?
+            main: cipher(key, salt, "main")?
+            log: cipher(key, salt, "log")?
+            other: cipher(key, salt, "other")?
+            seed
+        }
+    } catch { e => fail Refused.Io(e) }
+}
+
+/// The prologue of the file at `path`, written first when there is none. Two
+/// processes that make the file at once take turns.
+priv fn begun(path: str, key: Key, salt: [u8]) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .ReadWriteCreate, 0o600)?
+    defer std.sys.close_quiet(move file)
+    let head = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(file, 0, PROLOGUE, mut head)?
+    if head.len() == PROLOGUE { return head }
+    std.sys.Fs.lock(file, .Exclusive)?
+    head.clear()
+    let _ = std.sys.Fs.read_at(file, 0, PROLOGUE, mut head)?
+    if head.len() == PROLOGUE { return head }
+    // Fewer are what a crash left of a prologue: nothing came after it.
+    head = prologue(key, salt)
+    let _ = std.sys.Fs.write_at(file, 0, head.view_of())?
+    std.sys.Fs.sync(file, .Stable)?
+    head
+}
+
+/// Writes the unencrypted database at `from`, one file with no log, to the new
+/// file `to` sealed. What it was made from is about to go, so every page is
+/// opened again and compared with that before this says it is done.
+///
+/// Neither copy goes through the layer: it takes any file but the vault's own
+/// for a sealed one.
+pub fn seal_copy(from: str, to: str, key: Key, random: [u8]) needs { std.sys.Fs } fails { Refused } {
+    let v = vault(to, key, random)?
+    try { copied(from, to, mut v, true)? } catch { e => fail Refused.Io(e) }
+}
+
+/// The other way: `from`, sealed and with no log, to the new file `to` in the
+/// clear.
+pub fn open_copy(from: str, to: str, key: Key, random: [u8]) needs { std.sys.Fs } fails { Refused } {
+    let v = vault(from, key, random)?
+    try { copied(from, to, mut v, false)? } catch { e => fail Refused.Io(e) }
+}
+
+/// `seals` says which of the two files is the vault's.
+priv fn copied(from: str, to: str, mut v: Vault, seals: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let source = std.sys.Fs.open(from, .Read)?
+    defer std.sys.close_quiet(move source)
+    let made = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(to), .ReadWriteCreate, 0o600)?
+    defer std.sys.close_quiet(move made)
+    let disk = std.sys.Fs.size(source)?
+    let size = if seals { disk } else { seen(.Main, disk) }
+    let at: u64 = 0
+    while at < size {
+        let len = std.num.min(PAGE, size - at)
+        let page = if seals { raw(source, at, len)? } else { opened(v, source, at, len)? }
+        if page.len() != len { fail std.sys.io(.Invalid, from) }
+        if seals { v.write(.Main, made, at, page.view_of())? } else { let _ = std.sys.Fs.write_at(made, at, page.view_of())? }
+        let back = if seals { opened(v, made, at, len)? } else { raw(made, at, len)? }
+        if !back.view_of().eq(page.view_of()) { fail std.sys.io(.Invalid, to) }
+        at += len
+    }
+    let end = std.sys.Fs.size(made)?
+    if (if seals { seen(.Main, end) } else { end }) != size { fail std.sys.io(.Invalid, to) }
+    std.sys.Fs.sync(made, .Stable)?
+}
+
+priv fn opened(v: Vault, fd: std.os.Fd, at: u64, len: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = std.bytes.Bytes.with_capacity(len)
+    let _ = v.read(.Main, fd, at, len, mut out)?
+    out
+}
+
+/// Where a unit is, in what bsqlite sees and on disk.
+struct Unit { index: u64, at: u64, len: u64, disk: u64 }
+
+/// The unit that holds the byte at `at`.
+fn unit(part: Part, at: u64) -> Unit {
+    match part {
+        .Log => {
+            if at < LOG_HEADER { return Unit { index: 0, at: 0, len: LOG_HEADER, disk: 0 } }
+            let n = (at - LOG_HEADER) / FRAME
+            Unit { index: n + 1, at: LOG_HEADER + n * FRAME, len: FRAME, disk: LOG_HEADER + EXTRA + n * (FRAME + EXTRA) }
+        }
+        .Main => Unit { index: at / PAGE, at: at / PAGE * PAGE, len: PAGE, disk: PROLOGUE + at / PAGE * (PAGE + EXTRA) }
+        _ => Unit { index: at / BLOCK, at: at / BLOCK * BLOCK, len: BLOCK, disk: at / BLOCK * (BLOCK + EXTRA) }
+    }
+}
+
+priv fn held_in(disk: u64, size: u64) -> u64 {
+    let rest = disk % (size + EXTRA)
+    disk / (size + EXTRA) * size + (if rest > EXTRA { rest - EXTRA } else { 0 })
+}
+
+/// How many bytes bsqlite sees of a file with `disk` of them.
+fn seen(part: Part, disk: u64) -> u64 {
+    match part {
+        .Clear => disk
+        .Main => if disk <= PROLOGUE { 0 } else { held_in(disk - PROLOGUE, PAGE) }
+        .Log => {
+            let head = LOG_HEADER + EXTRA
+            if disk <= head { held_in(disk, LOG_HEADER) } else { LOG_HEADER + held_in(disk - head, FRAME) }
+        }
+        .Other => held_in(disk, BLOCK)
+    }
+}
+
+/// The size on disk of what bsqlite sees as `len` bytes.
+fn disk_of(part: Part, len: u64) -> u64 {
+    let u = unit(part, len)
+    if len == u.at { u.disk } else { u.disk + EXTRA + len - u.at }
+}
+
+fn Vault.part(v: Vault, path: str) -> Part {
+    for main in [v.path.clone(), v.whole.clone()] {
+        if path == main { return .Main }
+        if path == "$main-wal" { return .Log }
+        if path == "$main-shm" { return .Clear }
+    }
+    .Other
+}
+
+priv fn Vault.held_as(v: Vault, fd: i32) -> Part { if v.held.lookup(fd) is .Some(h) { h.part } else { .Clear } }
+
+priv fn Vault.nonce(mut v: Vault) -> [u8; 12] {
+    let count: [u8; 12] = [0; 12]
+    let n = v.drawn
+    for i in 0u64..8 {
+        count[i] = (n & 0xff).to_u8()
+        n = n >> 8
+    }
+    v.drawn += 1
+    let block: [u8; 64] = [0; 64]
+    std.crypto.chacha20_block(v.seed, 0, count, mut block[..])
+    let out: [u8; 12] = [0; 12]
+    for i in 0u64..NONCE { out[i] = block[i] }
+    out
+}
+
+priv fn place(part: Part, index: u64) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(9)
+    out.push_byte(match part { .Main => 1, .Log => 2, _ => 3 })
+    out.push_u64_le(index)
+    out
+}
+
+/// Seals a unit onto the end of `out`.
+priv fn Vault.seal(mut v: Vault, part: Part, index: u64, plain: [u8], mut out: std.bytes.Bytes) fails { std.sys.IoError } {
+    let nonce = v.nonce()
+    let made = std.bytes.Bytes.with_capacity(plain.len + 16)
+    let aad = place(part, index)
+    let sealed = match part {
+        .Main => try v.main.seal(nonce[..], aad.view_of(), plain, mut made)
+        .Log => try v.log.seal(nonce[..], aad.view_of(), plain, mut made)
+        _ => try v.other.seal(nonce[..], aad.view_of(), plain, mut made)
+    }
+    if sealed is .Err(_) { fail std.sys.io(.Invalid, "") }
+    out.push_bytes(nonce[..])
+    // The tag first: what a unit holds then starts where it is known to.
+    out.push_bytes(made.view_range(plain.len, plain.len + 16))
+    out.push_bytes(made.view_range(0, plain.len))
+}
+
+/// Opens a unit onto the end of `out`; false when it is not what was sealed
+/// there. Bytes never written, which a file that grew has, are zeros.
+priv fn Vault.unseal(v: Vault, part: Part, index: u64, sealed: [u8], mut out: std.bytes.Bytes) -> bool {
+    let len = sealed.len - EXTRA
+    if sealed.all({ b => b == 0 }) {
+        out.resize(out.len() + len, 0)
+        return true
+    }
+    let whole = std.bytes.Bytes.with_capacity(len + 16)
+    whole.push_bytes(sealed[EXTRA..])
+    whole.push_bytes(sealed[NONCE..EXTRA])
+    let aad = place(part, index)
+    let start = out.len()
+    let opened = match part {
+        .Main => try v.main.open(sealed[..NONCE], aad.view_of(), whole.view_of(), mut out)
+        .Log => try v.log.open(sealed[..NONCE], aad.view_of(), whole.view_of(), mut out)
+        _ => try v.other.open(sealed[..NONCE], aad.view_of(), whole.view_of(), mut out)
+    }
+    if opened is .Err(_) { out.truncate(start) }
+    opened is .Ok(_)
+}
+
+/// Up to `len` bytes on disk, fewer only where the file ends.
+priv fn raw(fd: std.os.Fd, at: u64, len: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = std.bytes.Bytes.with_capacity(len)
+    while out.len() < len { if std.sys.Fs.read_at(fd, at + out.len(), len - out.len(), mut out)? == 0 { break } }
+    out
+}
+
+/// What bsqlite sees of `len` bytes from `at`, fewer where the file ends.
+fn Vault.read(v: Vault, part: Part, fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    if len == 0 { return 0 }
+    let (first, last) = (unit(part, at), unit(part, at + len - 1))
+    let disk = raw(fd, first.disk, last.disk + last.len + EXTRA - first.disk)?
+    let done: u64 = 0
+    let u = first
+    while done < len {
+        let from = u.disk - first.disk
+        if disk.len() <= from + EXTRA { break }
+        let to = std.num.min(from + EXTRA + u.len, disk.len())
+        let plain = std.bytes.Bytes.with_capacity(u.len)
+        if !v.unseal(part, u.index, disk.view_range(from, to), mut plain) {
+            if part == .Main {
+                v.again(fd, u, mut plain)?
+            } else {
+                // The end of a log or a journal that a crash cut short.
+                // SQLite tells such an end by its checksums, which zeros fail.
+                plain.resize(to - from - EXTRA, 0)
+            }
+        }
+        let skip = at + done - u.at
+        if skip >= plain.len() { break }
+        let take = std.num.min(len - done, plain.len() - skip)
+        into.push_bytes(plain.view_range(skip, skip + take))
+        done += take
+        if plain.len() < u.len { break }
+        u = unit(part, u.at + u.len)
+    }
+    done
+}
+
+/// Reads a page that did not open again.
+priv fn Vault.again(v: Vault, fd: std.os.Fd, u: Unit, mut plain: std.bytes.Bytes) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for _ in 0..TRIES {
+        let disk = raw(fd, u.disk, u.len + EXTRA)?
+        if disk.len() > EXTRA { if v.unseal(.Main, u.index, disk.view_of(), mut plain) { return } }
+    }
+    fail std.sys.io(.Invalid, "a page is damaged")
+}
+
+fn Vault.write(mut v: Vault, part: Part, fd: std.os.Fd, at: u64, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if bytes.len == 0 { return }
+    if at > seen(part, std.sys.Fs.size(fd)?) { v.resize(part, fd, at)? }
+    let first = unit(part, at)
+    let out = std.bytes.Bytes.with_capacity(bytes.len + EXTRA)
+    let done: u64 = 0
+    while done < bytes.len {
+        let u = unit(part, at + done)
+        let skip = at + done - u.at
+        let take = std.num.min(u.len - skip, bytes.len - done)
+        if take == u.len {
+            v.seal(part, u.index, bytes[done..done + take], mut out)?
+        } else {
+            let plain = std.bytes.Bytes.with_capacity(u.len)
+            let _ = v.read(part, fd, u.at, u.len, mut plain)?
+            if plain.len() < skip + take { plain.resize(skip + take, 0) }
+            plain.copy_from_slice(skip, bytes, done, take)
+            v.seal(part, u.index, plain.view_of(), mut out)?
+        }
+        done += take
+    }
+    let _ = std.sys.Fs.write_at(fd, first.disk, out.view_of())?
+}
+
+/// Makes a file `len` bytes long as bsqlite sees it. What it grows by is zeros.
+fn Vault.resize(mut v: Vault, part: Part, fd: std.os.Fd, len: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let now = seen(part, std.sys.Fs.size(fd)?)
+    if len == now { return }
+    // The unit at the end changes its length, so it is sealed again.
+    let end = unit(part, std.num.min(len, now))
+    let kept = std.num.min(std.num.max(len, now), end.at + end.len)
+    let plain = std.bytes.Bytes.with_capacity(end.len)
+    if std.num.min(len, now) > end.at {
+        let _ = v.read(part, fd, end.at, std.num.min(len, now) - end.at, mut plain)?
+        if len > now { plain.resize(kept - end.at, 0) }
+    }
+    std.sys.Fs.truncate(fd, disk_of(part, len))?
+    if plain.is_empty() { return }
+    let out = std.bytes.Bytes.with_capacity(plain.len() + EXTRA)
+    v.seal(part, end.index, plain.view_of(), mut out)?
+    let _ = std.sys.Fs.write_at(fd, end.disk, out.view_of())?
+}
+
+/// A database's files as bsqlite sees them: unsealed.
+pub layer Fs.Sealed(move vault: std.sync.Shared<std.sync.Mutex<Vault>>): std.sys.Fs needs { std.sys.Fs } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        let fd = std.sys.Fs.open(path, how)?
+        hold(vault, fd, path)
+        fd
+    }
+    fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } {
+        let fd = std.sys.Fs.open_mode_os(path, how, mode)?
+        hold(vault, fd, path.to_str_lossy())
+        fd
+    }
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } {
+        let number = fd.borrow().raw_fd()
+        std.sync.Shared.with_mutex(vault, { mut v => let _ = v.held.remove(number) })
+        std.sys.Fs.close(move fd)?
+    }
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        let found = std.sys.Fs.stat(path)?
+        let part = std.sync.Shared.with_mutex(vault, { mut v => v.part(path) })
+        // Any other name is a directory's, or that of a file no longer there.
+        if found.kind is .File { std.sys.Stat { len: seen(part, found.len), ..found } } else { found }
+    }
+    fn stat_fd(fd: std.os.Fd) -> std.sys.Stat fails { std.sys.IoError } {
+        let found = std.sys.Fs.stat_fd(fd)?
+        std.sys.Stat { len: seen(part_of(vault, fd), found.len), ..found }
+    }
+    fn size(fd: std.os.Fd) -> u64 fails { std.sys.IoError } { seen(part_of(vault, fd), std.sys.Fs.size(fd)?) }
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        let part = part_of(vault, fd)
+        if part == .Clear { return std.sys.Fs.read_at(fd, at, len, mut into)? }
+        read_in(vault, part, fd, at, len, mut into)?
+    }
+    fn read_some(fd: std.os.Fd, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        let part = part_of(vault, fd)
+        if part == .Clear { return std.sys.Fs.read_some(fd, mut into)? }
+        read_on(vault, part, fd, mut into)?
+    }
+    fn write_at(fd: std.os.Fd, at: u64, bytes: [u8]) -> u64 fails { std.sys.IoError } {
+        let part = part_of(vault, fd)
+        if part == .Clear { return std.sys.Fs.write_at(fd, at, bytes)? }
+        write_in(vault, part, fd, at, bytes)?
+        bytes.len
+    }
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        let part = part_of(vault, fd)
+        if part == .Clear { return std.sys.Fs.write_all(fd, bytes)? }
+        write_on(vault, part, fd, bytes)?
+    }
+    fn truncate(fd: std.os.Fd, len: u64) fails { std.sys.IoError } {
+        let part = part_of(vault, fd)
+        if part == .Clear { return std.sys.Fs.truncate(fd, len)? }
+        resize_in(vault, part, fd, len)?
+    }
+    // Only a file in the clear may be mapped, or written past this layer.
+    fn native_fd(fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { if part_of(vault, fd) == .Clear { std.sys.Fs.native_fd(fd) } else { .None } }
+    ..
+}
+
+priv fn hold(vault: std.sync.Shared<std.sync.Mutex<Vault>>, fd: std.os.Fd, path: str) {
+    let number = fd.borrow().raw_fd()
+    std.sync.Shared.with_mutex(vault, { mut v => v.held.insert(number, Held { part: v.part(path) }) })
+}
+
+priv fn part_of(vault: std.sync.Shared<std.sync.Mutex<Vault>>, fd: std.os.Fd) -> Part {
+    let number = fd.borrow().raw_fd()
+    std.sync.Shared.with_mutex(vault, { mut v => v.held_as(number) })
+}
+
+priv fn read_in(vault: std.sync.Shared<std.sync.Mutex<Vault>>, part: Part, fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let got = std.sync.Shared.with_mutex(vault, { mut v => try v.read(part, fd, at, len, mut into) })
+    match got { .Ok(n) => n, .Err(e) => fail e }
+}
+
+priv fn write_in(vault: std.sync.Shared<std.sync.Mutex<Vault>>, part: Part, fd: std.os.Fd, at: u64, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let done = std.sync.Shared.with_mutex(vault, { mut v => try v.write(part, fd, at, bytes) })
+    if done is .Err(e) { fail e }
+}
+
+priv fn resize_in(vault: std.sync.Shared<std.sync.Mutex<Vault>>, part: Part, fd: std.os.Fd, len: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let done = std.sync.Shared.with_mutex(vault, { mut v => try v.resize(part, fd, len) })
+    if done is .Err(e) { fail e }
+}
+
+/// Reads on from where the last sequential read or write of `fd` ended.
+priv fn read_on(vault: std.sync.Shared<std.sync.Mutex<Vault>>, part: Part, fd: std.os.Fd, mut into: std.bytes.Bytes) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let at = reached(vault, fd)
+    let got = read_in(vault, part, fd, at, BLOCK, mut into)?
+    reach(vault, fd, part, at + got)
+    got
+}
+
+priv fn write_on(vault: std.sync.Shared<std.sync.Mutex<Vault>>, part: Part, fd: std.os.Fd, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let at = reached(vault, fd)
+    write_in(vault, part, fd, at, bytes)?
+    reach(vault, fd, part, at + bytes.len)
+}
+
+priv fn reached(vault: std.sync.Shared<std.sync.Mutex<Vault>>, fd: std.os.Fd) -> u64 {
+    let number = fd.borrow().raw_fd()
+    std.sync.Shared.with_mutex(vault, { mut v => if v.held.lookup(number) is .Some(h) { h.at } else { 0 } })
+}
+priv fn reach(vault: std.sync.Shared<std.sync.Mutex<Vault>>, fd: std.os.Fd, part: Part, at: u64) {
+    let number = fd.borrow().raw_fd()
+    std.sync.Shared.with_mutex(vault, { mut v => v.held.insert(number, Held { part, at }) })
+}

@@ -186,11 +186,11 @@ test "a cooled thread whose ID a newer one took over is not heated" {
 }
 
 /// Another process writes to the database at `path` each time a text is embedded.
-layer Embedder.Interrupted(move path: str): Embedder needs { std.sys.Fs, std.sys.Clock } {
+layer Embedder.Interrupted(move path: str): Embedder needs { std.sys.Fs, std.sys.Clock, clanka.keys.Keys } {
     fn model() -> str { "keywords" }
     fn dimensions() -> u64 { 4 }
     fn embed(text: str) -> Vec<f32> fails { Error } {
-        let db = try { clanka.store.open(path)? } catch { e => fail Error.Store(e) }
+        let db = try { clanka.store.open(path, NOVA)? } catch { e => fail Error.Store(e) }
         defer clanka.db.Db.close(move db)
         log(db, "cli", "delete", "memory", .None, "{}", 0)?
         [0.1, 0.1, 0.1, 0.1]
@@ -418,10 +418,10 @@ test "delete-all leaves nothing of what was lived, in the tables or in the file"
             assert tally(c, "memories_fts WHERE memories_fts MATCH 'zanzibar'")? == 0 && ids(c, "Laura")?.is_empty()
             assert c.is_frozen()? && c.writes(0)?.any({ e => e.action == "delete_all" && e.payload == "{\"memories\":3,\"sessions\":1,\"turns\":2}" })
 
-            assert holds(c.path, "Zanzibar")? || holds("${c.path}-wal", "Zanzibar")?
+            assert holds(c.path, "", "Zanzibar")? || holds(c.path, "-wal", "Zanzibar")?
             try { c.db.compact()? } catch { e => fail Error.Sqlite(e) }
             // Its search index has the words in lower case.
-            for word in ["Zanzibar", "zanzibar"] { assert !holds(c.path, word)? && !holds("${c.path}-wal", word)? }
+            for word in ["Zanzibar", "zanzibar"] { assert !holds(c.path, "", word)? && !holds(c.path, "-wal", word)? }
 
             // It lives on, from its first conversation.
             c.set_frozen(false)?

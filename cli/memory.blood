@@ -38,7 +38,9 @@ pub fn list(mut t: clanka.term.Term) needs { clanka.term.Machine } fails { clank
             continue
         }
         let memory = if one.db_bytes is .Some(bytes) { "${clanka.mb(bytes)} MB of memory" } else { "never opened" }
-        t.print("${one.name ?? ""}  ${one.soul}\n   ${one.id ?? ""}, $memory")
+        // One that was open elsewhere whenever clanka could have sealed it.
+        let clear = (try clanka.sealed.form(std.path.join(clanka.config.data(), "${one.id ?? ""}.db"))) is .Ok(form) && form == .Plain
+        t.print("${one.name ?? ""}  ${one.soul}\n   ${one.id ?? ""}, $memory${if clear { ", not encrypted yet" } else { "" }}")
     }
 }
 

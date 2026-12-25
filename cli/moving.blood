@@ -5,13 +5,13 @@ const MEMORY: str = "companion.db"
 
 /// Writes the companion of the soul.md `soul` to the new directory `to`, given
 /// whole: its soul.md and a copy of its database.
-pub fn exported(soul: str, to: str) -> clanka.wire.Exported needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { clanka.Failed } {
+pub fn exported(soul: str, to: str) -> clanka.wire.Exported needs { clanka.keys.Keys, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { clanka.Failed } {
     if std.sys.Fs.exists(to) ?? true { fail clanka.refused("$to already exists; export to a new directory") }
     let text = clanka.read_file(soul)?
     let traits = clanka.done(try clanka.core.soul.parse(text))?.traits
     let lore = (try { clanka.config.load()? } catch { e => fail clanka.failed(e.message) }).lore()
     // Half an export is no use.
-    try { pack(text, std.path.join(clanka.config.data(), "${traits.id}.db"), to)? } catch {
+    try { pack(text, std.path.join(clanka.config.data(), "${traits.id}.db"), to, traits.id)? } catch {
         e => {
             let _ = try std.sys.Fs.remove_tree(to)
             fail clanka.failed("the export failed and $to was removed again: ${e.message()}")
@@ -20,22 +20,22 @@ pub fn exported(soul: str, to: str) -> clanka.wire.Exported needs { std.sys.Env,
     clanka.wire.Exported { dir: to.clone(), name: traits.name.clone(), id: traits.id.clone(), lore: traits.lore.clone(), lore_dir: lore.dir.clone() }
 }
 
-pub fn export(mut t: clanka.term.Term, soul: str, dir: str) needs { clanka.term.Machine } fails { clanka.Failed } {
+pub fn export(mut t: clanka.term.Term, soul: str, dir: str) needs { clanka.term.Machine, clanka.keys.Keys } fails { clanka.Failed } {
     let done = exported(soul, clanka.absolute(dir)?)?
-    t.success("Exported ${done.name} (${done.id}) to $dir.\nIts database is not encrypted: anyone who gets the directory can read every memory. Move it over a channel you trust, `clanka import` it there, then delete it.")
+    t.success("Exported ${done.name} (${done.id}) to $dir.\nThe database in it is not encrypted, unlike the one here: anyone who gets the directory can read every memory. Move it over a channel you trust, `clanka import` it there, then delete it.")
     if !done.lore.is_empty() {
         t.print("Its lore (${std.text.join(done.lore, ", ")}) is not in the export: copy ${done.lore_dir} too, or clone it if it is a git repository.")
     }
 }
 
 /// Into a directory only you can enter.
-priv fn pack(soul: str, memory: str, to: str) needs { std.sys.Clock, std.sys.Fs } fails { clanka.core.Error } {
+priv fn pack(soul: str, memory: str, to: str, id: str) needs { clanka.keys.Keys, std.sys.Clock, std.sys.Fs } fails { clanka.core.Error } {
     try {
         std.sys.Fs.make_dir_all(std.path.parent(to) ?? "/")?
         std.sys.Fs.create_dir_mode(to, 0o700)?
     } catch { e => fail clanka.core.Error.Io { path: to.clone(), why: e.kind.message() } }
     place_text(std.path.join(to, SOUL), soul, 0o600)?
-    clanka.core.snapshot.copy(memory, std.path.join(to, MEMORY))?
+    clanka.core.snapshot.copy_clear(memory, std.path.join(to, MEMORY), id)?
 }
 
 /// A new file, never one that is there already.
@@ -109,7 +109,7 @@ pub fn bring(mut t: clanka.term.Term, dir: str) needs { clanka.term.Machine, cla
 /// Deletes what an export wrote in `dir`, and the directory when that leaves it
 /// empty. With `keep`, the database of a companion that is here is copied into
 /// its snapshots first; when it can't be, nothing is deleted.
-pub fn removed(dir: str, keep: bool) -> clanka.wire.ExportRemoved needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { clanka.Failed } {
+pub fn removed(dir: str, keep: bool) -> clanka.wire.ExportRemoved needs { clanka.keys.Keys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { clanka.Failed } {
     let (soul, memory) = (std.path.join(dir, SOUL), std.path.join(dir, MEMORY))
     let found = try clanka.core.soul.load(soul)
     let here = (try std.sys.Fs.stat(memory)) is .Ok(file) && file.kind is .File
@@ -133,7 +133,7 @@ pub fn removed(dir: str, keep: bool) -> clanka.wire.ExportRemoved needs { std.os
 
 /// The database at `memory` as a snapshot of the companion `id`; none when it
 /// isn't here or keeps none.
-priv fn adopted(id: str, memory: str) -> Option<clanka.core.snapshot.Snapshot> needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { clanka.Failed } {
+priv fn adopted(id: str, memory: str) -> Option<clanka.core.snapshot.Snapshot> needs { clanka.keys.Keys, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { clanka.Failed } {
     let data = clanka.config.data()
     if !(std.sys.Fs.exists(std.path.join(data, "$id.db")) ?? true) { return .None }
     let config = try { clanka.config.load()? } catch { e => fail clanka.failed(e.message) }

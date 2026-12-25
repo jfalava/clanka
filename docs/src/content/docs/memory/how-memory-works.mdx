@@ -7,11 +7,34 @@ Each companion has one SQLite database under `~/.local/share/clanka/`. It
 holds the transcript, the memories, the companion's mood and a log of every
 write.
 
+## Encryption
+
+The database and its [snapshots](/cli/doctor/#snapshot) are encrypted, each
+companion with its own key. The key is in your login keychain on macOS and in a
+file only you can read elsewhere; [`[keys]`](/configuration/#keys) says which.
+A copy of the database, in a backup or on a stolen disk, can't be read without
+it.
+
 <Aside type="caution">
-  The database is not encrypted. Its file is readable by your user only, but anyone who can read
-  your files, or a backup of them, can read every memory. This version cannot open the encrypted
-  databases clanka made up to 0.15.
+  Without the key nobody can read the memories, you included. To keep a copy that doesn't need it,
+  use [`clanka export`](/cli/export/), which is not encrypted, and store it somewhere safe.
 </Aside>
+
+What encryption does not cover:
+
+- Programs running as you. They can ask for the key the way clanka does.
+- The `soul.md` and the lore, which are files for you to edit.
+- What the program you chat in keeps. Hermes has its own history of each chat.
+- Someone who can write to your files putting an older copy of the database
+  back.
+
+A database from a version that didn't encrypt is encrypted the first time a
+command opens it while nothing else has it open, such as after
+[`clanka hermes restart`](/cli/hermes/#restart).
+[`clanka list`](/cli/list/) says which are not yet. Older versions can't open
+it from then on, and parts of the unencrypted file may stay on the disk, or in
+a backup, until they are overwritten. This version cannot open the encrypted
+databases clanka made up to 0.15.
 
 ## Writing
 

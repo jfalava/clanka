@@ -55,7 +55,7 @@ struct Talk {
 }
 
 /// What a call takes besides the companion.
-bundle Talking = { clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Env, std.sys.Fs, std.sys.Process }
+bundle Talking = { clanka.core.Embedder, clanka.core.Now, clanka.keys.Keys, clanka.core.Seeds, std.sys.Env, std.sys.Fs, std.sys.Process }
 
 /// What the tool `name` says to the model.
 priv fn call(mut c: clanka.core.Companion, mut talk: Talk, jobs: std.sync.Channel<clanka.chat.Job>, name: str, given: str) -> str needs { Talking } fails { clanka.Failed, clanka.core.Error } {
@@ -245,7 +245,7 @@ pub fn run(mut t: clanka.term.Term, soul: str, budget: Option<u64>, session_toke
     // The model's files are read now: a host shows a server that doesn't start.
     clanka.done(try clanka.ready(c))?
     let went = try serve(mut t, mut c, move client, place)
-    if clanka.diagnostics.send_after() is .Some(why) { t.note(why) }
+    if clanka.diagnostics.send_after("mcp") is .Some(why) { t.note(why) }
     went?
 }
 

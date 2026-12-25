@@ -39,7 +39,7 @@ priv fn turn_over(mut p: Papers) -> Option<Response> {
 }
 
 /// Says what is on the desk, a round at a time, then nothing.
-layer Llm.Read(native: bool): Llm needs { Desk, Embedder, Now, std.sys.Fs, std.sys.Clock } {
+layer Llm.Read(native: bool): Llm needs { Desk, Embedder, Now, std.sys.Fs, std.sys.Clock, clanka.keys.Keys } {
     fn tool_calls() -> bool { native }
     fn complete(request: Request) -> Response fails { Error } {
         Desk.saw(request)
@@ -296,7 +296,7 @@ test "an empty text-only reply is asked again, without showing it the empty one"
 }
 
 test "the writer is told the day of the exchange, however late it runs, and of what it kept before" {
-    provide { std.sys.Host, Embedder.Keywords, Hands.Turned, Now.Turned, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+    provide { std.sys.Host, Embedder.Keywords, Hands.Turned, Now.Turned, Desk.Kept, Seeds.Live, Llm.Read(true), clanka.keys.Keys.Same } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)

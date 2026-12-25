@@ -12,12 +12,16 @@ priv fn here() -> clanka.core.lore.Lore needs { std.sys.Env, std.sys.Fs } fails 
     (try { clanka.config.load()? } catch { e => fail clanka.failed(e.message) }).lore()
 }
 
+/// Says when a change to these entries went into no commit.
+priv fn kept(mut t: clanka.term.Term, lore: clanka.core.lore.Lore, ids: Vec<str>) needs { clanka.term.Machine } { if lore.uncommitted(ids) is .Some(why) { t.warning(why) } }
+
 pub fn start(mut t: clanka.term.Term, id: str, title: Option<str>) needs { clanka.term.Machine } fails { clanka.Failed } {
     let lore = here()?
-    let kept = clanka.done(try lore.start(id, title))?
+    let git = clanka.done(try lore.start(id, title))?
     t.print("Write the entry: ${lore.entry_path(id)}")
     t.print("Then grant it in a soul.md's frontmatter: lore = [\"$id\"]")
-    if !kept { t.print("git is not installed, so changes to the lore are not kept on record.") }
+    if !git { t.print("git is not installed, so changes to the lore are not kept on record.") }
+    kept(mut t, lore, [id.clone()])
 }
 
 pub fn edit(mut t: clanka.term.Term, id: str) needs { clanka.term.Machine } fails { clanka.Failed } {
@@ -49,6 +53,7 @@ pub fn edit(mut t: clanka.term.Term, id: str) needs { clanka.term.Machine } fail
     try { lore.write(id, edited)? } catch { e => fail clanka.failed("${e.message()}; $path is unchanged and your edit is in $scratch") }
     let _ = try std.sys.Fs.remove(scratch)
     t.print("Wrote $path.")
+    kept(mut t, lore, [id.clone()])
 }
 
 pub fn set(mut t: clanka.term.Term, id: str, from: str) needs { clanka.term.Machine } fails { clanka.Failed } {
@@ -56,6 +61,7 @@ pub fn set(mut t: clanka.term.Term, id: str, from: str) needs { clanka.term.Mach
     let lore = here()?
     try { lore.write(id, text)? } catch { e => fail clanka.failed("${e.message()}; the entry is unchanged") }
     t.print("Wrote ${lore.entry_path(id)}.")
+    kept(mut t, lore, [id.clone()])
 }
 
 pub fn list(mut t: clanka.term.Term) needs { clanka.term.Machine } fails { clanka.Failed } {
@@ -150,16 +156,20 @@ pub fn forget(mut t: clanka.term.Term, soul: str, note: i64) needs { clanka.term
 }
 
 pub fn strike(mut t: clanka.term.Term, id: str, line: str) needs { clanka.term.Machine, clanka.core.Now, clanka.core.Seeds } fails { clanka.Failed } {
-    let struck = clanka.done(try here()?.strike(id, line))?
+    let lore = here()?
+    let struck = clanka.done(try lore.strike(id, line))?
     t.print("Struck [${struck.short()}] from $id: ${struck.text}")
+    kept(mut t, lore, [id.clone()])
 }
 
 /// Needs only its soul.md: the lines are in the lore, not in its memory.
 pub fn strike_by(mut t: clanka.term.Term, soul: str, since: str) needs { clanka.term.Machine, clanka.core.Now, clanka.core.Seeds } fails { clanka.Failed } {
     let from = clanka.since(since)?
     let traits = clanka.done(try clanka.core.soul.load(soul))?.traits
-    let struck = clanka.done(try here()?.strike_by(traits.id, from, false))?
+    let lore = here()?
+    let struck = clanka.done(try lore.strike_by(traits.id, from, false))?
     t.print("Struck $struck lines ${traits.name} added.")
+    if struck > 0 { kept(mut t, lore, clanka.done(try lore.ids())?) }
 }
 
 priv fn folding(client: clanka.llm.Client, id: str) -> str { "${client.model.model} is folding $id" }

@@ -1,0 +1,76 @@
+namespace clanka.keys
+
+const NOVA: str = "00000000-0000-0000-0000-000000000001"
+const ECHO: str = "00000000-0000-0000-0000-000000000002"
+const ONE: clanka.sealed.Key = clanka.sealed.Key { bytes: [1; 32] }
+const TWO: clanka.sealed.Key = clanka.sealed.Key { bytes: [2; 32] }
+
+/// Keys for tests of what is not about them: each companion has one.
+layer Keys.Same: Keys needs { std.sys.Random } {
+    fn random(n: u64) -> Vec<u8> fails { Error } { drawn(n)? }
+    fn find(id: str) -> Option<clanka.sealed.Key> fails { Error } { .Some(same(id)) }
+    fn keep(id: str, key: clanka.sealed.Key) -> clanka.sealed.Key fails { Error } { same(id) }
+}
+
+fn same(id: str) -> clanka.sealed.Key {
+    let bytes: [u8; 32] = [0; 32]
+    for i in 0u64..32 { if i < id.len() { bytes[i] = id.byte(i) } }
+    clanka.sealed.Key { bytes }
+}
+
+priv fn found(id: str) -> str needs { Keys } { try { if Keys.find(id)? is .Some(k) { hex(k) } else { "none" } } catch { e => e.message } }
+
+/// What either store has to do.
+priv fn keeps() needs { Keys } fails { Error } {
+    assert found(NOVA) == "none"
+    assert hex(Keys.keep(NOVA, ONE)?) == hex(ONE) && found(NOVA) == hex(ONE)
+    // The first key stays: a database is sealed with it.
+    assert hex(Keys.keep(NOVA, TWO)?) == hex(ONE) && found(NOVA) == hex(ONE)
+    assert found(ECHO) == "none"
+    for bad in ["../$NOVA", "$NOVA -w x", ""] { assert found(bad).ends_with("is not a companion's ID") }
+}
+
+test "a key file keeps the first key, for its owner alone" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let keys = "$dir/config/keys"
+            provide { Keys.Files(keys.clone()) } {
+                keeps()?
+                let path = "$keys/$NOVA.key"
+                assert std.sys.Fs.stat(path)?.mode & 0o777 == 0o600 && std.sys.Fs.stat(keys)?.mode & 0o777 == 0o700
+                assert std.sys.Fs.list(keys)?.len() == 1
+                // One cut short is trouble, never a companion without a key.
+                std.sys.Fs.write(path, std.sys.Fs.read(path)?.slice(0, 40))?
+                assert found(NOVA) == "$path holds no key"
+                let file = std.sys.Fs.open(path, .ReadWrite)?
+                defer std.sys.close_quiet(move file)
+                std.sys.set_file_mode(file, 0o640)?
+                assert found(NOVA) == "$path can be read by others; run `chmod 600` on it"
+            }
+        }?
+    }
+}
+
+// A `security` that keeps its items in files, and ends as the real one does.
+const PRETEND: str = "#!/bin/sh\ncd \"$$(dirname \"$$0\")\"\necho \"$$*\" >> argv\n[ -f locked ] && { echo 'User interaction is not allowed.' >&2; exit 36; }\nif [ \"$$1\" = -i ]; then\n  read -r _ _ service _ account _ secret\n  [ -f \"$$service.$$account\" ] || echo \"$$secret\" > \"$$service.$$account\"\n  exit 0\nfi\n[ -f \"$$3.$$5\" ] || exit 44\ncat \"$$3.$$5\"\n"
+
+test "the keychain keeps the first key, and one that is locked is not one without it" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let program = "$dir/security"
+            {
+                let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(program), .CreateNew, 0o700)?
+                defer std.sys.close_quiet(move file)
+                std.sys.Fs.write_all(file, std.bytes.of_str(PRETEND).view_of())?
+            }
+            provide { Keys.Keychain(program.clone()) } {
+                keeps()?
+                // Anyone can read a process's arguments.
+                assert !std.sys.Fs.read_text("$dir/argv")?.contains(hex(ONE))
+                std.sys.write_text("$dir/locked", "")?
+                assert found(NOVA).ends_with("User interaction is not allowed.")
+                assert (try Keys.keep(ECHO, TWO)) is .Err(_)
+            }
+        }?
+    }
+}

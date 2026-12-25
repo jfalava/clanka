@@ -83,3 +83,17 @@ test "the diagnostics log is beside the databases unless config.toml turns it of
         assert parse("[diagnostics.upload]\nurl = \"https://example.com/ingest\"\n")?.upload == .Some("https://example.com/ingest")
     }
 }
+
+test "keys are where [keys] says, and never in the keychain of a home of its own" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("clanka") { dir =>
+            std.sys.Fs.make_dir_all("$dir/config")?
+            provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("CLANKA_HOME", dir.clone())]) ?? std.sys.EnvMap.empty()) } {
+                assert keys() == .File && key_files() == "$dir/config/keys"
+                std.sys.write_text(file(), "[keys]\nstore = \"keychain\"\n")?
+                assert keys() == .Keychain
+            }
+            assert refusal("[keys]\nstore = \"secret-service\"\n") == "keys.store must be one of keychain, file"
+        }?
+    }
+}

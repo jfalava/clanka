@@ -138,6 +138,15 @@ test "an entry is started once, under a stub's own name, and written only when i
             // Git commits nothing for a person it has no name for.
             let _ = git(l.dir, ["config", "user.name", "Sam"])?
             let _ = git(l.dir, ["config", "user.email", "sam@example.com"])?
+            l.write("city/old-mill", MOONROT.replace("moonrot", "mill"))?
+            l.write("mill", MOONROT)?
+            assert l.uncommitted(["mill", "nowhere"]) is .None
+            // With no name for the user, the entry is written and that is said.
+            let _ = git(l.dir, ["config", "user.name", ""])?
+            l.write("mill", MOONROT.replace("incurable", "curable"))?
+            assert l.uncommitted(["city/old-mill"]) is .None
+            assert l.uncommitted(["city/old-mill", "mill"]) is .Some(why) && why.contains("not committed in ${l.dir}: git has no name and email for you")
+            let _ = git(l.dir, ["config", "user.name", "Sam"])?
             l.write("mill", MOONROT)?
             assert (try l.write("mill", "no frontmatter")) is .Err(_) && l.file("mill")? == .Some(MOONROT)
             assert git(l.dir, ["log", "--format=%an %s", "--name-only", "-n", "1"])? == "Sam mill: text\n\nmill.md\n"

@@ -34,7 +34,7 @@ pub struct Restored { pub from: clanka.core.snapshot.Snapshot, pub kept: clanka.
 /// file's log alone. One thing stays open: a process that opens the database
 /// between the removal of the old log and the rename, and writes without a
 /// `refresh`, writes into a log beside the new file. Both snapshots survive it.
-pub fn Companion.restore(move c: Companion, name: str, keep: u64) -> Restored needs { Now, std.sys.Clock, std.sys.Fs } fails { Error } {
+pub fn Companion.restore(move c: Companion, name: str, keep: u64) -> Restored needs { Now, clanka.keys.Keys, std.sys.Clock, std.sys.Fs } fails { Error } {
     let (path, data, id) = (c.path.clone(), c.data(), c.soul.traits.id.clone())
     let part = "$path.restoring"
     let ready = try c.ready_to_restore(name, part)
@@ -53,7 +53,7 @@ pub fn Companion.restore(move c: Companion, name: str, keep: u64) -> Restored ne
     done
 }
 
-priv fn Companion.ready_to_restore(c: Companion, name: str, part: str) -> Restored needs { Now, std.sys.Clock, std.sys.Fs } fails { Error } {
+priv fn Companion.ready_to_restore(c: Companion, name: str, part: str) -> Restored needs { Now, clanka.keys.Keys, std.sys.Clock, std.sys.Fs } fails { Error } {
     ensure_doctor(c.db)?
     let from = clanka.core.snapshot.find(c.data(), c.soul.traits.id, name)?
     clanka.db.remove(part)
@@ -70,10 +70,10 @@ priv fn Companion.ready_to_restore(c: Companion, name: str, part: str) -> Restor
 
 /// The snapshot's copy as it will be used: of this version's schema, frozen,
 /// with the restore in its write log, all of it in the one file and on disk.
-priv fn prepare(from: clanka.core.snapshot.Snapshot, part: str, id: str) needs { Now, std.sys.Clock, std.sys.Fs } fails { Error } {
+priv fn prepare(from: clanka.core.snapshot.Snapshot, part: str, id: str) needs { Now, clanka.keys.Keys, std.sys.Clock, std.sys.Fs } fails { Error } {
     try { let _ = std.sys.Fs.copy_file_with(from.path, part, std.sys.CopyOptions {})? } catch { e => fail Error.Io { path: from.path.clone(), why: e.kind.message() } }
     {
-        let db = try { clanka.store.open(part)? } catch { e => fail Error.Store(e) }
+        let db = try { clanka.store.open(part, id)? } catch { e => fail Error.Store(e) }
         defer clanka.db.Db.close(move db)
         let stored = meta(db, "companion_id")? ?? "none"
         if stored != id { fail Error.CompanionMismatch { stored, soul: id.clone() } }
@@ -115,7 +115,7 @@ pub struct Reembedded {
 /// now, whatever model made the old ones. They stay until all the new ones are
 /// there. `progress` hears how many memories are done, of how many, and says
 /// whether to go on.
-pub fn reembed(data: str, soul: clanka.core.soul.Soul, progress: (u64, u64) -> bool) -> Reembedded needs { Embedder, Now, std.sys.Clock, std.sys.Fs } fails { Error } {
+pub fn reembed(data: str, soul: clanka.core.soul.Soul, progress: (u64, u64) -> bool) -> Reembedded needs { Embedder, Now, clanka.keys.Keys, std.sys.Clock, std.sys.Fs } fails { Error } {
     let c = open_any(data, soul)?
     defer Companion.close(move c)
     // Slow, so before the write lock is taken.

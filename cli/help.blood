@@ -687,7 +687,7 @@ Example:
 
 const LIST: str = r##"List the companions set up on this machine.
 
-One entry per soul.md under ~/.config/clanka/souls/: the name, the soul.md path every other command takes, the ID and how big its memory is. Opens no database.
+One entry per soul.md under ~/.config/clanka/souls/: the name, the soul.md path every other command takes, the ID and how big its memory is, and whether that is not encrypted yet: it is the next time a command opens it while nothing else has it open. Opens no database.
 
 Usage: clanka list
 
@@ -700,7 +700,7 @@ Example:
 
 const EXPORT: str = r##"Copy a companion into a new directory, to move it to another machine or keep a copy.
 
-Writes two files: soul.md and companion.db, a snapshot of the database, safe to take while the companion is in use. It is not encrypted: whoever has the directory can read every memory, so move it over a channel you trust and delete it afterwards. Changes nothing here (a companion that was never opened gets its empty database first). Needs no embedding model, so it also works after `[embedding] model` changed and before `clanka doctor reembed`.
+Writes two files: soul.md and companion.db, a snapshot of the database, safe to take while the companion is in use. That copy is not encrypted, so another machine can open it: whoever has the directory can read every memory, so move it over a channel you trust and delete it afterwards. Changes nothing here (a companion that was never opened gets its empty database first). Needs no embedding model, so it also works after `[embedding] model` changed and before `clanka doctor reembed`.
 
 Usage: clanka export <SOUL> <DIR>
 

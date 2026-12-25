@@ -1,11 +1,11 @@
 namespace clanka.ooc
 
-priv bundle Bench = { std.sys.Host, clanka.core.Embedder.Keywords, clanka.core.Now.Ticks }
+priv bundle Bench = { std.sys.Host, clanka.core.Embedder.Keywords, clanka.core.Now.Ticks, clanka.keys.Keys.Same }
 
 const BODY: str = "# Nova\n\nYou are soft.\nYou are brief.\n\n## Core values\n- never lies to the user\n"
 
 /// Nova, with her soul.md beside her database.
-priv fn begun(dir: str) -> clanka.core.Companion needs { clanka.core.Embedder, clanka.core.Now, std.sys.Clock, std.sys.Fs } fails { clanka.core.Error, std.sys.IoError } {
+priv fn begun(dir: str) -> clanka.core.Companion needs { clanka.core.Embedder, clanka.core.Now, std.sys.Clock, std.sys.Fs, clanka.keys.Keys } fails { clanka.core.Error, std.sys.IoError } {
     std.sys.Fs.write("$dir/soul.md", std.bytes.of_str("+++\nid = \"01a2a373-c7cc-777e-9839-af5727d68623\"\nname = \"Nova\"\ncontrariness = 0.6\npersistence = 0.5       # 0 forget … 1 chase\ntime_sense = true\nrecall_window = 2\ndrift = 0.4\ntired_at = 0.7\nsleep_at = 0.9\npushback_window = 20\ndoctor_token = \"5f1c0e2a9b7d4c3e8a6f\"\n+++\n$BODY"))?
     clanka.core.open_file(dir, "$dir/soul.md")?
 }
@@ -144,11 +144,13 @@ test "a new persona is linted, settled as the user says, and never over one edit
             let path = "$dir/soul.md"
             let before = std.sys.Fs.read_text(path)?
             let _ = said(mut c, "")
-            let bare = filed(c, .Persona("# Nova\n\nYou are blunt."))?
+            let bare = filed(c, .Persona([clanka.core.Edit { old: "\n\n## Core values\n- never lies to the user", new: "" }]))?
             assert said(mut c, "apply $bare soul").contains("clanka soul lint warns:\n- ") && said(mut c, "apply $bare soul confirm").ends_with("Nothing was written.")
             assert std.sys.Fs.read_text(path)? == before && others(dir)?.is_empty()
 
-            let id = filed(c, .Persona(BODY.replace("soft", "blunt")))?
+            let id = filed(c, .Persona([clanka.core.Edit { old: "soft", new: "blunt" }]))?
+            // "You are" stands in it twice, so which one is meant isn't said.
+            assert (try filed(c, .Persona([clanka.core.Edit { old: "You are", new: "Be" }]))) is .Err(_)
             let shown = said(mut c, "apply $id soul")
             assert shown.starts_with("What changes in the persona:\n- You are soft.\n+ You are blunt.\n\nclanka soul lint: no warnings.") && shown.contains("`confirm update` has the companion re-read them")
             assert said(mut c, "apply $id soul 0.7 confirm").starts_with("no: ")

@@ -26,7 +26,7 @@ layer Llm.Waking: clanka.core.Llm needs { Asked } {
     }
 }
 
-priv bundle Bench = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, std.tasks.PoolTasks, clanka.core.Embedder.Keywords, clanka.core.Now.Ticks, clanka.core.Seeds.Live, Asked.Kept }
+priv bundle Bench = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, std.tasks.PoolTasks, clanka.core.Embedder.Keywords, clanka.core.Now.Ticks, clanka.core.Seeds.Live, Asked.Kept, clanka.keys.Keys.Same }
 
 priv fn plain() -> clanka.term.Term {
     let paint = clanka.term.Paint { marks: false, color: false }

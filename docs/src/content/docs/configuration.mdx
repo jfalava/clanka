@@ -340,6 +340,30 @@ can be undone.
 
 - Default: `3`
 
+## `[keys]`
+
+Where the keys that [encrypt each companion's database](/memory/how-memory-works/#encryption)
+are kept.
+
+```toml
+[keys]
+store = "file"
+```
+
+### `store`
+
+- `"keychain"`: the macOS login keychain, as items named `clanka-companion`. It
+  has to be unlocked, which it is not in most SSH sessions.
+- `"file"`: `~/.config/clanka/keys/<id>.key`, which only you can read. A backup
+  that holds both the key and the database can be read by whoever has it.
+
+Changing it moves no key: put each one in the new place yourself, or its
+companion doesn't open. `security find-generic-password -s clanka-companion
+-a <id> -w` prints the one in the keychain, and a key file holds that line.
+
+- Default: `"keychain"` on macOS and `"file"` elsewhere, or wherever
+  `CLANKA_HOME` is set
+
 ## `[diagnostics]`
 
 The [diagnostics log](/cli/diagnostics/), which counts what clanka did and

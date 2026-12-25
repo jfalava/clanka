@@ -654,7 +654,7 @@ priv fn reembed(r: Asked, companion: str) -> clanka.core.Reembedded needs { Desk
 }
 
 /// Answers requests until there are no more.
-priv fn work(asked: std.sync.Channel<Asked>, env: std.sys.EnvMap) needs { App, clanka.core.Models, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Clock, std.sys.Process, clanka.llm.Online, std.os.Libc } {
+priv fn work(asked: std.sync.Channel<Asked>, env: std.sys.EnvMap) needs { App, clanka.core.Models, clanka.core.Now, clanka.keys.Keys, clanka.core.Seeds, std.sys.Fs, std.sys.Clock, std.sys.Process, clanka.llm.Online, std.os.Libc } {
     provide { std.sys.Env.Fixed(env.clone()) } {
         loop {
             let r = try { asked.recv()? } catch { std.sync.ChannelClosed {} => return }
@@ -719,7 +719,7 @@ priv fn hear_line(line: [u8], asked: std.sync.Channel<Asked>) needs { App } {
 
 /// Reads requests until stdin ends. Those already sent are still answered, so a
 /// repair the app asked for before it closed is not half done.
-pub fn serve() needs { App, clanka.core.Models, clanka.core.Now, clanka.core.Seeds, clanka.llm.Online, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+pub fn serve() needs { App, clanka.core.Models, clanka.core.Now, clanka.keys.Keys, clanka.core.Seeds, clanka.llm.Online, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
     let env = std.sys.Env.snapshot()
     let asked = std.sync.Channel.unbounded<Asked>()
     defer std.sync.Channel.release(move asked)
@@ -740,4 +740,4 @@ pub fn serve() needs { App, clanka.core.Models, clanka.core.Now, clanka.core.See
 }
 
 /// `clanka rpc`.
-pub fn run() needs { clanka.core.Models, clanka.core.Now, clanka.core.Seeds, clanka.llm.Online, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } { provide { App.Stdout } { serve() } }
+pub fn run() needs { clanka.core.Models, clanka.core.Now, clanka.keys.Keys, clanka.core.Seeds, clanka.llm.Online, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } { provide { App.Stdout } { serve() } }
