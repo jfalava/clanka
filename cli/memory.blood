@@ -1,12 +1,13 @@
 namespace clanka.memory
 
-/// Every soul.md in the config directory, by path.
+/// Every soul.md in the config directory, by path, without what `/ooc apply`
+/// keeps next to one.
 pub fn souls() -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { clanka.Failed } {
     let dir = std.path.join(clanka.config.dir(), "souls")
     let files = try { std.sys.Fs.list(dir)? } catch {
         e => if e.kind is .NotFound { [] } else { fail clanka.failed("reading $dir: ${e.kind.message()}") }
     }
-    let out = [std.path.join(dir, file.name) for file in files if file.name.ends_with(".md") && file.name != ".md"]
+    let out = [std.path.join(dir, file.name) for file in files if file.name.ends_with(".md") && file.name != ".md" && !clanka.ooc.is_beside(file.name)]
     out.sort()
     out
 }
