@@ -191,3 +191,37 @@ test "a crash while a database was being sealed costs nothing" {
         }?
     }
 }
+
+test "the transcript of an earlier version is kept, with all that cites it, and takes a peer's words" {
+    provide { std.sys.Host, clanka.keys.Keys.Same } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let path = "$dir/a.db"
+            clear(path)?
+            {
+                let older = clanka.db.open(path, 0)?
+                defer clanka.db.Db.close(move older)
+                older.exec("""
+                    INSERT INTO sessions (id, started_at) VALUES (1, 5);
+                    INSERT INTO turns (id, session_id, role, content, created_at) VALUES (3, 1, 'user', 'Dad called', 6), (7, 1, 'companion', 'When?', 7), (8, 1, 'user', 'Never mind', 8);
+                    INSERT INTO memories (id, type, level, interpretation, persona_hash, created_at, updated_at) VALUES (1, 'episode', 'normal', 'Dad called', 'x', 7, 7);
+                    INSERT INTO memory_sources (memory_id, turn_id) VALUES (1, 3), (1, 7);
+                    INSERT INTO reflections (companion_turn_id, user_turn_id, state, attempts, updated_at) VALUES (7, 3, 'done', 1, 7);
+                    INSERT INTO ooc_sessions (id, chat, started_at) VALUES (1, 'a', 8);
+                    INSERT INTO hidden_turns (turn_id, ooc_id, created_at) VALUES (8, 1, 9);
+                    """)?
+            }
+            let db = open(path, NOVA)?
+            defer clanka.db.Db.close(move db)
+            assert version(db)? == clanka.migrations.ALL.len().to_i64()
+            let turns = db.rows("SELECT id, role, content FROM kept_turns ORDER BY id", [])?
+            assert turns.len() == 2 && turns[0].int(0)? == 3 && turns[0].text(2)? == "Dad called" && turns[1].text(1)? == "companion"
+            for (table, rows) in [("memory_sources", 2i64), ("reflections", 1), ("hidden_turns", 1), ("turns", 3)] { assert db.count("SELECT count(*) FROM $table", [])? == rows }
+            assert db.rows("PRAGMA foreign_key_check", [])?.is_empty() && db.row("PRAGMA integrity_check", [])? is .Some(r) && r.text(0)? == "ok"
+            db.exec("INSERT INTO turns (session_id, role, peer, in_group, content, created_at) VALUES (1, 'peer', '@ada', 1, 'Hi', 9)")?
+            for wrong in ["INSERT INTO turns (session_id, role, in_group, content, created_at) VALUES (1, 'peer', 1, 'Hi', 9)", "INSERT INTO turns (session_id, role, peer, content, created_at) VALUES (1, 'peer', '@ada', 'Hi', 9)", "INSERT INTO turns (session_id, role, peer, content, created_at) VALUES (1, 'user', '@ada', 'Hi', 9)", "UPDATE turns SET content = 'x' WHERE id = 3", "INSERT INTO turns (session_id, role, content, created_at) VALUES (99, 'user', 'Hi', 9)"] { assert (try db.exec(wrong)) is .Err(_) }
+            // Deleting a turn still takes what cites it along.
+            db.exec("DELETE FROM turns WHERE id = 7")?
+            assert db.count("SELECT count(*) FROM memory_sources", [])? == 1 && db.count("SELECT count(*) FROM reflections", [])? == 0
+        }?
+    }
+}

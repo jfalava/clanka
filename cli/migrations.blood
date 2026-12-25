@@ -3,7 +3,7 @@ namespace clanka.migrations
 // The schema, one step per version. A shipped step never changes: a schema
 // change is a new one at the end of ALL.
 
-pub const ALL: [str; 1] = [INIT]
+pub const ALL: [str; 2] = [INIT, ROOMS]
 
 const INIT: str = """
     -- One database per companion. Rules that must hold for every process that
@@ -342,4 +342,58 @@ const INIT: str = """
       created_at INTEGER NOT NULL,
       applied_at INTEGER
     ) STRICT;
+    """
+
+// Group chats, where others than the user speak. SQLite can't change a CHECK
+// and bsqlite can't rename a table, so the transcript goes aside and back into
+// one that allows them. Foreign keys must be off (cli/store.blood): dropping
+// the old one would take every row that cites a turn with it.
+const ROOMS: str = """
+    DROP VIEW kept_turns;
+
+    CREATE TABLE turns_aside (
+      id INTEGER PRIMARY KEY, session_id INTEGER, role TEXT, content TEXT, created_at INTEGER, echo INTEGER
+    ) STRICT;
+    INSERT INTO turns_aside (id, session_id, role, content, created_at, echo)
+    SELECT id, session_id, role, content, created_at, echo FROM turns;
+    DROP TABLE turns;
+
+    -- The immutable transcript: the truth. Only a CLI hard delete removes rows.
+    CREATE TABLE turns (
+      id INTEGER PRIMARY KEY,
+      session_id INTEGER NOT NULL REFERENCES sessions(id),
+      -- A 'peer' is another companion or bot in a group chat. What it says is
+      -- never the user's word.
+      role TEXT NOT NULL CHECK (role IN ('user', 'companion', 'peer')),
+      -- Which peer: its handle, as '@ada'.
+      peer TEXT CHECK (peer LIKE '@_%'),
+      -- Said in a group chat, by anyone: there only a person's own words are
+      -- evidence about them, not the companion's reply.
+      in_group INTEGER NOT NULL DEFAULT 0 CHECK (in_group IN (0, 1)),
+      -- The host's chat it was said in, which tells apart two that speak at once;
+      -- NULL where a front end has only one.
+      chat TEXT,
+      content TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      -- A dream message marked as an echo: a scene from the past. A fact survives
+      -- a dream only if an echo showed it.
+      echo INTEGER NOT NULL DEFAULT 0 CHECK (echo IN (0, 1)),
+      CHECK ((role = 'peer') = (peer IS NOT NULL)),
+      CHECK (role != 'peer' OR in_group = 1)
+    ) STRICT;
+
+    INSERT INTO turns (id, session_id, role, content, created_at, echo)
+    SELECT id, session_id, role, content, created_at, echo FROM turns_aside;
+    DROP TABLE turns_aside;
+
+    CREATE TRIGGER turns_immutable BEFORE UPDATE ON turns
+    BEGIN
+      SELECT RAISE(ABORT, 'turns are immutable');
+    END;
+
+    CREATE VIEW kept_turns AS
+    SELECT * FROM turns WHERE id NOT IN (SELECT turn_id FROM hidden_turns);
+
+    -- The peer a memory is about, by handle. NULL for any other.
+    ALTER TABLE memories ADD COLUMN about TEXT CHECK (about LIKE '@_%');
     """

@@ -3,7 +3,7 @@ namespace clanka.eval
 priv fn refusal(file: str) -> str { try { let _ = cases(file)?; "" } catch { e => e.message } }
 
 priv fn memory(text: str, facts: str) -> clanka.core.Memory {
-    clanka.core.Memory { id: 1, kind: .Episode, level: .Normal, facts: facts.clone(), interpretation: text.clone(), superseded_by: .None, occurred_at: .None, persona_hash: "", strength: .None, urgency: .None, resolved_at: .None, valence: .None, dreamt: false, recall_count: 0, last_recalled_session: .None, turns: [], created_at: 0, updated_at: 0 }
+    clanka.core.Memory { id: 1, kind: .Episode, level: .Normal, facts: facts.clone(), interpretation: text.clone(), superseded_by: .None, occurred_at: .None, persona_hash: "", strength: .None, urgency: .None, resolved_at: .None, valence: .None, dreamt: false, about: .None, recall_count: 0, last_recalled_session: .None, turns: [], created_at: 0, updated_at: 0 }
 }
 
 test "a cases file that would pass whatever recall does is refused" {

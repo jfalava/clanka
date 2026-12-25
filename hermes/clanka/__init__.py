@@ -68,6 +68,14 @@ A plugin on Hermes's Python SDK (``hermes_sdk``). The memory itself is a
   the conversation as ``/sleep`` does (a dream wakes), deleting it as ``/new``
   does (a dream is dropped). The iOS and Desktop apps have no other end a
   plugin can tell apart. Other chats, and Hermes's own prunes, leave it awake.
+- A group chat (Hermes's Discussion) hands every member one prompt with
+  everyone's lines in it, and says nowhere else who spoke. So the plugin reads
+  the room's own log from the gateway, keeps each line as its speaker's, and
+  uses the prompt only to see which lines the model was shown. Whatever goes
+  wrong there, the companion lets the turn pass and nothing is kept: a notice
+  would be published for the other members to read. Of the markers only ``zz``
+  works, at the start of the user's own line. A room another machine hosts is
+  out of reach, and passed.
 - A config.toml with an error blocks every turn while memory cannot open.
   One that an edit broke while memory was open is found before each sleep
   and told once, as a line after the next reply: memory carries on with the
@@ -93,9 +101,11 @@ import json
 import logging
 import os
 import re
+import socket
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -180,6 +190,7 @@ OPEN_TIMEOUT = 20
 LIVE_CHAT = "live_chat"
 
 PHOTO = "*shows you a photo*"
+FILE = "*shares a file*"
 # The desktop app's line for an attached image in the message it keeps.
 _IMAGE_LINE = re.compile(r"^@image:.*$\n?", re.MULTILINE)
 # What Hermes adds about an image for the model, as agent/image_routing.py
@@ -326,6 +337,12 @@ def _notices(history: list) -> list[bool]:
     ]
 
 
+def _last_reply(history: list) -> str:
+    """The reply before this turn, if there is one."""
+    replies = (m for m in reversed(history) if isinstance(m, dict) and m.get("role") == "assistant")
+    return _text(next(replies, {}).get("content"))
+
+
 def _said(history: list, final: str) -> str:
     """The whole reply, as the user saw it. Hermes passes ``turn.reply_ready``
     only the text after the last tool call; what the model wrote before a call
@@ -340,6 +357,169 @@ def _said(history: list, final: str) -> str:
             before.append(_text(m.get("content")).strip())
     parts = [*reversed(before), final.strip()]
     return "\n\n".join(p for p in parts if p)
+
+
+# What Hermes calls a turn in a group chat, the title it gives a member's
+# session there before the room's ID, and the reply that says nothing.
+ROOM = "bot_room"
+ROOM_TITLE = "Group: "
+PASS = "(pass)"
+_PASSED = re.compile(r"\s*(\(?\s*pass\s*\)?\.?\s*)?", re.IGNORECASE)
+# What follows the last line in a member's prompt, and what ends the prompt of a
+# lead that only picks who answers: that reply is never published.
+_AFTER_LINES = "\n\nRules for this Discussion:"
+_ROUTING_END = '{"assign": ["handle"]}.'
+# What Hermes puts in a member's line that reads like one of its own notes.
+_QUOTED = "[member-quoted "
+# Longest a turn waits for the room's log, in seconds. With OPEN_TIMEOUT it
+# stays under the 30 Hermes gives a hook.
+ROOM_TIMEOUT = 6
+
+
+class _Gateway:
+    """The gateway's own API, as its apps use it: a ticket from the control
+    socket in the Hermes home, then JSON-RPC over a WebSocket."""
+
+    def __init__(self, root: Path, home: Path, deadline: float) -> None:
+        # Hermes's own dependency, and only a group chat needs it.
+        from websockets.sync.client import connect
+
+        self._deadline = deadline
+        self._ids = 0
+        at = self._control(root, "resolve-profile", {"home": str(home)})["endpoint"]
+        asked = {"profile_id": at["profile_id"], "instance_id": at["instance_id"], "purpose": "interactive"}
+        ticket = self._control(root, "session-ticket", asked)["ticket"]
+        protocols = [at["ws_protocol"], at["ticket_protocol_prefix"] + ticket]
+        self._socket = connect(
+            at["ws_url"], subprotocols=protocols, origin=None, open_timeout=self._left(), close_timeout=1, max_size=None
+        )
+
+    def __enter__(self) -> _Gateway:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._socket.close()
+
+    def _left(self) -> float:
+        left = self._deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("the gateway took too long to show the group chat")
+        return left
+
+    def _control(self, root: Path, verb: str, params: dict) -> dict:
+        path = root / "gateway.sock"
+        if not path.exists():
+            # In a home whose path is too long for a socket, this names it.
+            path = Path((root / "gateway.sock.path").read_text().strip())
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(self._left())
+            s.connect(str(path))
+            s.sendall(json.dumps({"protocol": 1, "id": 1, "verb": verb, "params": params}).encode() + b"\n")
+            with s.makefile("rb") as lines:
+                said = json.loads(lines.readline())
+        # Never the answer itself: it may hold a ticket.
+        if not isinstance(answer := said.get("result", said), dict) or "error" in said:
+            raise RuntimeError(f"the gateway refused {verb}")
+        return answer
+
+    def call(self, method: str, **params: object) -> dict:
+        self._ids += 1
+        self._socket.send(json.dumps({"jsonrpc": "2.0", "id": self._ids, "method": method, "params": params}))
+        while True:
+            said = json.loads(self._socket.recv(timeout=self._left()))
+            if said.get("id") == self._ids:
+                break
+        if "error" in said:
+            raise LookupError(f"{method}: {said['error'].get('message')}")
+        return said["result"]
+
+
+def _read_room(home: Path, room: str) -> tuple[dict, list[dict]]:
+    """A room's state and its whole log. A room lives in the profile it was made
+    in, and the others are refused it, so each is asked."""
+    deadline = time.monotonic() + ROOM_TIMEOUT
+    root = home.parent.parent if home.parent.name == "profiles" else home
+    refused: Exception = LookupError("no profile has the group chat")
+    for one in dict.fromkeys([home, root, *sorted((root / "profiles").glob("[!.]*"))]):
+        try:
+            with _Gateway(root, one, deadline) as gateway:
+                state = gateway.call("groups.state", room_id=room)
+                events, page = [], {"has_more": True, "cursor": 0}
+                while page["has_more"]:
+                    page = gateway.call("groups.log", room_id=room, since_seq=page["cursor"], limit=500)
+                    events += page["events"]
+                return state, events
+        except (LookupError, RuntimeError) as e:
+            refused = e
+    raise refused
+
+
+def _room_lines(state: dict, events: list[dict], profile: str, prompt: str) -> list[dict] | None:
+    """What the prompt of a member's turn shows it for the first time, a line
+    each with who said it (nobody for the user), or ``None`` when the turn only
+    picks who answers. Who spoke is the log's word: a member can write a line
+    that looks like the user's, and the prompt holds it as it is."""
+    members = {m["member_id"]: m for m in state["room"]["members"]}
+    local = lambda m: (m.get("target") or {}).get("kind", "local") == "local"  # noqa: E731
+    me = next((i for i, m in members.items() if m["profile"] == profile and local(m)), None)
+    if me is None:
+        raise LookupError(f"{profile} is no member of the group chat")
+    if (state.get("context") or {}).get("lead_member_id") == me and prompt.endswith(_ROUTING_END):
+        return None
+    prompt = prompt.replace(_QUOTED, "[")
+    seen: dict[str, int] = {}
+    for e in events:
+        # One that was put off is asked again with the same lines.
+        if e["kind"] in ("turn.settled", "turn.failed", "turn.cancelled") and e["payload"]["member_id"] == me:
+            thread = e["payload"]["thread_id"]
+            seen[thread] = max(seen.get(thread, 0), e["payload"]["seen_through_seq"])
+    threads: dict[str, list[dict]] = {}
+    for e in events:
+        if e["kind"] not in ("message.user", "message.member"):
+            continue
+        said, actor = e["payload"], e["actor"]["id"]
+        if e["seq"] <= seen.get(said["thread_id"], 0) or said.get("member_id") == me:
+            continue
+        if e["kind"] == "message.member":
+            if said["member_id"] not in members:
+                continue
+            by = "@" + members[said["member_id"]]["handle"]
+            start = f"  {by}: "
+        elif actor.startswith(("cron:", "cron-notice:")):
+            by, start = f"@{actor}", "(automated post, not the user): "
+        else:
+            by, start = None, "  User (user): "
+        shown = start + said["text"].replace(_QUOTED, "[")
+        files = [PHOTO if f.get("kind") == "image" else FILE for f in said.get("attachments") or ()]
+        words = " ".join([said["text"].strip()] * bool(said["text"].strip()) + files)
+        threads.setdefault(said["thread_id"], []).append({"by": by, "words": words, "shown": shown})
+    # The thread this turn is in: one of its lines is the prompt's last.
+    here = [lines for lines in threads.values() if any(line["shown"] + _AFTER_LINES in prompt for line in lines)]
+    shown = [[line for line in lines if line["shown"] + "\n" in prompt and line["words"]] for lines in here]
+    if not (lines := max(shown, key=len, default=[])):
+        raise LookupError("the group chat's log doesn't have the lines of this turn")
+    return [{"by": line["by"], "words": line["words"]} for line in lines]
+
+
+@dataclass
+class _Turn:
+    """One the companion is answering. Several can be at once, one a chat: a
+    group chat goes on by itself."""
+
+    # The chat's name to memory, from when the turn began: Hermes can give the
+    # chat a new session ID halfway, when it compresses it.
+    chat: str
+    # What its tool calls name it by.
+    task: str
+    # Out of character the reply is the model's own, kept as written.
+    ooc: bool = False
+    # A lead in a group chat that only picks who answers.
+    routing: bool = False
+    # The model called go_to_sleep.
+    sleep: bool = False
+    # The line added to the reply, which memory doesn't keep as the companion's
+    # words.
+    warned: str = ""
 
 
 def _off_thread(target: Callable, *args: object, name: str) -> None:
@@ -360,16 +540,12 @@ class Companion:
         self._started: Memory | None = None
         # Reflections and sleep run one at a time, in order, off the turn thread.
         self._work_lock = threading.Lock()
-        self._sleep_requested = False
-        # A warning for the next reply; the line it added to this turn's
-        # reply, which memory doesn't keep as the companion's words; and
-        # whether the next turn's context explains it.
+        # The turns that began and wait for their reply, by Hermes's turn ID.
+        self._turns: dict[str, _Turn] = {}
+        # A warning for the next reply.
         self._warning: str | None = None
-        self._warned: str | None = None
-        self._explain_warning = False
-        # This turn is out of character: the reply is the model's own, kept
-        # as written.
-        self._ooc_turn = False
+        # The group chats whose model was given the whole context.
+        self._rooms: set[str] = set()
 
     # Memory opens on first use, so a slow model load never counts against
     # Hermes's plugin load timeout. It opens on a thread of its own: a caller
@@ -522,7 +698,6 @@ class Companion:
         chat = event.session_id or ""
         notices = _notices(event.conversation_history)
         first = event.is_first_turn or (bool(notices) and all(notices))
-        self._ooc_turn = False
         try:
             memory = self.memory(OPEN_TIMEOUT)
             self._settle_left(memory, here, chat)
@@ -551,58 +726,104 @@ class Companion:
             )
         if kind == "ooc":
             # Nothing is recorded, and the reply is the model's, as itself.
-            self._ooc_turn = True
+            self._opened(event, ooc=True)
             return AddContext(context) if context else None
+        self._opened(event)
         self._set_live(chat)
         parts = [context] if context else []
         # Once, on the turn after a notice: Hermes replays it from then on.
         if notices and notices[-1]:
             parts.append(NOTICE_HINT)
-        if self._explain_warning:
-            self._explain_warning = False
+        if _last_reply(event.conversation_history).endswith(NOTICE + CONFIG_WARNING):
             parts.append(WARNING_HINT)
         if kind in ("goodnight", "waking"):
             parts.append(GO_TO_SLEEP)
         return AddContext("\n\n".join(parts)) if parts else None
 
-    def rewrite(self, text: str) -> str | None:
+    def _opened(self, event: TurnInput, **more: bool) -> None:
+        # One of the same chat that never ended (the model failed) never will.
+        chat = event.session_id or ""
+        for key, one in list(self._turns.items()):
+            if one.chat == chat:
+                self._turns.pop(key, None)
+        self._turns[event.turn_id] = _Turn(chat, event.task_id, **more)
+
+    def _calling(self, ctx: ToolCall) -> _Turn | None:
+        """The turn a tool was called in."""
+        return next((one for one in list(self._turns.values()) if one.task == ctx.task_id), None)
+
+    def begin_in_room(self, here: SessionService, event: TurnInput) -> BlockTurn | AddContext | None:
+        chat = event.session_id or ""
+        try:
+            title = (self._services.sessions.get(chat).title or "").removeprefix(ROOM_TITLE)
+            state, events = _read_room(self._services.profile_home, title)
+            lines = _room_lines(state, events, self._services.profiles.active, _text(event.user_message))
+            if lines is None:
+                self._opened(event, routing=True)
+                return None
+            memory = self.memory(OPEN_TIMEOUT)
+            # Only the user's words move the conversation here from a chat they left.
+            by_user = any(line["by"] is None for line in lines)
+            if by_user:
+                self._settle_left(memory, here, chat)
+            # A turn that was let pass here showed the model nothing, and Hermes
+            # doesn't tell it from one where the model itself passed.
+            first = event.is_first_turn or chat not in self._rooms
+            began = memory.call("begin_group_turn", lines=lines, first=first, chat=chat)
+        except Exception:
+            logger.exception("clanka: the group chat's turn is passed, and nothing of it is kept")
+            return BlockTurn(PASS)
+        if began["kind"] not in ("open", "goodnight"):
+            logger.info("clanka: the group chat's turn is passed: memory is %s", began["kind"])
+            return BlockTurn(PASS)
+        self._opened(event)
+        self._rooms.add(chat)
+        if by_user:
+            self._set_live(chat)
+        return AddContext(began["context"]) if began["context"] else None
+
+    def rewrite(self, event: ModelOutput) -> str | None:
         """The reply as the chat keeps it, or ``None`` when that is as it is."""
-        reply = text
+        text = reply = event.response_text
+        this = self._turns.get(event.turn_id)
+        # What blocked a turn is no reply.
+        if this is None or this.routing:
+            return None
         # Dashes are a companion's tic to unlearn; out of character the model
         # writes as itself.
-        if not self._ooc_turn and (memory := self._open_memory()) is not None:
+        if not this.ooc and (memory := self._open_memory()) is not None:
             try:
                 reply = memory.call("without_dashes", reply=text)
             except Refused:
                 logger.exception("clanka: the reply keeps its dashes")
+        # The other members would read it.
+        if event.platform == ROOM:
+            return reply if reply != text else None
         warning, self._warning = self._warning, None
         if warning:
-            self._warned = "\n\n" + NOTICE + warning
-            self._explain_warning = True
-            reply += self._warned
+            this.warned = "\n\n" + NOTICE + warning
+            reply += this.warned
         return reply if reply != text else None
 
     def end(self, here: SessionService, event: TurnReply) -> None:
-        # Hermes calls this for a blocked turn too. One that was blocked
-        # because memory did not open has nothing to record, and waiting for
-        # the open here would hold the blocked reply back until Hermes drops
-        # this hook. A turn that asked for sleep got past `begin`, so memory is
-        # open and the request is not lost here.
+        # Hermes calls this for a blocked turn too, which has nothing to record.
+        this = self._turns.pop(event.turn_id, None)
         memory = self._open_memory()
-        if memory is None:
+        if this is None or this.routing or this.ooc or memory is None:
             return
         # Hermes hands over the reply as `rewrite` left it.
-        reply = event.assistant_response
-        warned, self._warned = self._warned, None
-        if warned:
-            reply = reply.removesuffix(warned)
-        ended = memory.call("end_turn", reply=_said(event.conversation_history, reply))
-        asked, self._sleep_requested = self._sleep_requested, False
+        reply = event.assistant_response.removesuffix(this.warned)
+        if event.platform == ROOM:
+            # Only the last text is published, and a pass is no reply.
+            said = None if _PASSED.fullmatch(reply) else reply
+        else:
+            said = _said(event.conversation_history, reply)
+        ended = memory.call("end_turn", reply=said, chat=this.chat)
         consolidate = ended is not None and ended["consolidates"]
         # The model called go_to_sleep without a `zz`: the night ends here,
         # at once, so the next message starts a new conversation. In a dream
         # this wakes the companion.
-        if asked and not consolidate:
+        if this.sleep and not consolidate:
             try:
                 consolidate = memory.call("close", wake_dream=False)
             except Refused:
@@ -623,7 +844,7 @@ class Companion:
             # exchange included, and writes the night from it: a separate
             # reflection on the goodbye would only retell it. A dream's turns
             # are never reflected on.
-            if ended is not None and not consolidate:
+            if ended is not None and ended["companion"] is not None and not consolidate:
                 self._reflect(memory, (ended["user"], ended["companion"]))
             if consolidate:
                 self._check_config(memory)
@@ -670,7 +891,10 @@ class Companion:
         # keeps it out of the transcript, so the reply model never reads it.
         # The line holds counts and fixed words only, never anything said or
         # remembered: it shows in group chats, and a platform keeps it.
-        # With no chat to post to, the line stays in the log.
+        # With no chat to post to, the line stays in the log, and so does one
+        # for a group chat, where the other members are.
+        if here.surface == ROOM:
+            return
         try:
             posted = here.post(NOTICE + line)
             if not posted.ok:
@@ -800,8 +1024,14 @@ class Companion:
             logger.warning("clanka: %s: %s", method, e)
             return ToolError(str(e) or type(e).__name__)
 
-    def go_to_sleep(self) -> None:
-        self._sleep_requested = True
+    def ask_in_turn(self, ctx: ToolCall, method: str, **params: object) -> object | ToolError:
+        """`ask`, for what memory keeps with the turn the tool was called in."""
+        this = self._calling(ctx)
+        return self.ask(method, chat=this.chat if this else ctx.session_id, **params)
+
+    def go_to_sleep(self, ctx: ToolCall) -> None:
+        if (this := self._calling(ctx)) is not None:
+            this.sleep = True
 
     # The commands. Hermes shows what one returns as its answer: no turn is
     # admitted and the model never reads it.
@@ -948,12 +1178,13 @@ def setup(ctx: SetupContext) -> Callable[[], None]:
 
 @plugin.on(turn.before_start)
 def before_start(ctx: HookContext, event: TurnInput) -> BlockTurn | AddContext | None:
-    return _of(ctx).begin(ctx.session, event)
+    companion = _of(ctx)
+    return (companion.begin_in_room if event.platform == ROOM else companion.begin)(ctx.session, event)
 
 
 @plugin.on(model.output)
 def output(ctx: HookContext, event: ModelOutput) -> str | None:
-    return _of(ctx).rewrite(event.response_text)
+    return _of(ctx).rewrite(event)
 
 
 @plugin.on(model.request.failed)
@@ -1016,7 +1247,7 @@ def _tool(description: str) -> Callable:
 def recall_memory(
     ctx: ToolCall, query: Annotated[str, Field(description="What you are trying to remember, in a few words.")]
 ) -> object:
-    found = _of(ctx).ask("recall", query=query)
+    found = _of(ctx).ask_in_turn(ctx, "recall", query=query)
     if isinstance(found, ToolError):
         return found
     return {"memories": found, "note": "" if found else "Nothing comes to mind."}
@@ -1029,7 +1260,7 @@ def recall_memory(
     "conversation becomes a memory."
 )
 def go_to_sleep(ctx: ToolCall) -> object:
-    _of(ctx).go_to_sleep()
+    _of(ctx).go_to_sleep(ctx)
     # Nothing a model could narrate back as its goodnight ("Sleeping now."):
     # the result names no action, only whose words the reply is.
     return {"ok": True, "note": "Your reply is the last of this conversation, in your own words."}
@@ -1059,7 +1290,7 @@ def wake_up(
 ) -> object:
     # Only what the dream told the companion wakes it, never what it made up;
     # when it wakes, end_turn says so and the reply is the moment.
-    woke = _of(ctx).ask("wake_up", because=because)
+    woke = _of(ctx).ask_in_turn(ctx, "wake_up", because=because)
     return woke if isinstance(woke, ToolError) else {"ok": woke["wakes"], "note": woke["note"]}
 
 

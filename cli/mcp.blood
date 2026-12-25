@@ -67,8 +67,8 @@ priv fn call(mut c: clanka.core.Companion, mut talk: Talk, jobs: std.sync.Channe
             match c.begin_host_turn(given, !talk.seen, .None)? {
                 .Doctor => "Doctor mode: memory is now frozen and this message was not recorded. Reply only: \"Memory frozen.\" Do not call end_turn."
                 .Frozen => "Memory is frozen by the doctor, so nothing is recorded. Reply without memories and do not call end_turn."
-                // Only a chat with a name is ever out of character itself.
-                .OutOfCharacter | .AsItself(_) | .Spent => "Memory is frozen while a Hermes chat is out of character, so nothing is recorded. Reply without memories and do not call end_turn."
+                // Only a chat with a name is ever out of character itself, or a group.
+                .OutOfCharacter | .AsItself(_) | .Spent | .Dreaming | .Asleep => "Memory is frozen while a Hermes chat is out of character, so nothing is recorded. Reply without memories and do not call end_turn."
                 .Open(t) => {
                     talk.seen = true
                     let context = t.for_host()

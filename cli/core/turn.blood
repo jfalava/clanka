@@ -29,8 +29,17 @@ pub enum Begin {
     /// This chat was out of character and that ended. It never goes back to the
     /// roleplay: its history holds the model talking as itself.
     Spent
+    /// A group chat spoke while the companion dreams: nothing is recorded.
+    Dreaming
+    /// Only peers spoke in a group chat, and no conversation is open: the
+    /// goodnights after the user's don't start one. Nothing is recorded.
+    Asleep
     Open(OpenTurn)
 }
+
+/// One line of a group chat: whose, and the words. Nobody's handle is the
+/// user's.
+pub struct Line { pub by: Option<str>, pub words: str }
 
 /// A turn waiting for its reply.
 pub struct OpenTurn {
@@ -38,6 +47,7 @@ pub struct OpenTurn {
     /// The message as recorded: without its markers.
     pub message: str
     pub session: i64
+    /// The last turn it answers: the user's, or in a group chat any peer's.
     pub user_turn: i64
     /// Every memory shown on this turn.
     pub recalled: Vec<i64>
@@ -53,6 +63,8 @@ pub struct OpenTurn {
     pub echo: bool
     /// Something the model is shown was said out of earshot.
     pub unheard: bool
+    /// The chat it is in: its reply is recorded there.
+    pub place: Place
     /// It was `zz` that ended the dream.
     pub woken: bool
     /// Paragraphs `>>N` asked for.
@@ -82,7 +94,7 @@ pub fn OpenTurn.hints(t: OpenTurn) -> Vec<str> {
 pub fn OpenTurn.for_host(t: OpenTurn) -> str needs { Now } {
     let parts: Vec<str> = [clanka.core.text.trim(Context { persona: "", turns: [], ..t.context.clone() }.render())]
     if t.resumed && !t.context.turns.is_empty() {
-        let said = ["(${if turn.speaker == .User { "them" } else { "you" }}) ${turn.content}" for turn in t.context.turns]
+        let said = [turn.speaker.line("them", turn.content) for turn in t.context.turns]
         parts.push("The conversation so far, before this message (it went on in another chat, which you can't see):\n${std.text.join(said, "\n")}")
     }
     for hint in t.hints() { parts.push(hint.clone()) }
@@ -98,6 +110,17 @@ pub fn Companion.begin_turn(mut c: Companion, message: str) -> Begin needs { Emb
 /// outlives a host's chats, so only the host knows.
 pub fn Companion.begin_host_turn(mut c: Companion, message: str, first: bool, chat: Option<str>) -> Begin needs { Embedder, Now, std.sys.Fs } fails { Error } { begun_turn(mut c, message, first, chat)? }
 
+/// `begin_host_turn` for a group chat, whose `lines` are what was said since
+/// the companion's last turn there. Of the markers only `zz` counts, at the
+/// start of a line of the user's, and only the user starts a conversation. A
+/// dream goes on elsewhere, undisturbed.
+pub fn Companion.begin_group_turn(mut c: Companion, lines: Vec<Line>, first: bool, chat: str) -> Begin needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    let started = Now.ms()
+    let begun = try c.group_begun(lines, first, chat)
+    c.note_begun(started, begun)
+    match begun { .Ok(turn) => turn.clone(), .Err(e) => fail e }
+}
+
 priv fn begun_turn(mut c: Companion, message: str, first: bool, chat: Option<str>) -> Begin needs { Embedder, Now, std.sys.Fs } fails { Error } {
     let started = Now.ms()
     let begun = try c.begun(message, first, chat)
@@ -106,12 +129,12 @@ priv fn begun_turn(mut c: Companion, message: str, first: bool, chat: Option<str
 }
 
 priv fn Companion.note_begun(c: Companion, started: i64, begun: Result<Begin, Error>) needs { Now, std.sys.Fs } {
-    let outcome = match begun { .Ok(.Doctor) => "doctor", .Ok(.Frozen) => "frozen", .Ok(.OutOfCharacter) => "ooc_elsewhere", .Ok(.AsItself(_)) => "ooc", .Ok(.Spent) => "spent", .Ok(.Open(_)) => "open", .Err(_) => "" }
+    let outcome = match begun { .Ok(.Doctor) => "doctor", .Ok(.Frozen) => "frozen", .Ok(.OutOfCharacter) => "ooc_elsewhere", .Ok(.AsItself(_)) => "ooc", .Ok(.Spent) => "spent", .Ok(.Dreaming) => "dreaming", .Ok(.Asleep) => "asleep", .Ok(.Open(_)) => "open", .Err(_) => "" }
     let fields: Vec<(str, Field)> = [("ms", since(started)), ("outcome", .Word(outcome)), ("error", fault(begun))]
     if begun is .Ok(.Open(t)) {
         // The reply before this one failed, or its host never said what it was.
-        let before = try row(c.db, "SELECT role FROM kept_turns WHERE session_id = ? AND id < ? ORDER BY id DESC LIMIT 1", [.Int(t.session), .Int(t.user_turn)])
-        let unanswered = before is .Ok(.Some(r)) && (text(r, 0) ?? "") == "user"
+        let before = try row(c.db, "SELECT role FROM kept_turns WHERE session_id = ? AND id < ? AND chat IS ? ORDER BY id DESC LIMIT 1", [.Int(t.session), .Int(t.user_turn), clanka.db.text_or_null(t.place.chat)])
+        let unanswered = before is .Ok(.Some(r)) && (text(r, 0) ?? "") != "companion"
         let marks: Vec<str> = []
         for (used, mark) in [(t.sleep || t.woken, "goodnight"), (t.dream, "dream"), (t.echo, "echo"), (t.unheard, "unheard"), (t.stretch is .Some(_), "stretch")] { if used { marks.push(mark.clone()) } }
         for one in [
@@ -122,15 +145,55 @@ priv fn Companion.note_begun(c: Companion, started: i64, begun: Result<Begin, Er
     c.note("turn_begin", fields)
 }
 
-priv fn Companion.begun(mut c: Companion, message: str, first: bool, chat: Option<str>) -> Begin needs { Embedder, Now, std.sys.Fs } fails { Error } {
+/// Why nothing the user said may open a turn, if so.
+priv fn Companion.barred(mut c: Companion, said: Vec<str>, chat: Option<str>) -> Option<Begin> needs { Now, std.sys.Fs } fails { Error } {
     c.refresh()?
-    if c.soul.is_doctor_token(message) {
+    if said.any({ words => c.soul.is_doctor_token(words) }) {
         c.set_frozen(true)?
-        return .Doctor
+        return .Some(.Doctor)
     }
-    if c.stretch()? is .Some(open) { return if chat == .Some(open.chat) { .AsItself(c.ooc_turn()?) } else { .OutOfCharacter } }
-    if c.is_frozen()? { return .Frozen }
-    if chat is .Some(name) { if c.is_spent(name)? { return .Spent } }
+    if c.stretch()? is .Some(open) { return .Some(if chat == .Some(open.chat) { .AsItself(c.ooc_turn()?) } else { .OutOfCharacter }) }
+    if c.is_frozen()? { return .Some(.Frozen) }
+    if chat is .Some(name) { if c.is_spent(name)? { return .Some(.Spent) } }
+    .None
+}
+
+priv fn Companion.group_begun(mut c: Companion, lines: Vec<Line>, first: bool, chat: str) -> Begin needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    if lines.is_empty() || lines.any({ l => clanka.core.text.is_blank(l.words) }) { fail invalid("a group turn needs lines, and words in each") }
+    for l in lines { if l.by is .Some(who) { if !who.starts_with("@") || who.len() == 1 { fail invalid("${std.json.encode(who)} is not a handle") } } }
+    if c.barred([l.words.clone() for l in lines if l.by is .None], .Some(chat.clone()))? is .Some(why) { return why }
+    if c.dreaming()? is .Some(_) { return .Dreaming }
+    if !lines.any({ l => l.by is .None }) && c.session_in_progress()? is .None { return .Asleep }
+    let said: Vec<(clanka.core.words.Speaker, str)> = []
+    // What brings memories up: not what was said out of earshot.
+    let query: Vec<str> = []
+    let (night, unheard) = (false, false)
+    for l in lines {
+        if l.by is .Some(who) {
+            query.push(l.words.clone())
+            said.push((.Peer(who.clone()), l.words.clone()))
+            continue
+        }
+        let (ends, words) = clanka.core.turn.goodnight(l.words)
+        if ends { night = true }
+        if heard(words) != words { unheard = true }
+        query.push(heard(words))
+        said.push((.User, words))
+    }
+    let message = std.text.join(query, "\n")
+    let context = if first { c.assemble(message, c.memory_tokens, c.ranking)? } else { c.assemble_new(message, c.memory_tokens, c.ranking)? }
+    let session = c.open_session()?
+    let lore = try c.lore_context(session, message, first)
+    if lore is .Ok(shown) { context.lore = shown.clone() }
+    let resumed = first && c.is_resumed()?
+    let recalled = context.shown()
+    let place = Place { chat: .Some(chat.clone()), grouped: true }
+    let user_turn = c.record_said(session, said, place, false)?
+    .Open(OpenTurn { context, message, session, user_turn, recalled, dream: false, wake: false, sleep: night, closed: .None, echo: false, unheard, place, woken: false, stretch: .None, resumed })
+}
+
+priv fn Companion.begun(mut c: Companion, message: str, first: bool, chat: Option<str>) -> Begin needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    if c.barred([message.clone()], chat)? is .Some(why) { return why }
     let _ = c.drop_lost_dream()?
     let (goodnight, awake) = clanka.core.turn.goodnight(message)
     let (asleep, unmarked) = clanka.core.turn.falls_asleep(awake)
@@ -155,13 +218,11 @@ priv fn Companion.begun(mut c: Companion, message: str, first: bool, chat: Optio
     let lore = try c.lore_context(session, said, first)
     if lore is .Ok(shown) { context.lore = shown.clone() }
     let resumed = first && chat is .Some(_) && c.is_resumed()?
-    let user_turn = if echo { c.record_echo(session, said)? } else { c.record_turn(session, .User, said)? }
-    let recalled: Vec<i64> = []
-    for m in context.told { recalled.push(m.id) }
-    for m in context.hot_threads { recalled.push(m.id) }
-    for r in context.memories { recalled.push(r.memory.id) }
+    let place = Place { chat: chat.clone() }
+    let user_turn = c.record_said(session, [(.User, said.clone())], place, echo)?
+    let recalled = context.shown()
     let wake = dream && context.spent
-    .Open(OpenTurn { context, message: said, session, user_turn, recalled, dream, wake, sleep: goodnight && !dream, closed, echo, unheard, woken: goodnight && dream, stretch, resumed })
+    .Open(OpenTurn { context, message: said, session, user_turn, recalled, dream, wake, sleep: goodnight && !dream, closed, echo, unheard, place, woken: goodnight && dream, stretch, resumed })
 }
 
 /// Answers the companion's `wake_up` call in this turn; when it wakes, the
@@ -185,10 +246,29 @@ pub fn Companion.end_turn(mut c: Companion, t: OpenTurn, reply: str) -> i64 need
     ended?
 }
 
+/// Ends a turn the companion let pass, as it may in a group chat: nothing is
+/// recorded as said, and what it answers waits for its next reply.
+pub fn Companion.pass_turn(mut c: Companion, t: OpenTurn) needs { Now, std.sys.Fs } fails { Error } {
+    let started = Now.ms()
+    let ended: Result<(), Error> = try {
+        c.mark_recalled(t.session, t.recalled)?
+        c.close_turn(t)?
+    }
+    c.note("turn_end", [("ms", since(started)), ("reply_tokens", .Count(0)), ("recalled", .Count(t.recalled.len())), ("error", fault(ended))])
+    ended?
+}
+
+/// Ends the night or the dream the turn ends, unless another chat did
+/// meanwhile.
+priv fn Companion.close_turn(mut c: Companion, t: OpenTurn) needs { Now, std.sys.Fs } fails { Error } {
+    if (t.sleep || t.wake) && !slept(c.db, t.session)? { c.close_night(t.session)? }
+}
+
 priv fn Companion.ended(mut c: Companion, t: OpenTurn, reply: str) -> i64 needs { Now, std.sys.Fs } fails { Error } {
-    let turn = c.record_turn(t.session, .Companion, clanka.core.tics.without_dashes(reply))?
+    let said = clanka.core.tics.without_dashes(reply)
+    let turn = c.record_said(t.session, [(.Companion, said)], t.place, false)?
     c.mark_recalled(t.session, t.recalled)?
-    if t.sleep || t.wake { c.close_night(t.session)? }
+    c.close_turn(t)?
     turn
 }
 

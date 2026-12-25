@@ -188,8 +188,8 @@ priv fn talk(mut c: clanka.core.Companion, jobs: std.sync.Channel<Job>, name: st
                 return .Left
             }
             .Frozen => return .Refused(FROZEN)
-            // Only a host's chat is ever out of character itself.
-            .OutOfCharacter | .AsItself(_) | .Spent => return .Refused("memory is frozen while a Hermes chat is out of character; `/ooc resume` there, or `clanka doctor unfreeze`")
+            // Only a host's chat is ever out of character itself, or a group.
+            .OutOfCharacter | .AsItself(_) | .Spent | .Dreaming | .Asleep => return .Refused("memory is frozen while a Hermes chat is out of character; `/ooc resume` there, or `clanka doctor unfreeze`")
             .Open(t) => {
                 let asked = clanka.core.Now.ms()
                 let answered = try answer(c, mut t, name)
@@ -290,7 +290,7 @@ priv fn asked(t: clanka.core.OpenTurn) -> clanka.core.Request needs { clanka.cor
     let system = t.context.render()
     for hint in t.hints() { system.push("\n\n$hint") }
     let messages: Vec<clanka.core.Message> = []
-    for turn in t.context.turns { add(mut messages, if turn.speaker == .User { .User } else { .Assistant }, turn.content) }
+    for turn in t.context.turns { match turn.speaker { .User => add(mut messages, .User, turn.content), .Companion => add(mut messages, .Assistant, turn.content), .Peer(_) => add(mut messages, .User, turn.speaker.line("", turn.content)) } }
     add(mut messages, .User, t.message)
     let tools: Vec<clanka.core.Tool> = []
     if t.dream { tools.push(clanka.core.dream.wake_up_tool()) }

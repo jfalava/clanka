@@ -138,8 +138,11 @@ pub fn Companion.drift_offers(c: Companion, session: i64, drift: f64) -> Vec<Off
 priv fn Companion.sleep_prompt(c: Companion, session: i64, offers: Vec<Offer>, room: u64) -> str needs { Now, std.sys.Fs } fails { Error } {
     let user = c.user_name()? ?? "user"
     let turns: Vec<str> = []
-    for r in rows(c.db, "SELECT role, content FROM kept_turns WHERE session_id = ? ORDER BY id", [.Int(session)])? {
-        turns.push("(${if text(r, 0)? == "user" { user } else { "you" }}) ${clanka.core.sleep.clip(heard(text(r, 1)?))}")
+    let grouped = false
+    for r in rows(c.db, "SELECT role, peer, content FROM kept_turns WHERE session_id = ? ORDER BY id", [.Int(session)])? {
+        let speaker = speaker_of(r)?
+        if speaker is .Peer(_) { grouped = true }
+        turns.push(speaker.line(user, clanka.core.sleep.clip(if speaker is .User { heard(text(r, 2)?) } else { text(r, 2)? })))
     }
     // What the evening's reflections kept, so the episode doesn't keep it again.
     let kept: Vec<i64> = []
@@ -152,7 +155,7 @@ priv fn Companion.sleep_prompt(c: Companion, session: i64, offers: Vec<Offer>, r
     let night = c.last_turn_at(session)? ?? Now.ms()
     let sections: Vec<str> = []
     for section in [clanka.core.words.Section.AboutUser, clanka.core.words.Section.Relationship] { sections.push(c.shown_to_writer(section, night)?) }
-    "Tonight's conversation, on ${day(night)}:\n${std.text.join(clanka.core.sleep.newest_that_fit(turns, room), "\n")}\n\nKept tonight, already:\n${or_nothing(already)}\n\nWhat they told you about themselves, kept on its own:\n${or_nothing([listing(m, .Some(night)) for m in c.told()?])}\n\n${std.text.join(sections, "\n\n")}\n\nYour mood now: ${c.mood_line()?}\n\nMemories that came up tonight:\n${c.drift_listing(offers)?}"
+    "Tonight's conversation, on ${day(night)}:\n${std.text.join(clanka.core.sleep.newest_that_fit(turns, room), "\n")}${if grouped { "\n\nSome of it was a group chat: a line in quotes after a handle is that other bot's, never $user's. What it says of $user is hearsay: it changes nothing $user told you, and no line of about_user." } else { "" }}\n\nKept tonight, already:\n${or_nothing(already)}\n\nWhat they told you about themselves, kept on its own:\n${or_nothing([listing(m, .Some(night)) for m in c.told()?])}\n\n${std.text.join(sections, "\n\n")}\n\nYour mood now: ${c.mood_line()?}\n\nMemories that came up tonight:\n${c.drift_listing(offers)?}"
 }
 
 priv fn or_nothing(lines: Vec<str>) -> str { if lines.is_empty() { "(nothing)" } else { std.text.join(lines, "\n") } }
@@ -235,7 +238,7 @@ priv fn Companion.supersede_told(c: Companion, call: Call, session: i64) -> str 
     let a = arguments(call)?
     let m = a.memory()?
     let old = c.memory(a.memory_id()?)?
-    if old.kind != .UserFact && old.kind != .Preference { fail invalid("memory ${old.id} is not something they told you about themselves") }
+    if (old.kind != .UserFact && old.kind != .Preference) || old.about is .Some(_) { fail invalid("memory ${old.id} is not something they told you about themselves") }
     let turns: Vec<i64> = []
     let spoken: Vec<str> = []
     for r in rows(c.db, "SELECT id, content FROM kept_turns WHERE session_id = ? AND role = 'user' ORDER BY id", [.Int(session)])? {

@@ -14,7 +14,7 @@ namespace clanka.host
 // many seconds, and never hold up a turn.
 
 /// Raise it with any change to a method; hermes/clanka/memory.py has the same.
-pub const PROTOCOL: u64 = 2
+pub const PROTOCOL: u64 = 3
 
 const PARSE: i64 = -32700
 const NO_METHOD: i64 = -32601
@@ -119,17 +119,24 @@ priv struct Opened { protocol: u64, name: str, persona: str }
 @derive(std.Json)
 priv struct Turn { message: str, first: bool, chat: str }
 @derive(std.Json)
+priv struct Spoken { by: Option<str> = .None, words: str }
+@derive(std.Json)
+priv struct GroupTurn { lines: Vec<Spoken>, first: bool, chat: str }
+@derive(std.Json)
 priv struct Began { kind: str, context: str }
 @derive(std.Json)
 priv struct Reply { reply: str }
+/// None when the companion let the turn pass.
 @derive(std.Json)
-priv struct Ended { user: i64, companion: i64, consolidates: bool }
+priv struct LastWord { reply: Option<str>, chat: str }
 @derive(std.Json)
-priv struct Because { because: str }
+priv struct Ended { user: i64, companion: Option<i64>, consolidates: bool }
+@derive(std.Json)
+priv struct Because { because: str, chat: str }
 @derive(std.Json)
 priv struct Waking { wakes: bool, note: str }
 @derive(std.Json)
-priv struct Query { query: str }
+priv struct Query { query: str, chat: str }
 @derive(std.Json)
 priv struct Closing { wake_dream: bool }
 @derive(std.Json)
@@ -227,14 +234,16 @@ priv fn attended(chat: std.sync.Channel<Asked>, writer: std.sync.Channel<Asked>)
 
 /// The chat's requests, in the order they came.
 priv fn converse(mut c: clanka.core.Companion, chat: std.sync.Channel<Asked>) needs { Chatting, std.sys.Env } {
-    let waiting: Option<clanka.core.OpenTurn> = .None
+    // A turn each at most, waiting for its reply: chats don't wait for each
+    // other.
+    let waiting: Vec<clanka.core.OpenTurn> = []
     loop {
         let r = try { chat.recv()? } catch { std.sync.ChannelClosed {} => return }
         r.answer(try answer(mut c, mut waiting, r))
     }
 }
 
-priv fn answer(mut c: clanka.core.Companion, mut waiting: Option<clanka.core.OpenTurn>, r: Asked) -> str needs { Chatting, std.sys.Env } fails { Refusal } {
+priv fn answer(mut c: clanka.core.Companion, mut waiting: Vec<clanka.core.OpenTurn>, r: Asked) -> str needs { Chatting, std.sys.Env } fails { Refusal } {
     let began = clanka.core.Now.ms()
     let went = ""
     let got: Result<str, Refusal> = try { .Ok(answered(mut c, mut waiting, r)?) } catch {
@@ -258,50 +267,70 @@ priv fn answer(mut c: clanka.core.Companion, mut waiting: Option<clanka.core.Ope
 /// What the host's model calls, rather than the host itself.
 priv fn is_tool(method: str) -> bool { method == "recall" || method == "read_lore" || method == "wake_up" || method == "ooc_tool" }
 
-priv fn answered(mut c: clanka.core.Companion, mut waiting: Option<clanka.core.OpenTurn>, r: Asked) -> str needs { Chatting, std.sys.Env } fails { Refusal, clanka.Failed, clanka.core.Error } {
+/// Takes out the turn that waits for its reply in `chat`.
+priv fn taken(mut waiting: Vec<clanka.core.OpenTurn>, chat: str) -> Option<clanka.core.OpenTurn> {
+    let found: Option<clanka.core.OpenTurn> = .None
+    let others: Vec<clanka.core.OpenTurn> = []
+    for t in waiting { if t.place.chat == .Some(chat.clone()) { found = .Some(t.clone()) } else { others.push(t.clone()) } }
+    waiting = others
+    found
+}
+
+priv fn answered(mut c: clanka.core.Companion, mut waiting: Vec<clanka.core.OpenTurn>, r: Asked) -> str needs { Chatting, std.sys.Env } fails { Refusal, clanka.Failed, clanka.core.Error } {
     match r.method {
-        "begin_turn" => {
-            let of = r.of<Turn>()?
-            // A turn that never ended (the model failed, the user stopped it)
-            // can't be ended now: Hermes ends a blocked turn too, and its notice
-            // would be kept as the answer to this one.
-            waiting = .None
-            let (kind, context) = match c.begin_host_turn(of.message, of.first, .Some(of.chat))? {
+        "begin_turn" | "begin_group_turn" => {
+            // A turn of this chat that never ended (the model failed, the user
+            // stopped it) can't be ended now: Hermes ends a blocked turn too, and
+            // its notice would be kept as the answer to this one.
+            let begun = if r.method == "begin_turn" {
+                let of = r.of<Turn>()?
+                let _ = taken(mut waiting, of.chat)
+                c.begin_host_turn(of.message, of.first, .Some(of.chat))?
+            } else {
+                let of = r.of<GroupTurn>()?
+                let _ = taken(mut waiting, of.chat)
+                c.begin_group_turn([clanka.core.Line { by: l.by.clone(), words: l.words.clone() } for l in of.lines], of.first, of.chat)?
+            }
+            let (kind, context) = match begun {
                 .Doctor => ("doctor", "")
                 .Frozen => ("frozen", "")
                 .OutOfCharacter => ("ooc_elsewhere", "")
                 .AsItself(told) => ("ooc", told)
                 .Spent => ("spent", "")
+                .Dreaming => ("dreaming", "")
+                .Asleep => ("asleep", "")
                 .Open(t) => {
                     let context = t.for_host()
                     let kind = if t.sleep { "goodnight" } else if t.wake { "waking" } else { "open" }
-                    waiting = .Some(t)
+                    waiting.push(t)
                     (kind, context)
                 }
             }
             std.json.encode(Began { kind: kind.clone(), context })
         }
         "end_turn" => {
-            let of = r.of<Reply>()?
-            let Some(t) = waiting.clone() else { return "null" }
-            waiting = .None
-            std.json.encode(Ended { user: t.user_turn, consolidates: t.consolidates(), companion: c.end_turn(t, of.reply)? })
+            let of = r.of<LastWord>()?
+            let Some(t) = taken(mut waiting, of.chat) else { return "null" }
+            let companion: Option<i64> = .None
+            if of.reply is .Some(reply) { companion = .Some(c.end_turn(t, reply)?) } else { c.pass_turn(t)? }
+            std.json.encode(Ended { user: t.user_turn, consolidates: t.consolidates(), companion })
         }
         "wake_up" => {
             let of = r.of<Because>()?
-            let Some(t) = waiting.clone() else { return std.json.encode(Waking { wakes: false, note: "No turn is open: call wake_up before your reply." }) }
-            let note = c.wake_in_turn(mut t, of.because)?
+            let Some(t) = taken(mut waiting, of.chat) else { return std.json.encode(Waking { wakes: false, note: "No turn is open: call wake_up before your reply." }) }
+            let note = try c.wake_in_turn(mut t, of.because)
             let wakes = t.wake
-            waiting = .Some(t)
+            waiting.push(t)
+            let note = note?
             std.json.encode(Waking { wakes, note })
         }
         "recall" => {
             let of = r.of<Query>()?
             c.refresh()?
             let found = c.recall(of.query, c.ranking)?
-            if waiting.clone() is .Some(t) {
+            if taken(mut waiting, of.chat) is .Some(t) {
                 for one in found { t.recalled.push(one.memory.id) }
-                waiting = .Some(t)
+                waiting.push(t)
             }
             std.json.encode([one.memory.interpretation.clone() for one in found])
         }

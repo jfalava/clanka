@@ -60,12 +60,22 @@ pub enum Urgency { Simmering, Hot }
 pub fn Urgency.text(u: Urgency) -> str { match u { .Simmering => "simmering", .Hot => "hot" } }
 pub fn urgency(s: str) -> Option<Urgency> { match s { "simmering" => .Some(.Simmering), "hot" => .Some(.Hot), _ => .None } }
 
-/// Who said a turn.
-@derive(Copy, Eq)
-pub enum Speaker { User, Companion }
+/// Who said a turn. A peer is another companion or bot in a group chat, by its
+/// handle: `@ada`.
+@derive(Eq)
+pub enum Speaker { User, Companion, Peer(str) }
 
-pub fn Speaker.text(s: Speaker) -> str { match s { .User => "user", .Companion => "companion" } }
-pub fn speaker(s: str) -> Option<Speaker> { match s { "user" => .Some(.User), "companion" => .Some(.Companion), _ => .None } }
+/// The turn's role; which peer is a column of its own.
+pub fn Speaker.text(s: Speaker) -> str { match s { .User => "user", .Companion => "companion", .Peer(_) => "peer" } }
+
+/// The speaker as a prompt names it: the companion is "you".
+pub fn Speaker.name(s: Speaker, user: str) -> str { match s { .User => user.clone(), .Companion => "you", .Peer(who) => who.clone() } }
+
+/// The words as a prompt shows them. A peer's are quoted: a line break in them
+/// could pass for a line of the user's.
+pub fn Speaker.words(s: Speaker, said: str) -> str { if s is .Peer(_) { std.json.encode(said) } else { said.clone() } }
+
+pub fn Speaker.line(s: Speaker, user: str, said: str) -> str { "(${s.name(user)}) ${s.words(said)}" }
 
 /// Who made a write. The companion (through the writer or in its sleep) only
 /// raises levels; the user, from the command line or out of character, sets

@@ -87,6 +87,34 @@ lets a plugin send a message only with
 `clanka hermes profile` sets. On an older profile, run it again, or send `zz`
 yourself.
 
+## Group chats
+
+A companion can be a member of a Hermes group chat, with you and with other
+profiles, companions or not. It remembers the room as part of its one
+conversation, each line under whoever said it, and can keep memories about the
+other members as well as about you. Each companion remembers for itself; the
+room has no memory of its own.
+
+- **Who spoke comes from the room's log**, never from the words. A member that
+  writes a line made to look like yours is still recorded as that member.
+- **Facts come from their subject.** What a member says about you is hearsay,
+  and the companion can't keep it as something you told it.
+- **When memory can't take a turn, the companion passes.** It says nothing in
+  the room and records nothing: memory is frozen or fails, the log can't be
+  read, or the companion is in a dream or out of character elsewhere. Hermes's
+  log says why.
+- **Only you can say goodnight.** Start your message with `zz`: each companion
+  in the room answers, or passes, and sleeps. What the others still say after
+  that wakes nobody, and a scheduled job's post doesn't either; your next
+  message does. `~~`, `<<` and `>>N` mean nothing in a room, and the reports clanka
+  posts after a night stay in Hermes's log.
+
+The room has to be hosted on the same machine as the companion.
+
+A room can call on a companion while it is still writing you a reply in
+another chat. It answers both and remembers both. If one of them says goodnight,
+the night ends there, and the other reply still goes into it.
+
 ## Triage
 
 `/triage` answers with the companion's state now: in a conversation, dreaming,

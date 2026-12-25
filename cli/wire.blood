@@ -4,7 +4,7 @@ namespace clanka.wire
 // it takes from the app and answers it with. The app refuses a field it doesn't
 // know. Those that are types of `clanka.core` are not here. Raise PROTOCOL with that crate's.
 
-pub const PROTOCOL: u32 = 4
+pub const PROTOCOL: u32 = 5
 
 /// `hello`, answered.
 @derive(std.Json)

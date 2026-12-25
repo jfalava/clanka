@@ -118,12 +118,13 @@ pub fn Companion.exchanges(c: Companion) -> Vec<Exchange> needs { std.sys.Fs } f
     let out: Vec<Exchange> = []
     let session = c.conversation()? ?? return out
     let answered = false
-    for r in rows(c.db, "SELECT id, role, content, created_at FROM kept_turns WHERE session_id = ? ORDER BY id", [.Int(session)])? {
-        let user = text(r, 1)? == "user"
+    for r in rows(c.db, "SELECT role, peer, content, id, created_at FROM kept_turns WHERE session_id = ? ORDER BY id", [.Int(session)])? {
+        let speaker = speaker_of(r)?
+        let own = speaker is .Companion
         // A message that got no reply belongs with the next one.
-        if out.is_empty() || (user && answered) { out.push(Exchange { turns: [], said: first_words(heard(text(r, 2)?), 8), at: int(r, 3)? }) }
-        out[out.len() - 1].turns.push(int(r, 0)?)
-        answered = !user
+        if out.is_empty() || (!own && answered) { out.push(Exchange { turns: [], said: first_words(if speaker is .Peer(who) { "$who: ${text(r, 2)?}" } else { heard(text(r, 2)?) }, 8), at: int(r, 4)? }) }
+        out[out.len() - 1].turns.push(int(r, 3)?)
+        answered = own
     }
     out
 }

@@ -298,8 +298,9 @@ pub fn Companion.reinterpret(c: Companion, ids: Vec<i64>, told: (u64, u64) -> ()
 /// memory that replaced another cites days far apart.
 priv fn Companion.heard_for(c: Companion, id: i64) -> str needs { Now, std.sys.Fs } fails { Error } {
     let lines: Vec<str> = []
-    for r in rows(c.db, "SELECT t.role, t.content, t.created_at FROM memory_sources s JOIN turns t ON t.id = s.turn_id WHERE s.memory_id = ? ORDER BY t.id", [.Int(id)])? {
-        lines.push("(${if text(r, 0)? == "user" { "user" } else { "you" }}, ${day(int(r, 2)?)}) ${heard(text(r, 1)?)}")
+    for r in rows(c.db, "SELECT t.role, t.peer, t.content, t.created_at FROM memory_sources s JOIN turns t ON t.id = s.turn_id WHERE s.memory_id = ? ORDER BY t.id", [.Int(id)])? {
+        let speaker = speaker_of(r)?
+        lines.push("(${speaker.name("user")}, ${day(int(r, 3)?)}) ${speaker.words(if speaker is .User { heard(text(r, 2)?) } else { text(r, 2)? })}")
     }
     std.text.join(lines, "\n")
 }
