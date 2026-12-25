@@ -206,6 +206,53 @@ fn Spoken.check_told(s: Spoken, kind: clanka.core.words.Kind, about: Option<str>
     if s.borrowed(about, text, "$earlier\n$before\n${std.text.join(names, " ")}", []) is .Some(words) { fail invalid("$words: another's words here, not $who's; tell only what $who said, as you would tell it of them, and $hearsay") }
 }
 
+/// What someone told of themselves without a consequence drawn from it in
+/// another's words: "allergic to walnuts, so I keep them out of what I bake",
+/// when it was a peer who bakes. Refused whole, it was lost now and then. Only
+/// a ", so" goes, since the fact before it holds without it, and only when that
+/// fact is all in their quoted words. Also gives what to tell the model. The
+/// checks have yet to pass what is left.
+fn Spoken.without_borrowed(s: Spoken, kind: clanka.core.words.Kind, about: Option<str>, m: Written, before: str, earlier: str, names: Vec<str>) -> (Written, str) {
+    let said = m.said ?? ""
+    if !s.grouped || !kind.is_told() || said.is_empty() { return (m.clone(), "") }
+    let own = "${s.words_of(speaker_about(about))}\n$earlier"
+    let named = std.text.join(names, " ")
+    let kept = ""
+    let cut: Vec<str> = []
+    let from: u64 = 0
+    let text = "${m.interpretation}\n"
+    for (at, c) in text.char_indices() {
+        if c != '.' && c != '!' && c != '?' && c != '\n' { continue }
+        let sentence = text[from..at].clone()
+        from = at + 1
+        let borrows = (try s.check_voice(sentence)) is .Err(_) || s.borrowed(about, sentence, "$earlier\n$before\n$named", []) is .Some(_)
+        if borrows { if (try sentence.find(", so ")) is .Ok(i) {
+            let fact = sentence[..i].clone()
+            if quoted_in(fact, said, own, named) {
+                cut.push(std.json.encode(sentence[i + 2..]))
+                sentence = fact
+            }
+        } }
+        kept.push(sentence)
+        if c != '\n' { kept.push_char(c) } else if from < text.len() { kept.push("\n") }
+    }
+    if cut.is_empty() { return (m.clone(), "") }
+    (Written { interpretation: kept, ..m.clone() }, "; $LEFT_OUT ${std.text.join(cut, ", ")}: another's words")
+}
+
+/// Whether all a fact says is in `said`, quoted from a sentence of `own` that
+/// states it, and denies it if the fact does.
+fn quoted_in(fact: str, said: str, own: str, names: str) -> bool {
+    let quoted = clanka.core.lore.stems(said, "")
+    let free = clanka.core.lore.stems("$names $PLAIN $EVERYDAY", "")
+    let told = [w.clone() for w in clanka.core.lore.stems(fact, "") if !has(free, w)]
+    if told.is_empty() || !told.all({ w => has(quoted, w) }) { return false }
+    let stated = clanka.core.text.split(clanka.core.lore.stated(own), { c => c == '.' || c == '!' || c == '\n' })
+    // The full stop they quoted is no part of a sentence here.
+    let words = clanka.core.text.trim(std.text.join(clanka.core.text.split(said, { c => c == '.' || c == '!' }), " "))
+    stated.any({ t => said_verbatim(t, words) && denies(t) == denies(fact) })
+}
+
 /// Refuses anything else that would hold as so what only a peer said: a rumour
 /// about the two of them, or a promise the companion never made. It may keep
 /// it with the peer named, in the same sentence or the one before it, and may
@@ -401,12 +448,17 @@ fn Spoken.borrowed(s: Spoken, about: Option<str>, text: str, known: str, named: 
 /// Words that make a sentence say a thing isn't so, typed in haste too.
 const DENIAL: str = "no not never none nor neither nobody nothing without cannot cant dont doesnt didnt isnt arent wasnt werent wont wouldnt couldnt shouldnt havent hasnt hadnt aint"
 
+fn denies(sentence: str) -> bool {
+    let denial = clanka.core.text.words(DENIAL)
+    let words = clanka.core.text.split(std.text.lower(sentence).replace("\u{2019}", "'"), { c => c != '\'' && !std.text.is_alphanumeric(c) })
+    words.any({ w => w.ends_with("n't") || denial.contains(w) })
+}
+
 /// Whether `who` said all these stems in one sentence of the evening, before
 /// anyone else said any of them. One sentence, since a rumour can be put
 /// together from words of several; not a question or a denial, which say no
 /// such thing; and not after another, which may be going along with it.
 fn Spoken.told_earlier(s: Spoken, who: clanka.core.words.Speaker, stems: Vec<str>) -> bool {
-    let denial = clanka.core.text.words(DENIAL)
     for t in s.evening {
         if t.speaker != who {
             let theirs = clanka.core.lore.stems(clanka.core.lore.stated(t.content), "")
@@ -414,8 +466,7 @@ fn Spoken.told_earlier(s: Spoken, who: clanka.core.words.Speaker, stems: Vec<str
             continue
         }
         for sentence in clanka.core.text.split(clanka.core.lore.stated(t.content), { c => c == '.' || c == '!' || c == '\n' }) {
-            let words = clanka.core.text.split(std.text.lower(sentence).replace("\u{2019}", "'"), { c => c != '\'' && !std.text.is_alphanumeric(c) })
-            if words.any({ w => w.ends_with("n't") || denial.contains(w) }) { continue }
+            if denies(sentence) { continue }
             let told = clanka.core.lore.stems(sentence, "")
             if stems.all({ w => has(told, w) }) { return true }
         }
@@ -771,6 +822,7 @@ priv fn Companion.run_tool(c: Companion, call: Call, spoken: Spoken, rumours: Ru
             if kind == .Episode { fail invalid("the evening becomes an episode when you sleep; keep this moment as another type") }
             let level = level_named(m.level)?
             let about = a.about(spoken)?
+            let (m, cut) = spoken.without_borrowed(kind, about, m, "", "", c.names_here(spoken)?)
             spoken.check_voice(m.interpretation)?
             let (draft, note) = m.draft(kind, level, spoken.turns(), spoken.evidence(about), .None)
             spoken.check_told(kind, about, m, "", "", c.names_here(spoken)?)?
@@ -778,7 +830,7 @@ priv fn Companion.run_tool(c: Companion, call: Call, spoken: Spoken, rumours: Ru
             // What a peer told of itself, `check_told` saw to.
             if !kind.is_told() || about is .None { rumours.check(m.interpretation, kind.is_told())? }
             draft.about = about
-            "memory ${c.write(.Writer, draft)?}$note"
+            "memory ${c.write(.Writer, draft)?}$note$cut"
         }
         "supersede" => {
             let a = arguments(call)?
@@ -788,6 +840,7 @@ priv fn Companion.run_tool(c: Companion, call: Call, spoken: Spoken, rumours: Ru
             // The old memory's facts were said in the turns it cites, not in
             // this exchange, and the model copies them over.
             let earlier = c.source_text(old.id)?
+            let (m, cut) = spoken.without_borrowed(old.kind, old.about, m, old.interpretation, earlier, c.names_here(spoken)?)
             spoken.check_voice(m.interpretation)?
             let (draft, note) = m.draft(old.kind, level, spoken.turns(), spoken.evidence(old.about), .Some((old.turns.clone(), earlier.clone())))
             spoken.check_told(old.kind, old.about, m, old.interpretation, earlier, c.names_here(spoken)?)?
@@ -796,7 +849,7 @@ priv fn Companion.run_tool(c: Companion, call: Call, spoken: Spoken, rumours: Ru
             if !old.kind.is_told() || old.about is .None { rumours.check(m.interpretation, old.kind.is_told())? }
             draft.about = old.about.clone()
             draft.urgency = old.urgency
-            "memory ${c.supersede(.Writer, old.id, draft)?} replaces ${old.id}$note"
+            "memory ${c.supersede(.Writer, old.id, draft)?} replaces ${old.id}$note$cut"
         }
         "raise_level" => {
             let a = arguments(call)?

@@ -476,3 +476,39 @@ test "a name is what someone is spoken to by" {
     assert addressed("Hello Jorge! Good evening Bee and Ana. Thank you Teo, it helped. Oh hi @wren and Marta \u{1F60A}\nHey Luis \u{2014} nice coat. Hey Eva how are you") == ["Jorge", "Bee", "Ana", "Teo", "Marta", "Luis", "Eva"]
     assert addressed("Evening Paris is quiet. Monday morning Girona! I said hello Paris. Hello everyone! Hello Everyone! Good Paris. Hello") == []
 }
+
+test "a consequence drawn in another's words is cut from what the user told, and nothing else is" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            c.duplicate_similarity = 2.0
+            let t = grouped(mut c, [user("I'm allergic to walnuts. I'm not allergic to hazelnuts. Am I allergic to almonds? I like dad's piano."), by("@bee", "Keep them out of anything I bake, Jorge! He plays violin.")], true)?
+            let replied = c.end_turn(t, "Noted.")?
+            Desk.put([round([
+                ("remember", "$TOLD\"Jorge told me he is allergic to walnuts, so I keep them out of anything I bake. I want to be careful.\",\"said\":\"I'm allergic to walnuts.\"}")
+                // It says more than they did, or the other way round, or only asked.
+                ("remember", "$TOLD\"Jorge is terribly allergic to walnuts, so none in what I bake\",\"said\":\"I'm allergic to walnuts\"}")
+                ("remember", "$TOLD\"Jorge is allergic to hazelnuts, so none in what I bake\",\"said\":\"allergic to hazelnuts\"}")
+                ("remember", "$TOLD\"Jorge is allergic to almonds, so none in what I bake\",\"said\":\"allergic to almonds\"}")
+                // The borrowed words are in the fact, or in no consequence.
+                ("remember", "$TOLD\"Jorge plays violin, so dad has a piano\",\"said\":\"I like dad's piano\"}")
+            ]), round([])])
+            let r = c.reflect(t.user_turn, replied)?
+            assert [o.ok for o in r.calls] == [true, false, false, false, false]
+            assert r.calls[0].result == "ok: memory 1; left out \"so I keep them out of anything I bake\": another's words"
+            assert c.memory(1)?.interpretation == "Jorge told me he is allergic to walnuts. I want to be careful."
+
+            // A fact in bee's words still refuses it, as does a "but"; a memory replaced is cut too.
+            let more = grouped(mut c, [user("I'm allergic to cashews."), by("@bee", "Not in anything I bake, then. He swims.")], false)?
+            let answered = c.end_turn(more, "Noted.")?
+            Desk.put([round([
+                ("remember", "$TOLD\"Jorge is allergic to cashews, so none in what I bake\",\"said\":\"I'm allergic to cashews\",\"facts\":{\"sport\":\"swims\"}}")
+                ("remember", "$TOLD\"Jorge is allergic to cashews, but not in what I bake\",\"said\":\"I'm allergic to cashews\"}")
+                ("supersede", r#"{"memory_id":1,"interpretation":"Jorge is allergic to cashews, so none in what I bake","said":"I'm allergic to cashews"}"#)
+            ]), round([])])
+            assert [o.ok for o in c.reflect(more.user_turn, answered)?.calls] == [false, false, true]
+            assert c.memory(2)?.interpretation == "Jorge is allergic to cashews"
+        }?
+    }
+}
