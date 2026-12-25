@@ -6,7 +6,7 @@
 # compatibility before 1.0, so another may not build this. Building needs
 # Clang 16 or newer; on a Mac, macOS 15 and the Xcode Command Line Tools.
 set -eu
-version=0.0.22
+version=0.0.23
 blood=$HOME/.blood/toolchains/v$version/blood
 if [ ! -x "$blood" ]; then
   installer=$(mktemp)
@@ -19,7 +19,7 @@ cd "$(dirname "$0")"
 
 # fetch <file> <url> <sha256>
 fetch() {
-  curl -fsSL -o "$1" "$2"
+  curl -fsSL -o "$1" "$2" || { echo "$2 did not download" >&2; exit 1; }
   found=$(openssl dgst -sha256 -r "$1" | cut -d ' ' -f 1)
   if [ "$found" != "$3" ]; then
     rm -f "$1"

@@ -101,11 +101,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-${{ runner.arch }}-
       - run: bun install --frozen-lockfile
       - run: bun run check
 
@@ -147,6 +142,12 @@ jobs:
       - run: cargo clippy --workspace --exclude clanka-app --all-targets --locked -- -D warnings
       # The tests need no model provider, Hermes or network.
       - run: cargo test --workspace --exclude clanka-app --locked
+      # ONNX Runtime, so that a server that is down for a moment doesn't fail this. cli/blood.sh
+      # checks its checksums only when it downloads, which release.yml therefore always does.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: cli/vendor/onnxruntime
+          key: onnxruntime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cli/blood.sh') }}
       - run: cli/blood.sh check
       - run: cli/blood.sh test
       - run: cli/blood.sh build -o ../target/debug/clanka
@@ -181,6 +182,10 @@ jobs:
       - run: cargo clippy --workspace --exclude clanka-app --all-targets --locked -- -D warnings
       # As on Linux: no model provider, Hermes or network.
       - run: cargo test --workspace --exclude clanka-app --locked
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: cli/vendor/onnxruntime
+          key: onnxruntime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cli/blood.sh') }}
       - run: cli/blood.sh check
       - run: cli/blood.sh test
       - run: cli/blood.sh build -o ../target/debug/clanka
