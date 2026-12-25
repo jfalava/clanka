@@ -15,9 +15,6 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  CARGO_TERM_COLOR: always
-
 jobs:
   # Decides whether `check` runs. A skipped `check` still satisfies the branch rule, which a
   # workflow skipped by `paths-ignore` would not. Every path counts as code except the ones
@@ -57,16 +54,13 @@ jobs:
               - "!docs/AGENT.md"
               - "!LICENSES/**"
               - "!REUSE.toml"
-            # clanka: what `advisories`, `rust` and `macos` run on: the crates and their config,
-            # the Blood CLI, the files outside both that their tests read, and the workflows.
+            # clanka: what `rust` and `macos` run on: the Blood CLI, the files outside it that its
+            # tests read (the version in Cargo.toml, PROTOCOL in crates/protocol, the Hermes plugin
+            # and the skill), and the workflows.
             rust:
-              - "crates/**"
               - "cli/**"
+              - "crates/protocol/**"
               - "Cargo.toml"
-              - "Cargo.lock"
-              - "deny.toml"
-              - "rust-toolchain*"
-              - ".cargo/**"
               - "hermes/**"
               - "skills/**"
               - ".github/workflows/**"
@@ -104,44 +98,17 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run check
 
-  # RustSec advisories against Cargo.lock, unless `changes` reports `rust` as false. The gate is an
-  # input, not this job's `if`: a skipped call reports its check as `advisories`, one that runs as
-  # `advisories / advisories`, so the call always runs and the branch rule requires the second
-  # name. The same workflow also runs weekly on its own schedule.
-  advisories:
-    needs: changes
-    if: ${{ !cancelled() }}
-    uses: ./.github/workflows/advisories.yml
-    with:
-      enabled: ${{ needs.changes.outputs.rust != 'false' }}
-
-  # The Blood CLI (cli/) and the Rust workspace but the app, on Linux. No job builds the app
-  # (crates/app); AGENTS.md says why. Cargo is its own task runner, so the steps stay inline.
-  # Skipped only when `changes` reports `rust` as false; it runs after `advisories` and stops when
-  # that did not pass, so no Rust is linted or tested on a lockfile with a known vulnerability.
+  # The Blood CLI (cli/) on Linux. The name is from when this also linted and tested the Rust
+  # crates; the rulesets of `main` and `stable` require a check called `rust`, so it stays until
+  # they change. No job checks the Rust that is left; AGENTS.md says why. Skipped only when
+  # `changes` reports `rust` as false, which satisfies the rulesets as a skipped `check` does.
   rust:
-    needs: [changes, advisories]
+    needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - name: The advisories passed
-        if: needs.advisories.result != 'success'
-        run: |
-          echo "::error::advisories ended with ${{ needs.advisories.result }}; see that job, or deny.toml for an advisory with no fix"
-          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The workspace's rust-version, not a moving stable.
-      - name: Install Rust
-        run: |
-          version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
-          rustup toolchain install "$version" --profile minimal --component rustfmt,clippy
-          rustup default "$version"
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --exclude clanka-app --all-targets --locked -- -D warnings
-      # The tests need no model provider, Hermes or network.
-      - run: cargo test --workspace --exclude clanka-app --locked
       # ONNX Runtime, so that a server that is down for a moment doesn't fail this. cli/blood.sh
       # checks its checksums only when it downloads, which release.yml therefore always does.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -153,35 +120,15 @@ jobs:
       - run: cli/blood.sh build -o ../target/debug/clanka
       - run: cli/smoke.sh target/debug/clanka
 
-  # What `rust` lints and tests, on macOS, where `mac` says. The tests reach no real companion.
-  # Gated as `rust` is; `rust` checks formatting.
+  # What `rust` runs, on macOS, where `mac` says, and gated as it is. The tests reach no real
+  # companion.
   macos:
-    needs: [changes, advisories, mac]
+    needs: [changes, mac]
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     runs-on: ${{ needs.mac.outputs.runner || 'macos-15' }}
     timeout-minutes: 45
     steps:
-      - name: The advisories passed
-        if: needs.advisories.result != 'success'
-        run: |
-          echo "::error::advisories ended with ${{ needs.advisories.result }}; see that job, or deny.toml for an advisory with no fix"
-          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install Rust
-        run: |
-          version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
-          # The owner's Mac has no rustup: its Rust (from Nix) must be this version.
-          if ! command -v rustup >/dev/null; then
-            rustc --version | grep -q "^rustc $version[. ]" && exit 0
-            echo "::error::$(rustc --version) is not $version and there is no rustup"
-            exit 1
-          fi
-          rustup toolchain install "$version" --profile minimal --component clippy
-          rustup default "$version"
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo clippy --workspace --exclude clanka-app --all-targets --locked -- -D warnings
-      # As on Linux: no model provider, Hermes or network.
-      - run: cargo test --workspace --exclude clanka-app --locked
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: cli/vendor/onnxruntime

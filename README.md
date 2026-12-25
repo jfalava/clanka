@@ -121,15 +121,20 @@ cli/blood.sh check
 cli/blood.sh test
 cli/blood.sh build -o ../target/debug/clanka
 cli/smoke.sh target/debug/clanka
+```
+
+The tests need no model provider, Hermes or network. CI's `rust` job runs these
+commands on Linux and its `macos` job on macOS. What each system needs to build
+is in the docs' [Building from source](https://clanka.jfa.dev/building/).
+
+The Rust left in `crates/` is the app and the messages it exchanges with
+`clanka rpc`. CI does not check it, so run these after a change to it:
+
+```sh
 cargo fmt --all
 cargo clippy --workspace --exclude clanka-app --all-targets -- -D warnings
 cargo test --workspace --exclude clanka-app
 ```
-
-The tests need no model provider, Hermes or network. CI's `rust` job
-runs the same commands on Linux, and its `macos` job all but the format check
-on macOS. What each system needs to build is in the docs'
-[Building from source](https://clanka.jfa.dev/building/).
 
 CI runs on pushes to `main` and `stable` and on pull requests into them. A
 release is tagged on `stable`: the version bump lands on `main`, a pull
@@ -149,8 +154,9 @@ target/debug/clanka-app --snap app.png --scene overview --size 1100x720
 ```
 
 The app is frozen until it moves to the Rune written in Blood: CI does not
-check it and releases do not have it, so run these after a change to it. CI's `macos` job, which checks the rest,
-runs on the owner's Mac, a self-hosted runner labelled `clanka-mac`, when it is
+check it and releases do not have it, so run these after a change to it.
+
+CI's `macos` job runs on the owner's Mac, a self-hosted runner labelled `clanka-mac`, when it is
 online, else on GitHub's `macos-15`. The `mac` job picks, with the
 `RUNNERS_TOKEN` secret, a fine-grained token that can read this repository's
 Administration; without it every macOS job runs on GitHub. The release's macOS

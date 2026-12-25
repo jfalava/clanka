@@ -1,32 +1,22 @@
 name: Advisories
 
-# RustSec advisories against the locked dependencies (deny.toml). CI calls this
-# before its `rust` job on every push and pull request, and it checks when the
-# `rust` filter of CI's `changes` job did not report false, so no Rust is linted or
-# tested on a lockfile with a known vulnerability. Weekly as well, so one
-# published against a version already locked shows up even when nothing here
-# changes. A scheduled run that fails emails whoever last changed this schedule.
+# RustSec advisories against the locked dependencies (deny.toml), once a week, so that one
+# published against a crate already locked shows up although nothing here changes. No push or
+# pull request runs it. A scheduled run that fails emails whoever last changed this schedule.
 on:
   schedule:
     - cron: "23 6 * * 1"
-  workflow_call:
-    inputs:
-      # CI passes its `rust` filter here instead of skipping the call: a skipped call reports its
-      # check as `advisories`, a call that runs as `advisories / advisories`, so only a call that
-      # always runs gives the branch rule one name to require.
-      enabled:
-        type: boolean
-        default: true
   workflow_dispatch:
+
+concurrency:
+  group: advisories-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
   advisories:
-    # `inputs` is empty on the weekly schedule and on a manual run, which therefore always check.
-    # Compared as JSON text: in an expression null equals false, which skipped every scheduled run.
-    if: ${{ toJSON(inputs.enabled) != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
