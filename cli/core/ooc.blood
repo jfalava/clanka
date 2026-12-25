@@ -425,8 +425,9 @@ priv fn Companion.check(c: Companion, change: Change) needs { std.sys.Fs } fails
             validate(d)?
             let said = ""
             for turn in d.turns {
-                let r = row(c.db, "SELECT content FROM turns WHERE id = ?", [.Int(turn)])? ?? fail invalid("turn $turn does not exist")
-                said.push("${text(r, 0)?}\n")
+                let r = row(c.db, "SELECT role, peer, content, in_group FROM turns WHERE id = ?", [.Int(turn)])? ?? fail invalid("turn $turn does not exist")
+                // As `source_text` counts it.
+                if int(r, 3)? == 0 || speaker_of(r)? == speaker_about(d.about) { said.push("${text(r, 2)?}\n") }
             }
             for (key, value) in clanka.core.json.fields(std.json.Value.parse(d.facts) ?? std.json.Value.Null) {
                 let words = value.as_str() ?? clanka.core.json.encode(value)

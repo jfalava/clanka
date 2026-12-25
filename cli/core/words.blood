@@ -39,6 +39,8 @@ pub fn Kind.text(k: Kind) -> str {
         .PersonaNote => "persona_note"
     }
 }
+/// Whether it is what someone told of themselves, in their words.
+pub fn Kind.is_told(k: Kind) -> bool { k == .UserFact || k == .Preference }
 pub fn kind(s: str) -> Option<Kind> {
     match s {
         "user_fact" => .Some(.UserFact)

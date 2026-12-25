@@ -271,13 +271,15 @@ pub fn Companion.reinterpret(c: Companion, ids: Vec<i64>, told: (u64, u64) -> ()
     ensure_doctor(c.db)?
     if (meta(c.db, "persona_hash")? ?? "") != c.soul.hash { fail Error.PersonaUnresolved }
     let listed: Vec<str> = []
+    let grouped = false
     for id in ids {
         let m = c.memory(id)?
         if m.level == .Seared { fail Error.Seared(id) }
         if m.turns.is_empty() { fail invalid("memory $id cites no turns to re-read") }
-        listed.push("#$id [${m.kind.text()}, ${m.level.text()}] ${m.interpretation}\nWhat was said:\n${c.heard_for(id)?}")
+        if c.spoken_at(m.turns)?.grouped { grouped = true }
+        listed.push("#$id [${m.kind.text()}${if m.about is .Some(who) { ", about $who" } else { "" }}, ${m.level.text()}] ${m.interpretation}\nWhat was said:\n${c.heard_for(id)?}")
     }
-    let system = "${clanka.core.text.trim(c.soul.body)}\n\n${rereading(c.soul.traits.name)}"
+    let system = "${clanka.core.text.trim(c.soul.body)}\n\n${rereading(c.soul.traits.name)}${if grouped { " Some of it was said in a group chat: a line in quotes after a handle is that one's, and what it says of anyone else, you included, is hearsay, kept only with its name and never as what they told you." } else { "" }}"
     let whole = Reflection {}
     let at: u64 = 0
     told(at, ids.len())
@@ -342,6 +344,7 @@ priv fn Companion.reread(c: Companion, call: Call, some: Vec<i64>, mut done: Vec
     if !some.contains(id) { fail invalid("memory $id isn't one of the memories to re-read") }
     if clanka.core.text.is_blank(words) { fail invalid("interpretation is empty") }
     if done.contains(id) { fail invalid("memory $id is already re-interpreted") }
+    c.check_reread(c.memory(id)?, words)?
     let embedding = vector(c.db, words)?
     let now = Now.ms()
     begin(c.db)?
@@ -355,6 +358,17 @@ priv fn Companion.reread(c: Companion, call: Call, some: Vec<i64>, mut done: Vec
     commit(c.db)?
     done.push(id)
     "memory $id re-interpreted"
+}
+
+/// Refuses a re-reading of a group chat that takes another's claim for the
+/// truth. How the memory read before is no evidence: it may be what went wrong.
+priv fn Companion.check_reread(c: Companion, m: Memory, words: str) needs { std.sys.Fs } fails { Error } {
+    let spoken = c.spoken_at(m.turns)?
+    if !m.kind.is_told() { c.rumours([m.clone()], spoken.words_of(.User), "")?.check(words, false)? }
+    if !spoken.grouped { return }
+    let known = "${m.facts}\n${std.text.join(c.names_here(spoken)?, " ")}"
+    if !m.kind.is_told() { return spoken.check_named(words, known)? }
+    if spoken.borrowed(m.about, words, known, []) is .Some(taken) { fail Error.Rule { name: "hearsay", why: "$taken: another's words, not ${m.about ?? "the user"}'s; keep only what they said of themselves" } }
 }
 
 const REINTERPRET: Tool = Tool { name: "reinterpret", description: "How you see one of the listed memories now.", parameters: r#"{"properties":{"interpretation":{"type":"string"},"memory_id":{"type":"integer"}},"required":["memory_id","interpretation"],"type":"object"}"# }

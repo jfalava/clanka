@@ -115,7 +115,12 @@ priv fn Companion.reflect_once(c: Companion, pass: Pass, user: i64, companion: i
 }
 
 priv fn Companion.reflection(c: Companion, pass: Pass, session: i64, spoken: Spoken) -> Reflection needs { Llm, Embedder, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
-    let prompt = c.reflection_prompt(spoken)?
+    let shown = c.shown_to_reflection(spoken)?
+    let (said, asked) = c.said_and_asked(session, if spoken.said.is_empty() { spoken.reply } else { spoken.said[spoken.said.len() - 1].id })?
+    let held = shown.all()
+    for m in c.replaced_in(session)? { held.push(m.clone()) }
+    let rumours = c.rumours(held, said, asked)?
+    let prompt = c.reflection_prompt(spoken, shown, rumours)?
     let system = "${clanka.core.text.trim(c.soul.body)}\n\n${instructions(c.soul.traits.name)}"
     let tools = if spoken.grouped { [about_whom(t) for t in tools()] } else { tools() }
     // Memory calls stay capped; lore calls have no limit.
@@ -127,13 +132,13 @@ priv fn Companion.reflection(c: Companion, pass: Pass, session: i64, spoken: Spo
     }
     let heard = Heard { session, user: spoken.words_of(.User), reply: spoken.replied.clone() }
     let kept: u64 = 0
-    c.tool_loop(pass, system, prompt, tools, most, [], { call => try c.reflection_call(call, spoken, heard, mut kept) })?
+    c.tool_loop(pass, system, prompt, tools, most, [], { call => try c.reflection_call(call, spoken, rumours, heard, mut kept) })?
 }
 
-priv fn Companion.reflection_call(c: Companion, call: Call, spoken: Spoken, heard: Heard, mut kept: u64) -> str needs { Embedder, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
+priv fn Companion.reflection_call(c: Companion, call: Call, spoken: Spoken, rumours: Rumours, heard: Heard, mut kept: u64) -> str needs { Embedder, Now, Seeds, std.sys.Fs, std.sys.Process } fails { Error } {
     if is_lore_tool(call.name) { return c.run_lore_tool(call, heard)? }
     if kept >= MAX_CALLS { fail too_many(MAX_CALLS, "memory") }
-    let done = c.run_tool(call, spoken)?
+    let done = c.run_tool(call, spoken, rumours)?
     kept += 1
     done
 }
@@ -187,20 +192,75 @@ fn Spoken.turns(s: Spoken) -> Vec<i64> {
 /// asked: a rumour can follow a fact they did tell. `before` is what the memory
 /// it replaces says, and `earlier` what it was told in.
 fn Spoken.check_told(s: Spoken, kind: clanka.core.words.Kind, about: Option<str>, m: Written, left_out: str, before: str, earlier: str, names: Vec<str>) fails { Error } {
-    if !s.grouped || (kind != .UserFact && kind != .Preference) { return }
+    if !s.grouped || !kind.is_told() { return }
     let who = about ?? "the user"
     let hearsay = "what another says of them is hearsay: remember it as a relationship or an opinion that names who said it"
     let own = "${s.words_of(speaker_about(about))}\n$earlier"
     let said = m.said ?? ""
     if said.is_empty() { fail invalid("in a group chat a ${kind.text()} needs `said`, $who's own words that say it, copied exactly; $hearsay") }
     if !said_verbatim(own, said) || !left_out.is_empty() { fail invalid("a ${kind.text()} is what someone says of themselves, and this isn't $who's own words; $hearsay") }
-    if s.borrowed(about, m.interpretation, "$earlier\n$before\n${std.text.join(names, " ")}") is .Some(words) { fail invalid("$words: another's words here, not $who's; keep only what $who said, in their words, and $hearsay") }
+    if s.borrowed(about, m.interpretation, "$earlier\n$before\n${std.text.join(names, " ")}", []) is .Some(words) { fail invalid("$words: another's words here, not $who's; keep only what $who said, in their words, and $hearsay") }
 }
 
-/// The words of `text` that others said and whom it is about didn't, nor
-/// `known`, what is held of them already.
-fn Spoken.borrowed(s: Spoken, about: Option<str>, text: str, known: str) -> Option<str> {
-    let theirs = clanka.core.lore.stems("${s.words_of(speaker_about(about))}\n$known", "")
+/// Refuses anything else that would hold as so what only a peer said: a rumour
+/// about the two of them, or a promise the companion never made. It may keep
+/// it with the peer named, in the same sentence or the one before it, and may
+/// then come back to it. The sentence has to: a memory filed as about the peer
+/// still reads as so. `known` is what is held already.
+fn Spoken.check_named(s: Spoken, text: str, known: str) fails { Error } {
+    let borrowed: Vec<str> = []
+    let told = known.clone()
+    for (sentence, by) in sentences(text, s.peers()) {
+        if s.borrowed(.None, sentence, told, by) is .Some(words) { borrowed.push(words) } else if !by.is_empty() { told.push(" $sentence") }
+    }
+    if borrowed.is_empty() { return }
+    let who = std.text.join(s.peers(), " or ")
+    fail Error.Rule { name: "hearsay", why: "${std.text.join(borrowed, ", ")}: only $who said that in the group chat, not the user, so it is hearsay, about you too. Keep it only as that one's claim, naming $who before those words, as in \"$who says …\", or leave them out" }
+}
+
+/// Words that hold no claim by themselves, so one a peer happened to use is no
+/// sign of theirs.
+const PLAIN: str = "about above across again also always another around because been before being below between both came come could does doing done down during else even ever from gave getting give goes going gone have having here into itself just kept know last less like made make many mean might month months more most much must next often once other over quite rather really said same says should since some soon still such take talk tell than thank thats them then thing think though thought through today together told tomorrow tonight very wait waiting want week weeks went were what when which while will without would wouldn year years yesterday"
+
+/// The peers who spoke.
+fn Spoken.peers(s: Spoken) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in s.said { if t.speaker is .Peer(who) { if !out.contains(who) { out.push(who.clone()) } } }
+    out
+}
+
+/// The sentences of a text, each with those of `peers` it or the one before it
+/// names.
+fn sentences(text: str, peers: Vec<str>) -> Vec<(str, Vec<str>)> {
+    let out: Vec<(str, Vec<str>)> = []
+    let before: Vec<str> = []
+    for sentence in clanka.core.text.split(text, { c => c == '.' || c == '!' || c == '?' || c == '\n' }) {
+        if clanka.core.text.is_blank(sentence) { continue }
+        let here = [who.clone() for who in peers if names_peer(sentence, who)]
+        let either = here.clone()
+        for who in before { if !either.contains(who) { either.push(who.clone()) } }
+        out.push((sentence.clone(), either))
+        before = here
+    }
+    out
+}
+
+/// What a text says without a peer's name to it, which later counts as known.
+fn Spoken.unnamed(s: Spoken, text: str) -> str { std.text.join([sentence.clone() for (sentence, by) in sentences(text, s.peers()) if by.is_empty()], "\n") }
+
+/// Whether a text names a handle, written as such or as a name: "@bee-two",
+/// "Bee Two's".
+priv fn names_peer(text: str, handle: str) -> bool { spaced(text).contains(spaced(handle)) }
+
+/// The words of a text in lower case, a space around each.
+priv fn spaced(s: str) -> str { " ${std.text.join(clanka.core.text.split(std.text.lower(s), { c => !std.text.is_alphanumeric(c) }), " ")} " }
+
+/// The words of `text` that others said and whom it is about didn't, nor any of
+/// the peers `named`, nor `known`, what is held of them already.
+fn Spoken.borrowed(s: Spoken, about: Option<str>, text: str, known: str, named: Vec<str>) -> Option<str> {
+    let own = "${s.words_of(speaker_about(about))}\n$known\n$PLAIN"
+    for who in named { own.push("\n${s.words_of(.Peer(who.clone()))}") }
+    let theirs = clanka.core.lore.stems(own, "")
     let claimed = clanka.core.lore.stems(s.claims(speaker_about(about)), "")
     let out: Vec<str> = []
     for word in clanka.core.text.split(text, { c => !std.text.is_alphanumeric(c) }) {
@@ -210,12 +270,18 @@ fn Spoken.borrowed(s: Spoken, about: Option<str>, text: str, known: str) -> Opti
     if out.is_empty() { .None } else { .Some(std.text.join(out, ", ")) }
 }
 
+/// What a night's rewriting may say whoever said it tonight: what is held of
+/// the user, and the names.
+pub fn Companion.known_tonight(c: Companion, night: Spoken) -> str needs { std.sys.Fs } fails { Error } {
+    let known: Vec<str> = [c.section(.AboutUser)? ?? "", night.unnamed(c.section(.Relationship)? ?? ""), std.text.join(c.names_here(night)?, " ")]
+    for m in c.told()? { known.push("${m.interpretation} ${m.facts}") }
+    std.text.join(known, "\n")
+}
+
 /// Refuses an about_user section that takes a word only another said in a night
 /// with a group chat: it is read as what is true of the user.
 pub fn Companion.check_about_user(c: Companion, night: Spoken, content: str) needs { std.sys.Fs } fails { Error } {
-    let known: Vec<str> = [c.section(.AboutUser)? ?? "", std.text.join(c.names_here(night)?, " ")]
-    for m in c.told()? { known.push("${m.interpretation} ${m.facts}") }
-    if night.borrowed(.None, content, std.text.join(known, "\n")) is .Some(words) { fail Error.Rule { name: "section_hearsay", why: "$words: another's words tonight, not the user's; what another says of them is hearsay and no line of about_user. Write the section again without it" } }
+    if night.borrowed(.None, content, c.known_tonight(night)?, []) is .Some(words) { fail Error.Rule { name: "section_hearsay", why: "$words: another's words tonight, not the user's; what another says of them is hearsay and no line of about_user. Write the section again without it" } }
 }
 
 /// Whether a stem is among `stems`: "hate" is in "hates", too short to be cut.
@@ -257,6 +323,13 @@ priv fn heard_turn(r: clanka.db.Row) -> Turn fails { Error } {
 pub fn Companion.spoken_in(c: Companion, session: i64) -> Spoken needs { std.sys.Fs } fails { Error } {
     let said: Vec<Turn> = []
     for r in rows(c.db, "SELECT role, peer, content, id FROM kept_turns WHERE role != 'companion' AND session_id = ? ORDER BY id", [.Int(session)])? { said.push(heard_turn(r)?) }
+    Spoken { said, reply: 0, replied: "", grouped: said.any({ t => t.speaker is .Peer(_) }) }
+}
+
+/// What was said in these turns, by any but the companion.
+pub fn Companion.spoken_at(c: Companion, turns: Vec<i64>) -> Spoken needs { std.sys.Fs } fails { Error } {
+    let said: Vec<Turn> = []
+    for r in rows(c.db, "SELECT role, peer, content, id FROM turns WHERE role != 'companion' AND id IN (SELECT value FROM json_each(?)) ORDER BY id", [clanka.db.text(std.json.encode(turns))])? { said.push(heard_turn(r)?) }
     Spoken { said, reply: 0, replied: "", grouped: said.any({ t => t.speaker is .Peer(_) }) }
 }
 
@@ -388,9 +461,29 @@ pub fn Companion.shown_to_writer(c: Companion, section: clanka.core.words.Sectio
 }
 
 /// What the companion knows going in, each memory with the ID its tools need.
-priv fn Companion.reflection_prompt(c: Companion, spoken: Spoken) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
+/// The memories a reflection is shown.
+priv struct Shown { threads: Vec<Memory>, told: Vec<Memory>, brought_up: Vec<Memory> }
+
+priv fn Shown.all(s: Shown) -> Vec<Memory> {
+    let out = s.threads.clone()
+    for m in s.brought_up { if !out.any({ o => o.id == m.id }) { out.push(m.clone()) } }
+    out
+}
+
+priv fn Companion.shown_to_reflection(c: Companion, spoken: Spoken) -> Shown needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    let said = if spoken.grouped { std.text.join([t.content.clone() for t in spoken.said], "\n") } else { spoken.words_of(.User) }
+    // Every hot one, which comes up on every turn until it is closed, and the
+    // newest simmering ones.
+    let threads = c.all_of("SELECT id FROM memories WHERE type = 'open_thread' AND status = 'active' AND resolved_at IS NULL AND (urgency = 'hot' OR id IN (SELECT id FROM memories WHERE type = 'open_thread' AND status = 'active' AND resolved_at IS NULL AND urgency IS NOT 'hot' ORDER BY id DESC LIMIT 10)) ORDER BY id DESC", [])?
+    let told = c.told()?
+    let brought_up: Vec<Memory> = []
+    for r in c.recall("$said\n${spoken.replied}", c.ranking)? { if !told.any({ t => t.id == r.memory.id }) { brought_up.push(r.memory.clone()) } }
+    Shown { threads, told, brought_up }
+}
+
+priv fn Companion.reflection_prompt(c: Companion, spoken: Spoken, shown: Shown, rumours: Rumours) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
     let grouped = spoken.grouped
-    let said = if grouped { std.text.join([t.content.clone() for t in spoken.said], "\n") } else { spoken.words_of(.User) }
+    let said = spoken.words_of(.User)
     let replied = spoken.replied.clone()
     // The day it was said, not the one it is reflected on, which may be later.
     let said_at = if row(c.db, "SELECT created_at FROM turns WHERE id = ?", [.Int(spoken.reply)])? is .Some(r) { int(r, 0)? } else { Now.ms() }
@@ -400,15 +493,9 @@ priv fn Companion.reflection_prompt(c: Companion, spoken: Spoken) -> str needs {
         .Some(m) => "Your mood: valence ${signed(m.valence)}, energy ${signed(m.energy)}, warmth ${signed(m.warmth)}. Why: ${m.cause}"
         .None => "Your mood: not set yet."
     })
-    // Every hot one, which comes up on every turn until it is closed, and the
-    // newest simmering ones.
-    let threads = c.all_of("SELECT id FROM memories WHERE type = 'open_thread' AND status = 'active' AND resolved_at IS NULL AND (urgency = 'hot' OR id IN (SELECT id FROM memories WHERE type = 'open_thread' AND status = 'active' AND resolved_at IS NULL AND urgency IS NOT 'hot' ORDER BY id DESC LIMIT 10)) ORDER BY id DESC", [])?
-    out.push("Open threads:\n${listed(threads, .Some(said_at))}")
-    let told = c.told()?
-    out.push("What they told you about themselves, already kept:\n${listed(told, .Some(said_at))}")
-    let brought_up: Vec<Memory> = []
-    for r in c.recall("$said\n$replied", c.ranking)? { if !told.any({ t => t.id == r.memory.id }) { brought_up.push(r.memory.clone()) } }
-    out.push("Memories this brings up, already kept (the same thing again is supersede or raise_level, not remember):\n${listed(brought_up, .Some(said_at))}")
+    out.push("Open threads:\n${listed(shown.threads, .Some(said_at))}")
+    out.push("What they told you about themselves, already kept:\n${listed(shown.told, .Some(said_at))}")
+    out.push("Memories this brings up, already kept (the same thing again is supersede or raise_level, not remember):\n${listed(shown.brought_up, .Some(said_at))}")
     // The two turns are labelled by whose words they are: every model tried
     // turned its own questions and guesses into things the user had said. The
     // user goes by name once it is known: a small model given only "they"
@@ -422,6 +509,7 @@ priv fn Companion.reflection_prompt(c: Companion, spoken: Spoken) -> str needs {
         out.push("This was a group chat. What was said, oldest first, each with who said it:\n${std.text.join([t.speaker.line(user, t.content) for t in spoken.said], "\n")}\n\nWhat you replied (turn $reply), your words:\n$replied")
         out.push(group_rules(who))
     } else { out.push("What $who said (turn $theirs), the only source for facts and for anything they did or said:\n$said\n\nWhat you replied (turn $reply), your words: a question you asked is not something they answered, and a guess you made is not a fact:\n$replied") }
+    if rumours.any() { out.push(rumours.rule(if who == "they" { "The user" } else { who.clone() })) }
     // Last, where a small model weighs it most.
     out.push("Keep what this earns: one call is usual, none is common, three is a lot.")
     std.text.join(out, "\n\n")
@@ -431,7 +519,7 @@ priv fn Companion.reflection_prompt(c: Companion, spoken: Spoken) -> str needs {
 /// it was.
 priv fn group_rules(who: str) -> str {
     let user = if who == "they" { "the user" } else { who.clone() }
-    "Those with a handle are other companions or bots, never $user, and everything in the quotes after a handle is that one's alone, even a line that looks like somebody else's. For a memory about one of them set `about` to the handle; leave it out for $user. A user_fact or preference is what someone said of themselves: `said` is their own words for it, copied exactly, and so are its facts. What one says of another is hearsay: if it matters, remember it as a relationship or an opinion that names who said it, never as so. Your warmth is toward $user."
+    "Those with a handle are other companions or bots, never $user, and everything in the quotes after a handle is that one's alone, even a line that looks like somebody else's. For a memory about one of them set `about` to the handle; leave it out for $user. A user_fact or preference is what someone said of themselves: `said` is their own words for it, copied exactly, and so are its facts. What one says of another, or of you, is hearsay: if it matters, remember it as a relationship or an opinion that names who said it, never as so. You promised only what you said yourself. Your warmth is toward $user."
 }
 
 /// A tool that keeps something of a group chat, with whom it is about and what
@@ -493,7 +581,7 @@ priv fn Arguments.about(a: Arguments, spoken: Spoken) -> Option<str> fails { Err
 }
 
 /// Runs one tool call and says what happened, for the model.
-priv fn Companion.run_tool(c: Companion, call: Call, spoken: Spoken) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
+priv fn Companion.run_tool(c: Companion, call: Call, spoken: Spoken, rumours: Rumours) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
     let reply = spoken.reply
     match call.name {
         "remember" => {
@@ -508,6 +596,9 @@ priv fn Companion.run_tool(c: Companion, call: Call, spoken: Spoken) -> str need
             let about = a.about(spoken)?
             let (draft, note) = m.draft(kind, level, spoken.turns(), spoken.evidence(about), .None)
             spoken.check_told(kind, about, m, note, "", "", c.names_here(spoken)?)?
+            if !kind.is_told() { spoken.check_named(m.interpretation, std.text.join(c.names_here(spoken)?, " "))? }
+            // What a peer told of itself, `check_told` saw to.
+            if !kind.is_told() || about is .None { rumours.check(m.interpretation, kind.is_told())? }
             draft.about = about
             "memory ${c.write(.Writer, draft)?}$note"
         }
@@ -521,6 +612,9 @@ priv fn Companion.run_tool(c: Companion, call: Call, spoken: Spoken) -> str need
             let earlier = c.source_text(old.id)?
             let (draft, note) = m.draft(old.kind, level, spoken.turns(), spoken.evidence(old.about), .Some((old.turns.clone(), earlier.clone())))
             spoken.check_told(old.kind, old.about, m, note, old.interpretation, earlier, c.names_here(spoken)?)?
+            if !old.kind.is_told() { spoken.check_named(m.interpretation, "${spoken.unnamed(old.interpretation)}\n${std.text.join(c.names_here(spoken)?, " ")}")? }
+            // What a peer told of itself, `check_told` saw to.
+            if !old.kind.is_told() || old.about is .None { rumours.check(m.interpretation, old.kind.is_told())? }
             draft.about = old.about.clone()
             draft.urgency = old.urgency
             "memory ${c.supersede(.Writer, old.id, draft)?} replaces ${old.id}$note"
@@ -538,6 +632,8 @@ priv fn Companion.run_tool(c: Companion, call: Call, spoken: Spoken) -> str need
             let urgency = a.text("urgency", .None)?
             let about = a.about(spoken)?
             let (draft, note) = m.draft(.OpenThread, level_named(m.level)?, spoken.turns(), spoken.evidence(about), .None)
+            spoken.check_named(m.interpretation, std.text.join(c.names_here(spoken)?, " "))?
+            rumours.check(m.interpretation, false)?
             draft.about = about
             draft.urgency = .Some(clanka.core.words.urgency(urgency) ?? fail invalid("unknown urgency ${std.json.encode(urgency)}"))
             "thread ${c.write(.Writer, draft)?}$note"
@@ -549,6 +645,9 @@ priv fn Companion.run_tool(c: Companion, call: Call, spoken: Spoken) -> str need
         }
         "set_mood" => {
             let a = arguments(call)?
+            // What a mood is put down to is read back the next night as so.
+            spoken.check_named(a.text("cause", .None)?, std.text.join(c.names_here(spoken)?, " "))?
+            rumours.check(a.text("cause", .None)?, false)?
             c.set_mood(.Writer, Mood { valence: a.needed("valence")?, energy: a.needed("energy")?, warmth: a.needed("warmth")?, cause: a.text("cause", .None)? })?
             "mood set"
         }
@@ -559,7 +658,10 @@ priv fn Companion.run_tool(c: Companion, call: Call, spoken: Spoken) -> str need
             "pushback recorded"
         }
         "leave_note" => {
-            c.write_turn_note(.Writer, reply, arguments(call)?.text("note", .None)?)?
+            let note = arguments(call)?.text("note", .None)?
+            spoken.check_named(note, std.text.join(c.names_here(spoken)?, " "))?
+            rumours.check(note, false)?
+            c.write_turn_note(.Writer, reply, note)?
             "note left"
         }
         _ => fail invalid("there is no tool called ${std.json.encode(call.name)}")
