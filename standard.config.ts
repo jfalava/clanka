@@ -7,8 +7,7 @@ export default defineStandard({
   ci: {
     ignoreAdd: ["docs/AGENT.md", "LICENSES/**", "REUSE.toml"],
     filters: ["rust"],
-    jobs: ["advisories", "rust", "macos", "mac"],
-    env: ["CARGO_TERM_COLOR"],
+    jobs: ["rust", "macos", "mac"],
     branches: ["main", "stable"],
   },
   release: { branch: "stable" },

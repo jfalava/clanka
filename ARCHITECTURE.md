@@ -53,7 +53,7 @@ The Bun workspace is the root `package.json`. One Alchemy stack deploys all of i
 - The `clanka` binary (`cli/main.blood`): commands, plus four long-running front ends: `clanka chat` in the terminal, `clanka mcp` as a stdio MCP server, `clanka rpc` as the app's JSON-RPC peer on stdio and `clanka host` as that of a program with its own model.
 - The Hermes plugin (`hermes/clanka/`), loaded by each Hermes profile that `clanka hermes profile` sets up.
 - `Clanka.app` (`crates/app`), which `hermes/install.sh --source` builds and installs on macOS; releases don't have it.
-- `.github/workflows/ci.yml` runs `bun run check` and the Rust jobs; `.github/workflows/advisories.yml` checks `Cargo.lock` against advisories first.
+- `.github/workflows/ci.yml` runs `bun run check` and the Blood CLI's checks on Linux and macOS; `.github/workflows/advisories.yml` checks `Cargo.lock` against advisories weekly. Nothing in CI builds the Rust workspace.
 - `.github/workflows/release.yml` runs on `v*` tags and publishes per-target archives with their `SHA256SUMS`, which `hermes/install.sh` and `clanka upgrade` (`cli/upgrade.blood`) verify before installing.
 - Cloudflare Workers Builds on the `clanka-router` Worker runs `bun run ci:deploy`, which deploys the whole `iac/alchemy.run.ts` stack.
 

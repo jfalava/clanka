@@ -52,7 +52,7 @@ test "a key file keeps the first key, for its owner alone" {
 }
 
 // A `security` that keeps its items in files, and ends as the real one does.
-const PRETEND: str = "#!/bin/sh\ncd \"$$(dirname \"$$0\")\"\necho \"$$*\" >> argv\n[ -f locked ] && { echo 'User interaction is not allowed.' >&2; exit 36; }\nif [ \"$$1\" = -i ]; then\n  read -r _ _ service _ account _ secret\n  [ -f \"$$service.$$account\" ] || echo \"$$secret\" > \"$$service.$$account\"\n  exit 0\nfi\n[ -f \"$$3.$$5\" ] || exit 44\ncat \"$$3.$$5\"\n"
+const PRETEND: str = "#!/bin/sh\ncd \"$$(dirname \"$$0\")\"\necho \"$$*\" >> argv\nif [ \"$$1\" = -i ]; then\n  [ -f locked ] && { echo 'security: SecKeychainItemCreateFromContent (<default>): User interaction is not allowed.' >&2; exit 0; }\n  read -r _ _ service _ account _ secret\n  [ -f \"$$service.$$account\" ] || echo \"$$secret\" > \"$$service.$$account\"\n  exit 0\nfi\n[ -f \"$$3.$$5\" ] || exit 44\n[ -f locked ] && exit 36\ncat \"$$3.$$5\"\n"
 
 test "the keychain keeps the first key, and one that is locked is not one without it" {
     provide { std.sys.Host } {
@@ -68,8 +68,11 @@ test "the keychain keeps the first key, and one that is locked is not one withou
                 // Anyone can read a process's arguments.
                 assert !std.sys.Fs.read_text("$dir/argv")?.contains(hex(ONE))
                 std.sys.write_text("$dir/locked", "")?
-                assert found(NOVA).ends_with("User interaction is not allowed.")
-                assert (try Keys.keep(ECHO, TWO)) is .Err(_)
+                // A locked one says nothing of the item it has, and has none it lacks.
+                assert found(NOVA) == "the login keychain, which has the key of $NOVA, is locked; run `security unlock-keychain` and try again"
+                assert found(ECHO) == "none"
+                let refused = try { hex(Keys.keep(ECHO, TWO)?) } catch { e => e.message }
+                assert refused == "the login keychain, which would keep the key of $ECHO, is locked; run `security unlock-keychain` and try again"
             }
         }?
     }

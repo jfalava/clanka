@@ -37,6 +37,11 @@ pub const SECURITY: str = "/usr/bin/security"
 pub const SERVICE: str = "clanka-companion"
 /// What `security` ends with when there is no such item.
 const MISSING: u8 = 44
+/// What it ends with, printing nothing, when the keychain is locked and the
+/// session has no screen to ask for a password on, as over SSH.
+const LOCKED: u8 = 36
+/// What it prints then when it is asked to keep an item.
+const NO_ASKING: str = "User interaction is not allowed"
 /// How long the keychain may take: it can stop to ask for a password.
 const PATIENCE_NS: u64 = 60_000_000_000
 
@@ -73,7 +78,9 @@ priv fn stored(program: str, id: str, key: clanka.sealed.Key) -> clanka.sealed.K
     let said = added(program, "add-generic-password -s $SERVICE -a $id -w ${hex(key)}\n")?
     // Read back, whatever it said: another process may have been first, and
     // `security -i` need not end with its command's status.
-    looked_up(program, id)? ?? fail Error { message: "the keychain did not keep the key of $id: $said" }
+    if looked_up(program, id)? is .Some(kept) { return kept }
+    if said.contains(NO_ASKING) { fail Error { message: "the login keychain, which would keep the key of $id, is locked; run `security unlock-keychain` and try again" } }
+    fail Error { message: "the keychain did not keep the key of $id: $said" }
 }
 
 priv fn filed(dir: str, id: str, key: clanka.sealed.Key) -> clanka.sealed.Key needs { std.sys.Fs } fails { Error } {
@@ -109,6 +116,7 @@ priv fn looked_up(program: str, id: str) -> Option<clanka.sealed.Key> needs { st
     match out.status {
         .Code(0) => {}
         .Code(MISSING) => return .None
+        .Code(LOCKED) => fail Error { message: "the login keychain, which has the key of $id, is locked; run `security unlock-keychain` and try again" }
         // Never what it printed on stdout, which may be the key.
         _ => fail Error { message: "the keychain did not give the key of $id: ${clanka.core.text.trim(out.stderr)}" }
     }

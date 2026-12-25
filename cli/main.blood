@@ -2,7 +2,7 @@ namespace clanka
 
 // `clanka`: the commands a person types.
 
-pub const VERSION: str = "0.17.1"
+pub const VERSION: str = "0.17.2"
 
 @derive(cli.Command)
 pub enum Clanka {
