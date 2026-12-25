@@ -12,6 +12,5 @@ dist
 clanka.deploy.json
 clanka.production.deploy.json
 .DS_Store
-# The Blood CLI's store and packages, and the C it builds (cli/blood.sh).
-/cli/.blood
+# ONNX Runtime, which cli/blood.sh downloads.
 /cli/vendor
