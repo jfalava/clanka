@@ -6,7 +6,7 @@ namespace clanka.upgrade
 // layout are `.github/workflows/release.yml`'s and `hermes/install.sh`'s too.
 
 const REPO: str = "jfalava/clanka"
-/// Most the archive may be. The app makes the Mac's the largest, about 100 MB.
+/// Most the archive may be. The largest so far, a Mac's with the app, was 40 MB.
 const MAX_ARCHIVE: u64 = 1024 * 1024 * 1024
 
 /// Where releases are: what names the latest one, and their files by tag.
@@ -173,8 +173,8 @@ priv fn bundle_of(own: str) -> Option<str> {
 }
 
 /// Replaces the app at `app` with the one at `new`, when the archive has one,
-/// as only the Mac's does, and the app is there: one deleted on purpose stays
-/// deleted.
+/// as the Mac's did up to 0.16.4, and the app is there: one deleted on purpose
+/// stays deleted.
 priv fn replace_app(new: str, app: str, version: str) -> bool needs { std.sys.Fs, std.sys.Process } fails { clanka.Failed } {
     if !is_dir(new) || !is_dir(app) { return false }
     let (copy, old) = (beside(app, "new"), beside(app, "old"))
@@ -210,7 +210,9 @@ priv fn replace_app(new: str, app: str, version: str) -> bool needs { std.sys.Fs
 fn place(mut t: clanka.term.Term, files: str, own: str, at: Places, version: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { clanka.Failed } {
     let (clanka_file, app_dir) = (std.path.join(files, "clanka"), std.path.join(files, "Clanka.app"))
     let app = bundle_of(own) ?? ""
-    if !app.is_empty() && replace_app(app_dir, app, version)? {
+    if !app.is_empty() {
+        // Not the clanka alone: it is sealed into the app's signature.
+        if !replace_app(app_dir, app, version)? { fail clanka.refused("clanka $version has no clanka app in it, so $app and the clanka inside it stay as they are. A clanka outside the app, such as one in ${at.bin}, upgrades itself") }
         // The clanka the app runs, for its Update too. The one people type
         // goes with it, so one upgrade leaves no older clanka.
         new_app(mut t, app)

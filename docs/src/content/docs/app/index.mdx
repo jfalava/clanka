@@ -10,22 +10,26 @@ machine you can reach over SSH. You can look through their memories and
 history, see what a query brings up, and, when you turn the doctor on,
 repair them. These pages follow the app screen by screen, in its own words.
 
-![Clanka Desktop on a companion's overview](/app/overview.png)
-
 ## Install
 
-Clanka Desktop is for macOS on Apple Silicon. The
-[installer](/getting-started/#install) puts it in
-`~/Applications/Clanka.app`, and [`clanka upgrade`](/cli/upgrade/) keeps it
-up to date. It carries its own `clanka` and runs that one for the companions
-on its Mac, so the two always speak the same protocol.
+Clanka Desktop is for macOS on Apple Silicon. It is paused until it moves to a
+new version of its UI toolkit, and releases after 0.16.4 don't have it. To
+install it, build it from source, with what [Building from source](/building/#macos)
+lists:
 
-The app has no Apple signature. Open it from where the installer put it, not
-from a copy downloaded with a browser: macOS refuses to open that one.
+```sh
+git clone https://github.com/jfalava/clanka.git
+clanka/hermes/install.sh --source
+```
+
+That puts it in `~/Applications/Clanka.app`, and also installs the `clanka` and
+the Hermes plugin of the same checkout. The app carries its own `clanka` and
+runs that one for the companions on its Mac, so the two always speak the same
+protocol.
+
+The app has no Apple signature, so a copy downloaded with a browser won't open.
 
 ## Home
-
-![Home, with chores looked for at launch](/app/home.png)
 
 The app opens on Home: what the app is, its version, and every machine with
 what to do about it. A connected machine says its clanka version and how many
@@ -109,8 +113,6 @@ a US keyboard ⌘= works too.
 
 ## Add a companion
 
-![The + menu](/app/add-menu.png)
-
 The **+** beside a machine's name opens a menu:
 
 - **New companion…** makes one from a name and a persona, as
@@ -127,8 +129,6 @@ opens the new companion's Soul tab.
 
 ### New companion
 
-![New companion](/app/new-companion.png)
-
 Give it a **Name** and a **Persona**: **The template**, which
 `clanka init` writes, or **My own**, a body you type or paste from the
 `# Name` heading on, as a `soul.md`'s persona is written. **Read from a
@@ -136,8 +136,6 @@ file…** fills it from a file on this Mac, which works for a companion on
 another machine too: the app sends the text.
 
 ### Draft with the model
-
-![Drafting a companion](/app/draft.png)
 
 The machine's model writes a `soul.md` from your **Brief** and the guide, as
 [`clanka soul draft`](/cli/soul/#draft) does, and the lint's warnings go

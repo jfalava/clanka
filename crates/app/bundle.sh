@@ -5,8 +5,8 @@
 #
 #   crates/app/bundle.sh target/release <out>
 #
-# The release workflow puts the bundle in the macOS archive, and
-# hermes/install.sh and `clanka upgrade` install it into ~/Applications.
+# Releases after 0.16.4 don't have the bundle; `hermes/install.sh --source`
+# installs it into ~/Applications.
 set -eu
 bin=$1
 app=$2/Clanka.app

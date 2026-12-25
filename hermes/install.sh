@@ -4,9 +4,7 @@
 # $HERMES_HOME/plugins/clanka (default ~/.hermes), and the soul-writer skill
 # into ~/.agents/skills so any agent on this machine (Amp, Codex…) can
 # interview you and write a soul, with a link to it in $HERMES_HOME/skills,
-# the only place Hermes looks unless its config names others. On a
-# Mac it also installs the app, Clanka.app, into $CLANKA_APP_DIR (default
-# ~/Applications). The
+# the only place Hermes looks unless its config names others. The
 # release archive is checked against the release's SHA256SUMS before anything
 # is installed. Releases are for Linux on x86_64 or arm64 and macOS on Apple
 # Silicon. Then
@@ -18,7 +16,9 @@
 # (the docs site serves this file as it is: docs/src/pages/install.sh.ts)
 #
 # From a clone, `hermes/install.sh --source` builds and installs the checkout
-# instead, to try a change before it is released.
+# instead, to try a change before it is released. On a Mac that also builds the
+# app, Clanka.app, into $CLANKA_APP_DIR (default ~/Applications); releases after
+# 0.16.4 don't have it.
 set -eu
 home=${HERMES_HOME:-$HOME/.hermes}
 # `hermes -p <profile>` exports HERMES_HOME as that profile's directory, so an
@@ -104,7 +104,7 @@ else
 fi
 echo "Installed $("$bin/clanka" --version) to $bin, the plugin to $dest, the soul-writer skill to $skills$linked"
 case :$PATH: in *:"$bin":*) ;; *) echo "$bin is not on your PATH; add it to run clanka." ;; esac
-# The macOS archive has the app too. Downloaded with curl, it carries no
+# The app, from --source or a release up to 0.16.4. Neither gives it a
 # quarantine, so the ad hoc signature is enough to open it. A running copy
 # keeps the old bundle's files open and goes on until it is quit.
 if [ -d "$files/Clanka.app" ]; then

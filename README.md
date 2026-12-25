@@ -29,8 +29,9 @@ clanka upgrade                      # later: the latest release
 
 The installer and `clanka upgrade` check the archive against the release's
 `SHA256SUMS` before installing anything. The installer puts `clanka` in
-`~/.local/bin`, the Hermes plugin in `~/.hermes/plugins/clanka` and, on a Mac,
-the app in `~/Applications/Clanka.app`.
+`~/.local/bin` and the Hermes plugin in `~/.hermes/plugins/clanka`. The macOS
+app is not in releases after 0.16.4; `hermes/install.sh --source` builds and
+installs it from a clone.
 
 ## Build
 
@@ -147,15 +148,15 @@ cargo test -p clanka-app            # headless: no window, no clanka rpc
 target/debug/clanka-app --snap app.png --scene overview --size 1100x720
 ```
 
-CI's `app` job builds, lints and tests it, and `macos` lints and tests the
-rest, on a macOS runner: the owner's Mac, a self-hosted runner labelled
-`clanka-mac`, when it is online, else GitHub's `macos-15`. The `mac` job
-picks, with the `RUNNERS_TOKEN` secret, a fine-grained token that can read
-this repository's Administration; without it every macOS job runs on GitHub.
-The release's macOS build picks the same way.
+The app is frozen until it moves to the Rune written in Blood: CI does not
+check it and releases do not have it, so run these after a change to it. CI's `macos` job, which checks the rest,
+runs on the owner's Mac, a self-hosted runner labelled `clanka-mac`, when it is
+online, else on GitHub's `macos-15`. The `mac` job picks, with the
+`RUNNERS_TOKEN` secret, a fine-grained token that can read this repository's
+Administration; without it every macOS job runs on GitHub. The release's macOS
+build picks the same way.
 `crates/app/bundle.sh target/release <dir>` makes `<dir>/Clanka.app` from a
-release build, as the release workflow does; `hermes/install.sh --source`
-installs one from the checkout.
+release build; `hermes/install.sh --source` installs one from the checkout.
 
 ## License
 
