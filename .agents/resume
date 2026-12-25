@@ -17,6 +17,7 @@ if [[ $rust_version =~ ^[0-9]+\.[0-9]+$ ]]; then
 fi
 bun_version=$(sed -n 's/.*"packageManager": "bun@\([^"]*\)".*/\1/p' package.json)
 
+command -v clang >/dev/null || missing "clang is missing"
 # `rustup run`, because a plain `cargo` would download a missing toolchain.
 rustup run "$rust_version" rustc --version >/dev/null 2>&1 || missing "Rust $rust_version is missing"
 # Not ~/.bun/bin/bun: setup keeps a Bun of this version that the orb already had.
