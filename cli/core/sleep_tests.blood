@@ -82,6 +82,25 @@ test "a night keeps one episode, and only what came up in it drifts" {
     }
 }
 
+test "what was said before midnight keeps its day" {
+    provide { std.sys.Host, Embedder.Keywords, Bed, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            // It starts at 13 minutes past midnight.
+            Hands.pass(23 * HOUR)
+            let s = c.open_session()?
+            let _ = exchange(c, "I bought a kayak today", "What colour?")?
+            Hands.pass(HOUR)
+            let _ = exchange(c, "Red. My sister Laura called today", "How is she?")?
+            Desk.put([round([EPISODE])])
+            let _ = c.sleep(s)?
+            let prompt = Desk.asked()[0].messages[0].content.clone()
+            assert prompt.starts_with("Tonight's conversation, on Thursday 16 November 2023, save the lines that start with an earlier day, which were said on that day:\n[Wednesday 15 November 2023] (user) I bought a kayak today\n[Wednesday 15 November 2023] (you) What colour?\n(user) Red.")
+        }?
+    }
+}
+
 test "a night with no episode waits for another pass, and nothing drifts twice in it" {
     provide { std.sys.Host, Embedder.Keywords, Bed, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>
