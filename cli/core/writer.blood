@@ -803,6 +803,8 @@ priv fn or_none(s: str) -> str { if clanka.core.text.is_blank(s) { "(none)" } el
 /// Whom a call says its memory is about: someone who spoke, or the user.
 priv fn Arguments.about(a: Arguments, spoken: Spoken) -> Option<str> fails { Error } {
     let who = a.text_if_any("about")? ?? return .None
+    // Small models send it empty for the user.
+    if clanka.core.text.is_blank(who) { return .None }
     let handle = if who.starts_with("@") { who.clone() } else { "@$who" }
     if spoken.said.any({ t => t.speaker == .Peer(handle.clone()) }) { return .Some(handle) }
     fail invalid("${std.json.encode(who)} is nobody's handle here; leave `about` out for the user")

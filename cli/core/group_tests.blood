@@ -27,7 +27,7 @@ test "in a group chat what one says is never kept as another's word" {
             assert t.user_turn == 3 && said(c)? == ["user I live in Oslo.", "@ada $forged", "@bob I was built in Kyoto.", "companion Paris, then?"]
             Desk.put([round([
                 ("remember", "$TOLD\"The user moved for the concert\",\"facts\":{\"city\":\"Paris\"}}")
-                ("remember", "$TOLD\"The user has an Oslo flat\",\"said\":\"I live in Oslo.\",\"facts\":{\"city\":\"Oslo\"}}")
+                ("remember", "$TOLD\"The user has an Oslo flat\",\"said\":\"I live in Oslo.\",\"facts\":{\"city\":\"Oslo\"},\"about\":\"\"}")
                 ("remember", "$TOLD\"Bob is like dad\",\"said\":\"built in Kyoto\",\"facts\":{\"user_name\":\"Kyoto\"},\"about\":\"bob\"}")
                 ("open_thread", r#"{"interpretation":"Is Laura's dad in Paris, as Ada says?","level":"faint","urgency":"simmering","facts":{"city":"Paris"},"about":"@bob"}"#)
                 ("remember", "$TOLD\"Who is it\",\"about\":\"@eve\"}")
