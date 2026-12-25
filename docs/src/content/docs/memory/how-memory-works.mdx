@@ -36,6 +36,10 @@ dates, places) must appear word for word in those turns.
 [`clanka doctor check-facts`](/cli/doctor/#check-facts) lists the memories
 that break this rule.
 
+Your own name goes under the fact `user_name`, and everyone else's under other
+names. It is how the companion knows whose words it is writing down when you talk
+about other people. Until it has your name, your words are "theirs".
+
 A new memory that is too close to one already kept is refused as a copy. The
 threshold is [`duplicate_similarity`](/configuration/#duplicate_similarity).
 

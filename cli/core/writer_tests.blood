@@ -404,7 +404,7 @@ test "the prompt names the user and shows what is closed and what still nags" {
             let c = begun(dir)?
             defer Companion.close(move c)
             let (said, replied) = exchange(c, "I'm Sam. Laura called back today.", "She did!")?
-            let _ = c.write(.Writer, fact("{\"name\":\"Sam\"}", "Told me their name", [said]))?
+            let _ = c.write(.Writer, fact("{\"user_name\":\"Sam\"}", "Told me their name", [said]))?
             let closed = c.write(.Writer, Draft { urgency: .Some(.Simmering), ..draft(.OpenThread, "Whether Laura calls back") })?
             c.resolve_thread(.Writer, closed)?
             // Two old hot threads, then eleven newer simmering ones; no vectors,
@@ -417,6 +417,25 @@ test "the prompt names the user and shows what is closed and what still nags" {
             assert prompt.contains("What Sam said (turn $said)") && prompt.contains("#$closed [open_thread, closed, normal")
             for shown in ["hot thread 1.", "hot thread 2.", "simmering thread 2.", "simmering thread 11."] { assert prompt.contains(shown) }
             assert !prompt.contains("simmering thread 1.")
+        }?
+    }
+}
+
+test "the words of the user are never put under someone else's name" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let (said, replied) = exchange(c, "I'm Sam, and Laura is my sister.", "Hello, Sam.")?
+            let _ = c.write(.Writer, fact("{\"name\":\"Laura\"}", "Laura is their sister", [said]))?
+            assert c.user_name()? is .None
+            let met = c.write(.Writer, fact("{\"user_name\":\"Sam\"}", "Told me their name", [said]))?
+            // What replaces the introduction may leave the name out.
+            let _ = c.supersede(.Sleep, met, fact("{}", "Came by for the first time", [said]))?
+            let _ = c.reflect(said, replied)?
+            assert Desk.asked()[0].messages[0].content.contains("What Sam said (turn $said)")
+            let _ = c.write(.Writer, fact("{\"user_name\":\"Samir\"}", "Goes by Samir now, after dad", [said]))?
+            assert c.user_name()? == .Some("Samir")
         }?
     }
 }

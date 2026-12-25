@@ -23,7 +23,7 @@ Diagnostics are on.
 Log: /home/you/.local/share/clanka/diagnostics.jsonl
 Sent nowhere: there is no [diagnostics.upload] in config.toml.
 214 events from 2026-12-23 to 2026-12-24, 3 failed, 1 companion.
-Builds: cli 0.16.3, host 0.16.3.
+Builds: cli 0.16.4, host 0.16.4.
 
 memory_pass.reflect: 41 (host 41)
   error          llm 1
@@ -63,7 +63,7 @@ The log stays on this machine, where only you can read it, unless you
 | `night`         | A night was slept on, or a dream woken from                                  | How long it took, and the `error` when it was not. That night waits for another try.                                                                                                                                      |
 | `dream_dropped` | A dream ended without waking                                                 | Whether it was `lost`: the program that was dreaming it had gone.                                                                                                                                                         |
 | `chore`         | [`clanka tidy`](/cli/tidy/) ran a chore                                      | Which one, whether it `failed`, and how much was `done`: memories, nights, lines or bytes given back.                                                                                                                     |
-| `command`       | A `clanka` command ended                                                     | Its name, how long it took, and `found` when it worked and found something wrong.                                                                                                                                         |
+| `command`       | A `clanka` command ended                                                     | Its name, how long it took, the `error`, and `found` when it worked and found something wrong.                                                                                                                            |
 | `request`       | A request of the clanka app failed                                           | Its method and the `error`.                                                                                                                                                                                               |
 
 Sizes are in estimated tokens, as in [`[memory]`](/configuration/#memory).
@@ -72,7 +72,11 @@ Some errors say more than their name:
 
 - `cut_off` is a reply that ran into the token limit. In a `memory_pass`,
   nothing of it was kept.
-- `timeout` is a model that didn't answer in time.
+- `timeout` is a model that didn't answer in time. On `diagnostics.send` it is
+  the endpoint.
+- `http_401`, or another status, is an endpoint that refused what
+  [`send`](#send) sent it. 401 is usually a [token](#token) it doesn't know.
+  `no_answer` is an endpoint that couldn't be reached.
 - `no_episode` and `no_mood` are a night or a dream the model went over
   without writing what one must leave.
 - `persona_unresolved` is a soul.md that changed since its memories were

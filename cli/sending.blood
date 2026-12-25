@@ -176,11 +176,11 @@ priv fn post(to: Upload, body: str, most_ms: u64) needs { http.Tls, http.HostLoo
     } catch { _ => fail clanka.failed("the upload token holds something a request can't carry") }
     let timeout = http.ClientTimeout { connect_ms: most_ms, headers_ms: most_ms, total_ms: most_ms, idle_ms: most_ms }
     // The person named this endpoint, so it may be on their own machine.
-    let s = try { http.HttpStream.open(request.with_timeout(timeout), http.StreamConfig { allow_http: true, allow_private_ips: true })? } catch { e => fail clanka.failed(e.describe()) }
+    let s = try { http.HttpStream.open(request.with_timeout(timeout), http.StreamConfig { allow_http: true, allow_private_ips: true })? } catch { e => fail clanka.Failed { message: e.describe(), kind: if e is .Request { kind: .Timeout { .. }, .. } { "timeout" } else { "no_answer" } } }
     defer http.HttpStream.close(move s)
     if s.is_ok() { return }
     let said = clanka.core.text.trim(std.text.from_utf8_lossy((s.next_chunk() ?? .None) ?? []))
-    fail clanka.failed("${to.url}: HTTP ${s.status()}: ${said[..said.floor_char_boundary(std.num.min(SAID, said.len()))]}")
+    fail clanka.Failed { message: "${to.url}: HTTP ${s.status()}: ${said[..said.floor_char_boundary(std.num.min(SAID, said.len()))]}", kind: "http_${s.status()}" }
 }
 
 /// `clanka diagnostics send`.

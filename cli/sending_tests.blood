@@ -2,10 +2,10 @@ namespace clanka.diagnostics
 
 priv bundle Wire = { std.sys.Host, std.tasks.PoolTasks }
 
-/// What a send came to, and the requests it took, against an endpoint on this
-/// machine that answers each with the next of `replies`: an empty one is a second
-/// of silence.
-priv struct Went { said: str, requests: Vec<str> }
+/// What a send came to, what the log calls it if it failed, and the requests it
+/// took, against an endpoint on this machine that answers each with the next of
+/// `replies`: an empty one is a second of silence.
+priv struct Went { said: str, kind: str, requests: Vec<str> }
 
 priv fn sent(file: str, token: str, replies: Vec<str>, within_ms: Option<u64>) -> Went needs { Wire } fails { std.sys.IoError } {
     let loopback = std.sys.Ipv4Addr.from_bits(0x7f000001)
@@ -15,12 +15,12 @@ priv fn sent(file: str, token: str, replies: Vec<str>, within_ms: Option<u64>) -
     let to = Upload { url: "http://127.0.0.1:$port/ingest", token: token.clone() }
     scope {
         let served = fork { clanka.llm.serve(listener, [if r.is_empty() { ["" for _ in 0u64..200] } else { [r.clone()] } for r in replies])? }
-        let said = try { "${send(file, to, within_ms)?}" } catch { e => e.message.replace("$port", "PORT") }
+        let (said, kind) = try { ("${send(file, to, within_ms)?}", "") } catch { e => (e.message.replace("$port", "PORT"), e.kind) }
         let told: Result<(), std.sys.IoError> = try { std.sys.Net.close(std.sys.Net.connect(std.sys.SocketAddr.v4(loopback, port), .None)?)? }
         let requests = match std.tasks.Task.join(move served) { .Ok(all) => all, .Err(e) => fail e }
         // Nobody listens any more when every reply was used.
         let _ = told
-        Went { said, requests }
+        Went { said, kind, requests }
     }
 }
 
@@ -70,7 +70,7 @@ test "what is refused goes again, and a log that started over is sent to its end
             put(file, numbered(1, 602))?
             // The first request went, so only the second goes again.
             let refused = sent(file, "s3cret", [yes(), clanka.llm.reply("401 Unauthorized", "", "unknown token\n")], .None)?
-            assert refused.said == "http://127.0.0.1:PORT/ingest: HTTP 401: unknown token" && waiting(file)? == 101
+            assert refused.said == "http://127.0.0.1:PORT/ingest: HTTP 401: unknown token" && refused.kind == "http_401" && waiting(file)? == 101
             let again = sent(file, "s3cret", [yes(), yes()], .None)?
             assert again.said == "101" && carried(again.requests[0]) == carried(refused.requests[1])
             // A redirect would hand the token on.
@@ -105,8 +105,11 @@ test "a send that ran out of time leaves the rest for the next" {
             // An endpoint that takes the request and never answers.
             let began = std.sys.Clock.now()
             let silent = sent(file, "", [""], .Some(300))?
-            assert silent.said.starts_with("POST http://127.0.0.1:PORT/ingest: timed out") && waiting(file)? == 2
+            assert silent.said.starts_with("POST http://127.0.0.1:PORT/ingest: timed out") && silent.kind == "timeout" && waiting(file)? == 2
             assert (std.sys.Clock.now() - began) / 1_000_000 >= 300
+            // Nobody listens there.
+            let nobody = try { "${send(file, Upload { url: "http://127.0.0.1:9/ingest" }, .None)?}" } catch { e => e.kind }
+            assert nobody == "no_answer" && waiting(file)? == 2
         }?
     }
 }
