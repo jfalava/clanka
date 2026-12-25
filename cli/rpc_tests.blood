@@ -67,6 +67,23 @@ test "each line is answered once, by the ID it had, and stdout holds nothing els
     }
 }
 
+test "what /ooc keeps next to a soul.md is no companion" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            settle_in(dir, "Honest.")?
+            clanka.core.Companion.close(begun(dir)?)
+            let soul = std.sys.Fs.read_text("$dir/config/souls/nova.md")?
+            // The backup sorts before nova.md, and has its ID.
+            for name in ["nova.2026-12-25T03-39-25", "nova.proposed"] { std.sys.Fs.write("$dir/config/souls/$name.md", std.bytes.of_str(soul.replace("Nova", "Old")))? }
+            // A name of the user's own stays a companion's.
+            for name in ["wren.v2", "wren.2026-12-25", "wren.2026-02-31T03-39-25"] { std.sys.Fs.write("$dir/config/souls/$name.md", std.bytes.of_str(soul.replace("Nova", "Wren").replace("8623", "8624")))? }
+            let listed = std.json.decode<Vec<clanka.wire.Listed>>(ask(dir, "list", "")?)?
+            assert [std.path.file_name(one.soul) ?? "" for one in listed] == ["nova.md", "wren.2026-02-31T03-39-25.md", "wren.2026-12-25.md", "wren.v2.md"]
+            assert ask(dir, "overview", "")?.contains("Nova")
+        }?
+    }
+}
+
 test "a plan changes nothing and is what is then done, unless something was written since" {
     provide { Machine } {
         std.test.with_temp_dir("clanka") { dir =>

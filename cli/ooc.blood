@@ -157,6 +157,22 @@ priv fn soul_path(c: clanka.core.Companion) -> str fails { clanka.Failed } { c.s
 /// A file next to soul.md, named after it: `nova.md` has `nova.proposed.md`.
 priv fn beside(soul: str, ending: str) -> str { "${soul.strip_suffix(".md") ?? soul.clone()}.$ending" }
 
+/// The time in a backup's name, which a colon has no place in.
+priv fn stamp(ms: i64) -> str { clanka.when.date_time(ms).replace(":", "-") }
+
+/// Whether a file is a proposal or a backup that `/ooc apply` put next to a
+/// soul.md, by its name: neither is a companion.
+pub fn is_beside(name: str) -> bool {
+    let parts = name.split(".")
+    if parts.len() < 3 || parts[parts.len() - 1] != "md" { return false }
+    let ending = parts[parts.len() - 2].clone()
+    if ending == "proposed" { return true }
+    let halves = ending.split("T")
+    if halves.len() != 2 { return false }
+    let at = try clanka.when.parse("${halves[0]}T${halves[1].replace("-", ":")}", 0)
+    if at is .Ok(ms) { stamp(ms) == ending } else { false }
+}
+
 priv fn read(path: str) -> str needs { std.sys.Fs } fails { clanka.Failed } {
     try { std.sys.Fs.read_text(path)? } catch {
         std.sys.IoError { kind, .. } => fail no("cannot read $path: ${kind.message()}")
@@ -286,7 +302,7 @@ priv fn into_soul(mut c: clanka.core.Companion, p: clanka.core.Proposal, args: V
     }
     if !warnings.is_empty() { fail no("${checked}Nothing was written.") }
 
-    let backup = beside(path, "${clanka.when.date_time(clanka.core.Now.ms()).replace(":", "-")}.md")
+    let backup = beside(path, "${stamp(clanka.core.Now.ms())}.md")
     clanka.done(try clanka.core.file.replace(backup, was))?
     clanka.done(try clanka.core.file.replace(path, text))?
     c.soul = soul.clone()

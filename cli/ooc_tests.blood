@@ -124,6 +124,7 @@ test "a trait goes into soul.md only when confirmed, that line alone, with a bac
             assert done.then == .Nothing && done.persona is .None && c.soul.traits.persistence == 0.7
             assert std.sys.Fs.read_text(path)? == before.replace("= 0.5  ", "= 0.7  ")
             let kept = others(dir)?
+            assert kept.all({ name => is_beside(name) }) && !is_beside("soul.md")
             assert kept.len() == 2 && kept[0].starts_with("soul.2023-11-14T") && std.sys.Fs.read_text("$dir/${kept[0]}")? == before
             assert c.proposals()?[0].applied && said(mut c, "apply $id soul 0.8 confirm").starts_with("no: ")
             assert c.writes(0)?.any({ w => w.action == "apply" && w.payload == "{\"backup\":\"${kept[0]}\",\"kind\":\"trait\",\"new\":\"0.7\",\"old\":\"0.5\",\"reason\":\"it let\\n+++ go\",\"settled\":\"continue\",\"trait\":\"persistence\"}" })
