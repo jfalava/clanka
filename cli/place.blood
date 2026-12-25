@@ -3,7 +3,7 @@ namespace clanka
 // Opening a companion for a command.
 
 /// What opening one takes besides the machine.
-pub bundle Memory = { clanka.core.Embedder, clanka.core.Now }
+pub bundle Memory = { clanka.core.Embedder, clanka.core.Now, clanka.keys.Keys }
 
 /// Whose companion it is, where, and what config.toml says of it.
 pub struct Place {
@@ -56,7 +56,7 @@ pub fn place(config: clanka.config.Config, soul: str, name: str, budget: Option<
 }
 
 /// One handle to the companion, which whoever opened it closes.
-pub fn Place.open(p: Place) -> clanka.core.Companion needs { clanka.core.Embedder, clanka.core.Now, std.sys.Fs, std.sys.Clock } fails { clanka.core.Error } {
+pub fn Place.open(p: Place) -> clanka.core.Companion needs { Memory, std.sys.Fs, std.sys.Clock } fails { clanka.core.Error } {
     let c = try { clanka.core.open_file(p.data, p.soul)? } catch {
         e => {
             let id = if (try clanka.core.soul.load(p.soul)) is .Ok(soul) { soul.traits.id.clone() } else { "" }

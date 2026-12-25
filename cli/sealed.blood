@@ -61,7 +61,12 @@ pub fn form(path: str) -> Form needs { std.sys.Fs } fails { std.sys.IoError } {
         while head.len() < PROLOGUE { if std.sys.Fs.read_at(file, head.len(), PROLOGUE - head.len(), mut head)? == 0 { break } }
     }
     if head.is_empty() { return .Empty }
-    if head.len() < PROLOGUE { return .Unknown }
+    if head.len() < PROLOGUE {
+        // What a crash left of a prologue: nothing came after it, and `begun`
+        // writes it again.
+        let n = std.num.min(head.len(), 16)
+        return if head.view_range(0, n).eq(std.bytes.of_str(MAGIC).view_of()[..n]) { .Empty } else { .Unknown }
+    }
     if head.view_range(0, 16).eq(std.bytes.of_str(PLAIN).view_of()) { return .Plain }
     if head.view_range(0, 16).eq(std.bytes.of_str(MAGIC).view_of()) { .Sealed } else { .Unknown }
 }
@@ -149,6 +154,53 @@ priv fn begun(path: str, key: Key, salt: [u8]) -> std.bytes.Bytes needs { std.sy
     let _ = std.sys.Fs.write_at(file, 0, head.view_of())?
     std.sys.Fs.sync(file, .Stable)?
     head
+}
+
+/// Writes the unencrypted database at `from`, one file with no log, to the new
+/// file `to` sealed. What it was made from is about to go, so every page is
+/// opened again and compared with that before this says it is done.
+///
+/// Neither copy goes through the layer: it takes any file but the vault's own
+/// for a sealed one.
+pub fn seal_copy(from: str, to: str, key: Key, random: [u8]) needs { std.sys.Fs } fails { Refused } {
+    let v = vault(to, key, random)?
+    try { copied(from, to, mut v, true)? } catch { e => fail Refused.Io(e) }
+}
+
+/// The other way: `from`, sealed and with no log, to the new file `to` in the
+/// clear.
+pub fn open_copy(from: str, to: str, key: Key, random: [u8]) needs { std.sys.Fs } fails { Refused } {
+    let v = vault(from, key, random)?
+    try { copied(from, to, mut v, false)? } catch { e => fail Refused.Io(e) }
+}
+
+/// `seals` says which of the two files is the vault's.
+priv fn copied(from: str, to: str, mut v: Vault, seals: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let source = std.sys.Fs.open(from, .Read)?
+    defer std.sys.close_quiet(move source)
+    let made = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(to), .ReadWriteCreate, 0o600)?
+    defer std.sys.close_quiet(move made)
+    let disk = std.sys.Fs.size(source)?
+    let size = if seals { disk } else { seen(.Main, disk) }
+    let at: u64 = 0
+    while at < size {
+        let len = std.num.min(PAGE, size - at)
+        let page = if seals { raw(source, at, len)? } else { opened(v, source, at, len)? }
+        if page.len() != len { fail std.sys.io(.Invalid, from) }
+        if seals { v.write(.Main, made, at, page.view_of())? } else { let _ = std.sys.Fs.write_at(made, at, page.view_of())? }
+        let back = if seals { opened(v, made, at, len)? } else { raw(made, at, len)? }
+        if !back.view_of().eq(page.view_of()) { fail std.sys.io(.Invalid, to) }
+        at += len
+    }
+    let end = std.sys.Fs.size(made)?
+    if (if seals { seen(.Main, end) } else { end }) != size { fail std.sys.io(.Invalid, to) }
+    std.sys.Fs.sync(made, .Stable)?
+}
+
+priv fn opened(v: Vault, fd: std.os.Fd, at: u64, len: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = std.bytes.Bytes.with_capacity(len)
+    let _ = v.read(.Main, fd, at, len, mut out)?
+    out
 }
 
 /// Where a unit is, in what bsqlite sees and on disk.

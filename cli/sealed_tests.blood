@@ -6,7 +6,24 @@ priv fn some(n: u64) -> Vec<u8> { [((i * 7919 + n * 31) % 251).to_u8() for i in 
 
 priv fn made(path: str, key: Key, n: u64) -> Vault needs { std.sys.Fs } fails { Refused } { vault(path, key, some(n)[..])? }
 
-priv fn db(path: str, n: u64) -> clanka.db.Db needs { std.sys.Fs } fails { Refused, clanka.db.Error } { clanka.db.open_sealed(path, 5000, made(path, KEY, n)?)? }
+priv fn db(path: str, n: u64) -> clanka.db.Db needs { std.sys.Fs } fails { Refused, clanka.db.Error } { clanka.db.open_sealed(path, 5000, KEY, some(n)[..])? }
+
+/// What bsqlite sees of `path`, a file of the database at `main`.
+fn unsealed(main: str, path: str, key: Key) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+    let v = try { made(main, key, 99)? } catch { _ => fail std.sys.io(.Invalid, main) }
+    let shared = std.sync.Shared.new_mutex(move v)
+    let read = provide { Fs.Sealed(move shared) } { try whole(path) }
+    match read { .Ok(bytes) => bytes, .Err(e) => fail e }
+}
+
+priv fn whole(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = std.bytes.Bytes.new()
+    let file = std.sys.Fs.open(path, .Read)?
+    defer std.sys.close_quiet(move file)
+    let size = std.sys.Fs.size(file)?
+    while out.len() < size { if std.sys.Fs.read_at(file, out.len(), size - out.len(), mut out)? == 0 { break } }
+    out
+}
 
 /// Whether `word` is anywhere in the file.
 priv fn shows(path: str, word: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -159,6 +176,19 @@ test "another key is refused, and a page that was changed or moved never reads" 
             let c = db(path, 1)?
             defer clanka.db.Db.close(move c)
             assert c.row("SELECT x FROM a", [])? is .Some(r) && r.text(0)? == "first"
+        }?
+    }
+}
+
+test "a copy is sealed and opened again to the byte" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let was: Vec<u8> = [((i * 31 + i / 4096) % 251).to_u8() for i in 0u64..3 * PAGE]
+            std.sys.Fs.write("$dir/a", was.clone())?
+            seal_copy("$dir/a", "$dir/b", KEY, some(1)[..])?
+            assert std.sys.Fs.stat("$dir/b")?.len == PROLOGUE + 3 * (PAGE + EXTRA)
+            open_copy("$dir/b", "$dir/c", KEY, some(2)[..])?
+            assert std.sys.Fs.read("$dir/c")? == was && std.sys.Fs.read("$dir/a")? == was
         }?
     }
 }

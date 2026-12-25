@@ -92,11 +92,11 @@ priv fn prune_but(data: str, id: str, keep: u64, spared: str) needs { std.sys.Fs
 /// Copies the companion's database as it is now, without opening the
 /// companion: its embedding model and its persona don't matter. Named by the
 /// time, or the next free millisecond. Prunes nothing.
-pub fn take(data: str, id: str, reason: Reason) -> Snapshot needs { clanka.core.Now, std.sys.Clock, std.sys.Fs } fails { clanka.core.Error } {
+pub fn take(data: str, id: str, reason: Reason) -> Snapshot needs { clanka.core.Now, clanka.keys.Keys, std.sys.Clock, std.sys.Fs } fails { clanka.core.Error } {
     let from = std.path.join(data, "$id.db")
     if !(std.sys.Fs.exists(from) ?? true) { fail clanka.core.Error.Invalid("$from has no database to copy yet: it was never opened") }
     let new = free(data, id, clanka.core.Now.ms(), reason)?
-    copy(from, new.path)?
+    copy(from, new.path, id)?
     sized(new)?
 }
 
@@ -124,7 +124,7 @@ priv fn sized(s: Snapshot) -> Snapshot needs { std.sys.Fs } fails { clanka.core.
 ///
 /// One older than the newest `keep` stays all the same, until the next one is
 /// taken: whoever asked is told that it was kept.
-pub fn adopt(data: str, id: str, file: str, keep: u64) -> Option<Snapshot> needs { std.sys.Clock, std.sys.Fs } fails { clanka.core.Error } {
+pub fn adopt(data: str, id: str, file: str, keep: u64) -> Option<Snapshot> needs { clanka.keys.Keys, std.sys.Clock, std.sys.Fs } fails { clanka.core.Error } {
     if keep == 0 { return .None }
     let written = try { std.sys.Fs.stat(file)?.modified.ns / 1_000_000 } catch { e => fail clanka.core.Error.Io { path: file.clone(), why: e.kind.message() } }
     let new = free(data, id, written, .Export)?
@@ -145,23 +145,56 @@ pub fn adopt(data: str, id: str, file: str, keep: u64) -> Option<Snapshot> needs
 
 /// Copies `file` to `part`, one file of this version's schema, unless it is
 /// another companion's.
-priv fn checked(file: str, part: str, id: str) needs { std.sys.Clock, std.sys.Fs } fails { clanka.core.Error } {
+priv fn checked(file: str, part: str, id: str) needs { clanka.keys.Keys, std.sys.Clock, std.sys.Fs } fails { clanka.core.Error } {
     try {
         clanka.db.private_copy(file, part)?
         // What whoever opened the export wrote there may still be in its log.
         if std.sys.Fs.exists("$file-wal") ?? false { clanka.db.private_copy("$file-wal", "$part-wal")? }
     } catch { e => fail clanka.core.Error.Sqlite(e) }
-    let db = try { clanka.store.open(part)? } catch { e => fail clanka.core.Error.Store(e) }
+    let db = try { clanka.store.open(part, id)? } catch { e => fail clanka.core.Error.Store(e) }
     defer clanka.db.Db.close(move db)
     let stored = clanka.core.meta(db, "companion_id")? ?? "none"
     if stored != id { fail clanka.core.Error.CompanionMismatch { stored, soul: id.clone() } }
     try { db.exec("PRAGMA journal_mode = DELETE")? } catch { e => fail clanka.core.Error.Sqlite(e) }
 }
 
-/// Copies the database at `from`, made when it is not there, to the new file
-/// `to`.
-pub fn copy(from: str, to: str) needs { std.sys.Clock, std.sys.Fs } fails { clanka.core.Error } {
-    let db = try { clanka.store.open(from)? } catch { e => fail clanka.core.Error.Store(e) }
+/// Copies the database of the companion `id` at `from`, made when it is not
+/// there, to the new file `to`, sealed as it is.
+priv fn copy(from: str, to: str, id: str) -> Option<clanka.sealed.Key> needs { clanka.keys.Keys, std.sys.Clock, std.sys.Fs } fails { clanka.core.Error } {
+    let db = try { clanka.store.open(from, id)? } catch { e => fail clanka.core.Error.Store(e) }
     defer clanka.db.Db.close(move db)
-    try { db.copy_to(from, to)? } catch { e => fail clanka.core.Error.Sqlite(e) }
+    let random = try { clanka.store.random()? } catch { e => fail clanka.core.Error.Store(e) }
+    try { db.copy_to(from, to, random[..])? } catch { e => fail clanka.core.Error.Sqlite(e) }
+    db.key()
+}
+
+/// `copy`, in the clear: for another machine, which has no key to it.
+pub fn copy_clear(from: str, to: str, id: str) needs { clanka.keys.Keys, std.sys.Clock, std.sys.Fs } fails { clanka.core.Error } {
+    let part = "$to.part"
+    let key = copy(from, part, id)?
+    defer clanka.db.remove(part)
+    try {
+        if key is .Some(k) {
+            let random = clanka.store.random()?
+            clanka.sealed.open_copy(part, to, k, random[..])?
+        } else {
+            std.sys.Fs.rename(part, to)?
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => fail clanka.core.Error.Io { path: to.clone(), why: kind.message() }
+        clanka.sealed.Refused.Io(e) => fail clanka.core.Error.Io { path: to.clone(), why: e.kind.message() }
+        clanka.sealed.Refused.WrongKey => fail clanka.core.Error.Store(clanka.store.Error.WrongKey { path: part.clone() })
+        e => fail clanka.core.Error.Store(e)
+    }
+}
+
+/// Seals the companion's snapshots that are in the clear, such as those from
+/// before clanka did. One that is damaged or can't be reached stays as it is:
+/// a copy nobody asked for now must not keep the companion from opening.
+pub fn seal(data: str, id: str) needs { clanka.keys.Keys, std.sys.Fs } fails { clanka.core.Error } {
+    let all = try { list(data, id)? } catch { _ => return }
+    for s in all {
+        let sealed = try clanka.store.sealed_now(s.path, id)
+        if sealed is .Err(e) { if e is .Key(_) { fail clanka.core.Error.Store(e) } }
+    }
 }

@@ -1,7 +1,7 @@
 namespace clanka.store
 
-// Opening a companion's database: WAL for several processes, and the schema's
-// steps, counted in `PRAGMA user_version`.
+// Opening a companion's database: sealed with its key, WAL for several
+// processes, and the schema's steps, counted in `PRAGMA user_version`.
 
 /// How long a write waits for another process holding the lock.
 const BUSY_MS: u64 = 5000
@@ -10,6 +10,12 @@ pub enum Error {
     NotADatabase { path: str }
     SchemaTooNew { path: str, found: i64, supported: i64 }
     NoWal { path: str, mode: str }
+    /// It is sealed, and its key is not where clanka keeps them.
+    NoKey { path: str, id: str }
+    WrongKey { path: str }
+    /// Looking for a key, or keeping one, failed.
+    Key(str)
+    Io { path: str, why: str }
     Sqlite(clanka.db.Error)
 }
 
@@ -18,20 +24,122 @@ pub fn Error.message(e: Error) -> str {
         .NotADatabase { path } => "$path is not a companion database this version reads: it may be an encrypted one, which clanka made up to 0.15 and only those versions open"
         .SchemaTooNew { path, found, supported } => "database $path has schema version $found, newer than this build supports ($supported)"
         .NoWal { path, mode } => "$path is in journal mode $mode; WAL is required so several processes can share it"
+        .NoKey { path, id } => "$path is encrypted, and there is no key for $id where `[keys]` in config.toml says they are kept. Put its key back, or `clanka import` an export; without either its memories can't be read"
+        .WrongKey { path } => "$path was encrypted with another key than the one kept for this companion"
+        .Key(why) => why.clone()
+        .Io { path, why } => "cannot read $path: $why"
         .Sqlite(why) => "database error: ${why.message}"
     }
 }
 
-/// The database at `path`, made when it is not there, with its schema brought
-/// up to date.
-pub fn open(path: str) -> clanka.db.Db needs { std.sys.Fs, std.sys.Clock } fails { Error } {
-    make_private(path)
+/// The database of the companion `id` at `path`, made when it is not there,
+/// with its schema brought up to date. A new one is sealed with the
+/// companion's key, and one in the clear is sealed first when nobody else has
+/// it open.
+pub fn open(path: str, id: str) -> clanka.db.Db needs { clanka.keys.Keys, std.sys.Fs, std.sys.Clock } fails { Error } {
+    if form(path)? == .Sealed { return waited(path, .Some(kept(path, id)?))? }
+    // One process at a time from here: whoever waited for another to make or
+    // seal the file finds it sealed. The lock goes with this handle.
+    let dir = try {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+        std.sys.Fs.open(std.path.parent(path) ?? ".", .Read)?
+    } catch { e => fail unread(path, e) }
+    defer std.sys.close_quiet(move dir)
+    try { std.sys.Fs.lock(dir, .Exclusive)? } catch { e => fail unread(path, e) }
+    match form(path)? {
+        .Sealed => waited(path, .Some(kept(path, id)?))?
+        .Unknown => fail Error.NotADatabase { path: path.clone() }
+        .Empty => {
+            let key = try { clanka.keys.wanted(id)? } catch { e => fail Error.Key(e.message) }
+            make_private(path)
+            waited(path, .Some(key))?
+        }
+        .Plain => if sealed_now(path, id)? { waited(path, .Some(kept(path, id)?))? } else { waited(path, .None)? }
+    }
+}
+
+priv fn unread(path: str, e: std.sys.IoError) -> Error { .Io { path: path.clone(), why: e.kind.message() } }
+
+priv fn form(path: str) -> clanka.sealed.Form needs { std.sys.Fs } fails { Error } {
+    try { clanka.sealed.form(path)? } catch { e => fail unread(path, e) }
+}
+
+/// The key of a file that is sealed. There is no making one.
+priv fn kept(path: str, id: str) -> clanka.sealed.Key needs { clanka.keys.Keys } fails { Error } {
+    let found = try { clanka.keys.Keys.find(id)? } catch { e => fail Error.Key(e.message) }
+    found ?? fail Error.NoKey { path: path.clone(), id: id.clone() }
+}
+
+fn random() -> Vec<u8> needs { clanka.keys.Keys } fails { Error } {
+    try { clanka.keys.Keys.random(48)? } catch { e => fail Error.Key(e.message) }
+}
+
+/// Seals the database at `path` if it is in the clear and nobody has it open,
+/// and says whether it is sealed now. It is replaced whole: a crash leaves
+/// one or the other.
+///
+/// SQLite lets a database out of WAL only for the one handle there is, and
+/// that folds its log in. The lock after it turns away whoever opens the file
+/// until another is in its place, so nobody writes to the one that goes.
+pub fn sealed_now(path: str, id: str) -> bool needs { clanka.keys.Keys, std.sys.Fs } fails { Error } {
+    if form(path)? != .Plain { return form(path)? == .Sealed }
+    let part = "$path.sealing"
+    try { rolled_back(path)? } catch { e => if e.kind == .Busy { return false } else { fail refused(path, e) } }
+    let db = try { clanka.db.open(path, 0)? } catch { e => if e.kind == .Busy { return false } else { fail refused(path, e) } }
+    defer clanka.db.Db.close(move db)
+    try {
+        db.exec("PRAGMA journal_mode = DELETE")?
+        db.exec("BEGIN EXCLUSIVE")?
+    } catch { e => if e.kind == .Busy { return false } else { fail refused(path, e) } }
+    defer db.settle()
+    // The key first, on disk: without it the sealed file is lost.
+    let key = try { clanka.keys.wanted(id)? } catch { e => fail Error.Key(e.message) }
+    let drawn = random()?
+    // Left by a crash.
+    clanka.db.remove(part)
+    try {
+        clanka.sealed.seal_copy(path, part, key, drawn[..])?
+        std.sys.Fs.rename(part, path)?
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.parent(path) ?? "."))?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            clanka.db.remove(part)
+            fail Error.Io { path: path.clone(), why: kind.message() }
+        }
+        clanka.sealed.Refused.Io(e) => {
+            clanka.db.remove(part)
+            fail unread(path, e)
+        }
+        clanka.sealed.Refused.WrongKey => fail Error.WrongKey { path: part }
+    }
+    true
+}
+
+/// Rolls back the journal that a crash in `sealed_now` left beside the file.
+/// bsqlite does it at the first page written, so one is, for nothing. Asked to
+/// leave WAL first, it takes the file for a corrupt one, and the handle that
+/// rolled back can't be the one to ask.
+priv fn rolled_back(path: str) needs { std.sys.Fs } fails { clanka.db.Error } {
+    if !(std.sys.Fs.exists("$path-journal") ?? false) { return }
+    let db = clanka.db.open(path, 0)?
+    defer clanka.db.Db.close(move db)
+    db.begin()?
+    defer db.settle()
+    db.exec("CREATE TABLE rolled_back (x)")?
+    db.exec("DROP TABLE rolled_back")?
+    db.commit()?
+}
+
+priv fn refused(path: str, e: clanka.db.Error) -> Error { if e.kind == .NotADatabase { .NotADatabase { path: path.clone() } } else { .Sqlite(e.clone()) } }
+
+/// Opens the file, which is sealed when there is a key.
+priv fn waited(path: str, key: Option<clanka.sealed.Key>) -> clanka.db.Db needs { clanka.keys.Keys, std.sys.Fs, std.sys.Clock } fails { Error } {
     let until = std.sys.Clock.now() + BUSY_MS * 1_000_000
     // A file not yet in WAL belongs to one connection alone, and bsqlite
     // answers Busy at once to every other. WAL lasts, so only the first opens
     // of a file ever come round again here.
     loop {
-        return try { opened(path)? } catch {
+        return try { opened(path, key)? } catch {
             e => {
                 let busy = if e is .Sqlite(why) { why.kind == .Busy } else { false }
                 if !busy || std.sys.Clock.now() >= until { fail e }
@@ -43,7 +151,7 @@ pub fn open(path: str) -> clanka.db.Db needs { std.sys.Fs, std.sys.Clock } fails
 }
 
 /// Makes a new database's file, and the log beside it, ones only their owner
-/// can read, since they hold a transcript in the clear.
+/// can read.
 priv fn make_private(path: str) needs { std.sys.Fs } {
     for name in [path.clone(), "$path-wal"] {
         // One that is there already stays as it is, and one that can't be made
@@ -52,9 +160,16 @@ priv fn make_private(path: str) needs { std.sys.Fs } {
     }
 }
 
-priv fn opened(path: str) -> clanka.db.Db needs { std.sys.Fs, std.sys.Clock } fails { Error } {
-    let db = try { clanka.db.open(path, BUSY_MS)? } catch {
-        e => if e.kind == .NotADatabase { fail Error.NotADatabase { path: path.clone() } } else { fail Error.Sqlite(e) }
+priv fn opened(path: str, key: Option<clanka.sealed.Key>) -> clanka.db.Db needs { clanka.keys.Keys, std.sys.Fs, std.sys.Clock } fails { Error } {
+    let db = if key is .Some(k) {
+        let drawn = random()?
+        try { clanka.db.open_sealed(path, BUSY_MS, k, drawn[..])? } catch {
+            clanka.db.Error { kind, message } => fail refused(path, clanka.db.Error { kind, message })
+            clanka.sealed.Refused.WrongKey => fail Error.WrongKey { path: path.clone() }
+            clanka.sealed.Refused.Io(e) => fail unread(path, e)
+        }
+    } else {
+        try { clanka.db.open(path, BUSY_MS)? } catch { e => fail refused(path, e) }
     }
     try { prepare(db, path)? } catch {
         e => {

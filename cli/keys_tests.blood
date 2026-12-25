@@ -5,6 +5,19 @@ const ECHO: str = "00000000-0000-0000-0000-000000000002"
 const ONE: clanka.sealed.Key = clanka.sealed.Key { bytes: [1; 32] }
 const TWO: clanka.sealed.Key = clanka.sealed.Key { bytes: [2; 32] }
 
+/// Keys for tests of what is not about them: each companion has one.
+layer Keys.Same: Keys needs { std.sys.Random } {
+    fn random(n: u64) -> Vec<u8> fails { Error } { drawn(n)? }
+    fn find(id: str) -> Option<clanka.sealed.Key> fails { Error } { .Some(same(id)) }
+    fn keep(id: str, key: clanka.sealed.Key) -> clanka.sealed.Key fails { Error } { same(id) }
+}
+
+fn same(id: str) -> clanka.sealed.Key {
+    let bytes: [u8; 32] = [0; 32]
+    for i in 0u64..32 { if i < id.len() { bytes[i] = id.byte(i) } }
+    clanka.sealed.Key { bytes }
+}
+
 priv fn found(id: str) -> str needs { Keys } { try { if Keys.find(id)? is .Some(k) { hex(k) } else { "none" } } catch { e => e.message } }
 
 /// What either store has to do.

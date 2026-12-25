@@ -4,7 +4,7 @@ namespace clanka.core
 /// code under test, as are the magnitudes the tests expect of it.
 layer Seeds.Same: Seeds { fn next() -> u64 fails { Error } { 42 } }
 
-bundle Bed = { Hands.Turned, Now.Turned, Desk.Kept, Seeds.Same }
+bundle Bed = { Hands.Turned, Now.Turned, Desk.Kept, Seeds.Same, clanka.keys.Keys.Same }
 
 const EPISODE: (str, str) = ("write_episode", r#"{"interpretation":"The concert talk made me laugh"}"#)
 priv fn drift(id: i64, words: str) -> (str, str) { ("drift", "{\"memory_id\":$id,\"interpretation\":${std.json.encode(words)}}") }

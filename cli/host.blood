@@ -150,7 +150,7 @@ priv struct Exchange { user: i64, companion: i64 }
 priv struct Reflected { ok: u64, refused: Vec<str>, left_out: Vec<str>, caught_up: u64 }
 
 /// What a turn needs besides the companion.
-bundle Chatting = { Host, clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process }
+bundle Chatting = { Host, clanka.core.Embedder, clanka.core.Now, clanka.keys.Keys, clanka.core.Seeds, std.sys.Fs, std.sys.Process }
 
 /// The tools the host's model is offered, which the engine has the words of.
 pub fn tools() -> str {

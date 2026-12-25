@@ -132,7 +132,7 @@ enum Job {
 
 /// Talks until the person leaves, the companion sleeps or something fails, and
 /// waits for what is still being written.
-pub fn converse(place: clanka.Place) -> Ended needs { Voice, Screen, clanka.core.Llm, clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { clanka.core.Error } {
+pub fn converse(place: clanka.Place) -> Ended needs { Voice, Screen, clanka.core.Llm, clanka.Memory, clanka.core.Seeds, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { clanka.core.Error } {
     let c = place.open()?
     defer clanka.core.Companion.close(move c)
     c.talkable()?
@@ -331,7 +331,7 @@ priv fn speak(request: clanka.core.Request, name: str) -> clanka.core.Response n
 
 /// Does what the chat leaves behind it, one job at a time, until the chat is
 /// over. Returns how the last sleep went, if it ended the chat.
-fn write(jobs: std.sync.Channel<Job>, place: clanka.Place) -> Ended needs { Screen, clanka.core.Llm, clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+fn write(jobs: std.sync.Channel<Job>, place: clanka.Place) -> Ended needs { Screen, clanka.core.Llm, clanka.Memory, clanka.core.Seeds, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     // Reads the embedding model while the first message is typed.
     let _ = try clanka.core.Embedder.embed(place.name)
     let ended = Ended.Left
@@ -374,7 +374,7 @@ priv fn rest(jobs: std.sync.Channel<Job>) needs { Screen } { if jobs.len() == 0 
 
 /// Sleeps on every night and wakes from every dream that ended, and says what
 /// each left.
-priv fn settle(mut c: clanka.core.Companion, name: str) -> Ended needs { Screen, clanka.core.Llm, clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Process } {
+priv fn settle(mut c: clanka.core.Companion, name: str) -> Ended needs { Screen, clanka.core.Llm, clanka.Memory, clanka.core.Seeds, std.sys.Fs, std.sys.Process } {
     let done = try { c.consolidate()? } catch {
         e => {
             let why = "$name couldn't settle the night: ${e.message()}. It is tried again next time."

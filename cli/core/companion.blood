@@ -83,14 +83,16 @@ pub const DUPLICATE_SIMILARITY: f64 = 0.92
 pub const SESSION_TOKENS: u64 = 64_000
 pub const MEMORY_TOKENS: u64 = 16_000
 
-pub fn open(data: str, soul: clanka.core.soul.Soul) -> Companion needs { Embedder, Now, std.sys.Fs, std.sys.Clock } fails { Error } { open_with(data, soul, true)? }
+pub fn open(data: str, soul: clanka.core.soul.Soul) -> Companion needs { Embedder, Now, clanka.keys.Keys, std.sys.Fs, std.sys.Clock } fails { Error } { open_with(data, soul, true)? }
 
 /// Opens it whatever model its vectors came from, to rebuild them.
-fn open_any(data: str, soul: clanka.core.soul.Soul) -> Companion needs { Embedder, Now, std.sys.Fs, std.sys.Clock } fails { Error } { open_with(data, soul, false)? }
+fn open_any(data: str, soul: clanka.core.soul.Soul) -> Companion needs { Embedder, Now, clanka.keys.Keys, std.sys.Fs, std.sys.Clock } fails { Error } { open_with(data, soul, false)? }
 
-priv fn open_with(data: str, soul: clanka.core.soul.Soul, searchable: bool) -> Companion needs { Embedder, Now, std.sys.Fs, std.sys.Clock } fails { Error } {
+priv fn open_with(data: str, soul: clanka.core.soul.Soul, searchable: bool) -> Companion needs { Embedder, Now, clanka.keys.Keys, std.sys.Fs, std.sys.Clock } fails { Error } {
     let path = std.path.join(data, "${soul.traits.id}.db")
-    let db = try { clanka.store.open(path)? } catch { e => fail Error.Store(e) }
+    // Before the database: until it is sealed too, this comes round again.
+    clanka.core.snapshot.seal(data, soul.traits.id)?
+    let db = try { clanka.store.open(path, soul.traits.id)? } catch { e => fail Error.Store(e) }
     let persona = try { settle(db, soul, searchable)? } catch {
         e => {
             clanka.db.Db.close(move db)
@@ -101,7 +103,7 @@ priv fn open_with(data: str, soul: clanka.core.soul.Soul, searchable: bool) -> C
 }
 
 /// The companion of the soul.md at `soul_path`, for a handle that stays open.
-pub fn open_file(data: str, soul_path: str) -> Companion needs { Embedder, Now, std.sys.Fs, std.sys.Clock } fails { Error } {
+pub fn open_file(data: str, soul_path: str) -> Companion needs { Embedder, Now, clanka.keys.Keys, std.sys.Fs, std.sys.Clock } fails { Error } {
     let c = open(data, clanka.core.soul.load(soul_path)?)?
     c.soul_path = .Some(soul_path.clone())
     c.file = file_at(c.path)

@@ -63,7 +63,7 @@ priv fn wakes(text: str, because: str) -> clanka.core.Response {
     clanka.core.Response { text: text.clone(), calls: [clanka.core.Call { id: "w", name: "wake_up", arguments: "{\"because\":${std.json.encode(because)}}" }] }
 }
 
-priv bundle Bench = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, std.tasks.PoolTasks, clanka.core.Embedder.Keywords, clanka.core.Now.Ticks, clanka.core.Seeds.Live }
+priv bundle Bench = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, std.tasks.PoolTasks, clanka.core.Embedder.Keywords, clanka.core.Now.Ticks, clanka.core.Seeds.Live, clanka.keys.Keys.Same }
 
 priv fn nova(dir: str) -> clanka.Place needs { std.sys.Fs } fails { std.sys.IoError } {
     let soul = std.path.join(dir, "soul.md")
@@ -76,7 +76,7 @@ priv fn plain() -> clanka.term.Term {
     clanka.term.Term { out: paint, err: paint, setting: "ascii", reports: false }
 }
 
-priv fn conversation(place: clanka.Place) -> Vec<str> needs { clanka.core.Embedder, clanka.core.Now, std.sys.Fs, std.sys.Clock } fails { clanka.core.Error } {
+priv fn conversation(place: clanka.Place) -> Vec<str> needs { clanka.core.Embedder, clanka.core.Now, std.sys.Fs, std.sys.Clock, clanka.keys.Keys } fails { clanka.core.Error } {
     let c = place.open()?
     defer clanka.core.Companion.close(move c)
     [t.content.clone() for t in c.assemble("x", 4000, clanka.core.Ranking {})?.turns]

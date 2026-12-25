@@ -91,6 +91,10 @@ pub fn Error.kind(e: Error) -> str {
             .NotADatabase { .. } => "not_a_database"
             .SchemaTooNew { .. } => "schema_too_new"
             .NoWal { .. } => "no_wal"
+            .NoKey { .. } => "no_key"
+            .WrongKey { .. } => "wrong_key"
+            .Key(_) => "key"
+            .Io { .. } => "io"
             .Sqlite(held) => sqlite(held)
         }
         .Sqlite(why) => sqlite(why)

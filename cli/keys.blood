@@ -13,6 +13,20 @@ pub shareable service Keys {
     /// Keeps `key` unless the companion has one, and says which it has now.
     /// One that is there is never replaced.
     fn keep(id: str, key: clanka.sealed.Key) -> clanka.sealed.Key fails { Error }
+    /// Random bytes, for a new key and for what sealing takes.
+    fn random(n: u64) -> Vec<u8> fails { Error }
+}
+
+/// The companion's key, made when it has none: only for a database that is
+/// not sealed yet.
+pub fn wanted(id: str) -> clanka.sealed.Key needs { Keys } fails { Error } {
+    if Keys.find(id)? is .Some(key) { return key }
+    let new = clanka.sealed.key(Keys.random(32)?[..]) ?? fail Error { message: "no random bytes to make a key of" }
+    Keys.keep(id, new)?
+}
+
+priv fn drawn(n: u64) -> Vec<u8> needs { std.sys.Random } fails { Error } {
+    try { std.sys.Random.bytes(n)? } catch { _ => fail Error { message: "the system gives no random bytes" } }
 }
 
 /// The keychain's own program. An item that clanka stored itself would ask
@@ -26,26 +40,46 @@ const MISSING: u8 = 44
 /// How long the keychain may take: it can stop to ask for a password.
 const PATIENCE_NS: u64 = 60_000_000_000
 
-pub layer Keys.Keychain(program: str): Keys needs { std.sys.Process } {
+pub layer Keys.Keychain(program: str): Keys needs { std.sys.Process, std.sys.Random } {
+    fn random(n: u64) -> Vec<u8> fails { Error } { drawn(n)? }
     fn find(id: str) -> Option<clanka.sealed.Key> fails { Error } { looked_up(program, id)? }
     fn keep(id: str, key: clanka.sealed.Key) -> clanka.sealed.Key fails { Error } {
-        checked(id)?
-        if looked_up(program, id)? is .Some(had) { return had }
-        let said = added(program, "add-generic-password -s $SERVICE -a $id -w ${hex(key)}\n")?
-        // Read back, whatever it said: another process may have been first,
-        // and `security -i` need not end with its command's status.
-        looked_up(program, id)? ?? fail Error { message: "the keychain did not keep the key of $id: $said" }
+        stored(program, id, key)?
     }
 }
 
+/// What `[keys] store` names.
+@derive(Copy, Eq)
+pub enum Store { Unset, Keychain, File }
+
+/// The store config.toml names; `dir` is where the files are.
+pub layer Keys.In(store: Store, dir: str): Keys needs { std.sys.Fs, std.sys.Process, std.sys.Random } {
+    fn random(n: u64) -> Vec<u8> fails { Error } { drawn(n)? }
+    fn find(id: str) -> Option<clanka.sealed.Key> fails { Error } { if store == .Keychain { looked_up(SECURITY, id)? } else { read(dir, id)? } }
+    fn keep(id: str, key: clanka.sealed.Key) -> clanka.sealed.Key fails { Error } { if store == .Keychain { stored(SECURITY, id, key)? } else { filed(dir, id, key)? } }
+}
+
 /// The directory `dir` with a file for each, `<id>.key`.
-pub layer Keys.Files(dir: str): Keys needs { std.sys.Fs } {
+pub layer Keys.Files(dir: str): Keys needs { std.sys.Fs, std.sys.Random } {
+    fn random(n: u64) -> Vec<u8> fails { Error } { drawn(n)? }
     fn find(id: str) -> Option<clanka.sealed.Key> fails { Error } { read(dir, id)? }
     fn keep(id: str, key: clanka.sealed.Key) -> clanka.sealed.Key fails { Error } {
-        if read(dir, id)? is .Some(had) { return had }
-        write(dir, id, key)?
-        read(dir, id)? ?? fail Error { message: "$dir did not keep the key of $id" }
+        filed(dir, id, key)?
     }
+}
+
+priv fn stored(program: str, id: str, key: clanka.sealed.Key) -> clanka.sealed.Key needs { std.sys.Process } fails { Error } {
+    if looked_up(program, id)? is .Some(had) { return had }
+    let said = added(program, "add-generic-password -s $SERVICE -a $id -w ${hex(key)}\n")?
+    // Read back, whatever it said: another process may have been first, and
+    // `security -i` need not end with its command's status.
+    looked_up(program, id)? ?? fail Error { message: "the keychain did not keep the key of $id: $said" }
+}
+
+priv fn filed(dir: str, id: str, key: clanka.sealed.Key) -> clanka.sealed.Key needs { std.sys.Fs } fails { Error } {
+    if read(dir, id)? is .Some(had) { return had }
+    write(dir, id, key)?
+    read(dir, id)? ?? fail Error { message: "$dir did not keep the key of $id" }
 }
 
 fn hex(key: clanka.sealed.Key) -> str {

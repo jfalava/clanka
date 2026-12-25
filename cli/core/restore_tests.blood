@@ -3,12 +3,12 @@ namespace clanka.core
 priv fn count(db: clanka.db.Db, table: str) -> i64 needs { std.sys.Fs } fails { Error } { if row(db, "SELECT count(*) FROM $table", [])? is .Some(r) { int(r, 0)? } else { -1 } }
 
 /// Why this is refused, or nothing.
-priv fn restoring(dir: str, name: str, keep: u64) -> str needs { Embedder, Now, std.sys.Fs, std.sys.Clock } fails { Error } {
+priv fn restoring(dir: str, name: str, keep: u64) -> str needs { Embedder, Now, std.sys.Fs, std.sys.Clock, clanka.keys.Keys } fails { Error } {
     let c = begun(dir)?
     try { let _ = Companion.restore(move c, name, keep)?; "" } catch { e => e.message() }
 }
 
-priv fn taken(dir: str, reason: clanka.core.snapshot.Reason) -> clanka.core.snapshot.Snapshot needs { Now, std.sys.Fs, std.sys.Clock } fails { Error } { clanka.core.snapshot.take(dir, NOVA, reason)? }
+priv fn taken(dir: str, reason: clanka.core.snapshot.Reason) -> clanka.core.snapshot.Snapshot needs { Now, std.sys.Fs, std.sys.Clock, clanka.keys.Keys } fails { Error } { clanka.core.snapshot.take(dir, NOVA, reason)? }
 
 priv fn names(dir: str) -> Vec<str> needs { std.sys.Fs } fails { Error } { [s.name.clone() for s in clanka.core.snapshot.list(dir, NOVA)?] }
 
@@ -34,7 +34,7 @@ test "a restore goes back whole, and the present is kept to undo it" {
             defer Companion.close(move now)
             assert count(now.db, "turns")? == 1 && count(now.db, "memories")? == 0 && now.is_frozen()?
             assert row(now.db, "SELECT payload FROM write_log WHERE action = 'restore'", [])? is .Some(r) && text(r, 0)? == "{\"snapshot\":\"${snap.name}\"}"
-            let kept = clanka.db.open(done.kept.path, 0)?
+            let kept = try { clanka.store.open(done.kept.path, NOVA)? } catch { e => fail Error.Store(e) }
             defer clanka.db.Db.close(move kept)
             assert count(kept, "turns")? == 2 && count(kept, "memories")? == 1
         }?
@@ -43,7 +43,7 @@ test "a restore goes back whole, and the present is kept to undo it" {
 
 /// The companion opened again after a restore, with something said in it,
 /// while `old` still has the replaced file open.
-priv fn replaced(dir: str, old: Companion) -> Companion needs { Embedder, Now, std.sys.Fs, std.sys.Clock } fails { Error } {
+priv fn replaced(dir: str, old: Companion) -> Companion needs { Embedder, Now, std.sys.Fs, std.sys.Clock, clanka.keys.Keys } fails { Error } {
     let snap = taken(dir, .Manual)?
     let _ = old.record_turn(old.open_session()?, .User, "before")?
     old.set_frozen(true)?
@@ -102,7 +102,7 @@ test "a restore that is refused changes nothing" {
             for (sql, why) in [("PRAGMA user_version = 999", "newer than this build supports"), ("UPDATE meta SET value = 'x' WHERE key = 'companion_id'", "belongs to companion x")] {
                 std.sys.Fs.write(good.path, bytes.clone())?
                 {
-                    let db = clanka.db.open(good.path, 0)?
+                    let db = try { clanka.store.open(good.path, NOVA)? } catch { e => fail Error.Store(e) }
                     defer clanka.db.Db.close(move db)
                     db.exec(sql)?
                 }
@@ -148,7 +148,7 @@ layer Now.Stopped: Now {
 }
 
 test "a snapshot of the same millisecond takes the next, and one never opened takes none" {
-    provide { std.sys.Host, Embedder.Keywords, Now.Stopped } {
+    provide { std.sys.Host, Embedder.Keywords, Now.Stopped, clanka.keys.Keys.Same } {
         std.test.with_temp_dir("clanka") { dir =>
             assert (try { let _ = taken(dir, .Manual)?; "" } catch { e => e.message() }).ends_with("it was never opened")
             assert !std.sys.Fs.exists("$dir/$NOVA.db")?
@@ -159,8 +159,10 @@ test "a snapshot of the same millisecond takes the next, and one never opened ta
     }
 }
 
-priv fn holds(path: str, word: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    let file = std.sys.Fs.read(path)?
+/// Whether `word` is in the database at `path`, or in the log beside it with
+/// `side`, once unsealed: that nothing deleted is kept, not that none can read it.
+priv fn holds(path: str, side: str, word: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = clanka.sealed.unsealed(path, "$path$side", clanka.keys.same(NOVA))?
     std.bytes.find(file.view_of(), 0, file.len(), std.bytes.of_str(word).view_of()) < file.len()
 }
 
@@ -173,8 +175,8 @@ test "what was deleted is not in a snapshot taken since" {
             let held = taken(dir, .Manual)?
             let _ = c.delete_memories([secret])?
             let since = taken(dir, .Manual)?
-            assert holds(held.path, "quartz quartz")?
-            assert !holds(since.path, "quartz quartz")?
+            assert holds(held.path, "", "quartz quartz")?
+            assert !holds(since.path, "", "quartz quartz")?
             // Whole in the one file.
             for side in ["-wal", "-shm"] { assert !std.sys.Fs.exists("${since.path}$side")? }
         }?

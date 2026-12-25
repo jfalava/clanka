@@ -22,6 +22,8 @@ pub struct Config {
     /// `[diagnostics.upload] url`: where the log is sent, or nowhere.
     pub upload: Option<str>
     /// `[lore]`. Its directory is in the config directory unless it says where.
+    /// `[keys] store`.
+    keys: clanka.keys.Store
     priv lore_dir: str
     priv lore_tokens: u64
 }
@@ -43,6 +45,7 @@ priv struct Own { base_url: Option<str>, model: Option<str>, api_key_env: Option
 
 const EFFORTS: [str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 const GLYPHS: [str; 4] = ["auto", "nerd", "unicode", "ascii"]
+const STORES: [str; 2] = ["keychain", "file"]
 const MODELS: [str; 3] = ["english", "multilingual", "nomic"]
 
 /// Where config.toml and the souls are.
@@ -83,6 +86,20 @@ pub fn embedding() -> clanka.core.embed.Choice needs { std.sys.Env, std.sys.Fs }
     if config is .Ok(c) { c.embedding } else { .English }
 }
 
+/// Where the databases' keys are: what `[keys] store` says, else the login
+/// keychain on macOS and files elsewhere. A CLANKA_HOME of its own holds its
+/// keys too. A config.toml that doesn't load names the usual one, and nothing
+/// is opened with it: whatever opens a companion reports it first.
+pub fn keys() -> clanka.keys.Store needs { std.sys.Env, std.sys.Fs } {
+    let config = try load()
+    let set = if config is .Ok(c) { c.keys } else { clanka.keys.Store.Unset }
+    if set != .Unset { return set }
+    if std.os.target() is .MacOs && (std.sys.Env.var("CLANKA_HOME") ?? "").is_empty() { .Keychain } else { .File }
+}
+
+/// The directory of the keys kept in files.
+pub fn key_files() -> str needs { std.sys.Env } { std.path.join(dir(), "keys") }
+
 /// Whether the files `clanka.core.embed.load` reads are here.
 pub fn embedded(c: clanka.core.embed.Choice) -> bool needs { std.sys.Env, std.sys.Fs } {
     let dir = std.path.join(models(), c.id())
@@ -104,7 +121,7 @@ pub fn parse(text: str) -> Config fails { Error } {
         toml.Error { line, msg, .. } => fail Error { message: "line ${line + 1}: $msg" }
     }
     let top = Part { name: "", table: .Some(file) }
-    top.only(["model", "companions", "embedding", "recall", "ui", "session", "memory", "lore", "snapshots", "diagnostics"])?
+    top.only(["model", "companions", "embedding", "recall", "ui", "session", "memory", "lore", "snapshots", "keys", "diagnostics"])?
 
     let _ = top.part("ui", ["glyphs"])?.word("glyphs", GLYPHS)?
     let lore = top.part("lore", ["dir", "tokens"])?
@@ -123,6 +140,7 @@ pub fn parse(text: str) -> Config fails { Error } {
         snapshots_kept: top.part("snapshots", ["keep"])?.count("keep")? ?? 3
         logs: diagnostics.yes("enabled")? ?? true
         upload: upload(diagnostics)?
+        keys: if top.part("keys", ["store"])?.word("store", STORES)? is .Some(word) { if word == "file" { clanka.keys.Store.File } else { clanka.keys.Store.Keychain } } else { clanka.keys.Store.Unset }
         lore_dir: lore.text("dir")? ?? "lore"
         lore_tokens: lore.count("tokens")? ?? clanka.core.lore.TOKENS
     }

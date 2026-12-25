@@ -63,9 +63,9 @@ model = "some-model"
 api_key_env = "CLANKA_MODEL_API_KEY" # the environment variable holding the key
 ```
 
-A companion's database is a plain SQLite file that only you can read. It is not
-encrypted, and this version cannot open the encrypted databases clanka made up to
-0.15.
+A companion's database is encrypted, with a key in your login keychain on macOS
+and in a file only you can read elsewhere. This version cannot open the encrypted
+databases clanka made up to 0.15.
 
 Every command explains itself: `clanka help <command>`.
 

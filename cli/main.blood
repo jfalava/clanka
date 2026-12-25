@@ -353,7 +353,7 @@ pub fn main() -> u8 needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc
     t.setting = clanka.config.glyphs()
     let began = std.sys.Clock.now()
     try {
-        let well = provide { std.tasks.PoolTasks, clanka.core.Now.Live, clanka.core.Seeds.Live, clanka.core.Models.In(clanka.config.models()), clanka.core.Embedder.Local(clanka.config.embedding()) } { run(mut t, command)? }
+        let well = provide { std.tasks.PoolTasks, clanka.core.Now.Live, clanka.core.Seeds.Live, clanka.core.Models.In(clanka.config.models()), clanka.core.Embedder.Local(clanka.config.embedding()), clanka.keys.Keys.In(clanka.config.keys(), clanka.config.key_files()) } { run(mut t, command)? }
         let summary = t.summary.clone()
         t.close(if well { "done" } else { "error" }, summary)
         note(args, began, well, "")

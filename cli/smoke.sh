@@ -47,6 +47,7 @@ nova=$CLANKA_HOME/config/souls/nova.md
 printf '+++\nid = "01a2a373-c7cc-777e-9839-af5727d68623"\nname = "Nova"\ncontrariness = 0.6\npersistence = 0.7\ntime_sense = true\nrecall_window = 2\ndrift = 0.4\ntired_at = 0.7\nsleep_at = 0.9\npushback_window = 20\ndoctor_token = "5f1c0e2a9b7d4c3e8a6f"\n+++\nHonest.\n' >"$nova"
 says "af5727d68623, never opened" list
 says "Memories (0):" memories "$nova"
+[ "$(head -c 13 "$CLANKA_HOME/data/01a2a373-c7cc-777e-9839-af5727d68623.db")" = "clanka sealed" ] || { echo "the database is not encrypted" >&2; exit 1; }
 says "keeps no notes on that" lore notes "$nova"
 fails 1 "has no note 1" lore forget "$nova" 1
 says "Struck 0 lines Nova added." lore strike --by "$nova" --since 1d
@@ -82,6 +83,7 @@ printf 'Few words. Hard ones. No speeches.' >"$CLANKA_HOME/reply.txt"
 says "clipped fragments: \"Few words. Hard ones. No speeches.\"" tics "$CLANKA_HOME/reply.txt"
 fails 1 "freeze first" doctor delete-all "$nova"
 says "Exported Nova" export "$nova" "$CLANKA_HOME/out"
+[ "$(head -c 13 "$CLANKA_HOME/out/companion.db")" = "SQLite format" ] || { echo "the export is encrypted" >&2; exit 1; }
 fails 1 "already exists" export "$nova" "$CLANKA_HOME/out"
 fails 1 "is already here" import "$CLANKA_HOME/out"
 rm "$nova" "$CLANKA_HOME"/data/*.db*

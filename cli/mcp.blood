@@ -55,7 +55,7 @@ struct Talk {
 }
 
 /// What a call takes besides the companion.
-bundle Talking = { clanka.core.Embedder, clanka.core.Now, clanka.core.Seeds, std.sys.Env, std.sys.Fs, std.sys.Process }
+bundle Talking = { clanka.core.Embedder, clanka.core.Now, clanka.keys.Keys, clanka.core.Seeds, std.sys.Env, std.sys.Fs, std.sys.Process }
 
 /// What the tool `name` says to the model.
 priv fn call(mut c: clanka.core.Companion, mut talk: Talk, jobs: std.sync.Channel<clanka.chat.Job>, name: str, given: str) -> str needs { Talking } fails { clanka.Failed, clanka.core.Error } {

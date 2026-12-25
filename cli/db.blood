@@ -43,6 +43,8 @@ pub linear struct Db {
     priv inner: std.sync.Mutex<bsqlite.Database>
     /// What its files are sealed with; none for one in the clear.
     priv vault: Option<std.sync.Shared<std.sync.Mutex<clanka.sealed.Vault>>>
+    /// The key that came from.
+    priv key: Option<clanka.sealed.Key>
 }
 
 priv fn refused(e: bsqlite.Error, sql: str) -> Error {
@@ -60,15 +62,15 @@ priv fn refused(e: bsqlite.Error, sql: str) -> Error {
 /// waits `busy_ms` for another process's; opening one another process is
 /// making does not wait.
 pub fn open(path: str, busy_ms: u64) -> Db needs { std.sys.Fs } fails { Error } {
-    Db { inner: std.sync.Mutex.new(opened(path, busy_ms)?), vault: .None }
+    Db { inner: std.sync.Mutex.new(opened(path, busy_ms)?), vault: .None, key: .None }
 }
 
-/// `open`, for a file sealed with the vault's keys.
-pub fn open_sealed(path: str, busy_ms: u64, move vault: clanka.sealed.Vault) -> Db needs { std.sys.Fs } fails { Error } {
-    let shared = std.sync.Shared.new_mutex(move vault)
+/// `open`, for a file sealed with `key`. `random` is 48 fresh random bytes.
+pub fn open_sealed(path: str, busy_ms: u64, key: clanka.sealed.Key, random: [u8]) -> Db needs { std.sys.Fs } fails { clanka.sealed.Refused, Error } {
+    let shared = std.sync.Shared.new_mutex(clanka.sealed.vault(path, key, random)?)
     let made = provide { clanka.sealed.Fs.Sealed(shared.share()) } { try opened(path, busy_ms) }
     match move made {
-        .Ok(db) => Db { inner: std.sync.Mutex.new(move db), vault: .Some(move shared) }
+        .Ok(db) => Db { inner: std.sync.Mutex.new(move db), vault: .Some(move shared), key: .Some(key.clone()) }
         .Err(e) => {
             std.sync.Shared.release_mutex(move shared)
             fail e
@@ -83,7 +85,7 @@ priv fn opened(path: str, busy_ms: u64) -> bsqlite.Database needs { std.sys.Fs }
 }
 
 pub fn Db.close(move db: Db) needs { std.sys.Fs } {
-    let Db { inner, vault } = move db
+    let Db { inner, vault, .. } = move db
     let raw = std.sync.Mutex.into_inner(move inner)
     match move vault {
         .Some(shared) => provide { clanka.sealed.Fs.Sealed(move shared) } { bsqlite.Database.close(move raw) }
@@ -117,12 +119,13 @@ pub fn Db.settle(db: Db) needs { std.sys.Fs } {
 
 /// Writes the database at `path`, which `db` has open, to the new file `to` as
 /// it is at this moment, while other processes read and write it. The copy
-/// is one file that only its owner can read. Nothing is left of one that fails.
-pub fn Db.copy_to(db: Db, path: str, to: str) needs { std.sys.Fs } fails { Error } {
+/// is one file that only its owner can read, sealed as `db` is; `random` is 48
+/// fresh random bytes for that. Nothing is left of one that fails.
+pub fn Db.copy_to(db: Db, path: str, to: str, random: [u8]) needs { std.sys.Fs } fails { Error } {
     if std.sys.Fs.exists(to) ?? true { fail Error { kind: .Other, message: "$to already exists" } }
     try {
         db.duplicate(path, to)?
-        fold(to)?
+        fold(to, db.key, random)?
     } catch {
         e => {
             remove(to)
@@ -181,13 +184,24 @@ fn private_copy(from: str, to: str) needs { std.sys.Fs } fails { Error } {
 
 /// Takes the log beside a copy into it, and leaves out what was deleted, which
 /// stays in the file it came from until something else is written there.
-priv fn fold(path: str) needs { std.sys.Fs } fails { Error } {
-    let db = open(path, 0)?
+priv fn fold(path: str, key: Option<clanka.sealed.Key>, random: [u8]) needs { std.sys.Fs } fails { Error } {
+    let db = if key is .Some(k) {
+        try { open_sealed(path, 0, k, random)? } catch {
+            Error { kind, message } => fail Error { kind, message }
+            clanka.sealed.Refused.WrongKey => fail Error { kind: .Other, message: "the copy $path does not open with its key" }
+            clanka.sealed.Refused.Io(e) => fail Error { kind: .Other, message: "reading $path: ${e.kind.message()}" }
+        }
+    } else {
+        open(path, 0)?
+    }
     defer Db.close(move db)
     db.exec("PRAGMA wal_checkpoint(TRUNCATE)")?
     db.exec("VACUUM MAIN")?
     db.exec("PRAGMA journal_mode = DELETE")?
 }
+
+/// What it is sealed with; none for one in the clear.
+pub fn Db.key(db: Db) -> Option<clanka.sealed.Key> { db.key.clone() }
 
 /// Rewrites the file and empties the log, so nothing deleted can be read in
 /// either any more. Fails as busy while another handle reads or writes.

@@ -54,7 +54,7 @@ test "every chore has its words" {
 
 const NOVA: str = "01a2a373-c7cc-777e-9839-af5727d68623"
 
-priv bundle Machine = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Dns.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, clanka.core.Now.Ticks, clanka.core.Seeds.Live, Quiet }
+priv bundle Machine = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Dns.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, clanka.core.Now.Ticks, clanka.core.Seeds.Live, Quiet, clanka.keys.Keys.Same }
 
 layer Quiet: clanka.llm.Retries { fn waiting(why: Option<str>) {} }
 
@@ -69,7 +69,7 @@ priv fn vars(dir: str) -> std.sys.EnvMap { std.sys.EnvMap.from([("CLANKA_HOME", 
 
 /// A machine all in `dir`, with Nova's companion made by `Embedder.Keywords`:
 /// a night to sleep on, a lore line that waits and 3 MB of free pages.
-priv fn settle_in(dir: str, settings: str) needs { clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, clanka.core.Error, clanka.db.Error } {
+priv fn settle_in(dir: str, settings: str) needs { clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Clock, clanka.keys.Keys } fails { std.sys.IoError, clanka.core.Error, clanka.db.Error } {
     std.sys.Fs.make_dir_all("$dir/config/souls")?
     std.sys.Fs.make_dir_all("$dir/config/lore")?
     let models = "$dir/data/models/${clanka.core.embed.Choice.English.id()}"
@@ -88,7 +88,7 @@ priv fn settle_in(dir: str, settings: str) needs { clanka.core.Now, clanka.core.
     c.db.exec("DROP TABLE spare")?
 }
 
-priv fn begun(dir: str) -> clanka.core.Companion needs { clanka.core.Now, std.sys.Fs, std.sys.Clock } fails { clanka.core.Error } {
+priv fn begun(dir: str) -> clanka.core.Companion needs { clanka.core.Now, std.sys.Fs, std.sys.Clock, clanka.keys.Keys } fails { clanka.core.Error } {
     provide { clanka.core.Embedder.Keywords } { clanka.core.open_file("$dir/data", "$dir/config/souls/nova.md")? }
 }
 
@@ -107,7 +107,7 @@ priv fn name(c: clanka.wire.Chore) -> str {
 }
 
 /// Everyone's chores and the lore's.
-priv fn tidied(dir: str, apply: bool, sleep: bool, strike: bool, unattended: bool) -> str needs { Host, clanka.llm.Retries, clanka.Memory, clanka.core.Seeds, clanka.llm.Online, std.sys.Fs, std.sys.Clock, std.sys.Process } fails { clanka.Failed } {
+priv fn tidied(dir: str, apply: bool, sleep: bool, strike: bool, unattended: bool) -> str needs { Host, clanka.llm.Retries, clanka.Memory, clanka.core.Seeds, clanka.llm.Online, std.sys.Fs, std.sys.Clock, std.sys.Process, clanka.keys.Keys } fails { clanka.Failed } {
     let order = provide { std.sys.Env.Fixed(vars(dir)) } { order(.None, apply, sleep, strike)? }
     order.unattended = unattended
     let found = try order.report()
