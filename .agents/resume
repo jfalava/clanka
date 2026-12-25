@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Checks that what .agents/setup installs is still there. It installs nothing.
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+export PATH="$HOME/.bun/bin:${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
+
+missing() {
+    echo "$1; run .agents/setup to restore it." >&2
+    exit 1
+}
+
+# The versions setup reads: rust-version in Cargo.toml, packageManager in package.json.
+rust_version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+if [[ $rust_version =~ ^[0-9]+\.[0-9]+$ ]]; then
+    rust_version+=.0
+fi
+bun_version=$(sed -n 's/.*"packageManager": "bun@\([^"]*\)".*/\1/p' package.json)
+
+# `rustup run`, because a plain `cargo` would download a missing toolchain.
+rustup run "$rust_version" rustc --version >/dev/null 2>&1 || missing "Rust $rust_version is missing"
+# Not ~/.bun/bin/bun: setup keeps a Bun of this version that the orb already had.
+[[ $(bun --version 2>/dev/null || true) == "$bun_version" ]] || missing "Bun $bun_version is missing"
+[[ -d node_modules ]] || missing "node_modules is missing"
+rustup run "$rust_version" cargo metadata --locked --offline --format-version 1 >/dev/null 2>&1 ||
+    missing "A crate in Cargo.lock is missing"
+
+echo "Orb resume check complete (Rust $rust_version, Bun $bun_version)."
