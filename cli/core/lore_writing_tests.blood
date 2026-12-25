@@ -87,7 +87,7 @@ test "what may not reach the lore is refused, and says why" {
             defer Companion.close(move c)
             let turns = over(c, "Samwise here. The moonrot scares me, and so does the lockpicking at the Old Mill.", "It scares me too.")?
             let _ = c.write(.Writer, fact("{\"name\":\"Samwise\"}", "Their name is Samwise", [turns.0]))?
-            let whys: Vec<str> = ["is not an entry open", "isn't in the exchange", "at least 3 words", "is sealed", "they told you about themselves", "the line is empty", "at most 500", "what they called it", "an entry \"mill\" already", "no line of yours", "there is no tool called"]
+            let whys: Vec<str> = ["is not an entry open", "isn't in the exchange", "at least 3 words", "is sealed", "they told you about themselves", "the line is empty", "at most 500", "what they called it", "an entry \"mill\" already", "no line of yours", "there is no tool called", "moonrot says that already"]
             Desk.put([round([
                 note("mill", "It creaks.", false)
                 deed("moonrot", "Nova cured the valley.", "cured the whole valley")
@@ -101,10 +101,11 @@ test "what may not reach the lore is refused, and says why" {
                 stub("Ferry Steps", "moonrot")
                 stub("Old Mill", "moonrot")
                 ("lore_retract", "{\"line\":\"01234567\"}")
+                note("moonrot", "Moonrot: a wasting sickness, thought incurable.", false)
                 ("lore_burn", "{}")
             ])])
             let got = went(c.reflect(turns.0, turns.1)?, whys)
-            assert got == ["is not an entry open", "isn't in the exchange", "at least 3 words", "is sealed", "is sealed", "they told you about themselves", "they told you about themselves", "the line is empty", "at most 500", "what they called it", "an entry \"mill\" already", "no line of yours", "there is no tool called"]
+            assert got == ["is not an entry open", "isn't in the exchange", "at least 3 words", "is sealed", "is sealed", "they told you about themselves", "they told you about themselves", "the line is empty", "at most 500", "what they called it", "an entry \"mill\" already", "no line of yours", "moonrot says that already", "there is no tool called"]
             let lore = c.lore ?? fail Error.Lore("set above")
             for id in ["moonrot", "locks", "mill"] { assert !(std.sys.Fs.exists(lore.ledger_path(id)) ?? true) }
 

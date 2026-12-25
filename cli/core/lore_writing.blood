@@ -106,6 +106,7 @@ priv fn Companion.lore_note(c: Companion, id: str, words: str, release: bool, he
     let entry = c.open_for_writing(heard.session, id)?
     let said = clanka.core.lore.one_line(words, LINE_CHARS)?
     c.check_new(entry, said)?
+    if clanka.core.lore.restates(said, "${entry.title}\n${entry.text}", heard.user, c.soul.traits.name) { fail rule("lore_known", "${entry.id} says that already; note only what it doesn't say") }
     if release && entry.sealed { fail rule("lore_sealed", "${entry.id} is sealed: what you learn there stays yours; call again with release false") }
     if release { c.check_public(said)? }
     let told = clanka.core.lore.is_told(said, c.soul.traits.name, [heard.user.clone(), entry.text.clone()])
@@ -403,6 +404,17 @@ pub fn repeats(text: str, earlier: str, own: str) -> bool {
     let new = stems(text, own)
     let old = stems(earlier, own)
     new.filter({ w => old.contains(w) }).len() * 2 > new.len()
+}
+
+/// Whether a note only says again what its entry says: more than five in six
+/// of its longer words are the entry's. News about an entry is told mostly in
+/// the entry's own words, so half, as in `repeats`, would refuse it. A name or
+/// number the user just said is news however little of the note it is.
+pub fn restates(note: str, entry: str, user: str, own: str) -> bool {
+    let (known, heard) = (std.text.lower(entry), std.text.lower(user))
+    if names_in(note, own).any({ w => !known.contains(std.text.lower(w)) && heard.contains(std.text.lower(w)) }) { return false }
+    let (new, old) = (stems(note, own), stems(entry, own))
+    new.filter({ w => old.contains(w) }).len() * 6 > new.len() * 5
 }
 
 priv fn stems(text: str, own: str) -> Vec<str> {

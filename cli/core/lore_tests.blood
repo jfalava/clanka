@@ -172,3 +172,17 @@ test "everything one companion added since a time is struck, what a digest folde
         }?
     }
 }
+
+test "a note that restates its entry is told from news in the entry's words" {
+    // Notes Haiku wrote, each with the entry it was on.
+    let seal = "The Grey Seal\nThe Grey Seal is the only inn on Skarne. Marit Lund runs it. She serves mutton stew on Thursdays, waters the beer, and rents three rooms upstairs. The middle room is said to be haunted by a drowned captain."
+    assert restates("Marit Lund runs the Grey Seal. Her beer is watered, the stew is good on Thursdays, and the middle room is said to be haunted by a drowned captain.", seal, "is the Grey Seal any good? I have a cousin who needs a room.", "Tove")
+    assert !restates("On 25 December the user's cousin, staying in the middle room, heard someone walking about at three in the morning. Marit Lund says it was the pipes.", seal, "", "Tove")
+    let road = "The Salt Road\nThe Salt Road runs inland from Varrow to the mining towns, three weeks by caravan. Kestrel guarded it for six years. Bandits work the stretch past the Redwater Ford, where the road narrows between cliffs."
+    assert !restates("A caravan from the mining towns, three weeks on the road, nearly failed to get past the cliffs on this run.", road, "", "Kestrel")
+
+    // One number is all that is new: the user's correction, or a slip.
+    let bell = "The drowned chapel\nIts bell was cast in 1734 and cracked in 1802, the night the herring fleet was lost. Nobody has rung it since. Sister Agda keeps the key."
+    let year = "The chapel bell cracked in 1803, the night the herring fleet was lost, and Sister Agda keeps the key."
+    assert restates(year, bell, "why does nobody ring it?", "Tove") && !restates(year, bell, "it was 1803, I read it in the register", "Tove")
+}
