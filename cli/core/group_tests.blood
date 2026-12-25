@@ -438,13 +438,13 @@ test "what the user told earlier in the evening is theirs when another repeats i
             let _ = c.end_turn(first, "Brake pads?")?
             let along = grouped(mut c, [user("Bring that violin then!")], false)?
             let _ = c.end_turn(along, "Which?")?
-            let t = grouped(mut c, [user("Hello again."), by("@ada", "Brake pads on the Petrel, how reckless. The canoe leaks. They are selling the piano. The rye bread they baked is stale.")], false)?
+            let t = grouped(mut c, [user("Hello again."), by("@ada", "Hello Jorge! Brake pads on the Petrel, how reckless. The canoe leaks. They are selling the piano. The rye bread they baked is stale.")], false)?
             let replied = c.end_turn(t, "Hm.")?
             Desk.put([round([]), round([]), round([
-                kept("They put brake pads on the Petrel")
+                kept("Jorge put brake pads on the Petrel")
                 kept("Their canoe leaks")
                 kept("Ada says the rye bread they baked is stale")
-                kept("Brake pads on the Petrel were reckless of them")
+                kept("Brake pads on the Petrel were reckless of Jorge")
                 kept("They are selling the piano")
             ]), round([])])
             let first_round = c.reflect(t.user_turn, replied)?
@@ -472,4 +472,7 @@ test "what the user told earlier in the evening is theirs when another repeats i
 test "a name is what someone is spoken to by" {
     assert addressed("Thanks for that, Jorge, and good luck. Marta, do check your bag! Good night, Ana. What a job, Teo!") == ["Jorge", "Marta", "Ana", "Teo"]
     assert addressed("Paris, I bet. He met Bob, Teo, and Ana. You saw Jorge. Well, you know, yes") == []
+    // A greeting needs no comma, and nothing but names after it.
+    assert addressed("Hello Jorge! Good evening Bee and Ana. Thank you Teo, it helped. Oh hi @wren and Marta \u{1F60A}\nHey Luis \u{2014} nice coat. Hey Eva how are you") == ["Jorge", "Bee", "Ana", "Teo", "Marta", "Luis", "Eva"]
+    assert addressed("Evening Paris is quiet. Monday morning Girona! I said hello Paris. Hello everyone! Hello Everyone! Good Paris. Hello") == []
 }

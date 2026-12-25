@@ -234,6 +234,42 @@ const EVERYDAY: str = "anybody anyone anything asked asking bring careful enough
 /// Words a name follows or comes before when someone is spoken to.
 const GREETING: str = "you your yours you're you've you'll you'd thanks thank hello hi hey morning afternoon evening night goodnight welcome sorry please"
 
+/// Words that greet, and those that may stand with them before a name.
+const HAIL: str = "hello hi hiya hey morning afternoon evening night goodnight bye goodbye thanks thank welcome sorry"
+const BESIDE_HAIL: str = "good oh ah well and again there back you so"
+
+/// The names a greeting with no comma ends in: "Good evening Bee and Jorge".
+/// All after it has to be names, or "Evening Paris is quiet" would hold one;
+/// but not after a hello, which only ever has a name next: "Hey Jorge how are you".
+fn hailed(part: str) -> Vec<str> {
+    let hail = clanka.core.text.words(HAIL)
+    let beside = clanka.core.text.words(BESIDE_HAIL)
+    let out: Vec<str> = []
+    let (greeted, hello) = (false, false)
+    for word in clanka.core.text.words(part) {
+        // A handle is known already.
+        if word.starts_with("@") { continue }
+        let bare = std.text.join(clanka.core.text.split(word, { c => !std.text.is_alphanumeric(c) }), "")
+        let low = std.text.lower(bare)
+        if bare.is_empty() || low == "and" { continue }
+        if out.is_empty() && hail.contains(low) {
+            greeted = true
+            // Hello, hi, hiya and hey.
+            hello = low.starts_with("h")
+            continue
+        }
+        if out.is_empty() && beside.contains(low) { continue }
+        if !greeted || !capital(bare) { return if hello { out } else { [] } }
+        out.push(bare)
+    }
+    out
+}
+
+fn capital(word: str) -> bool {
+    for c in word.chars() { return clanka.core.text.is_upper(c) }
+    false
+}
+
 /// The names a text calls someone by: "Thanks for that, Jorge, and good night."
 /// A name between commas alone could be a place ("Paris, I bet"), so its
 /// sentence has to speak to someone, or end with it.
@@ -245,15 +281,16 @@ fn addressed(text: str) -> Vec<str> {
         let words = clanka.core.text.split(std.text.lower(sentence).replace("\u{2019}", "'"), { c => c != '\'' && !std.text.is_alphanumeric(c) })
         let spoken_to = words.any({ w => greetings.contains(w) })
         let parts = clanka.core.text.split(sentence, { c => c == ',' })
+        for part in clanka.core.text.split(sentence, { c => c == ',' || c == ';' || c == ':' || c == '\u{2013}' || c == '\u{2014}' }) {
+            for name in hailed(part) { if !plain.contains(std.text.lower(name)) { out.push(name.clone()) } }
+        }
         // Alone in its sentence it speaks to nobody.
         if parts.len() < 2 { continue }
         for i in 0..parts.len() {
             if !spoken_to && (i + 1 < parts.len() || parts.len() > 2) { continue }
             let name = clanka.core.text.trim(parts[i])
             if name.is_empty() || clanka.core.text.words(name).len() > 1 { continue }
-            let capital = false
-            for (at, c) in name.char_indices() { if at == 0 { capital = clanka.core.text.is_upper(c) } }
-            if capital && !greetings.contains(std.text.lower(name)) && !plain.contains(std.text.lower(name)) { out.push(name) }
+            if capital(name) && !greetings.contains(std.text.lower(name)) && !plain.contains(std.text.lower(name)) { out.push(name) }
         }
     }
     out
