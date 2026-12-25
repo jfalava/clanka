@@ -56,10 +56,11 @@ time bun install --frozen-lockfile
 
 echo 'Fetching locked Cargo dependencies'
 time cargo fetch --locked
+# Not the app, which is for macOS.
 echo 'Building the workspace'
-time cargo build --workspace --locked
+time cargo build --workspace --exclude clanka-app --locked
 echo 'Building test binaries'
-time cargo test --workspace --no-run --locked
+time cargo test --workspace --exclude clanka-app --no-run --locked
 # No release build: it doubled setup time, and its only users, hermes/install.sh
 # and hermes/bench.sh, need a Hermes install that orbs don't have.
 
