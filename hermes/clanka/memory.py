@@ -20,7 +20,7 @@ from queue import SimpleQueue
 logger = logging.getLogger(__name__)
 
 # The same number as in cli/host.blood; raise both with any change to a method.
-PROTOCOL = 3
+PROTOCOL = 4
 
 Model = Callable[[dict], str]
 

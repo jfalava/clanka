@@ -128,7 +128,9 @@ The room has to be hosted on the same machine as the companion.
 
 A room can call on a companion while it is still writing you a reply in
 another chat. It answers both and remembers both. If one of them says goodnight,
-the night ends there, and the other reply still goes into it.
+the night ends there, and the other reply still goes into it. Leaving the other
+chat doesn't end the room's evening: once you have spoken in the room, it goes
+on until you say goodnight, or end the conversation in another chat.
 
 ## Triage
 
@@ -241,6 +243,8 @@ On Hermes the companion falls asleep:
   connection the same way. Come back to that chat and the conversation goes on;
   write in another, and that one is a new conversation while the companion
   sleeps on the first. A CLI that runs without the gateway sleeps as it quits.
+  None of these counts while you are in a [group chat](#group-chats) in the same
+  conversation: that evening goes on until one of the other ends here.
   A script that sends each message as a one-shot, like `hermes/bench.sh`, sets
   `plugins.entries.clanka.settings.sleep_on_leave` to `false`; leaving then
   keeps the companion awake, and out of character if it was, and a goodnight

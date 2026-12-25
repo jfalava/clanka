@@ -585,6 +585,33 @@ class Plugin(unittest.TestCase):
         self.assertTrue("It rained." in night and "Tea?" in night and "Hi." not in night)
         self.assertEqual(self.kept(), ["(user) Hi.", "(Nova) Hey."])
 
+    def test_leaving_another_chat_keeps_a_group_chats_evening_going(self):
+        hermes = self.hermes()
+        room = Room(hermes, self)
+        room.turn(room.says("desktop", "Evening."))
+        room.reply("Evening.")
+        slept = lambda: len([c for c in hermes.llm.calls if "write_episode" in str(c["messages"][0])])  # noqa: E731
+        # A chat left before the room goes on, one after another, and a CLI of its own that quits.
+        for chat, leave in (("a", {}), ("b", {}), ("c", {"reason": "shutdown", "platform": "cli"})):
+            hermes.send(f"Aside {chat}", chat=chat)
+            hermes.reply("Mm.", chat=chat)
+            hermes.close(**{"reason": "closed", "chat": chat, **leave})
+            settle()
+        room.turn(room.says("desktop", "Back."))
+        room.reply("Good.")
+        self.assertEqual(slept(), 0)
+        self.assertEqual(self.kept()[0], "(user) Evening.")
+        # What someone chose still ends it, and the next evening is not the room's.
+        room.turn(room.says("desktop", "zz Night."))
+        room.reply("Night.")
+        self.assertEqual(slept(), 1)
+        for chat in ("d", "e"):
+            hermes.send("Hi", chat=chat)
+            hermes.reply("Hi.", chat=chat)
+            hermes.close("closed", chat=chat)
+        settle()
+        self.assertEqual(slept(), 2)
+
     def test_a_photo_is_kept_as_words(self):
         photo = clanka.PHOTO
         note = "[The user sent an image: a cat.\nimage_url: /tmp/a.png]\n\n"
