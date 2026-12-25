@@ -6,7 +6,8 @@ SECONDS=0
 TIMEFORMAT='Step finished in %3R seconds'
 
 echo 'Checking native build dependencies'
-packages=(build-essential pkg-config curl ca-certificates unzip)
+# clang links what Blood builds; cli/blood.sh checks its downloads with openssl.
+packages=(build-essential pkg-config curl ca-certificates unzip clang openssl)
 missing=()
 for package in "${packages[@]}"; do
     if [[ $(dpkg-query -W -f='${Status}' "$package" 2>/dev/null || true) != 'install ok installed' ]]; then
@@ -17,6 +18,11 @@ if ((${#missing[@]})); then
     time sudo apt-get update
     time sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}"
 fi
+
+# Blood, the packages cli/package.lock pins and ONNX Runtime, which cli/blood.sh would otherwise
+# download on its first run.
+echo 'Fetching Blood and what cli/ is built with'
+time cli/blood.sh pkg fetch
 
 # Keep the compiler aligned with the workspace MSRV, rather than a moving stable.
 rust_version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["rust-version"])')
