@@ -11,7 +11,8 @@ blood=$HOME/.blood/toolchains/v$version/blood
 if [ ! -x "$blood" ]; then
   installer=$(mktemp)
   trap 'rm -f "$installer"' EXIT
-  curl -fsSL -o "$installer" "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh"
+  url=https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh
+  curl -fsSL -o "$installer" "$url" || { echo "$url did not download" >&2; exit 1; }
   sh "$installer" --version "$version" --no-default
   rm -f "$installer"
 fi
