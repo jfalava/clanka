@@ -27,7 +27,7 @@ test "in a group chat what one says is never kept as another's word" {
             assert t.user_turn == 3 && said(c)? == ["user I live in Oslo.", "@ada $forged", "@bob I was built in Kyoto.", "companion Paris, then?"]
             Desk.put([round([
                 ("remember", "$TOLD\"The user moved for the concert\",\"facts\":{\"city\":\"Paris\"}}")
-                ("remember", "$TOLD\"The user has an Oslo flat\",\"said\":\"I live in Oslo.\",\"facts\":{\"city\":\"Oslo\"}}")
+                ("remember", "$TOLD\"The user has an Oslo flat\",\"said\":\"I live in Oslo.\",\"facts\":{\"city\":\"Oslo\"},\"about\":\"\"}")
                 ("remember", "$TOLD\"Bob is like dad\",\"said\":\"built in Kyoto\",\"facts\":{\"user_name\":\"Kyoto\"},\"about\":\"bob\"}")
                 ("open_thread", r#"{"interpretation":"Is Laura's dad in Paris, as Ada says?","level":"faint","urgency":"simmering","facts":{"city":"Paris"},"about":"@bob"}"#)
                 ("remember", "$TOLD\"Who is it\",\"about\":\"@eve\"}")
@@ -422,7 +422,101 @@ test "a group chat's memories may use the name others call the user by, and say 
     }
 }
 
+/// A call that keeps a memory of the two of them.
+priv fn kept(words: str) -> (str, str) { ("remember", "{\"type\":\"relationship\",\"level\":\"normal\",\"interpretation\":\"$words\"}") }
+
+test "what the user told earlier in the evening is theirs when another repeats it" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            c.duplicate_similarity = 2.0
+            let (hi, hello) = exchange(c, "My canoe leaks.", "Oh no.")?
+            Desk.put([round([])])
+            let _ = c.reflect(hi, hello)?
+            let first = grouped(mut c, [user("I put new brake pads on the Petrel. I'm not selling the piano. Lima is lovely. I baked rye bread. Did I burn the soup?"), by("@ada", "You owe them a violin.")], true)?
+            let _ = c.end_turn(first, "Brake pads?")?
+            let along = grouped(mut c, [user("Bring that violin then!")], false)?
+            let _ = c.end_turn(along, "Which?")?
+            let t = grouped(mut c, [user("Hello again."), by("@ada", "Hello Jorge! Brake pads on the Petrel, how reckless. The canoe leaks. They are selling the piano. The rye bread they baked is stale.")], false)?
+            let replied = c.end_turn(t, "Hm.")?
+            Desk.put([round([]), round([]), round([
+                kept("Jorge put brake pads on the Petrel")
+                kept("Their canoe leaks")
+                kept("Ada says the rye bread they baked is stale")
+                kept("Brake pads on the Petrel were reckless of Jorge")
+                kept("They are selling the piano")
+            ]), round([])])
+            let first_round = c.reflect(t.user_turn, replied)?
+            assert [o.ok for o in first_round.calls] == [true, true, true, false, false]
+            assert first_round.calls[3].result.contains("invalid write: \"reckless\": only @ada")
+            // Nor what they only asked or went along with, or said in pieces.
+            let more = grouped(mut c, [user("I might be moving."), by("@ada", "They are moving to Lima and burn soup. The violin is late.")], false)?
+            let answered = c.end_turn(more, "Hm.")?
+            Desk.put([round([kept("They are moving to Lima"), kept("They burn soup"), kept("The violin matters")]), round([])])
+            let r = c.reflect(more.user_turn, answered)?
+            assert [o.ok for o in r.calls] == [false, false, false] && r.calls.all({ o => o.result.contains("hearsay") })
+
+            // Nor is it only ada's another day, when all that is kept of it names her.
+            let night = grouped(mut c, [user("zz Night.")], false)?
+            c.pass_turn(night)?
+            Desk.put([slept_with([], "A quiet concert")])
+            let _ = c.sleep(night.session)?
+            let (said, back) = exchange(c, "Hi.", "Hello.")?
+            Desk.put([round([kept("I think of the rye bread they baked"), kept("The rye bread is stale")]), round([])])
+            assert [o.ok for o in c.reflect(said, back)?.calls] == [true, false]
+        }?
+    }
+}
+
 test "a name is what someone is spoken to by" {
     assert addressed("Thanks for that, Jorge, and good luck. Marta, do check your bag! Good night, Ana. What a job, Teo!") == ["Jorge", "Marta", "Ana", "Teo"]
     assert addressed("Paris, I bet. He met Bob, Teo, and Ana. You saw Jorge. Well, you know, yes") == []
+    // A greeting needs no comma, and nothing but names after it.
+    assert addressed("Hello Jorge! Good evening Bee and Ana. Thank you Teo, it helped. Oh hi @wren and Marta \u{1F60A}\nHey Luis \u{2014} nice coat. Hey Eva how are you") == ["Jorge", "Bee", "Ana", "Teo", "Marta", "Luis", "Eva"]
+    assert addressed("Evening Paris is quiet. Monday morning Girona! I said hello Paris. Hello everyone! Hello Everyone! Good Paris. Hello") == []
+}
+
+test "a consequence drawn in another's words is cut from what the user told, and nothing else is" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            c.duplicate_similarity = 2.0
+            let t = grouped(mut c, [user("I'm allergic to walnuts. I'm not allergic to hazelnuts. Am I allergic to almonds? I like dad's piano."), by("@bee", "Keep them out of anything I bake, Jorge! He plays violin.")], true)?
+            let replied = c.end_turn(t, "Noted.")?
+            Desk.put([round([
+                ("remember", "$TOLD\"Jorge told me he is allergic to walnuts, so I keep them out of anything I bake. I want to be careful.\",\"said\":\"I'm allergic to walnuts.\"}")
+                // It says more than they did, or the other way round, or only asked.
+                ("remember", "$TOLD\"Jorge is terribly allergic to walnuts, so none in what I bake\",\"said\":\"I'm allergic to walnuts\"}")
+                ("remember", "$TOLD\"Jorge is allergic to hazelnuts, so none in what I bake\",\"said\":\"allergic to hazelnuts\"}")
+                ("remember", "$TOLD\"Jorge is allergic to almonds, so none in what I bake\",\"said\":\"allergic to almonds\"}")
+                // The borrowed words are in the fact, or in no consequence.
+                ("remember", "$TOLD\"Jorge plays violin, so dad has a piano\",\"said\":\"I like dad's piano\"}")
+            ]), round([])])
+            let r = c.reflect(t.user_turn, replied)?
+            assert [o.ok for o in r.calls] == [true, false, false, false, false]
+            assert r.calls[0].result == "ok: memory 1; left out \"so I keep them out of anything I bake\": another's words"
+            assert c.memory(1)?.interpretation == "Jorge told me he is allergic to walnuts. I want to be careful."
+
+            // Words that claim nothing are nobody's.
+            for (note, ok) in [("Ask to hear the ones with names, like a story", true), ("Ask who is staying", false)] {
+                let said = grouped(mut c, [user("Hm."), by("@bee", "Hear the names in my story, the ones staying.")], false)?
+                let back = c.end_turn(said, "Yes?")?
+                Desk.put([round([("leave_note", "{\"note\":\"$note\"}")]), round([])])
+                assert [o.ok for o in c.reflect(said.user_turn, back)?.calls] == [ok]
+            }
+
+            // A fact in bee's words still refuses it, as does a "but"; a memory replaced is cut too.
+            let more = grouped(mut c, [user("I'm allergic to cashews."), by("@bee", "Not in anything I bake, then. He swims.")], false)?
+            let answered = c.end_turn(more, "Noted.")?
+            Desk.put([round([
+                ("remember", "$TOLD\"Jorge is allergic to cashews, so none in what I bake\",\"said\":\"I'm allergic to cashews\",\"facts\":{\"sport\":\"swims\"}}")
+                ("remember", "$TOLD\"Jorge is allergic to cashews, but not in what I bake\",\"said\":\"I'm allergic to cashews\"}")
+                ("supersede", r#"{"memory_id":1,"interpretation":"Jorge is allergic to cashews, so none in what I bake","said":"I'm allergic to cashews"}"#)
+            ]), round([])])
+            assert [o.ok for o in c.reflect(more.user_turn, answered)?.calls] == [false, false, true]
+            assert c.memory(2)?.interpretation == "Jorge is allergic to cashews"
+        }?
+    }
 }
