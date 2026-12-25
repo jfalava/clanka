@@ -36,7 +36,7 @@ pub fn Companion.rumours(c: Companion, shown: Vec<Memory>, said: str, asked: str
     for r in rows(c.db, "SELECT DISTINCT peer FROM kept_turns WHERE peer IS NOT NULL ORDER BY peer", [])? { out.peers.push(text(r, 0)?) }
     if out.peers.is_empty() { return out }
 
-    let known = "$PLAIN user told ${c.soul.traits.name} ${c.user_name()? ?? ""} ${std.text.join(out.peers, " ")}\n${c.section(.AboutUser)? ?? ""}"
+    let known = "$PLAIN user told ${c.soul.traits.name} ${c.user_name()? ?? ""} ${std.text.join(out.peers, " ")} ${std.text.join(c.called()?, " ")}\n${c.section(.AboutUser)? ?? ""}"
     for m in c.told()? { known.push("\n${m.interpretation} ${m.facts}") }
     let texts: Vec<str> = [c.section(.Relationship)? ?? ""]
     let filed: Vec<str> = []
@@ -121,8 +121,12 @@ priv fn Rumours.confirmed(r: Rumours, one: Rumour) -> bool { one.words.filter({ 
 pub fn Rumours.check(r: Rumours, text: str, told: bool) fails { Error } {
     let taken: Vec<str> = []
     let whose: Vec<str> = []
+    // What the text tells under a peer's name, whether before it or after:
+    // "They asked for a poem. Bee says I promised the poem."
     let introduced: Vec<str> = []
-    for (sentence, by) in sentences(text, r.peers) {
+    let told_in = sentences(text, r.peers)
+    for (sentence, by) in told_in { if !by.is_empty() { for w in clanka.core.lore.stems(sentence, "") { introduced.push(w.clone()) } } }
+    for (sentence, by) in told_in {
         for word in clanka.core.text.split(sentence, { c => !std.text.is_alphanumeric(c) }) {
             for w in clanka.core.lore.stems(word, "") {
                 let held = [one.clone() for one in r.claims if has(one.words, w)]
@@ -134,7 +138,6 @@ pub fn Rumours.check(r: Rumours, text: str, told: bool) fails { Error } {
                 for one in held { if !whose.contains(one.by) { whose.push(one.by.clone()) } }
             }
         }
-        if !by.is_empty() { for w in clanka.core.lore.stems(sentence, "") { introduced.push(w.clone()) } }
     }
     if taken.is_empty() { return }
     let who = std.text.join(whose, " or ")

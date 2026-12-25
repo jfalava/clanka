@@ -379,7 +379,7 @@ test "going along with a rumour in a chat of two doesn't make it so, and saying 
             assert [o.ok for o in c.reflect(read, will)?.calls] == [true, true, true]
             Desk.put([
                 slept_with([("write_section", r#"{"section":"relationship","content":"I owe them a poem."}"#)], "They asked for the poem I owe them")
-                slept_with([("write_section", r#"{"section":"relationship","content":"Bee says I owe them a poem."}"#)], "They asked for the poem Bee says I owe them")
+                slept_with([("write_section", r#"{"section":"relationship","content":"Bee says I owe them a poem."}"#)], "They asked for the poem. We laughed. Bee says I owe them the poem")
             ])
             let _ = c.sleep(night)?
             assert c.section(.Relationship)? == .Some("Bee says I owe them a poem.")
@@ -389,4 +389,40 @@ test "going along with a rumour in a chat of two doesn't make it so, and saying 
             assert [o.ok for o in c.reflect(mine, sure)?.calls] == [true]
         }?
     }
+}
+
+test "a group chat's memories may use the name others call the user by, and say it of them" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            c.duplicate_similarity = 2.0
+            let t = grouped(mut c, [user("I'm allergic to walnuts, and my sister Marta visits. I love the rain."), by("@bee", "Thanks for telling us, Jorge, and I hope I keep them out of anything I bake. Paris, I bet, is where she lives.")], true)?
+            let replied = c.end_turn(t, "I love the rain too.")?
+            Desk.put([round([
+                // In the user's voice it reads as the companion's own.
+                ("remember", "$TOLD\"I'm allergic to walnuts\",\"said\":\"I'm allergic to walnuts\"}")
+                ("remember", r#"{"type":"relationship","level":"normal","interpretation":"My sister Marta visits, and dad"}"#)
+                ("open_thread", r#"{"interpretation":"Does my sister like the concert?","level":"normal","urgency":"simmering"}"#)
+                // A place is no name for them, and "bake" is still bee's.
+                ("remember", "$TOLD\"Jorge is allergic to walnuts, and Marta is in Paris\",\"said\":\"I'm allergic to walnuts\"}")
+                ("remember", "$TOLD\"Jorge is allergic to walnuts and likes to bake\",\"said\":\"I'm allergic to walnuts\"}")
+            ]), round([
+                ("remember", "$TOLD\"Jorge is allergic to walnuts. I hope I keep that in mind for anything I offer\",\"said\":\"I'm allergic to walnuts\",\"facts\":{\"user_name\":\"Jorge\",\"day\":\"27 December\",\"nut\":\"walnuts\"}}")
+                ("remember", "$TOLD\"They told me of their sister\",\"said\":\"my sister Marta visits\",\"facts\":{\"city\":\"Paris\"}}")
+                ("remember", r#"{"type":"relationship","level":"normal","interpretation":"Jorge said \"my sister Marta visits\", and dad. I love the rain as they do"}"#)
+            ])])
+            let r = c.reflect(t.user_turn, replied)?
+            assert [o.ok for o in r.calls] == [false, false, false, false, false, true, false, true]
+            // What nobody said is only left out; what bee said refuses the whole.
+            assert c.told()?[0].facts == "{\"nut\":\"walnuts\"}" && r.calls[6].result.contains("\"Paris\"")
+            assert r.calls[0].result.contains("\"i'm allergic\"") && r.calls[1].result.contains("\"my sister\"")
+            assert r.calls[3].result.contains("\"Paris\"") && !r.calls[3].result.contains("\"Jorge\"") && r.calls[4].result.contains("\"bake\"")
+        }?
+    }
+}
+
+test "a name is what someone is spoken to by" {
+    assert addressed("Thanks for that, Jorge, and good luck. Marta, do check your bag! Good night, Ana. What a job, Teo!") == ["Jorge", "Marta", "Ana", "Teo"]
+    assert addressed("Paris, I bet. He met Bob, Teo, and Ana. You saw Jorge. Well, you know, yes") == []
 }
