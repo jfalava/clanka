@@ -19,7 +19,7 @@ cd "$(dirname "$0")"
 
 # fetch <file> <url> <sha256>
 fetch() {
-  curl -fsSL -o "$1" "$2"
+  curl -fsSL -o "$1" "$2" || { echo "$2 did not download" >&2; exit 1; }
   found=$(openssl dgst -sha256 -r "$1" | cut -d ' ' -f 1)
   if [ "$found" != "$3" ]; then
     rm -f "$1"
