@@ -99,13 +99,13 @@ priv fn Budget.take(mut b: Budget, text: str) -> bool {
 }
 
 /// What the model of a host that replays its history has seen: the open
-/// session, and when the user last spoke in it.
+/// session, and when anyone last spoke to it there.
 @derive(Copy)
 priv struct Seen { session: i64, since: i64 }
 
-/// None before the user's first message in the session.
+/// None before the session's first message.
 priv fn Companion.seen(c: Companion) -> Option<Seen> needs { std.sys.Fs } fails { Error } {
-    let .Some(r) = row(c.db, "SELECT session_id, max(created_at) FROM kept_turns WHERE role = 'user' AND session_id = (SELECT id FROM sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1)", [])? else { return .None }
+    let .Some(r) = row(c.db, "SELECT session_id, max(created_at) FROM kept_turns WHERE role != 'companion' AND session_id = (SELECT id FROM sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1)", [])? else { return .None }
     if opt_int(r, 0)? is .Some(session) { if opt_int(r, 1)? is .Some(since) { return .Some(Seen { session, since }) } }
     .None
 }
@@ -197,14 +197,14 @@ priv fn built(c: Companion, message: str, budget: u64, ranking: Ranking, seen: O
     }
 
     let session: Vec<Turn> = []
-    for r in rows(c.db, "SELECT id, role, content FROM kept_turns WHERE session_id = (SELECT id FROM sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1) ORDER BY id", [])? {
-        session.push(Turn { id: int(r, 0)?, speaker: if text(r, 1)? == "user" { .User } else { .Companion }, content: text(r, 2)? })
+    for r in rows(c.db, "SELECT role, peer, content, id FROM kept_turns WHERE session_id = (SELECT id FROM sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1) ORDER BY id", [])? {
+        session.push(Turn { id: int(r, 3)?, speaker: speaker_of(r)?, content: text(r, 2)? })
     }
     let said: u64 = 0
-    // The previous exchange saw the session up to the user's last message.
+    // The previous exchange saw the session up to the last message to it.
     let before: u64 = 0
     for t in session {
-        if t.speaker == .User { before = said }
+        if t.speaker != .Companion { before = said }
         said += tokens(t.content)
     }
     let room = Budget { total: c.session_tokens, used: 0 }
@@ -240,6 +240,14 @@ priv fn built(c: Companion, message: str, budget: u64, ranking: Ranking, seen: O
         let_go: !dreaming && pushbacks >= limit
         tokens: left.used
     }
+}
+
+/// Every memory it shows.
+pub fn Context.shown(x: Context) -> Vec<i64> {
+    let out = [m.id for m in x.told]
+    for m in x.hot_threads { out.push(m.id) }
+    for r in x.memories { out.push(r.memory.id) }
+    out
 }
 
 pub fn fatigue(traits: clanka.core.soul.Traits, said: u64, allowance: u64) -> Fatigue {
@@ -313,7 +321,8 @@ priv fn shown(m: Memory, today: Option<i64>) -> str needs { Now } {
         let object = std.json.Value.parse(m.facts) ?? std.json.Value.Null
         facts = " [${std.text.join(["$key: ${value.as_str() ?? clanka.core.json.encode(value)}" for (key, value) in clanka.core.json.fields(object)], ", ")}]"
     }
-    "- $from${m.interpretation}$burned$facts"
+    let about = if m.about is .Some(who) { "(about $who) " } else { "" }
+    "- $from$about${m.interpretation}$burned$facts"
 }
 
 /// Now, for a soul with a sense of time: it also knows how long ago it kept
@@ -325,7 +334,7 @@ pub fn Companion.today(c: Companion) -> Option<i64> needs { Now } { if c.soul.tr
 /// most important first, as this companion leveled them, then the most
 /// recalled.
 pub fn Companion.told(c: Companion) -> Vec<Memory> needs { std.sys.Fs } fails { Error } {
-    c.all_of("SELECT id FROM memories WHERE type IN ('user_fact', 'preference') AND status = 'active' AND dreamt = 0 ORDER BY CASE level WHEN 'seared' THEN 3 WHEN 'vivid' THEN 2 WHEN 'normal' THEN 1 ELSE 0 END DESC, recall_count DESC, id LIMIT ?", [.Int(TOLD_LIMIT)])?
+    c.all_of("SELECT id FROM memories WHERE type IN ('user_fact', 'preference') AND about IS NULL AND status = 'active' AND dreamt = 0 ORDER BY CASE level WHEN 'seared' THEN 3 WHEN 'vivid' THEN 2 WHEN 'normal' THEN 1 ELSE 0 END DESC, recall_count DESC, id LIMIT ?", [.Int(TOLD_LIMIT)])?
 }
 
 /// The memories whose IDs `sql` answers with, in its order.

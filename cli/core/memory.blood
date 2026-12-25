@@ -25,6 +25,8 @@ pub struct Draft {
     /// How it feels to the companion, −1 to 1; none is neutral.
     pub valence: Option<f64> = Option.None
     pub dreamt: bool = false
+    /// The peer it is about, by handle; none is the user, or nobody else.
+    pub about: Option<str> = Option.None
 }
 
 pub struct Memory {
@@ -42,6 +44,7 @@ pub struct Memory {
     pub resolved_at: Option<i64>
     pub valence: Option<f64>
     pub dreamt: bool
+    pub about: Option<str>
     pub recall_count: i64
     pub last_recalled_session: Option<i64>
     pub turns: Vec<i64>
@@ -92,11 +95,11 @@ pub fn Companion.last_turn_at(c: Companion, session: i64) -> Option<i64> needs {
     }
 }
 
-/// Whether the session's last message is the user's: its reply never came.
+/// Whether the session's last message is not the companion's: its reply never came.
 pub fn Companion.unanswered(c: Companion, session: i64) -> bool needs { std.sys.Fs } fails { Error } {
     match row(c.db, "SELECT role FROM kept_turns WHERE session_id = ? ORDER BY id DESC LIMIT 1", [.Int(session)])? {
         .None => false
-        .Some(r) => text(r, 0)? == "user"
+        .Some(r) => text(r, 0)? != "companion"
     }
 }
 
@@ -182,6 +185,9 @@ priv fn mark_consolidated(db: clanka.db.Db, session: i64) needs { Now, std.sys.F
     let _ = run(db, "UPDATE sessions SET consolidated_at = ? WHERE id = ?", [.Int(Now.ms()), .Int(session)])?
 }
 
+/// Whether the session ended as a night or a dream does.
+pub fn slept(db: clanka.db.Db, session: i64) -> bool needs { std.sys.Fs } fails { Error } { row(db, "SELECT 1 FROM sessions WHERE id = ? AND ended_by = 'sleep'", [.Int(session)])? is .Some(_) }
+
 pub fn ensure_open(db: clanka.db.Db, session: i64) needs { std.sys.Fs } fails { Error } {
     match row(db, "SELECT ended_at FROM sessions WHERE id = ?", [.Int(session)])? {
         .None => fail invalid("session $session does not exist")
@@ -189,24 +195,38 @@ pub fn ensure_open(db: clanka.db.Db, session: i64) needs { std.sys.Fs } fails { 
     }
 }
 
+/// Where something is said.
+pub struct Place {
+    /// A host's name for the chat.
+    pub chat: Option<str> = Option.None
+    pub grouped: bool = false
+}
+
 /// Appends to the transcript, which nothing rewrites.
-pub fn Companion.record_turn(c: Companion, session: i64, speaker: clanka.core.words.Speaker, content: str) -> i64 needs { Now, std.sys.Fs } fails { Error } { turn(c, session, speaker, content, false)? }
+pub fn Companion.record_turn(c: Companion, session: i64, speaker: clanka.core.words.Speaker, content: str) -> i64 needs { Now, std.sys.Fs } fails { Error } { c.record_said(session, [(speaker.clone(), content.clone())], Place {}, false)? }
 
 /// Appends a message of the user's to a dream as an echo, a scene from the
 /// past: only what one showed outlives the dream.
-pub fn Companion.record_echo(c: Companion, session: i64, content: str) -> i64 needs { Now, std.sys.Fs } fails { Error } { turn(c, session, .User, content, true)? }
+pub fn Companion.record_echo(c: Companion, session: i64, content: str) -> i64 needs { Now, std.sys.Fs } fails { Error } { c.record_said(session, [(.User, content.clone())], Place {}, true)? }
 
-priv fn turn(c: Companion, session: i64, speaker: clanka.core.words.Speaker, content: str, echo: bool) -> i64 needs { Now, std.sys.Fs } fails { Error } {
+/// Appends what was said in one place, all of it or nothing. Returns the last
+/// turn. A reply still goes into a night that ended in another chat while it
+/// was being written.
+pub fn Companion.record_said(c: Companion, session: i64, said: Vec<(clanka.core.words.Speaker, str)>, place: Place, echo: bool) -> i64 needs { Now, std.sys.Fs } fails { Error } {
     let now = Now.ms()
     begin(c.db)?
     defer c.db.settle()
     ensure_writable(c.db, c.soul.hash, .Writer)?
-    ensure_open(c.db, session)?
+    if !(said.all({ s => s.0 is .Companion }) && slept(c.db, session)?) { ensure_open(c.db, session)? }
     if echo {
         let dream = row(c.db, "SELECT 1 FROM sessions WHERE id = ? AND dream = 1", [.Int(session)])?
         if dream is .None { fail invalid("session $session is no dream; echoes happen only in dreams") }
     }
-    let id = insert(c.db, "INSERT INTO turns (session_id, role, content, created_at, echo) VALUES (?, ?, ?, ?, ?)", [.Int(session), clanka.db.text(speaker.text()), clanka.db.text(content), .Int(now), .Int(if echo { 1 } else { 0 })])?
+    let id: i64 = 0
+    for (speaker, content) in said {
+        let peer: Option<str> = if speaker is .Peer(who) { .Some(who.clone()) } else { .None }
+        id = insert(c.db, "INSERT INTO turns (session_id, role, peer, in_group, chat, content, created_at, echo) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [.Int(session), clanka.db.text(speaker.text()), clanka.db.text_or_null(peer), .Int(if place.grouped { 1 } else { 0 }), clanka.db.text_or_null(place.chat), clanka.db.text(content), .Int(now), .Int(if echo { 1 } else { 0 })])?
+    }
     commit(c.db)?
     id
 }
@@ -292,7 +312,7 @@ priv fn add(c: Companion, actor: clanka.core.words.Actor, d: Draft, embedding: c
     }
     if closest >= c.duplicate_similarity { fail Error.Duplicate { existing: nearest, similarity: closest } }
     let urgency = if d.urgency is .Some(u) { clanka.db.text(u.text()) } else { clanka.db.Value.Null }
-    let id = insert(c.db, "INSERT INTO memories (type, level, facts, interpretation, occurred_at, persona_hash, strength, urgency, valence, created_at, updated_at, dreamt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [clanka.db.text(d.kind.text()), clanka.db.text(d.level.text()), clanka.db.text(d.facts), clanka.db.text(d.interpretation), clanka.db.int_or_null(occurred_at), clanka.db.text(c.soul.hash), clanka.db.real_or_null(d.strength), urgency, clanka.db.real_or_null(d.valence), .Int(now), .Int(now), .Int(if d.dreamt { 1 } else { 0 })])?
+    let id = insert(c.db, "INSERT INTO memories (type, level, facts, interpretation, occurred_at, persona_hash, strength, urgency, valence, created_at, updated_at, dreamt, about) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [clanka.db.text(d.kind.text()), clanka.db.text(d.level.text()), clanka.db.text(d.facts), clanka.db.text(d.interpretation), clanka.db.int_or_null(occurred_at), clanka.db.text(c.soul.hash), clanka.db.real_or_null(d.strength), urgency, clanka.db.real_or_null(d.valence), .Int(now), .Int(now), .Int(if d.dreamt { 1 } else { 0 }), clanka.db.text_or_null(d.about)])?
     for t in turns { let _ = run(c.db, "INSERT INTO memory_sources (memory_id, turn_id) VALUES (?, ?)", [.Int(id), .Int(t)])? }
     version(c, id, if actor == .Ooc { "ooc" } else { "written" }, .None, now)?
     let _ = run(c.db, "INSERT INTO memory_vectors (memory_id, embedding) VALUES (?, ?)", [.Int(id), embedding.clone()])?
@@ -432,7 +452,16 @@ pub fn level_of(s: str) -> clanka.core.words.Level fails { Error } {
     clanka.core.words.level(s) ?? fail Error.Sqlite(clanka.db.Error { kind: .Mismatch, message: "unknown Level \"$s\"" })
 }
 
-const COLUMNS: str = "id, type, level, facts, interpretation, superseded_by, occurred_at, persona_hash, strength, urgency, resolved_at, valence, dreamt, recall_count, last_recalled_session, created_at, updated_at"
+/// Who said the turn a row begins with, as its `role` and `peer`.
+pub fn speaker_of(r: clanka.db.Row) -> clanka.core.words.Speaker fails { Error } {
+    if opt_text(r, 1)? is .Some(who) { return .Peer(who) }
+    if text(r, 0)? == "user" { .User } else { .Companion }
+}
+
+/// Whose own words count as evidence for a memory about `about`.
+pub fn speaker_about(about: Option<str>) -> clanka.core.words.Speaker { if about is .Some(who) { .Peer(who.clone()) } else { .User } }
+
+const COLUMNS: str = "id, type, level, facts, interpretation, superseded_by, occurred_at, persona_hash, strength, urgency, resolved_at, valence, dreamt, recall_count, last_recalled_session, created_at, updated_at, about"
 
 priv fn read(r: clanka.db.Row) -> Memory fails { Error } {
     let kind = text(r, 1)?
@@ -451,6 +480,7 @@ priv fn read(r: clanka.db.Row) -> Memory fails { Error } {
         resolved_at: opt_int(r, 10)?
         valence: opt_real(r, 11)?
         dreamt: int(r, 12)? != 0
+        about: opt_text(r, 17)?
         recall_count: int(r, 13)?
         last_recalled_session: opt_int(r, 14)?
         turns: []
@@ -468,11 +498,14 @@ pub fn Companion.memory(c: Companion, id: i64) -> Memory needs { std.sys.Fs } fa
 
 /// What the turns a memory cites say, a line each, out of earshot included: an
 /// echo can reveal it, so a fact check reads it all. A model is shown
-/// `heard_for` instead.
+/// `heard_for` instead. Of turns said in a group chat, only the words of whom
+/// the memory is about: nobody else's are evidence of it.
 pub fn Companion.source_text(c: Companion, id: i64) -> str needs { std.sys.Fs } fails { Error } {
+    let subject = speaker_about(c.memory(id)?.about)
     let lines: Vec<str> = []
-    for r in rows(c.db, "SELECT t.role, t.content FROM memory_sources s JOIN turns t ON t.id = s.turn_id WHERE s.memory_id = ? ORDER BY t.id", [.Int(id)])? {
-        lines.push("(${if text(r, 0)? == "user" { "user" } else { "you" }}) ${text(r, 1)?}")
+    for r in rows(c.db, "SELECT t.role, t.peer, t.content, t.in_group FROM memory_sources s JOIN turns t ON t.id = s.turn_id WHERE s.memory_id = ? ORDER BY t.id", [.Int(id)])? {
+        let speaker = speaker_of(r)?
+        if int(r, 3)? == 0 || speaker == subject { lines.push(speaker.line("user", text(r, 2)?)) }
     }
     std.text.join(lines, "\n")
 }
@@ -517,6 +550,7 @@ pub fn Companion.memory_versions(c: Companion, id: i64) -> Vec<MemoryVersion> ne
 pub struct SourceTurn {
     pub id: i64
     pub session: i64
+    /// `user`, `companion`, or a peer's handle.
     pub speaker: str
     pub content: str
     pub echo: bool
@@ -529,7 +563,7 @@ pub struct SourceTurn {
 /// them: what was said out of the companion's earshot too.
 pub fn Companion.source_turns(c: Companion, id: i64) -> Vec<SourceTurn> needs { std.sys.Fs } fails { Error } {
     let out: Vec<SourceTurn> = []
-    for r in rows(c.db, "SELECT t.id, t.session_id, t.role, t.content, t.echo, t.created_at, t.id IN (SELECT turn_id FROM hidden_turns) FROM memory_sources s JOIN turns t ON t.id = s.turn_id WHERE s.memory_id = ? ORDER BY t.id", [.Int(id)])? {
+    for r in rows(c.db, "SELECT t.id, t.session_id, coalesce(t.peer, t.role), t.content, t.echo, t.created_at, t.id IN (SELECT turn_id FROM hidden_turns) FROM memory_sources s JOIN turns t ON t.id = s.turn_id WHERE s.memory_id = ? ORDER BY t.id", [.Int(id)])? {
         out.push(SourceTurn { id: int(r, 0)?, session: int(r, 1)?, speaker: text(r, 2)?, content: text(r, 3)?, echo: int(r, 4)? != 0, created_at: int(r, 5)?, hidden: int(r, 6)? != 0 })
     }
     out

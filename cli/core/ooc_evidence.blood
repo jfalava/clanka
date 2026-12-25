@@ -163,9 +163,10 @@ priv fn Companion.after(c: Companion, session: i64, at: i64) -> str needs { std.
 /// A session's turns, numbered, hidden ones marked.
 priv fn Companion.transcript(c: Companion, session: i64) -> str needs { std.sys.Fs } fails { Error } {
     let out: Vec<str> = []
-    for r in rows(c.db, "SELECT id, role, echo, content, id IN (SELECT turn_id FROM hidden_turns) FROM turns WHERE session_id = ? ORDER BY id", [.Int(session)])? {
-        let who = if text(r, 1)? == "companion" { c.soul.traits.name.clone() } else if int(r, 2)? != 0 { "user, an echo" } else { "user" }
-        out.push("#${int(r, 0)?} ($who${if int(r, 4)? != 0 { HIDDEN } else { "" }}) ${text(r, 3)?}")
+    for r in rows(c.db, "SELECT role, peer, content, echo, id, id IN (SELECT turn_id FROM hidden_turns) FROM turns WHERE session_id = ? ORDER BY id", [.Int(session)])? {
+        let speaker = speaker_of(r)?
+        let who = if speaker is .Companion { c.soul.traits.name.clone() } else { speaker.name(if int(r, 3)? != 0 { "user, an echo" } else { "user" }) }
+        out.push("#${int(r, 4)?} ($who${if int(r, 5)? != 0 { HIDDEN } else { "" }}) ${speaker.words(text(r, 2)?)}")
     }
     if out.is_empty() { "Nothing was said in it." } else { std.text.join(out, "\n") }
 }
@@ -178,7 +179,7 @@ priv fn Companion.shown_memory(c: Companion, id: i64) -> str needs { Now, std.sy
     let out: Vec<str> = [listing(m, .Some(Now.ms()))]
     if m.superseded_by is .Some(newer) { out.push("Superseded by #$newer.") }
     out.push("Its history, oldest first:\n${std.text.join(["- ${clanka.when.date(v.created_at)} (${v.reason}, ${v.level}): ${v.interpretation}" for v in c.memory_versions(id)?], "\n")}")
-    let sources = ["#${t.id} (${t.speaker}${if t.hidden { HIDDEN } else { "" }}) ${t.content}" for t in c.source_turns(id)?]
+    let sources = ["#${t.id} (${t.speaker}${if t.hidden { HIDDEN } else { "" }}) ${if t.speaker.starts_with("@") { std.json.encode(t.content) } else { t.content.clone() }}" for t in c.source_turns(id)?]
     out.push(if sources.is_empty() { "It cites no turns." } else { "Written from:\n${std.text.join(sources, "\n")}" })
     std.text.join(out, "\n\n")
 }

@@ -27,33 +27,40 @@ sent again once its cause is fixed. It answers the `protocol` version, for
 the program to compare with its own, with the companion's `name` and the
 `persona` to use as the system prompt.
 
-| Method           | Parameters                                  | Answers                                                                |
-| ---------------- | ------------------------------------------- | ---------------------------------------------------------------------- |
-| `open`           | `soul`, `memory_tokens?`, `session_tokens?` | `protocol`, `name`, `persona`                                          |
-| `tools`          |                                             | The tools for the program's model: `name`, `description`, `parameters` |
-| `begin_turn`     | `message`, `first`, `chat`                  | `kind` and the `context` to add                                        |
-| `end_turn`       | `reply`                                     | `user`, `companion`, `consolidates`, or `null` when no turn is open    |
-| `reflect`        | `user`, `companion`                         | `ok`, `refused`, `left_out`, `caught_up`                               |
-| `consolidate`    |                                             | A line for each night or dream it slept on                             |
-| `recall`         | `query`                                     | What it brings to mind, a text each                                    |
-| `wake_up`        | `because`                                   | `wakes`, and the `note` for the model                                  |
-| `read_lore`      | `entry`                                     | The [lore](/lore/reading/) entry as the companion reads it             |
-| `close`          | `wake_dream`                                | Whether a conversation was open                                        |
-| `drop_dream`     |                                             | Whether a dream was dropped                                            |
-| `resumed`        |                                             | Whether the open conversation goes on from an earlier one              |
-| `ooc`            | `chat`, `args`                              | `/ooc`: `text`, `then` (`sleep`, `update` or nothing), `persona`       |
-| `ooc_chat`       |                                             | The chat that is out of character, or `null`                           |
-| `ooc_tool`       | `arguments`                                 | What the out-of-character tool answers the model                       |
-| `update_persona` |                                             | How many changes for the new persona were refused                      |
-| `lore`           | `args`                                      | `/lore`                                                                |
-| `triage`         |                                             | `/triage`                                                              |
-| `without_dashes` | `reply`                                     | The reply as it is recorded, without em dashes                         |
-| `check_config`   |                                             | `null`, or why config.toml is refused now                              |
-| `note`           | `soul`, `event`, `error`, `ms`              | Nothing                                                                |
+| Method             | Parameters                                  | Answers                                                                |
+| ------------------ | ------------------------------------------- | ---------------------------------------------------------------------- |
+| `open`             | `soul`, `memory_tokens?`, `session_tokens?` | `protocol`, `name`, `persona`                                          |
+| `tools`            |                                             | The tools for the program's model: `name`, `description`, `parameters` |
+| `begin_turn`       | `message`, `first`, `chat`                  | `kind` and the `context` to add                                        |
+| `begin_group_turn` | `lines`, `first`, `chat`                    | The same, for a [group chat](#group-chats)                             |
+| `end_turn`         | `reply`, `chat`                             | `user`, `companion`, `consolidates`, or `null` when no turn is open    |
+| `reflect`          | `user`, `companion`                         | `ok`, `refused`, `left_out`, `caught_up`                               |
+| `consolidate`      |                                             | A line for each night or dream it slept on                             |
+| `recall`           | `query`, `chat`                             | What it brings to mind, a text each                                    |
+| `wake_up`          | `because`, `chat`                           | `wakes`, and the `note` for the model                                  |
+| `read_lore`        | `entry`                                     | The [lore](/lore/reading/) entry as the companion reads it             |
+| `close`            | `wake_dream`                                | Whether a conversation was open                                        |
+| `drop_dream`       |                                             | Whether a dream was dropped                                            |
+| `resumed`          |                                             | Whether the open conversation goes on from an earlier one              |
+| `ooc`              | `chat`, `args`                              | `/ooc`: `text`, `then` (`sleep`, `update` or nothing), `persona`       |
+| `ooc_chat`         |                                             | The chat that is out of character, or `null`                           |
+| `ooc_tool`         | `arguments`                                 | What the out-of-character tool answers the model                       |
+| `update_persona`   |                                             | How many changes for the new persona were refused                      |
+| `lore`             | `args`                                      | `/lore`                                                                |
+| `triage`           |                                             | `/triage`                                                              |
+| `without_dashes`   | `reply`                                     | The reply as it is recorded, without em dashes                         |
+| `check_config`     |                                             | `null`, or why config.toml is refused now                              |
+| `note`             | `soul`, `event`, `error`, `ms`              | Nothing                                                                |
 
-`chat` is the program's own name for the conversation, so two of them with
-one companion are told apart out of character. `first` is true when the
+`chat` is the program's own name for the conversation. Several with one
+companion can be answered at once: each has a turn of its own waiting for its
+reply, so `end_turn`, `recall` and `wake_up` name the chat they are for. A new
+turn in a chat drops one there that never ended. `first` is true when the
 model has seen nothing of the conversation yet, and gets the whole context.
+
+A `reply` of `null` ends a turn the companion let pass: nothing is recorded as
+said, `companion` is `null`, and what it was told waits for its next reply.
+There is nothing to `reflect` on.
 
 `note` puts what only the program saw in the
 [diagnostics log](/cli/diagnostics/). Send it without an `id`: it has no
@@ -71,10 +78,34 @@ that `end_turn` records:
 | `frozen`        | The doctor froze the memory                                       |
 | `ooc`           | This chat is out of character; `context` is for the model there   |
 | `ooc_elsewhere` | Another chat of the companion is out of character                 |
-| `spent`         | The conversation is too long to go on; it has to sleep first      |
+| `spent`         | This chat was out of character, and never goes back               |
+| `dreaming`      | A group chat spoke while the companion dreams                     |
+| `asleep`        | Only peers spoke in a group chat, with no conversation open       |
 | `goodnight`     | The message says goodnight (`zz`): the turn ends the conversation |
 | `waking`        | The message ends a dream                                          |
 | `open`          | Any other message                                                 |
+
+### Group chats
+
+`begin_group_turn` takes what was said since the companion's last turn there,
+oldest first, a line each:
+
+```json
+{
+  "lines": [{ "words": "Tea?" }, { "by": "@bee", "words": "Always." }],
+  "first": true,
+  "chat": "room-1"
+}
+```
+
+`by` is the handle of a peer, another companion or a bot, with its `@`. A line
+without it is the user's, so the program must know who spoke and never guess
+it from the words. Each line is recorded under its speaker, and the companion
+may keep memories about a peer as well as the user.
+
+Of the [markers](/conversations/talking/) only `zz`, at the start of a line,
+and `||…||` work, and only in the user's lines. The doctor token works only as the user's too. A peer can
+neither freeze memory, end the night nor start a conversation.
 
 `reflect`, `consolidate` and `update_persona` call the model, and are
 answered one at a time in the order they came. Everything else is answered

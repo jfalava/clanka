@@ -67,10 +67,15 @@ priv fn Companion.sleep_on(mut c: Companion, session: i64) -> SleepReport needs 
 priv fn Companion.night_pass(c: Companion, session: i64, offers: Vec<Offer>, mut night: Night) -> u64 needs { Llm, Embedder, Now, std.sys.Fs } fails { Error } {
     let system = "${clanka.core.text.trim(c.soul.body)}\n\n${clanka.core.sleep.instructions(c.soul.traits.name)}"
     let room = c.session_tokens
+    let grouped = c.spoken_in(session)?.grouped
+    let tools = if grouped { [about_whom(t) for t in clanka.core.sleep.tools()] } else { clanka.core.sleep.tools() }
+    // A section that is refused stays as it was: not worth a round, but where
+    // hearsay in one line refuses all that is new in it.
+    let rumours = c.rumours_tonight(session)?
+    let optional: Vec<str> = if grouped || rumours.any() { [] } else { ["write_section"] }
     while true {
-        let prompt = c.sleep_prompt(session, offers, room)?
-        // A section that is refused stays as it was: not worth a round.
-        let tried = try c.tool_loop(.Sleep, system, prompt, clanka.core.sleep.tools(), clanka.core.sleep.MAX_ACTIONS, ["write_section"], { call => try c.run_sleep_tool(call, session, offers, mut night) })
+        let prompt = c.sleep_prompt(session, offers, room, rumours)?
+        let tried = try c.tool_loop(.Sleep, system, prompt, tools, clanka.core.sleep.MAX_ACTIONS, optional, { call => try c.run_sleep_tool(call, session, offers, rumours, mut night) })
         match tried {
             .Ok(r) => return r.rounds
             .Err(e) => {
@@ -135,11 +140,14 @@ pub fn Companion.drift_offers(c: Companion, session: i64, drift: f64) -> Vec<Off
 }
 
 /// The night's prompt, with the newest `room` estimated tokens of it.
-priv fn Companion.sleep_prompt(c: Companion, session: i64, offers: Vec<Offer>, room: u64) -> str needs { Now, std.sys.Fs } fails { Error } {
+priv fn Companion.sleep_prompt(c: Companion, session: i64, offers: Vec<Offer>, room: u64, rumours: Rumours) -> str needs { Now, std.sys.Fs } fails { Error } {
     let user = c.user_name()? ?? "user"
     let turns: Vec<str> = []
-    for r in rows(c.db, "SELECT role, content FROM kept_turns WHERE session_id = ? ORDER BY id", [.Int(session)])? {
-        turns.push("(${if text(r, 0)? == "user" { user } else { "you" }}) ${clanka.core.sleep.clip(heard(text(r, 1)?))}")
+    let grouped = false
+    for r in rows(c.db, "SELECT role, peer, content FROM kept_turns WHERE session_id = ? ORDER BY id", [.Int(session)])? {
+        let speaker = speaker_of(r)?
+        if speaker is .Peer(_) { grouped = true }
+        turns.push(speaker.line(user, clanka.core.sleep.clip(if speaker is .User { heard(text(r, 2)?) } else { text(r, 2)? })))
     }
     // What the evening's reflections kept, so the episode doesn't keep it again.
     let kept: Vec<i64> = []
@@ -152,7 +160,7 @@ priv fn Companion.sleep_prompt(c: Companion, session: i64, offers: Vec<Offer>, r
     let night = c.last_turn_at(session)? ?? Now.ms()
     let sections: Vec<str> = []
     for section in [clanka.core.words.Section.AboutUser, clanka.core.words.Section.Relationship] { sections.push(c.shown_to_writer(section, night)?) }
-    "Tonight's conversation, on ${day(night)}:\n${std.text.join(clanka.core.sleep.newest_that_fit(turns, room), "\n")}\n\nKept tonight, already:\n${or_nothing(already)}\n\nWhat they told you about themselves, kept on its own:\n${or_nothing([listing(m, .Some(night)) for m in c.told()?])}\n\n${std.text.join(sections, "\n\n")}\n\nYour mood now: ${c.mood_line()?}\n\nMemories that came up tonight:\n${c.drift_listing(offers)?}"
+    "Tonight's conversation, on ${day(night)}:\n${std.text.join(clanka.core.sleep.newest_that_fit(turns, room), "\n")}${if grouped { "\n\nSome of it was a group chat: a line in quotes after a handle is that other bot's, never $user's. What it says of $user is hearsay: it changes nothing $user told you, and no line of about_user. What it says of the two of you is hearsay too, a promise it says you made included: wherever you write of it, the episode and your mood too, name who said it in that sentence, or leave it out." } else { "" }}${if rumours.any() { "\n\n${rumours.rule(user)}" } else { "" }}\n\nKept tonight, already:\n${or_nothing(already)}\n\nWhat they told you about themselves, kept on its own:\n${or_nothing([listing(m, .Some(night)) for m in c.told()?])}\n\n${std.text.join(sections, "\n\n")}\n\nYour mood now: ${c.mood_line()?}\n\nMemories that came up tonight:\n${c.drift_listing(offers)?}"
 }
 
 priv fn or_nothing(lines: Vec<str>) -> str { if lines.is_empty() { "(nothing)" } else { std.text.join(lines, "\n") } }
@@ -162,6 +170,16 @@ pub fn Companion.mood_line(c: Companion) -> str needs { std.sys.Fs } fails { Err
         .Some(m) => "valence ${signed(m.valence)}, energy ${signed(m.energy)}, warmth ${signed(m.warmth)}. Why: ${m.cause}"
         .None => "not set"
     }
+}
+
+/// The claims a night has before it: in what was kept or came up in it, and in
+/// what is still unresolved.
+priv fn Companion.rumours_tonight(c: Companion, session: i64) -> Rumours needs { std.sys.Fs } fails { Error } {
+    let shown = c.all_of("SELECT id FROM memories WHERE status = 'active' AND (last_recalled_session = ?1 OR created_at >= (SELECT started_at FROM sessions WHERE id = ?1) OR type = 'open_thread' AND resolved_at IS NULL) ORDER BY id", [.Int(session)])?
+    for m in c.replaced_in(session)? { shown.push(m.clone()) }
+    let upto = if row(c.db, "SELECT max(id) FROM kept_turns WHERE session_id = ? AND role = 'user'", [.Int(session)])? is .Some(r) { opt_int(r, 0)? ?? 0 } else { 0 }
+    let (said, asked) = c.said_and_asked(session, upto)?
+    c.rumours(shown, said, asked)?
 }
 
 /// The memories offered to drift, as the model reads them.
@@ -174,7 +192,7 @@ pub fn Companion.drift_listing(c: Companion, offers: Vec<Offer>) -> str needs { 
     if lines.is_empty() { "(none)" } else { std.text.join(lines, "\n") }
 }
 
-priv fn Companion.run_sleep_tool(c: Companion, call: Call, session: i64, offers: Vec<Offer>, mut night: Night) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
+priv fn Companion.run_sleep_tool(c: Companion, call: Call, session: i64, offers: Vec<Offer>, rumours: Rumours, mut night: Night) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
     night.ran = true
     match call.name {
         "write_episode" => {
@@ -187,6 +205,9 @@ priv fn Companion.run_sleep_tool(c: Companion, call: Call, session: i64, offers:
             // it was asked for, so the ask is a number and this checks it.
             let long = clanka.core.sleep.words_in(words)
             if long > clanka.core.sleep.EPISODE_WORDS { fail invalid("$long words is a retelling; what happened is kept already. Write tonight in under 45 words: what you talked about and how it left you") }
+            let tonight = c.spoken_in(session)?
+            tonight.check_named(words, c.known_tonight(tonight)?)?
+            rumours.check(words, false)?
             // The evening happened when it was talked through, not when it was
             // slept on: a sleep retried a day later still dates it right.
             let id = c.write(.Sleep, Draft { kind: .Episode, level: if level.is_empty() { .Normal } else { level_named(level)? }, interpretation: words, valence, occurred_at: c.last_turn_at(session)? })?
@@ -201,11 +222,19 @@ priv fn Companion.run_sleep_tool(c: Companion, call: Call, session: i64, offers:
             if section == .AboutUser { if c.borrowed_from_cast(content)? is .Some(name) {
                 fail Error.Rule { name: "section_names_cast", why: "about_user names $name, who is in your life, not the user's; keep the section to what is true of them" }
             } }
+            let tonight = c.spoken_in(session)?
+            if section == .AboutUser { c.check_about_user(tonight, content)? } else { tonight.check_named(content, c.known_tonight(tonight)?)? }
+            rumours.check(content, section == .AboutUser)?
             c.write_section(.Sleep, section, content)?
             "section $named updated"
         }
-        "supersede" => c.supersede_told(call, session)?
-        "settle_mood" => c.settle_mood_call(call)?
+        "supersede" => c.supersede_told(call, session, rumours)?
+        "settle_mood" => {
+            let tonight = c.spoken_in(session)?
+            tonight.check_named(arguments(call)?.text("cause", .None)?, c.known_tonight(tonight)?)?
+            rumours.check(arguments(call)?.text("cause", .None)?, false)?
+            c.settle_mood_call(call)?
+        }
         "drift" => c.drift_call(call, session, offers, mut night.drifted)?
         _ => fail invalid("there is no tool called ${std.json.encode(call.name)}")
     }
@@ -231,20 +260,18 @@ priv fn Companion.borrowed_from_cast(c: Companion, content: str) -> Option<str> 
 /// Told facts never drift, so a change the reflections missed would otherwise
 /// stay in view on every turn; sleep has the whole night to catch it. Its facts
 /// must be tonight's words, or those of the memory it replaces.
-priv fn Companion.supersede_told(c: Companion, call: Call, session: i64) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
+priv fn Companion.supersede_told(c: Companion, call: Call, session: i64, rumours: Rumours) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
     let a = arguments(call)?
     let m = a.memory()?
     let old = c.memory(a.memory_id()?)?
-    if old.kind != .UserFact && old.kind != .Preference { fail invalid("memory ${old.id} is not something they told you about themselves") }
-    let turns: Vec<i64> = []
-    let spoken: Vec<str> = []
-    for r in rows(c.db, "SELECT id, content FROM kept_turns WHERE session_id = ? AND role = 'user' ORDER BY id", [.Int(session)])? {
-        turns.push(int(r, 0)?)
-        spoken.push(heard(text(r, 1)?))
-    }
+    if !old.kind.is_told() || old.about is .Some(_) { fail invalid("memory ${old.id} is not something they told you about themselves") }
+    let night = c.spoken_in(session)?
+    let turns = [t.id for t in night.said if t.speaker is .User]
     let earlier = c.source_text(old.id)?
     let level = if m.level.is_empty() { old.level } else { level_named(m.level)? }
-    let (draft, note) = m.draft(old.kind, level, turns, std.text.join(spoken, "\n"), .Some((old.turns.clone(), earlier)))
+    let (draft, note) = m.draft(old.kind, level, turns, night.words_of(.User), .Some((old.turns.clone(), earlier.clone())))
+    night.check_told(old.kind, .None, m, note, old.interpretation, earlier, c.names_here(night)?)?
+    rumours.check(m.interpretation, true)?
     "memory ${c.supersede(.Sleep, old.id, draft)?} replaces ${old.id}$note"
 }
 
@@ -263,6 +290,10 @@ pub fn Companion.drift_call(c: Companion, call: Call, session: i64, offers: Vec<
     for o in offers {
         if o.id != id { continue }
         if drifted.any({ d => d.0 == id }) { fail invalid("memory $id already drifted tonight") }
+        let old = c.memory(id)?
+        let tonight = c.spoken_in(session)?
+        tonight.check_named(words, "${tonight.unnamed(old.interpretation)}\n${std.text.join(c.names_here(tonight)?, " ")}")?
+        c.rumours([old.clone()], tonight.words_of(.User), "")?.check(words, false)?
         c.drift_memory(session, words, o)?
         drifted.push((id, o.magnitude))
         return "memory $id drifted"

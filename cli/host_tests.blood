@@ -12,6 +12,8 @@ priv fn settle_in(dir: str, persona: str) needs { std.sys.Fs } fails { std.sys.I
 
 priv fn call(id: u64, method: str, params: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"$method\",\"params\":$params}\n" }
 priv fn turn(id: u64, message: str, first: bool, chat: str) -> str { call(id, "begin_turn", "{\"message\":${std.json.encode(message)},\"first\":$first,\"chat\":\"$chat\"}") }
+priv fn group(id: u64, lines: str) -> str { call(id, "begin_group_turn", "{\"lines\":$lines,\"first\":true,\"chat\":\"room\"}") }
+priv fn ends(id: u64, reply: str, chat: str) -> str { call(id, "end_turn", "{\"reply\":\"$reply\",\"chat\":\"$chat\"}") }
 priv fn ooc(id: u64, args: str) -> str { call(id, "ooc", "{\"chat\":\"a\",\"args\":${std.json.encode(args)}}") }
 priv fn opens(dir: str) -> str { call(1, "open", "{\"soul\":\"$dir/nova.md\"}") }
 
@@ -38,7 +40,7 @@ test "a companion opens once it can be talked with, and says why it can't" {
             assert to(served(dir, opens(dir))?, 1).ends_with("\"data\":{\"kind\":\"config_invalid\"}}")
             std.sys.Fs.remove("$dir/config/config.toml")?
             // One that failed is asked for again, on the same pipes.
-            let said = served(dir, "${call(1, "recall", "{\"query\":\"x\"}")}${call(2, "open", "{\"soul\":\"$dir/gone.md\"}")}not json\n\n${call(3, "open", "{\"soul\":\"$dir/nova.md\",\"session_tokens\":0}")}${call(4, "open", "{\"soul\":\"$dir/nova.md\"}")}${call(5, "open", "{\"soul\":\"$dir/nova.md\"}")}${call(6, "sing", "{}")}${call(7, "recall", "{}")}")?
+            let said = served(dir, "${call(1, "recall", "{\"query\":\"x\",\"chat\":\"a\"}")}${call(2, "open", "{\"soul\":\"$dir/gone.md\"}")}not json\n\n${call(3, "open", "{\"soul\":\"$dir/nova.md\",\"session_tokens\":0}")}${call(4, "open", "{\"soul\":\"$dir/nova.md\"}")}${call(5, "open", "{\"soul\":\"$dir/nova.md\"}")}${call(6, "sing", "{}")}${call(7, "recall", "{}")}")?
             assert said.len() == 8 && to(said, 1).contains("no companion is open") && to(said, 2).contains("\"error\"") && to(said, 3).contains("session tokens is 0")
             assert to(said, 4) == "\"result\":{\"protocol\":$PROTOCOL,\"name\":\"Nova\",\"persona\":${std.json.encode(clanka.core.soul.load("$dir/nova.md")?.persona())}}"
             assert to(said, 5).contains("open already") && to(said, 6).contains("\"code\":-32601") && to(said, 7).contains("\"code\":-32602")
@@ -85,7 +87,7 @@ test "the log goes to the endpoint config.toml names once a night was seen to, u
                 std.sys.Fs.write("$dir/config/config.toml", std.bytes.of_str("[diagnostics]\nenabled = $on\n[diagnostics.upload]\nurl = \"http://127.0.0.1:$port/\"\n"))?
                 scope {
                     let endpoint = fork { clanka.llm.serve(listener, [[clanka.llm.reply("204 No Content", "", "")], [""]])? }
-                    let said = try served(dir, "${opens(dir)}${turn(2, "Dad called", true, "a")}${call(3, "end_turn", "{\"reply\":\"When?\"}")}${call(4, "consolidate", "{}")}")
+                    let said = try served(dir, "${opens(dir)}${turn(2, "Dad called", true, "a")}${call(3, "end_turn", "{\"reply\":\"When?\",\"chat\":\"a\"}")}${call(4, "consolidate", "{}")}")
                     // Tells the endpoint that nobody else comes.
                     let _: Result<(), std.sys.IoError> = try { std.sys.Net.close(std.sys.Net.connect(std.sys.SocketAddr.v4(loopback, port), .None)?)? }
                     match std.tasks.Task.join(move endpoint) { .Ok(all) => for one in all { asked.push(one.clone()) }, .Err(e) => fail e }
@@ -96,7 +98,7 @@ test "the log goes to the endpoint config.toml names once a night was seen to, u
 
             // Nobody listens there: the night ends all the same, and the log says so.
             std.sys.Fs.write("$dir/config/config.toml", std.bytes.of_str("[diagnostics.upload]\nurl = \"http://127.0.0.1:9/\"\n"))?
-            assert to(served(dir, "${opens(dir)}${turn(2, "Dad called", true, "b")}${call(3, "end_turn", "{\"reply\":\"When?\"}")}${call(4, "consolidate", "{}")}")?, 4) == "\"result\":[]"
+            assert to(served(dir, "${opens(dir)}${turn(2, "Dad called", true, "b")}${call(3, "end_turn", "{\"reply\":\"When?\",\"chat\":\"b\"}")}${call(4, "consolidate", "{}")}")?, 4) == "\"result\":[]"
             let last = std.sys.Fs.read_text("$dir/data/diagnostics.jsonl")?.lines().filter({ l => l.contains("\"event\":\"send\"") })
             assert last.len() == 1 && last[0].contains("\"host\":\"host\"") && last[0].ends_with(",\"error\":\"no_answer\"}")
         }?
@@ -107,7 +109,7 @@ test "a turn is opened, answered and remembered with the host's model" {
     provide { Machine } {
         std.test.with_temp_dir("clanka") { dir =>
             settle_in(dir, "Honest.")?
-            let said = served(dir, "${opens(dir)}${call(2, "end_turn", "{\"reply\":\"x\"}")}${turn(3, "Dad ||left|| called", true, "a")}${call(4, "end_turn", "{\"reply\":\"Oh \u{2014} when?\"}")}${call(5, "end_turn", "{\"reply\":\"a notice\"}")}${call(6, "without_dashes", "{\"reply\":\"a \u{2014} b\"}")}")?
+            let said = served(dir, "${opens(dir)}${call(2, "end_turn", "{\"reply\":\"x\",\"chat\":\"a\"}")}${turn(3, "Dad ||left|| called", true, "a")}${call(4, "end_turn", "{\"reply\":\"Oh \u{2014} when?\",\"chat\":\"a\"}")}${call(5, "end_turn", "{\"reply\":\"a notice\",\"chat\":\"a\"}")}${call(6, "without_dashes", "{\"reply\":\"a \u{2014} b\"}")}")?
             assert to(said, 2) == "\"result\":null" && to(said, 3) == "\"result\":{\"kind\":\"open\",\"context\":${std.json.encode(clanka.core.turn.UNHEARD_HINT)}}"
             assert to(said, 4) == "\"result\":{\"user\":1,\"companion\":2,\"consolidates\":false}" && to(said, 5) == "\"result\":null" && to(said, 6) == "\"result\":\"a, b\""
 
@@ -120,8 +122,8 @@ test "a turn is opened, answered and remembered with the host's model" {
             assert to(asked, 2) == "\"result\":{\"ok\":1,\"refused\":[\"close_thread: error: memory 9 not found\"],\"left_out\":[],\"caught_up\":0}"
             // One that had no text says why, and the log keeps no more than that.
             for (data, kind) in [(",\"data\":{\"kind\":\"timeout\"}", "timeout"), ("", "llm")] {
-                let _ = served(dir, "${opens(dir)}${turn(2, "Mum called", true, "a")}${call(3, "end_turn", "{\"reply\":\"And?\"}")}")?
-                let turns = to(served(dir, "${opens(dir)}${turn(2, "hm", false, "a")}${call(3, "end_turn", "{\"reply\":\"Hm.\"}")}")?, 3)
+                let _ = served(dir, "${opens(dir)}${turn(2, "Mum called", true, "a")}${call(3, "end_turn", "{\"reply\":\"And?\",\"chat\":\"a\"}")}")?
+                let turns = to(served(dir, "${opens(dir)}${turn(2, "hm", false, "a")}${call(3, "end_turn", "{\"reply\":\"Hm.\",\"chat\":\"a\"}")}")?, 3)
                 let companion = turns[(turns.find("\"companion\":") ?? 0) + 12..turns.find(",\"consolidates") ?? 0].clone()
                 let user = turns[(turns.find("\"user\":") ?? 0) + 7..turns.find(",\"companion") ?? 0].clone()
                 let no = [("{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32000,\"message\":\"it took 181s\"$data}}\n") for id in 1u64..5]
@@ -129,7 +131,7 @@ test "a turn is opened, answered and remembered with the host's model" {
                 let log = std.sys.Fs.read_text("$dir/data/diagnostics.jsonl")?
                 assert log.contains("\"name\":\"reflect\"") && log.contains("\"error\":\"$kind\"}") && !log.contains("181s")
             }
-            let found = served(dir, "${opens(dir)}${turn(2, "zz night", false, "a")}${call(3, "recall", "{\"query\":\"dad\"}")}${call(4, "close", "{\"wake_dream\":false}")}${call(5, "close", "{\"wake_dream\":false}")}${call(6, "triage", "{}")}")?
+            let found = served(dir, "${opens(dir)}${turn(2, "zz night", false, "a")}${call(3, "recall", "{\"query\":\"dad\",\"chat\":\"a\"}")}${call(4, "close", "{\"wake_dream\":false}")}${call(5, "close", "{\"wake_dream\":false}")}${call(6, "triage", "{}")}")?
             assert to(found, 2).starts_with("\"result\":{\"kind\":\"goodnight\",") && to(found, 3) == "\"result\":[\"Dad called\"]" && to(found, 4) == "\"result\":true" && to(found, 5) == "\"result\":false" && to(found, 6).contains("1 night waits")
             let lately = to(found, 6)
             assert lately.contains(" marks=goodnight ") && lately.contains(" turn_end ") && !lately.contains("Dad") && !lately.contains(dir)
@@ -154,6 +156,30 @@ test "a chat goes out of character and back over the pipes" {
             assert to(said, 8).contains("\"then\":\"update\",\"persona\":[\"Honest.") && to(said, 8).contains("\",\"# Nova\\n\\nYou are blunt.") && to(said, 9).contains("\"then\":\"sleep\"")
             assert to(said, 10).contains("\"kind\":\"spent\"") && to(said, 11).contains("this chat is not out of character") && to(said, 12) == "\"result\":null" && to(said, 13) == "\"result\":false"
             assert to(served(dir, "${opens(dir)}${call(2, "update_persona", "{}")}")?, 2) == "\"result\":0"
+        }?
+    }
+}
+
+test "a group chat's lines come with who said them, and a reply that never came ends the turn" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            settle_in(dir, "Honest.")?
+            let said = served(dir, "${opens(dir)}${group(2, "[{\"words\":\"hi\"},{\"by\":\"@ada\",\"words\":\"hello\"}]")}${call(3, "end_turn", "{\"reply\":null,\"chat\":\"room\"}")}${group(4, "[{\"by\":null,\"words\":\"zz\"}]")}${call(5, "end_turn", "{\"reply\":null,\"chat\":\"room\"}")}${group(6, "[]")}${turn(7, "~~ A sea.", true, "a")}${group(8, "[{\"words\":\"hi\"}]")}${call(9, "end_turn", "{\"reply\":\"Waves.\",\"chat\":\"a\"}")}")?
+            assert to(said, 2) == "\"result\":{\"kind\":\"open\",\"context\":\"\"}" && to(said, 3) == "\"result\":{\"user\":2,\"companion\":null,\"consolidates\":false}"
+            assert to(said, 4).starts_with("\"result\":{\"kind\":\"goodnight\"") && to(said, 5) == "\"result\":{\"user\":3,\"companion\":null,\"consolidates\":true}"
+            assert to(said, 6).contains("a group turn needs lines") && to(said, 8) == "\"result\":{\"kind\":\"dreaming\",\"context\":\"\"}"
+            // The room was turned away, so the dream still gets its reply.
+            assert to(said, 9) == "\"result\":{\"user\":4,\"companion\":5,\"consolidates\":false}"
+        }?
+    }
+}
+
+test "a turn waits for the reply of its own chat, whatever others say meanwhile" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            settle_in(dir, "Honest.")?
+            let said = served(dir, "${opens(dir)}${turn(2, "one", true, "a")}${group(3, "[{\"words\":\"two\"}]")}${turn(4, "three", true, "b")}${ends(5, "One.", "a")}${ends(6, "Two.", "room")}${ends(7, "One again.", "a")}${ends(8, "Three.", "b")}")?
+            assert [to(said, id) for id in [5u64, 6, 7, 8]] == ["\"result\":{\"user\":1,\"companion\":4,\"consolidates\":false}", "\"result\":{\"user\":2,\"companion\":5,\"consolidates\":false}", "\"result\":null", "\"result\":{\"user\":3,\"companion\":6,\"consolidates\":false}"]
         }?
     }
 }

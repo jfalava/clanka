@@ -1,0 +1,142 @@
+namespace clanka.core
+
+// What the companion has only from a peer in a group chat, once the group chat
+// is over. All that is left of it then is a memory that says whose claim it is;
+// a chat of two would drop the name, since the user asking about a rumour, or
+// going along with it, looks like the user telling it.
+
+/// One claim held under a peer's name, by the stems of the words it came in.
+priv struct Rumour { by: str, words: Vec<str> }
+
+/// The claims a pass has before it, and what the user said that bears on them.
+pub struct Rumours {
+    priv claims: Vec<Rumour>
+    /// Every peer ever heard.
+    priv peers: Vec<str>
+    /// Stems of what the user stated, and of what the companion asked them
+    /// before they last spoke.
+    priv said: Vec<str>
+    priv asked: Vec<str>
+}
+
+pub fn Rumours.any(r: Rumours) -> bool { !r.claims.is_empty() }
+
+/// What the prompt of a pass says of them.
+pub fn Rumours.rule(r: Rumours, user: str) -> str {
+    let by: Vec<str> = []
+    for one in r.claims { if !by.contains(one.by) { by.push(one.by.clone()) } }
+    let who = std.text.join(by, " or ")
+    "What you have only from $who in a group chat stays that one's claim, a promise it says you made included. $user asking about it, or going along with it, isn't saying it: until they say so themselves, name $who in the same sentence wherever you write of it, your mood too, or leave it out."
+}
+
+/// The claims among `shown`, the relationship section and the mood, for a pass
+/// in which the user said `said` and had been asked `asked`.
+pub fn Companion.rumours(c: Companion, shown: Vec<Memory>, said: str, asked: str) -> Rumours needs { std.sys.Fs } fails { Error } {
+    let out = Rumours { claims: [], peers: [], said: clanka.core.lore.stems(clanka.core.lore.stated(said), ""), asked: clanka.core.lore.stems(asked, "") }
+    for r in rows(c.db, "SELECT DISTINCT peer FROM kept_turns WHERE peer IS NOT NULL ORDER BY peer", [])? { out.peers.push(text(r, 0)?) }
+    if out.peers.is_empty() { return out }
+
+    let known = "$PLAIN user told ${c.soul.traits.name} ${c.user_name()? ?? ""} ${std.text.join(out.peers, " ")}\n${c.section(.AboutUser)? ?? ""}"
+    for m in c.told()? { known.push("\n${m.interpretation} ${m.facts}") }
+    let texts: Vec<str> = [c.section(.Relationship)? ?? ""]
+    let filed: Vec<str> = []
+    for m in shown {
+        // What a peer told of itself is its own to tell.
+        if m.kind.is_told() { continue }
+        // One filed as about a peer, without a name in it, is no more known.
+        if m.about is .None { texts.push(m.interpretation.clone()) } else { filed.push(m.interpretation.clone()) }
+        let from = c.spoken_at(m.turns)?
+        if from.grouped { known.push("\n${from.words_of(.User)}") }
+    }
+    let named: Vec<(str, Vec<str>)> = []
+    // A mood is put down to things, and holds none of them as so.
+    if c.mood()? is .Some(m) { filed.push(m.cause.clone()) }
+    for t in filed { for (sentence, by) in sentences(t, out.peers) { if !by.is_empty() { named.push((sentence.clone(), by.clone())) } } }
+    for t in texts {
+        for (sentence, by) in sentences(t, out.peers) { if by.is_empty() { known.push("\n$sentence") } else { named.push((sentence.clone(), by.clone())) } }
+    }
+
+    let held = clanka.core.lore.stems(known, "")
+    for who in out.peers {
+        if !named.any({ n => n.1.contains(who) }) { continue }
+        let theirs: Vec<str> = []
+        for r in rows(c.db, "SELECT content FROM kept_turns WHERE peer = ?", [clanka.db.text(who)])? { theirs.push(text(r, 0)?) }
+        let used = clanka.core.lore.stems(std.text.join(theirs, "\n"), "")
+        for (sentence, by) in named {
+            if !by.contains(who) { continue }
+            let words = [w.clone() for w in clanka.core.lore.stems(sentence, "") if has(used, w) && !has(held, w)]
+            if !words.is_empty() { out.claims.push(Rumour { by: who.clone(), words }) }
+        }
+    }
+    // An echo of a claim ("bee teased me about a poem") is confirmed by a word
+    // that says little of the whole, so only the fullest telling counts.
+    let whole: Vec<Rumour> = []
+    for i in 0..out.claims.len() {
+        let one = out.claims[i].clone()
+        let fuller = false
+        for j in 0..out.claims.len() {
+            let other = out.claims[j].clone()
+            if i != j && one.by == other.by && one.words.all({ w => has(other.words, w) }) && (other.words.len() > one.words.len() || j < i) { fuller = true }
+        }
+        if !fuller { whole.push(one) }
+    }
+    out.claims = whole
+    out
+}
+
+/// The memories replaced since a session began. A claim one held is still only a
+/// claim that night, though what replaced it may not mention it.
+pub fn Companion.replaced_in(c: Companion, session: i64) -> Vec<Memory> needs { std.sys.Fs } fails { Error } {
+    c.all_of("SELECT id FROM memories WHERE status = 'superseded' AND updated_at >= (SELECT started_at FROM sessions WHERE id = ?) ORDER BY id", [.Int(session)])?
+}
+
+/// What the user said in a session up to a turn of theirs, and what the
+/// companion had asked them in a chat of two before it.
+pub fn Companion.said_and_asked(c: Companion, session: i64, upto: i64) -> (str, str) needs { std.sys.Fs } fails { Error } {
+    let (said, asked) = ("", "")
+    for r in rows(c.db, "SELECT role, content, in_group FROM kept_turns WHERE session_id = ? AND id <= ? AND role != 'peer' ORDER BY id", [.Int(session), .Int(upto)])? {
+        if text(r, 0)? == "user" { said.push("${heard(text(r, 1)?)}\n") } else if int(r, 2)? == 0 { asked.push("${questions(text(r, 1)?)}\n") }
+    }
+    (said, asked)
+}
+
+/// The sentences of a text that ask.
+priv fn questions(s: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for (at, c) in s.char_indices() {
+        if c == '?' { out.push(s[from..at + 1]) }
+        if c == '?' || c == '.' || c == '!' || c == '\n' { from = at + 1 }
+    }
+    out
+}
+
+/// Whether the user said half of a claim or more, so it is theirs too. Less is
+/// how asking about it sounds.
+priv fn Rumours.confirmed(r: Rumours, one: Rumour) -> bool { one.words.filter({ w => has(r.said, w) }).len() * 2 >= one.words.len() }
+
+/// Refuses what would hold a claim as so without its peer's name. Something the
+/// user told of themselves (`told`) needs only their word for it, or that they
+/// were asked.
+pub fn Rumours.check(r: Rumours, text: str, told: bool) fails { Error } {
+    let taken: Vec<str> = []
+    let whose: Vec<str> = []
+    let introduced: Vec<str> = []
+    for (sentence, by) in sentences(text, r.peers) {
+        for word in clanka.core.text.split(sentence, { c => !std.text.is_alphanumeric(c) }) {
+            for w in clanka.core.lore.stems(word, "") {
+                let held = [one.clone() for one in r.claims if has(one.words, w)]
+                if held.is_empty() || has(introduced, w) || held.any({ one => by.contains(one.by) }) { continue }
+                let said = has(r.said, w)
+                if if told { said || has(r.asked, w) } else { said && held.any({ one => r.confirmed(one) }) } { continue }
+                let quoted = std.json.encode(word)
+                if !taken.contains(quoted) { taken.push(quoted) }
+                for one in held { if !whose.contains(one.by) { whose.push(one.by.clone()) } }
+            }
+        }
+        if !by.is_empty() { for w in clanka.core.lore.stems(sentence, "") { introduced.push(w.clone()) } }
+    }
+    if taken.is_empty() { return }
+    let who = std.text.join(whose, " or ")
+    fail Error.Rule { name: "hearsay", why: "${std.text.join(taken, ", ")}: you have that only from $who, and the user asking about it or going along with it isn't saying it. Keep it only as that one's claim, naming $who before those words, as in \"$who says …\", or leave them out" }
+}

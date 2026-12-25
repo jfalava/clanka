@@ -423,7 +423,7 @@ pub fn restates(note: str, entry: str, user: str, own: str) -> bool {
 }
 
 /// What is said without the questions in it.
-priv fn stated(said: str) -> str {
+pub fn stated(said: str) -> str {
     let out = ""
     let from: u64 = 0
     for (at, c) in said.char_indices() {
@@ -436,7 +436,8 @@ priv fn stated(said: str) -> str {
     out
 }
 
-priv fn stems(text: str, own: str) -> Vec<str> {
+/// The stems of the longer words of a text.
+pub fn stems(text: str, own: str) -> Vec<str> {
     let out: Vec<str> = []
     for word in content(text, own) {
         let stem = ""

@@ -6,7 +6,7 @@ use super::parts::{level, mark, marks, meta, nothing, para, scroll, section};
 use crate::actions;
 use crate::state::{App, Asking, Open, REREAD_BATCH};
 use crate::text;
-use clanka_protocol::model::{Level, Memory, MemoryType, Speaker, Status};
+use clanka_protocol::model::{Level, Memory, MemoryType, Status};
 use jfalava_ui_rune::Tone;
 use rune::{Align, El, col, row, text as label};
 use rune_kit::{
@@ -398,10 +398,10 @@ fn said(open: &Open, k: &Kit) -> El {
             .w_full()
             .gap(8.0)
             .children(detail.turns.iter().map(|t| {
-                let who = if t.speaker == Speaker::User {
-                    "You"
-                } else {
-                    "Companion"
+                let who = match t.speaker.as_str() {
+                    "user" => "You",
+                    "companion" => "Companion",
+                    peer => peer,
                 };
                 let echo = match (t.echo, t.hidden) {
                     (true, true) => " · echo · rewound out of character",
@@ -409,7 +409,7 @@ fn said(open: &Open, k: &Kit) -> El {
                     (false, true) => " · rewound out of character",
                     (false, false) => "",
                 };
-                let fill = if t.speaker == Speaker::User {
+                let fill = if t.speaker == "user" {
                     k.c.layer_02
                 } else {
                     k.c.layer_01

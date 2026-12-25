@@ -56,10 +56,6 @@ words! {
 }
 
 words! {
-    Speaker { User = "user", Companion = "companion" }
-}
-
-words! {
     /// The soul.md sections a companion writes itself.
     Section { AboutUser = "about_user", Relationship = "relationship" }
 }
@@ -182,7 +178,8 @@ pub struct MemoryVersion {
 pub struct SourceTurn {
     pub id: i64,
     pub session: i64,
-    pub speaker: Speaker,
+    /// `user`, `companion`, or the handle of another in a group chat (`@ada`).
+    pub speaker: String,
     pub content: String,
     pub echo: bool,
     pub created_at: i64,

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Checks that what .agents/setup installs is still there. It installs nothing.
+# Checks that what .agents/setup installs is still there. It downloads nothing.
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 export PATH="$HOME/.bun/bin:${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 
@@ -10,14 +10,20 @@ missing() {
     exit 1
 }
 
-# The versions setup reads: rust-version in Cargo.toml, packageManager in package.json.
+# The versions setup reads: rust-version in Cargo.toml, packageManager in package.json, and
+# version in cli/blood.sh.
 rust_version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
 if [[ $rust_version =~ ^[0-9]+\.[0-9]+$ ]]; then
     rust_version+=.0
 fi
 bun_version=$(sed -n 's/.*"packageManager": "bun@\([^"]*\)".*/\1/p' package.json)
+blood=$HOME/.blood/toolchains/v$(sed -n 's/^version=//p' cli/blood.sh)/blood
 
 command -v clang >/dev/null || missing "clang is missing"
+# Not cli/blood.sh, which downloads what is missing.
+[[ -x $blood ]] || missing "$blood is missing"
+(cd cli && "$blood" pkg fetch --offline) >/dev/null 2>&1 || missing "A package in cli/package.lock is missing"
+[[ -d cli/vendor/onnxruntime ]] || missing "ONNX Runtime is missing"
 # `rustup run`, because a plain `cargo` would download a missing toolchain.
 rustup run "$rust_version" rustc --version >/dev/null 2>&1 || missing "Rust $rust_version is missing"
 # Not ~/.bun/bin/bun: setup keeps a Bun of this version that the orb already had.

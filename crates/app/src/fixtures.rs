@@ -18,8 +18,8 @@ use clanka_protocol::model::{
     LoreEntry, LoreIndex, LoreLine, LoreLint, LoreListed, LoreNote, Memory, MemoryType,
     MemoryVersion, ModelState, Mood, Overview, Provenance, Recalled, ReplyTics, RestorePlan,
     Rollback, RollbackPlan, Section, SectionHistory, SectionVersion, Session, Snapshot,
-    SnapshotReason, SourceTurn, Speaker, Status, StruckBy, Tic, TicKind, TidyHead, TidyReport,
-    TidySection, TidyStep, Urgency, WriteEntry,
+    SnapshotReason, SourceTurn, Status, StruckBy, Tic, TicKind, TidyHead, TidyReport, TidySection,
+    TidyStep, Urgency, WriteEntry,
 };
 use clanka_protocol::{Greeting, Progress};
 use rune::TextEdit;
@@ -290,7 +290,7 @@ pub fn detail() -> Detail {
     let turn = |id, speaker, content: &str, hours_ago| SourceTurn {
         id,
         session: 41,
-        speaker,
+        speaker: String::from(speaker),
         content: content.into(),
         echo: false,
         created_at: NOW - 3 * DAY - hours_ago * HOUR,
@@ -316,22 +316,17 @@ pub fn detail() -> Detail {
         turns: vec![
             turn(
                 70,
-                Speaker::User,
+                "user",
                 "The concert was on Saturday! The slow movement actually held together.",
                 2,
             ),
             turn(
                 71,
-                Speaker::Companion,
+                "companion",
                 "That's the part you were worried about. Who came?",
                 2,
             ),
-            turn(
-                72,
-                Speaker::User,
-                "My sister came, she sat right at the front.",
-                1,
-            ),
+            turn(72, "user", "My sister came, she sat right at the front.", 1),
         ],
     }
 }

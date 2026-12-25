@@ -184,12 +184,15 @@ priv fn prepare(db: clanka.db.Db, path: str) needs { std.sys.Fs } fails { Error 
     let mode = try { wal(db)? } catch { e => fail Error.Sqlite(e) }
     if mode != "wal" { fail Error.NoWal { path: path.clone(), mode } }
     let supported = clanka.migrations.ALL.len().to_i64()
-    let found = try {
-        db.exec("PRAGMA foreign_keys = ON")?
-        version(db)?
-    } catch { e => fail Error.Sqlite(e) }
+    let found = try { version(db)? } catch { e => fail Error.Sqlite(e) }
     if found > supported { fail Error.SchemaTooNew { path: path.clone(), found, supported } }
-    try { for i in found..supported { step(db, i)? } } catch { e => fail Error.Sqlite(e) }
+    // A step that rebuilds a table needs foreign keys off, and they can't
+    // change inside its transaction.
+    try {
+        db.exec("PRAGMA foreign_keys = OFF")?
+        for i in found..supported { step(db, i)? }
+        db.exec("PRAGMA foreign_keys = ON")?
+    } catch { e => fail Error.Sqlite(e) }
 }
 
 priv fn wal(db: clanka.db.Db) -> str needs { std.sys.Fs } fails { clanka.db.Error } {
