@@ -95,6 +95,13 @@ test "the clanka in an app replaces that app, and the one people type with it" {
             assert holds("$dir/apps/Clanka.app/Contents") == "other"
             program("$dir/bin/clanka", "1.0.0")?
             assert placed(dir, own) == "false" && text("$dir/bin/clanka").contains("9.0.0") && holds("$dir/bin") == "clanka"
+
+            // A release without the app changes nothing: the clanka in the app is sealed into its signature.
+            std.sys.Fs.remove_tree("$dir/release/Clanka.app")?
+            for path in [own.clone(), "$dir/bin/clanka"] { put(path, "old")? }
+            let said = placed(dir, own)
+            assert text(own) == "old" && text("$dir/bin/clanka") == "old"
+            assert said.contains("clanka 9.0.0 has no clanka app in it")
         }?
     }
     assert bundle_of("/a/Clanka.app/Contents/MacOS/clanka") == .Some("/a/Clanka.app")

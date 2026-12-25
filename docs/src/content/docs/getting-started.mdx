@@ -12,12 +12,12 @@ companion that remembers a conversation.
 ## Install
 
 Each [release](https://github.com/jfalava/clanka/releases) has builds for
-Linux on x86_64 and arm64 and for macOS on Apple Silicon. The installer downloads the one for your machine, checks it against the
-release's `SHA256SUMS`, and puts `clanka` in `~/.local/bin`, along with the
-[Hermes plugin](/plugins/hermes/). On a Mac it also puts the
-[Clanka Desktop](/app/) in `~/Applications`. The Linux builds need
-glibc 2.39 and libstdc++ from GCC 14 or newer, as on Ubuntu 24.04 or
-Debian 13.
+Linux on x86_64 and arm64 and for macOS on Apple Silicon. The installer
+downloads the one for your machine, checks it against the release's
+`SHA256SUMS`, and puts `clanka` in `~/.local/bin`, along with the
+[Hermes plugin](/plugins/hermes/). The Linux builds need glibc 2.39 and
+libstdc++ from GCC 14 or newer, as on Ubuntu 24.04 or Debian 13. The Mac app,
+[Clanka Desktop](/app/#install), is built from source.
 
 ```sh
 curl -fsSL https://clanka.jfa.dev/install.sh | sh

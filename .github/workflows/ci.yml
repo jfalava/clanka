@@ -57,9 +57,8 @@ jobs:
               - "!docs/AGENT.md"
               - "!LICENSES/**"
               - "!REUSE.toml"
-            # clanka: what `advisories`, `rust`, `app` and `macos` run on: the crates and their
-            # config, the Blood CLI, the files outside both that their tests read, and the
-            # workflows.
+            # clanka: what `advisories`, `rust` and `macos` run on: the crates and their config,
+            # the Blood CLI, the files outside both that their tests read, and the workflows.
             rust:
               - "crates/**"
               - "cli/**"
@@ -72,8 +71,8 @@ jobs:
               - "skills/**"
               - ".github/workflows/**"
 
-  # clanka: where `app` and `macos` run: the owner's Mac, a self-hosted runner labelled clanka-mac,
-  # when it is online, else GitHub's macos-15. Seeing a repository's runners needs a token
+  # clanka: where `macos` runs: the owner's Mac, a self-hosted runner labelled clanka-mac, when
+  # it is online, else GitHub's macos-15. Seeing a repository's runners needs a token
   # that can read its Administration, the RUNNERS_TOKEN secret; without it, as on a fork's
   # pull request, which gets no secrets, GitHub's. release.yml picks the same way.
   mac:
@@ -92,7 +91,7 @@ jobs:
             runner=clanka-mac
           fi
           echo "runner=$runner" >> "$GITHUB_OUTPUT"
-          echo "::notice::app and macos run on $runner"
+          echo "::notice::macos runs on $runner"
 
   check:
     needs: changes
@@ -121,10 +120,10 @@ jobs:
     with:
       enabled: ${{ needs.changes.outputs.rust != 'false' }}
 
-  # The Blood CLI (cli/) and the Rust workspace but the app, on Linux; the app, which is macOS
-  # only, has the `app` job. Cargo is its own task runner, so the steps stay inline. Skipped
-  # only when `changes` reports `rust` as false; it runs after `advisories` and stops when that did
-  # not pass, so no Rust is linted or tested on a lockfile with a known vulnerability.
+  # The Blood CLI (cli/) and the Rust workspace but the app, on Linux. No job builds the app
+  # (crates/app); AGENTS.md says why. Cargo is its own task runner, so the steps stay inline.
+  # Skipped only when `changes` reports `rust` as false; it runs after `advisories` and stops when
+  # that did not pass, so no Rust is linted or tested on a lockfile with a known vulnerability.
   rust:
     needs: [changes, advisories]
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
@@ -153,39 +152,8 @@ jobs:
       - run: cli/blood.sh build -o ../target/debug/clanka
       - run: cli/smoke.sh target/debug/clanka
 
-  # The app (crates/app, on Rune), on the platform it is for. Its tests render headless, with no
-  # window and no `clanka rpc`. Gated as `rust` is; `rust` checks its formatting.
-  app:
-    needs: [changes, advisories, mac]
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
-    runs-on: ${{ needs.mac.outputs.runner || 'macos-15' }}
-    timeout-minutes: 45
-    steps:
-      - name: The advisories passed
-        if: needs.advisories.result != 'success'
-        run: |
-          echo "::error::advisories ended with ${{ needs.advisories.result }}; see that job, or deny.toml for an advisory with no fix"
-          exit 1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install Rust
-        run: |
-          version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
-          # The owner's Mac has no rustup: its Rust (from Nix) must be this version.
-          if ! command -v rustup >/dev/null; then
-            rustc --version | grep -q "^rustc $version[. ]" && exit 0
-            echo "::error::$(rustc --version) is not $version and there is no rustup"
-            exit 1
-          fi
-          rustup toolchain install "$version" --profile minimal --component clippy
-          rustup default "$version"
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo build -p clanka-app --locked
-      - run: cargo clippy -p clanka-app --all-targets --locked -- -D warnings
-      - run: cargo test -p clanka-app --locked
-
-  # What `rust` lints and tests, on macOS. On the Mac `app` uses, as `app` picks it; its own job,
-  # so a red one says which half broke. The tests reach no real companion. Gated as `rust` is;
-  # `rust` checks formatting.
+  # What `rust` lints and tests, on macOS, where `mac` says. The tests reach no real companion.
+  # Gated as `rust` is; `rust` checks formatting.
   macos:
     needs: [changes, advisories, mac]
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}

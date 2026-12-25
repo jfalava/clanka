@@ -19,7 +19,6 @@
     "lint:oxlint": "astro sync && oxlint --type-aware --type-check --report-unused-disable-directives-severity=error",
     "lint:oxlint:fix": "astro sync && oxlint --type-aware --type-check --report-unused-disable-directives-severity=error --fix",
     "preview": "astro preview",
-    "screenshots": "bun scripts/app-screenshots.ts",
     "typecheck": "astro sync && effect-tsgo tsrs -p tsconfig.astro.json --noEmit --runExternalCode"
   },
   "dependencies": {

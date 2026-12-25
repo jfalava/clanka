@@ -7,7 +7,7 @@ export default defineStandard({
   ci: {
     ignoreAdd: ["docs/AGENT.md", "LICENSES/**", "REUSE.toml"],
     filters: ["rust"],
-    jobs: ["advisories", "rust", "app", "macos", "mac"],
+    jobs: ["advisories", "rust", "macos", "mac"],
     env: ["CARGO_TERM_COLOR"],
     branches: ["main", "stable"],
   },
@@ -22,12 +22,12 @@ export default defineStandard({
     {
       rule: "workflows/release-check",
       where: ".github/workflows/release.yml",
-      why: "release.yml is Rust only; cargo is its own task runner.",
+      why: "release.yml builds only the Blood CLI, with cli/blood.sh.",
     },
     {
       rule: "workflows/release-build",
       where: ".github/workflows/release.yml",
-      why: "release.yml is Rust only; cargo is its own task runner.",
+      why: "release.yml builds only the Blood CLI, with cli/blood.sh.",
     },
   ],
 });

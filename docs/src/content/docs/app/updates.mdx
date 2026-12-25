@@ -1,14 +1,17 @@
 ---
 title: Updates
-description: How Clanka Desktop finds a newer release and installs it.
+description: How Clanka Desktop finds a newer release, and why it can't install one for now.
 ---
+
+Releases after 0.16.4 don't have the app, so it can't update itself to one:
+it still offers the release, but Update doesn't install a new app. Turn off
+[Check for updates at launch](/app/settings/#at-launch) to stop the offer, and
+[build the app from source](/app/#install) for a newer one. The rest of this
+page is how updates work with a release that has the app.
 
 At launch the app asks GitHub for the latest release, unless
 [Check for updates at launch](/app/settings/#at-launch) is off. When the
 release is newer, a banner offers it.
-
-<img src="/app/update-banner-light.png" alt="The update banner" width="450" class="themed-light" />
-<img src="/app/update-banner.png" alt="The update banner" width="450" class="themed-dark" />
 
 **Update** runs the app's own [`clanka upgrade`](/cli/upgrade/), which
 replaces the app, the `clanka` in `~/.local/bin` and the
