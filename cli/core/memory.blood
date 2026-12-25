@@ -87,6 +87,13 @@ pub fn Companion.session_in_progress(c: Companion) -> Option<i64> needs { std.sy
     }
 }
 
+/// Whether the user has said anything in a group chat in the conversation going
+/// on: it is the room's too then, and leaving another chat ends it for nobody.
+pub fn Companion.in_group_chat(c: Companion) -> bool needs { std.sys.Fs } fails { Error } {
+    let session = c.session_in_progress()? ?? return false
+    row(c.db, "SELECT 1 FROM kept_turns WHERE session_id = ? AND in_group = 1 AND role = 'user' LIMIT 1", [.Int(session)])? is .Some(_)
+}
+
 /// When the last message of `session` was said; none when nothing was.
 pub fn Companion.last_turn_at(c: Companion, session: i64) -> Option<i64> needs { std.sys.Fs } fails { Error } {
     match row(c.db, "SELECT max(created_at) FROM kept_turns WHERE session_id = ?", [.Int(session)])? {

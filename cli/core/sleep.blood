@@ -270,7 +270,7 @@ priv fn Companion.supersede_told(c: Companion, call: Call, session: i64, rumours
     let earlier = c.source_text(old.id)?
     let level = if m.level.is_empty() { old.level } else { level_named(m.level)? }
     let (draft, note) = m.draft(old.kind, level, turns, night.words_of(.User), .Some((old.turns.clone(), earlier.clone())))
-    night.check_told(old.kind, .None, m, note, old.interpretation, earlier, c.names_here(night)?)?
+    night.check_told(old.kind, .None, m, old.interpretation, earlier, c.names_here(night)?)?
     rumours.check(m.interpretation, true)?
     "memory ${c.supersede(.Sleep, old.id, draft)?} replaces ${old.id}$note"
 }

@@ -668,18 +668,19 @@ class Companion:
 
     def _settle_left(self, memory: Memory, here: SessionService, chat: str) -> None:
         """Ends the conversation of a chat that was left, now that another one
-        speaks. The chat that was left goes on when it is the one speaking."""
+        speaks. The chat that was left goes on when it is the one speaking, and
+        so does a conversation that is a group chat's as well."""
         live = self._live()
         if not live.get("left"):
             return
         if live["chat"] == chat:
             self._set_live(chat)
             return
-        logger.info("clanka: chat %s was left and another one speaks: its conversation is over", live["chat"])
+        logger.info("clanka: chat %s was left and another one speaks", live["chat"])
         self._set_live(None)
         if memory.call("ooc_chat") == live["chat"]:
             self._resume(live["chat"], "its chat was left")
-        elif self._end_conversation(memory, drop_dream=True, chats=None):
+        elif self._end_conversation(memory, drop_dream=True, chats=None, left=True):
             _off_thread(self._after_turn, here, None, True, name="clanka-sleep")
 
     # A turn.
@@ -960,7 +961,7 @@ class Companion:
             if chat == ooc:
                 _off_thread(self._resume, chat, f"chat closed: {reason}", name="clanka-ooc")
             else:
-                self._over(here, f"chat closed: {reason}")
+                self._over(here, f"chat closed: {reason}", left=reason == "shutdown")
         elif reason == "closed" and not stays:
             # Someone left it, or its connection dropped: the SDK doesn't say
             # which, and sleep can't be taken back. The next message settles it.
@@ -971,23 +972,25 @@ class Companion:
             # reclaimed: Hermes made it, and the chat is resumable.
             logger.info("clanka: chat %s closed (%s): not its end; awake", chat, reason or "no reason")
 
-    def _over(self, here: SessionService, why: str, drop_dream: bool = True, chats: set | None = None) -> None:
+    def _over(
+        self, here: SessionService, why: str, drop_dream: bool = True, chats: set | None = None, left: bool = False
+    ) -> None:
         # Off the hook thread: Hermes gives a hook callback 30s, and sleep is
         # a model call plus a pass over memory. The work lock keeps it after
         # the reflection on the last exchange.
-        logger.info("clanka: the conversation is over (%s): sleeping", why)
-        _off_thread(self._sleep, here, drop_dream, chats, name="clanka-sleep")
+        logger.info("clanka: %s: ending the conversation", why)
+        _off_thread(self._sleep, here, drop_dream, chats, left, name="clanka-sleep")
 
-    def _sleep(self, here: SessionService, drop_dream: bool, chats: set | None) -> None:
+    def _sleep(self, here: SessionService, drop_dream: bool, chats: set | None, left: bool) -> None:
         try:
-            closed = self._end_conversation(self.memory(), drop_dream, chats)
+            closed = self._end_conversation(self.memory(), drop_dream, chats, left)
         except Exception:
             logger.exception("clanka: ending the conversation failed")
             return
         if closed:
             self._after_turn(here, None, True)
 
-    def _end_conversation(self, memory: Memory, drop_dream: bool, chats: set | None) -> bool:
+    def _end_conversation(self, memory: Memory, drop_dream: bool, chats: set | None, left: bool = False) -> bool:
         """Whether a night or a dream ended that is now to be slept on. A dream
         the conversation ended before the companion woke from is dropped:
         nothing of it is kept, unless the end asks it to wake. A night with
@@ -1006,6 +1009,10 @@ class Companion:
             return False
         if memory.call("resumed"):
             logger.info("clanka: the conversation was resumed from out of character; awake")
+            return False
+        # Someone only left a chat, and the evening is a group chat's too.
+        if left and memory.call("in_group_chat"):
+            logger.info("clanka: the user is in a group chat in this conversation; awake")
             return False
         if drop_dream and memory.call("drop_dream"):
             logger.info("clanka: the conversation ended mid-dream: the dream is dropped")

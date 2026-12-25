@@ -14,7 +14,7 @@ namespace clanka.host
 // many seconds, and never hold up a turn.
 
 /// Raise it with any change to a method; hermes/clanka/memory.py has the same.
-pub const PROTOCOL: u64 = 3
+pub const PROTOCOL: u64 = 4
 
 const PARSE: i64 = -32700
 const NO_METHOD: i64 = -32601
@@ -353,6 +353,7 @@ priv fn answered(mut c: clanka.core.Companion, mut waiting: Vec<clanka.core.Open
         }
         "ooc_tool" => std.json.encode(c.ooc_call(r.of<Call>()?.arguments)?)
         "resumed" => "${c.is_resumed()?}"
+        "in_group_chat" => "${c.in_group_chat()?}"
         // As `end_turn` records it.
         "without_dashes" => std.json.encode(clanka.core.tics.without_dashes(r.of<Reply>()?.reply))
         "tools" => tools()
