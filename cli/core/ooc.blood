@@ -229,12 +229,32 @@ pub enum Change {
     Reopen(i64)
     /// The whole new text of a section.
     Section { section: clanka.core.words.Section, content: str }
-    /// The whole body of soul.md, after the frontmatter.
-    Persona(str)
+    /// Edits to the body of soul.md, in order. Never the whole body: the model
+    /// copied that from its prompt, the host's own instructions included.
+    Persona(Vec<Edit>)
     /// A trait to raise or lower; the user picks the value.
     Move { name: str, up: bool }
     /// `time_sense`, on or off.
     Switch { name: str, on: bool }
+}
+
+/// Text of the persona to replace, as written, and what goes in its place.
+pub struct Edit { pub old: str, pub new: str }
+
+/// The persona with every edit made. Each must find its text exactly once.
+pub fn edited(body: str, edits: Vec<Edit>) -> str fails { Error } {
+    if edits.is_empty() { fail invalid("give `edits`, a list of old and new") }
+    let out = body.clone()
+    for e in edits {
+        if clanka.core.text.is_blank(e.old) { fail invalid("an edit needs the text it replaces as `old`") }
+        let at = out.find(e.old) ?? fail invalid("the persona as written has no ${quoted(e.old)}; copy `old` from the soul action")
+        let rest = out[at + e.old.len()..].clone()
+        if rest.contains(e.old) { fail invalid("the persona has ${quoted(e.old)} more than once; copy more of the text around it") }
+        out = "${out[..at]}${e.new}$rest"
+    }
+    if clanka.core.text.is_blank(out) { fail invalid("the persona would be empty") }
+    if out == body { fail invalid("the edits change nothing") }
+    out
 }
 
 pub fn Change.kind(change: Change) -> str {
@@ -273,7 +293,7 @@ pub fn Change.describe(change: Change) -> str {
         .Resolve(memory) => "resolve thread #$memory"
         .Reopen(memory) => "reopen thread #$memory"
         .Section { section, content } => "rewrite ${section.text()}: ${quoted(content)}"
-        .Persona(body) => "a new persona, ${clanka.core.text.words(body).len()} words: ${quoted(body)}"
+        .Persona(edits) => "edit the persona: ${std.text.join([if e.new.is_empty() { "remove ${quoted(e.old)}" } else { "${quoted(e.old)} → ${quoted(e.new)}" } for e in edits], "; ")}"
         .Move { name, up } => "${if up { "raise" } else { "lower" }} $name"
         .Switch { name, on } => "turn $name ${if on { "on" } else { "off" }}"
     }
@@ -314,7 +334,11 @@ fn change_of(a: Arguments) -> Change fails { Error } {
             let name = a.text("section", .None)?
             .Section { section: clanka.core.words.section(name) ?? fail invalid("${std.json.encode(name)} is not a section: about_user or relationship"), content: a.text("content", .None)? }
         }
-        "soul_body" => .Persona(a.text("body", .None)?)
+        "soul_body" => {
+            let edits: Vec<Edit> = []
+            for e in a.parts("edits")? { edits.push(Edit { old: e.text("old", .None)?, new: e.text("new", .None)? }) }
+            .Persona(edits)
+        }
         "trait" => {
             let name = a.text("name", .None)?
             if !TUNABLE.any({ t => t == name }) { fail invalid("$name is not a trait to propose; one of ${std.text.join([t.clone() for t in TUNABLE], ", ")}") }
@@ -353,7 +377,7 @@ priv fn Change.encode(change: Change) -> str {
         }
         .Delete(memory) | .Resolve(memory) | .Reopen(memory) => out.push(",\"memory\":$memory")
         .Section { section, content } => out.push(",\"section\":\"${section.text()}\",\"content\":${std.json.encode(content)}")
-        .Persona(body) => out.push(",\"body\":${std.json.encode(body)}")
+        .Persona(edits) => out.push(",\"edits\":[${std.text.join(["{\"old\":${std.json.encode(e.old)},\"new\":${std.json.encode(e.new)}}" for e in edits], ",")}]")
         .Move { name, up } => out.push(",\"name\":\"$name\",\"direction\":\"${if up { "raise" } else { "lower" }}\"")
         .Switch { name, on } => out.push(",\"name\":\"$name\",\"value\":$on")
     }
@@ -420,7 +444,7 @@ priv fn Companion.check(c: Companion, change: Change) needs { std.sys.Fs } fails
             let chars = clanka.core.text.length(content)
             if chars > SECTION_MAX_CHARS { fail invalid("$chars characters; a section holds at most $SECTION_MAX_CHARS") }
         }
-        .Persona(body) => { if clanka.core.text.is_blank(body) { fail invalid("the persona is empty") } }
+        .Persona(edits) => { let _ = edited(c.written_persona()?, edits)? }
         .Move { .. } | .Switch { .. } => {}
     }
 }

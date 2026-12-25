@@ -815,7 +815,7 @@ class Companion:
             return memory.call(method, **params)
         except Refused as e:
             logger.warning("clanka: /%s: %s", method, e)
-            return NOTICE + f"{method}: {e}"
+            return NOTICE + str(e)
 
     def ooc(self, here: SessionService, chat: str, args: str) -> str:
         # Everything that changes memory or the soul is here, typed by the

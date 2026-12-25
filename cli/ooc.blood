@@ -184,7 +184,7 @@ priv fn key(line: str) -> str {
 priv fn proposed(path: str, p: clanka.core.Proposal) -> str needs { std.sys.Fs } fails { clanka.Failed } {
     let (front, body) = split(read(path)?)?
     let (name, how) = match p.change {
-        .Persona(new) => return join(front, new)
+        .Persona(edits) => return join(front, clanka.done(try clanka.core.edited(body, edits))?)
         .Move { name, up } => (name.clone(), if up { "raise it" } else { "lower it" })
         .Switch { name, on } => (name.clone(), if on { "turn it on" } else { "turn it off" })
         _ => fail no("proposal ${p.id} is not a soul change")
@@ -255,7 +255,8 @@ priv fn into_soul(mut c: clanka.core.Companion, p: clanka.core.Proposal, args: V
     let whole = p.change is .Persona(_)
     if update && !whole { fail no("only a new persona has memories to re-read: `$command confirm`") }
     let (text, shown, details): (str, str, Vec<(str, str)>) = match p.change {
-        .Persona(new) => {
+        .Persona(edits) => {
+            let new = clanka.done(try clanka.core.edited(body, edits))?
             if !value.is_empty() { fail no("a new persona takes no value: `/ooc apply $id soul confirm`") }
             (join(front, new), diff(body, new), [("old_body", clanka.core.text.trim(body))])
         }

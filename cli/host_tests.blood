@@ -147,7 +147,7 @@ test "a chat goes out of character and back over the pipes" {
     provide { Machine } {
         std.test.with_temp_dir("clanka") { dir =>
             settle_in(dir, "Honest.")?
-            let change = "{\"action\":\"propose\",\"reason\":\"flat\",\"change\":{\"kind\":\"soul_body\",\"body\":\"# Nova\\n\\nYou are blunt.\\n\\n## Core values\\n- never lies to the user\"}}"
+            let change = "{\"action\":\"propose\",\"reason\":\"flat\",\"change\":{\"kind\":\"soul_body\",\"edits\":[{\"old\":\"Honest.\",\"new\":\"# Nova\\n\\nYou are blunt.\\n\\n## Core values\\n- never lies to the user\"}]}}"
             let said = served(dir, "${opens(dir)}${turn(2, "hi", true, "a")}${ooc(3, "")}${call(4, "ooc_chat", "{}")}${turn(5, "hi", true, "a")}${turn(6, "hi", true, "b")}${call(7, "ooc_tool", "{\"arguments\":${std.json.encode(change)}}")}${ooc(8, "apply 1 soul confirm update")}${ooc(9, "sleep")}${turn(10, "hi", true, "a")}${ooc(11, "dance")}${call(12, "ooc_chat", "{}")}${call(13, "resumed", "{}")}")?
             assert to(said, 3).contains("Out of character. Memory is frozen") && to(said, 3).ends_with("\"then\":\"\",\"persona\":null}") && to(said, 4) == "\"result\":\"a\""
             assert to(said, 5).starts_with("\"result\":{\"kind\":\"ooc\",\"context\":\"OUT OF CHARACTER") && to(said, 6) == "\"result\":{\"kind\":\"ooc_elsewhere\",\"context\":\"\"}" && to(said, 7).contains("Filed as proposal 1")

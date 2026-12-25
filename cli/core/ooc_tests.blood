@@ -88,7 +88,12 @@ test "every kind of change is kept as it was given, described and applied" {
                 "{\"kind\":\"reopen_thread\",\"memory\":$asked}"
                 "{\"kind\":\"section\",\"section\":\"persona\",\"content\":\"x\"}"
                 "{\"kind\":\"section\",\"section\":\"about_user\",\"content\":\"${"x".repeat(2001)}\"}"
-                "{\"kind\":\"soul_body\",\"body\":\" \"}"
+                "{\"kind\":\"soul_body\",\"body\":\"Be blunt.\"}"
+                "{\"kind\":\"soul_body\",\"edits\":[]}"
+                "{\"kind\":\"soul_body\",\"edits\":[{\"old\":\"\",\"new\":\"Be blunt.\"}]}"
+                "{\"kind\":\"soul_body\",\"edits\":[{\"old\":\"You are talking, not interviewing\",\"new\":\"x\"}]}"
+                "{\"kind\":\"soul_body\",\"edits\":[{\"old\":\"Honest.\",\"new\":\"Honest.\"}]}"
+                "{\"kind\":\"soul_body\",\"edits\":[{\"old\":\"Honest.\",\"new\":\" \"}]}"
                 "{\"kind\":\"trait\",\"name\":\"doctor_token\",\"direction\":\"raise\"}"
                 "{\"kind\":\"trait\",\"name\":\"drift\",\"direction\":\"up\"}"
                 "{\"kind\":\"trait\",\"name\":\"drift\",\"direction\":\"raise\",\"value\":0.9}"
@@ -105,7 +110,7 @@ test "every kind of change is kept as it was given, described and applied" {
                 (told, "add a vivid open_thread memory: \"Laura, where?\", facts sister=\"Laura\", from turns #$said")
                 ("{\"kind\":\"rewrite_memory\",\"memory\":\"#$old\",\"interpretation\":\"Dad left the concert\",\"level\":\"faint\"}", "rewrite memory #$old as faint: \"Dad left the concert\"")
                 ("{\"kind\":\"resolve_thread\",\"memory\":$asked}", "resolve thread #$asked")
-                ("{\"kind\":\"soul_body\",\"body\":\"Be\\nblunt.\"}", "a new persona, 2 words: \"Be blunt.\"")
+                ("{\"kind\":\"soul_body\",\"edits\":[{\"old\":\"Honest.\",\"new\":\"Be\\nblunt. Hum.\"},{\"old\":\" Hum.\",\"new\":\"\"}]}", "edit the persona: \"Honest.\" → \"Be blunt. Hum.\"; remove \"Hum.\"")
                 ("{\"kind\":\"trait\",\"name\":\"drift\",\"direction\":\"lower\"}", "lower drift")
                 ("{\"kind\":\"trait\",\"name\":\"time_sense\",\"value\":false}", "turn time_sense off")
                 ("{\"kind\":\"delete_memory\",\"memory\":$burned}", "delete memory #$burned")

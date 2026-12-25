@@ -144,11 +144,13 @@ test "a new persona is linted, settled as the user says, and never over one edit
             let path = "$dir/soul.md"
             let before = std.sys.Fs.read_text(path)?
             let _ = said(mut c, "")
-            let bare = filed(c, .Persona("# Nova\n\nYou are blunt."))?
+            let bare = filed(c, .Persona([clanka.core.Edit { old: "\n\n## Core values\n- never lies to the user", new: "" }]))?
             assert said(mut c, "apply $bare soul").contains("clanka soul lint warns:\n- ") && said(mut c, "apply $bare soul confirm").ends_with("Nothing was written.")
             assert std.sys.Fs.read_text(path)? == before && others(dir)?.is_empty()
 
-            let id = filed(c, .Persona(BODY.replace("soft", "blunt")))?
+            let id = filed(c, .Persona([clanka.core.Edit { old: "soft", new: "blunt" }]))?
+            // "You are" stands in it twice, so which one is meant isn't said.
+            assert (try filed(c, .Persona([clanka.core.Edit { old: "You are", new: "Be" }]))) is .Err(_)
             let shown = said(mut c, "apply $id soul")
             assert shown.starts_with("What changes in the persona:\n- You are soft.\n+ You are blunt.\n\nclanka soul lint: no warnings.") && shown.contains("`confirm update` has the companion re-read them")
             assert said(mut c, "apply $id soul 0.7 confirm").starts_with("no: ")
