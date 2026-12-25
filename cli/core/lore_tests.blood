@@ -185,4 +185,15 @@ test "a note that restates its entry is told from news in the entry's words" {
     let bell = "The drowned chapel\nIts bell was cast in 1734 and cracked in 1802, the night the herring fleet was lost. Nobody has rung it since. Sister Agda keeps the key."
     let year = "The chapel bell cracked in 1803, the night the herring fleet was lost, and Sister Agda keeps the key."
     assert restates(year, bell, "why does nobody ring it?", "Tove") && !restates(year, bell, "it was 1803, I read it in the register", "Tove")
+
+    // A correction can be all the entry's words: what tells it apart is that
+    // the user stated it, where asking about it states nothing.
+    let ferry = "The rope ferry\nThe rope ferry crosses the Skarne narrows. In a north wind it does not run at all."
+    let runs = "The rope ferry does run in a north wind."
+    assert !restates(runs, ferry, "people say the rope ferry doesn't run in a north wind? it does run in a north wind now, I was on it.", "Tove")
+    assert restates(runs, ferry, "does the rope ferry run in a north wind?", "Tove")
+    assert restates("The rope ferry does not run in a north wind.", ferry, "I need to cross on Friday. does the rope ferry run in a north wind?", "Tove")
+    assert !restates("The middle room at the Grey Seal is not haunted.", seal, "the middle room at the Grey Seal isn't haunted, Marit told me", "Tove")
+    // Stating something else about the entry is no correction of it.
+    assert restates("Marit Lund runs the Grey Seal and waters the beer.", seal, "I walked past the Grey Seal today.", "Tove")
 }

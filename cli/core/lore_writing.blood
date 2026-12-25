@@ -409,12 +409,31 @@ pub fn repeats(text: str, earlier: str, own: str) -> bool {
 /// Whether a note only says again what its entry says: more than five in six
 /// of its longer words are the entry's. News about an entry is told mostly in
 /// the entry's own words, so half, as in `repeats`, would refuse it. A name or
-/// number the user just said is news however little of the note it is.
+/// number the user just said is news however little of the note it is, and so is
+/// a note that mostly says what they said, unless they only asked: a correction
+/// is often the entry's own words with a "not" more or less, which no count of
+/// words can see.
 pub fn restates(note: str, entry: str, user: str, own: str) -> bool {
     let (known, heard) = (std.text.lower(entry), std.text.lower(user))
     if names_in(note, own).any({ w => !known.contains(std.text.lower(w)) && heard.contains(std.text.lower(w)) }) { return false }
     let (new, old) = (stems(note, own), stems(entry, own))
+    let claimed = stems(stated(user), own)
+    if repeats(note, user, own) && new.any({ w => claimed.contains(w) }) { return false }
     new.filter({ w => old.contains(w) }).len() * 6 > new.len() * 5
+}
+
+/// What is said without the questions in it.
+priv fn stated(said: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for (at, c) in said.char_indices() {
+        if c == '?' { from = at + 1 } else if c == '.' || c == '!' || c == '\n' {
+            out.push(said[from..at + 1])
+            from = at + 1
+        }
+    }
+    out.push(said[from..])
+    out
 }
 
 priv fn stems(text: str, own: str) -> Vec<str> {
