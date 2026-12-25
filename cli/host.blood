@@ -350,7 +350,7 @@ priv fn write(writer: std.sync.Channel<Asked>, place: clanka.Place) needs { Chat
                 let r = try { writer.recv()? } catch { std.sync.ChannelClosed {} => return }
                 r.answer(try written(mut c, place.name, r))
                 // The chat is over, and the host has its answer.
-                if r.method == "consolidate" { if clanka.diagnostics.send_after() is .Some(why) { let _ = try std.sys.Stdio.write_err_bytes("$why\n") } }
+                if r.method == "consolidate" { if clanka.diagnostics.send_after("host") is .Some(why) { let _ = try std.sys.Stdio.write_err_bytes("$why\n") } }
             }
         }
         .Err(e) => loop {

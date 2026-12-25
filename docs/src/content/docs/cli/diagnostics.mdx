@@ -64,6 +64,7 @@ The log stays on this machine, where only you can read it, unless you
 | `dream_dropped` | A dream ended without waking                                                 | Whether it was `lost`: the program that was dreaming it had gone.                                                                                                                                                         |
 | `chore`         | [`clanka tidy`](/cli/tidy/) ran a chore                                      | Which one, whether it `failed`, and how much was `done`: memories, nights, lines or bytes given back.                                                                                                                     |
 | `command`       | A `clanka` command ended                                                     | Its name, how long it took, the `error`, and `found` when it worked and found something wrong.                                                                                                                            |
+| `send`          | Sending the log at the end of a conversation failed                          | How long it took, and the `error`. One that worked leaves no event.                                                                                                                                                       |
 | `request`       | A request of the clanka app failed                                           | Its method and the `error`.                                                                                                                                                                                               |
 
 Sizes are in estimated tokens, as in [`[memory]`](/configuration/#memory).
@@ -72,8 +73,8 @@ Some errors say more than their name:
 
 - `cut_off` is a reply that ran into the token limit. In a `memory_pass`,
   nothing of it was kept.
-- `timeout` is a model that didn't answer in time. On `diagnostics.send` it is
-  the endpoint.
+- `timeout` is a model that didn't answer in time. On `diagnostics.send` or
+  `send` it is the endpoint.
 - `http_401`, or another status, is an endpoint that refused what
   [`send`](#send) sent it. 401 is usually a [token](#token) it doesn't know.
   `no_answer` is an endpoint that couldn't be reached.

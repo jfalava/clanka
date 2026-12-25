@@ -93,6 +93,12 @@ test "the log goes to the endpoint config.toml names once a night was seen to, u
                 }
             }
             assert asked.len() == 1 && asked[0].contains("\"event\":\"old\"") && asked[0].contains("\"event\":\"turn_begin\"") && asked[0].contains("\"install\":\"") && !asked[0].contains("Dad")
+
+            // Nobody listens there: the night ends all the same, and the log says so.
+            std.sys.Fs.write("$dir/config/config.toml", std.bytes.of_str("[diagnostics.upload]\nurl = \"http://127.0.0.1:9/\"\n"))?
+            assert to(served(dir, "${opens(dir)}${turn(2, "Dad called", true, "b")}${call(3, "end_turn", "{\"reply\":\"When?\"}")}${call(4, "consolidate", "{}")}")?, 4) == "\"result\":[]"
+            let last = std.sys.Fs.read_text("$dir/data/diagnostics.jsonl")?.lines().filter({ l => l.contains("\"event\":\"send\"") })
+            assert last.len() == 1 && last[0].contains("\"host\":\"host\"") && last[0].ends_with(",\"error\":\"no_answer\"}")
         }?
     }
 }

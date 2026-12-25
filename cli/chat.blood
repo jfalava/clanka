@@ -479,7 +479,7 @@ pub fn run(mut t: clanka.term.Term, soul: str, budget: Option<u64>, session_toke
     // Asked for now, since the live row is drawn where nothing can look.
     if t.err.marks { let _ = t.set() }
     let went = try in_terminal(t, client, place)
-    if clanka.diagnostics.send_after() is .Some(why) { t.note(why) }
+    if clanka.diagnostics.send_after("chat") is .Some(why) { t.note(why) }
     went?
 }
 

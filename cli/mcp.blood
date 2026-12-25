@@ -245,7 +245,7 @@ pub fn run(mut t: clanka.term.Term, soul: str, budget: Option<u64>, session_toke
     // The model's files are read now: a host shows a server that doesn't start.
     clanka.done(try clanka.ready(c))?
     let went = try serve(mut t, mut c, move client, place)
-    if clanka.diagnostics.send_after() is .Some(why) { t.note(why) }
+    if clanka.diagnostics.send_after("mcp") is .Some(why) { t.note(why) }
     went?
 }
 
