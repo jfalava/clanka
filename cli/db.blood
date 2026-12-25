@@ -39,7 +39,11 @@ pub fn Row.opt_text(r: Row, i: u64) -> Option<str> fails { Error } { if r.is_nul
 
 /// One connection. bsqlite changes it on every call, a read too, so it sits
 /// behind a lock and whoever holds the connection can use it.
-pub linear struct Db { priv inner: std.sync.Mutex<bsqlite.Database> }
+pub linear struct Db {
+    priv inner: std.sync.Mutex<bsqlite.Database>
+    /// What its files are sealed with; none for one in the clear.
+    priv vault: Option<std.sync.Shared<std.sync.Mutex<clanka.sealed.Vault>>>
+}
 
 priv fn refused(e: bsqlite.Error, sql: str) -> Error {
     let kind = match e {
@@ -52,23 +56,48 @@ priv fn refused(e: bsqlite.Error, sql: str) -> Error {
     Error { kind, message: if sql.is_empty() { bsqlite.error_text(e) } else { "${bsqlite.error_text(e)}, in: $sql" } }
 }
 
-/// Opens the file at `path`, made when it is not there. A write waits
-/// `busy_ms` for another process's; opening one another process is making
-/// does not wait.
+/// Opens the unencrypted file at `path`, made when it is not there. A write
+/// waits `busy_ms` for another process's; opening one another process is
+/// making does not wait.
 pub fn open(path: str, busy_ms: u64) -> Db needs { std.sys.Fs } fails { Error } {
+    Db { inner: std.sync.Mutex.new(opened(path, busy_ms)?), vault: .None }
+}
+
+/// `open`, for a file sealed with the vault's keys.
+pub fn open_sealed(path: str, busy_ms: u64, move vault: clanka.sealed.Vault) -> Db needs { std.sys.Fs } fails { Error } {
+    let shared = std.sync.Shared.new_mutex(move vault)
+    let made = provide { clanka.sealed.Fs.Sealed(shared.share()) } { try opened(path, busy_ms) }
+    match move made {
+        .Ok(db) => Db { inner: std.sync.Mutex.new(move db), vault: .Some(move shared) }
+        .Err(e) => {
+            std.sync.Shared.release_mutex(move shared)
+            fail e
+        }
+    }
+}
+
+priv fn opened(path: str, busy_ms: u64) -> bsqlite.Database needs { std.sys.Fs } fails { Error } {
     let db = try { bsqlite.Database.open_rw(path)? } catch { e => fail refused(e, "") }
     db.set_busy_timeout(std.time.millis(busy_ms.to_i64()))
-    Db { inner: std.sync.Mutex.new(move db) }
+    db
 }
 
 pub fn Db.close(move db: Db) needs { std.sys.Fs } {
-    let Db { inner } = move db
-    bsqlite.Database.close(std.sync.Mutex.into_inner(move inner))
+    let Db { inner, vault } = move db
+    let raw = std.sync.Mutex.into_inner(move inner)
+    match move vault {
+        .Some(shared) => provide { clanka.sealed.Fs.Sealed(move shared) } { bsqlite.Database.close(move raw) }
+        .None => bsqlite.Database.close(move raw)
+    }
 }
 
 /// Every statement in `sql`; what they return is dropped.
 pub fn Db.exec(db: Db, sql: str) needs { std.sys.Fs } fails { Error } {
-    let ran = db.inner.with({ mut d => ran_all(mut d, sql) })
+    let ran = if db.vault is .Some(v) {
+        provide { clanka.sealed.Fs.Sealed(v.share()) } { db.inner.with({ mut d => ran_all(mut d, sql) }) }
+    } else {
+        db.inner.with({ mut d => ran_all(mut d, sql) })
+    }
     if ran is .Err(e) { fail e }
 }
 
@@ -189,7 +218,12 @@ priv fn bound(args: Vec<Value>) -> Vec<bsqlite.OwnedVal> {
 /// Every row `sql` answers with, its `?` bound to `args` in order.
 pub fn Db.rows(db: Db, sql: str, args: Vec<Value>) -> Vec<Row> needs { std.sys.Fs } fails { Error } {
     let values = bound(args)
-    match db.inner.with({ mut d => asked(mut d, sql, values) }) { .Ok(found) => found, .Err(e) => fail e }
+    let found = if db.vault is .Some(v) {
+        provide { clanka.sealed.Fs.Sealed(v.share()) } { db.inner.with({ mut d => asked(mut d, sql, values) }) }
+    } else {
+        db.inner.with({ mut d => asked(mut d, sql, values) })
+    }
+    match found { .Ok(rows) => rows, .Err(e) => fail e }
 }
 
 priv fn asked(mut d: bsqlite.Database, sql: str, args: Vec<bsqlite.OwnedVal>) -> Result<Vec<Row>, Error> needs { std.sys.Fs } {
@@ -232,14 +266,24 @@ pub fn Db.count(db: Db, sql: str, args: Vec<Value>) -> i64 needs { std.sys.Fs } 
 
 /// Runs a statement that writes, and says how many rows it changed.
 pub fn Db.run(db: Db, sql: str, args: Vec<Value>) -> i64 needs { std.sys.Fs } fails { Error } {
-    let values = bound(args)
-    match db.inner.with({ mut d => wrote(mut d, sql, values) }) { .Ok((changed, _)) => changed, .Err(e) => fail e }
+    let (changed, _) = db.write(sql, args)?
+    changed
 }
 
 /// Runs an INSERT and says the new row's ID.
 pub fn Db.insert(db: Db, sql: str, args: Vec<Value>) -> i64 needs { std.sys.Fs } fails { Error } {
+    let (_, id) = db.write(sql, args)?
+    id
+}
+
+priv fn Db.write(db: Db, sql: str, args: Vec<Value>) -> (i64, i64) needs { std.sys.Fs } fails { Error } {
     let values = bound(args)
-    match db.inner.with({ mut d => wrote(mut d, sql, values) }) { .Ok((_, id)) => id, .Err(e) => fail e }
+    let done = if db.vault is .Some(v) {
+        provide { clanka.sealed.Fs.Sealed(v.share()) } { db.inner.with({ mut d => wrote(mut d, sql, values) }) }
+    } else {
+        db.inner.with({ mut d => wrote(mut d, sql, values) })
+    }
+    match done { .Ok(both) => both, .Err(e) => fail e }
 }
 
 priv fn wrote(mut d: bsqlite.Database, sql: str, args: Vec<bsqlite.OwnedVal>) -> Result<(i64, i64), Error> needs { std.sys.Fs } {
