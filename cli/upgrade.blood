@@ -252,28 +252,50 @@ fn place(mut t: clanka.term.Term, files: str, own: str, at: Places, version: str
 
 priv fn new_app(mut t: clanka.term.Term, app: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { t.success("The clanka app in $app is new; reopen it if it is running") }
 
-/// `clanka upgrade`.
-pub fn run(mut t: clanka.term.Term, restart: bool) needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
-    let target = target() ?? fail clanka.refused("clanka is released for Linux on x86_64 or arm64 and macOS on Apple Silicon only; build it from source here")
-    let own = try { std.path.resolve(std.sys.Process.self_path()?)? } catch { e => fail clanka.failed("finding clanka's own path: ${e.kind.message()}") }
-    let staging = try { std.os.temp_dir(std.sys.temp_dir(), "clanka-upgrade")? } catch { std.os.Errno { code } => fail clanka.failed("making a directory to download to: ${std.sys.io_of(code, "").kind.message()}") }
+/// Downloads the latest release to `staging` and puts it in place of the clanka
+/// at `own`. Whether the plugin was replaced too; none when this is the latest.
+/// `staging` is gone afterwards.
+priv fn install(mut t: clanka.term.Term, target: str, own: str, staging: str) -> Option<bool> needs { clanka.term.Machine, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
     defer { let _ = try std.sys.Fs.remove_tree(staging) }
     if t.err.marks { let _ = t.set() }
     // Named here as well, so the last report says how the command went.
     t.working(LOOKING, 0, 0, false)
     let got: Result<Got, clanka.Failed> = provide { clanka.chat.Screen.Terminal(t) } {
-        clanka.chat.watched({ => Result.Ok(try get(github(), target, clanka.VERSION, staging)) })?
+        clanka.chat.watched_or({ => Result.Ok(try get(github(), target, clanka.VERSION, staging)) }, { => dropped(staging) })?
     }
     t.quiet()
     let latest = match got? {
-        .Same => return t.print("clanka ${clanka.VERSION} is the latest release.")
-        .Older(latest) => return t.print("clanka ${clanka.VERSION} is newer than the latest release, $latest.")
+        .Same => {
+            t.print("clanka ${clanka.VERSION} is the latest release.")
+            return .None
+        }
+        .Older(latest) => {
+            t.print("clanka ${clanka.VERSION} is newer than the latest release, $latest.")
+            return .None
+        }
         .New(latest) => latest.clone()
     }
     let has_plugin = place(mut t, std.path.join(staging, "release"), own, places(), latest)?
     // The app's update badge reads this line (crates/app/src/update.rs).
     t.success("clanka ${clanka.VERSION} is now $latest: $own")
     t.summary = "Upgraded to $latest"
+    .Some(has_plugin)
+}
+
+/// Removes `staging` under a download still writing there. It takes another
+/// name first, so nothing new can be put in it meanwhile.
+priv fn dropped(staging: str) needs { std.sys.Fs } {
+    let gone = "$staging.gone"
+    let _ = try std.sys.Fs.rename(staging, gone)
+    let _ = try std.sys.Fs.remove_tree(gone)
+}
+
+/// `clanka upgrade`.
+pub fn run(mut t: clanka.term.Term, restart: bool) needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
+    let target = target() ?? fail clanka.refused("clanka is released for Linux on x86_64 or arm64 and macOS on Apple Silicon only; build it from source here")
+    let own = try { std.path.resolve(std.sys.Process.self_path()?)? } catch { e => fail clanka.failed("finding clanka's own path: ${e.kind.message()}") }
+    let staging = try { std.os.temp_dir(std.sys.temp_dir(), "clanka-upgrade")? } catch { std.os.Errno { code } => fail clanka.failed("making a directory to download to: ${std.sys.io_of(code, "").kind.message()}") }
+    let has_plugin = install(mut t, target, own, staging)? ?? return
     if !has_plugin { return }
     // The new build does it: what a profile gets may have changed with it.
     let argv: Vec<str> = [own.clone(), "hermes", "refresh"]
