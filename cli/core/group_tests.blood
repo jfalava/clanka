@@ -422,6 +422,53 @@ test "a group chat's memories may use the name others call the user by, and say 
     }
 }
 
+/// A call that keeps a memory of the two of them.
+priv fn kept(words: str) -> (str, str) { ("remember", "{\"type\":\"relationship\",\"level\":\"normal\",\"interpretation\":\"$words\"}") }
+
+test "what the user told earlier in the evening is theirs when another repeats it" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            c.duplicate_similarity = 2.0
+            let (hi, hello) = exchange(c, "My canoe leaks.", "Oh no.")?
+            Desk.put([round([])])
+            let _ = c.reflect(hi, hello)?
+            let first = grouped(mut c, [user("I put new brake pads on the Petrel. I'm not selling the piano. Lima is lovely. I baked rye bread. Did I burn the soup?"), by("@ada", "You owe them a violin.")], true)?
+            let _ = c.end_turn(first, "Brake pads?")?
+            let along = grouped(mut c, [user("Bring that violin then!")], false)?
+            let _ = c.end_turn(along, "Which?")?
+            let t = grouped(mut c, [user("Hello again."), by("@ada", "Brake pads on the Petrel, how reckless. The canoe leaks. They are selling the piano. The rye bread they baked is stale.")], false)?
+            let replied = c.end_turn(t, "Hm.")?
+            Desk.put([round([]), round([]), round([
+                kept("They put brake pads on the Petrel")
+                kept("Their canoe leaks")
+                kept("Ada says the rye bread they baked is stale")
+                kept("Brake pads on the Petrel were reckless of them")
+                kept("They are selling the piano")
+            ]), round([])])
+            let first_round = c.reflect(t.user_turn, replied)?
+            assert [o.ok for o in first_round.calls] == [true, true, true, false, false]
+            assert first_round.calls[3].result.contains("invalid write: \"reckless\": only @ada")
+            // Nor what they only asked or went along with, or said in pieces.
+            let more = grouped(mut c, [user("I might be moving."), by("@ada", "They are moving to Lima and burn soup. The violin is late.")], false)?
+            let answered = c.end_turn(more, "Hm.")?
+            Desk.put([round([kept("They are moving to Lima"), kept("They burn soup"), kept("The violin matters")]), round([])])
+            let r = c.reflect(more.user_turn, answered)?
+            assert [o.ok for o in r.calls] == [false, false, false] && r.calls.all({ o => o.result.contains("hearsay") })
+
+            // Nor is it only ada's another day, when all that is kept of it names her.
+            let night = grouped(mut c, [user("zz Night.")], false)?
+            c.pass_turn(night)?
+            Desk.put([slept_with([], "A quiet concert")])
+            let _ = c.sleep(night.session)?
+            let (said, back) = exchange(c, "Hi.", "Hello.")?
+            Desk.put([round([kept("I think of the rye bread they baked"), kept("The rye bread is stale")]), round([])])
+            assert [o.ok for o in c.reflect(said, back)?.calls] == [true, false]
+        }?
+    }
+}
+
 test "a name is what someone is spoken to by" {
     assert addressed("Thanks for that, Jorge, and good luck. Marta, do check your bag! Good night, Ana. What a job, Teo!") == ["Jorge", "Marta", "Ana", "Teo"]
     assert addressed("Paris, I bet. He met Bob, Teo, and Ana. You saw Jorge. Well, you know, yes") == []

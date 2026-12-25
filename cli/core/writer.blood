@@ -103,7 +103,8 @@ priv fn Companion.reflect_once(c: Companion, pass: Pass, user: i64, companion: i
     let .Some(claimed) = c.claim_reflection(user, companion)? else { return Reflection {} }
     let (session, grouped) = if row(c.db, "SELECT session_id, in_group FROM turns WHERE id = ?", [.Int(companion)])? is .Some(r) { (int(r, 0)?, int(r, 1)? != 0) } else { (0i64, false) }
     if said.any({ t => t.speaker is .Peer(_) }) { grouped = true }
-    let result = try c.reflection(pass, session, Spoken { said, reply: companion, replied, grouped })
+    let evening = if grouped { c.heard_by(session, companion)? } else { [] }
+    let result = try c.reflection(pass, session, Spoken { said, reply: companion, replied, grouped, evening })
     // An outage or a freeze is not the exchange's failure, so the try doesn't
     // count: an outage lasts several exchanges, and would use up each one's.
     let refund = result is .Err(e) && (e is .Frozen || e.is_the_models())
@@ -168,8 +169,9 @@ pub fn Companion.reflect_goodnight(c: Companion, session: i64) needs { Llm, Now,
     if result is .Err(e) { fail e }
 }
 
-/// One exchange: what the companion heard, and what it replied.
-struct Spoken { said: Vec<Turn>, reply: i64, replied: str, grouped: bool }
+/// One exchange: what the companion heard, and what it replied. `evening` is
+/// all it had heard by then in the conversation, in any chat, the exchange too.
+struct Spoken { said: Vec<Turn>, reply: i64, replied: str, grouped: bool, evening: Vec<Turn> }
 
 fn Spoken.words_of(s: Spoken, who: clanka.core.words.Speaker) -> str { std.text.join([t.content.clone() for t in s.said if t.speaker == who], "\n") }
 
@@ -333,20 +335,55 @@ priv fn names_peer(text: str, handle: str) -> bool { spaced(text).contains(space
 priv fn spaced(s: str) -> str { " ${std.text.join(clanka.core.text.split(std.text.lower(s), { c => !std.text.is_alphanumeric(c) }), " ")} " }
 
 /// The words of `text` that others said and whom it is about didn't, nor any of
-/// the peers `named`, nor `known`, what is held of them already.
+/// the peers `named`, nor `known`, what is held of them already. None when
+/// they told it all earlier in the evening: a peer only repeats it.
 fn Spoken.borrowed(s: Spoken, about: Option<str>, text: str, known: str, named: Vec<str>) -> Option<str> {
-    let own = "${s.words_of(speaker_about(about))}\n$known\n$PLAIN"
-    for who in named { own.push("\n${s.words_of(.Peer(who.clone()))}") }
-    let theirs = clanka.core.lore.stems(own, "")
+    let open = "$known\n$PLAIN"
+    for who in named { open.push("\n${s.words_of(.Peer(who.clone()))}") }
+    let free = clanka.core.lore.stems(open, "")
+    let own = clanka.core.lore.stems(s.words_of(speaker_about(about)), "")
     let claimed = clanka.core.lore.stems(s.claims(speaker_about(about)), "")
     let everyday = clanka.core.text.words(EVERYDAY)
     let out: Vec<str> = []
+    let claim: Vec<str> = []
     for word in clanka.core.text.split(text, { c => !std.text.is_alphanumeric(c) }) {
         if everyday.contains(std.text.lower(word)) { continue }
         let quoted = std.json.encode(word)
-        if !out.contains(quoted) && clanka.core.lore.stems(word, "").any({ w => has(claimed, w) && !has(theirs, w) }) { out.push(quoted) }
+        for w in clanka.core.lore.stems(word, "") {
+            if !has(claimed, w) || has(free, w) { continue }
+            claim.push(w.clone())
+            if !has(own, w) && !out.contains(quoted) { out.push(quoted.clone()) }
+        }
     }
-    if out.is_empty() { .None } else { .Some(std.text.join(out, ", ")) }
+    if out.is_empty() || s.told_earlier(speaker_about(about), claim) { return .None }
+    // Words of theirs among them are named only when nothing else is.
+    let others = [q.clone() for q in out if !s.told_earlier(speaker_about(about), clanka.core.lore.stems(q, ""))]
+    .Some(std.text.join(if others.is_empty() { out } else { others }, ", "))
+}
+
+/// Words that make a sentence say a thing isn't so, typed in haste too.
+const DENIAL: str = "no not never none nor neither nobody nothing without cannot cant dont doesnt didnt isnt arent wasnt werent wont wouldnt couldnt shouldnt havent hasnt hadnt aint"
+
+/// Whether `who` said all these stems in one sentence of the evening, before
+/// anyone else said any of them. One sentence, since a rumour can be put
+/// together from words of several; not a question or a denial, which say no
+/// such thing; and not after another, which may be going along with it.
+fn Spoken.told_earlier(s: Spoken, who: clanka.core.words.Speaker, stems: Vec<str>) -> bool {
+    let denial = clanka.core.text.words(DENIAL)
+    for t in s.evening {
+        if t.speaker != who {
+            let theirs = clanka.core.lore.stems(clanka.core.lore.stated(t.content), "")
+            if stems.any({ w => has(theirs, w) }) { return false }
+            continue
+        }
+        for sentence in clanka.core.text.split(clanka.core.lore.stated(t.content), { c => c == '.' || c == '!' || c == '\n' }) {
+            let words = clanka.core.text.split(std.text.lower(sentence).replace("\u{2019}", "'"), { c => c != '\'' && !std.text.is_alphanumeric(c) })
+            if words.any({ w => w.ends_with("n't") || denial.contains(w) }) { continue }
+            let told = clanka.core.lore.stems(sentence, "")
+            if stems.all({ w => has(told, w) }) { return true }
+        }
+    }
+    false
 }
 
 /// What a night's rewriting may say whoever said it tonight: what is held of
@@ -397,19 +434,32 @@ priv fn heard_turn(r: clanka.db.Row) -> Turn fails { Error } {
     Turn { id: int(r, 3)?, speaker, content }
 }
 
+/// All the companion had heard in a session before a turn, in any chat.
+priv fn Companion.heard_by(c: Companion, session: i64, before: i64) -> Vec<Turn> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<Turn> = []
+    for r in rows(c.db, "SELECT role, peer, content, id FROM kept_turns WHERE role != 'companion' AND session_id = ? AND id < ? ORDER BY id", [.Int(session), .Int(before)])? { out.push(heard_turn(r)?) }
+    out
+}
+
 /// All that was said to the companion in a session. Others than the user spoke
 /// in it when it is `grouped`.
 pub fn Companion.spoken_in(c: Companion, session: i64) -> Spoken needs { std.sys.Fs } fails { Error } {
     let said: Vec<Turn> = []
     for r in rows(c.db, "SELECT role, peer, content, id FROM kept_turns WHERE role != 'companion' AND session_id = ? ORDER BY id", [.Int(session)])? { said.push(heard_turn(r)?) }
-    Spoken { said, reply: 0, replied: "", grouped: said.any({ t => t.speaker is .Peer(_) }) }
+    Spoken { said, reply: 0, replied: "", grouped: said.any({ t => t.speaker is .Peer(_) }), evening: [] }
 }
 
 /// What was said in these turns, by any but the companion.
 pub fn Companion.spoken_at(c: Companion, turns: Vec<i64>) -> Spoken needs { std.sys.Fs } fails { Error } {
     let said: Vec<Turn> = []
     for r in rows(c.db, "SELECT role, peer, content, id FROM turns WHERE role != 'companion' AND id IN (SELECT value FROM json_each(?)) ORDER BY id", [clanka.db.text(std.json.encode(turns))])? { said.push(heard_turn(r)?) }
-    Spoken { said, reply: 0, replied: "", grouped: said.any({ t => t.speaker is .Peer(_) }) }
+    let grouped = said.any({ t => t.speaker is .Peer(_) })
+    let evening: Vec<Turn> = []
+    if grouped {
+        let last = said[said.len() - 1].id
+        if row(c.db, "SELECT session_id FROM turns WHERE id = ?", [.Int(last)])? is .Some(r) { evening = c.heard_by(int(r, 0)?, last + 1)? }
+    }
+    Spoken { said, reply: 0, replied: "", grouped, evening }
 }
 
 /// Marks the exchange as being reflected on and says when; none when it was

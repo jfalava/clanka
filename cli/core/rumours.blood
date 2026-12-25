@@ -17,6 +17,10 @@ pub struct Rumours {
     /// before they last spoke.
     priv said: Vec<str>
     priv asked: Vec<str>
+    /// The group chats the claims were heard in, and the stems of all a peer
+    /// ever said that say something.
+    priv nights: Vec<Spoken>
+    priv theirs: Vec<str>
 }
 
 pub fn Rumours.any(r: Rumours) -> bool { !r.claims.is_empty() }
@@ -32,12 +36,13 @@ pub fn Rumours.rule(r: Rumours, user: str) -> str {
 /// The claims among `shown`, the relationship section and the mood, for a pass
 /// in which the user said `said` and had been asked `asked`.
 pub fn Companion.rumours(c: Companion, shown: Vec<Memory>, said: str, asked: str) -> Rumours needs { std.sys.Fs } fails { Error } {
-    let out = Rumours { claims: [], peers: [], said: clanka.core.lore.stems(clanka.core.lore.stated(said), ""), asked: clanka.core.lore.stems(asked, "") }
+    let out = Rumours { claims: [], peers: [], said: clanka.core.lore.stems(clanka.core.lore.stated(said), ""), asked: clanka.core.lore.stems(asked, ""), nights: [], theirs: [] }
     for r in rows(c.db, "SELECT DISTINCT peer FROM kept_turns WHERE peer IS NOT NULL ORDER BY peer", [])? { out.peers.push(text(r, 0)?) }
     if out.peers.is_empty() { return out }
 
     let known = "$PLAIN user told ${c.soul.traits.name} ${c.user_name()? ?? ""} ${std.text.join(out.peers, " ")} ${std.text.join(c.called()?, " ")}\n${c.section(.AboutUser)? ?? ""}"
     for m in c.told()? { known.push("\n${m.interpretation} ${m.facts}") }
+    let free = clanka.core.lore.stems(known, "")
     let texts: Vec<str> = [c.section(.Relationship)? ?? ""]
     let filed: Vec<str> = []
     for m in shown {
@@ -46,7 +51,10 @@ pub fn Companion.rumours(c: Companion, shown: Vec<Memory>, said: str, asked: str
         // One filed as about a peer, without a name in it, is no more known.
         if m.about is .None { texts.push(m.interpretation.clone()) } else { filed.push(m.interpretation.clone()) }
         let from = c.spoken_at(m.turns)?
-        if from.grouped { known.push("\n${from.words_of(.User)}") }
+        if from.grouped {
+            known.push("\n${from.words_of(.User)}")
+            out.nights.push(from)
+        }
     }
     let named: Vec<(str, Vec<str>)> = []
     // A mood is put down to things, and holds none of them as so.
@@ -62,6 +70,7 @@ pub fn Companion.rumours(c: Companion, shown: Vec<Memory>, said: str, asked: str
         let theirs: Vec<str> = []
         for r in rows(c.db, "SELECT content FROM kept_turns WHERE peer = ?", [clanka.db.text(who)])? { theirs.push(text(r, 0)?) }
         let used = clanka.core.lore.stems(std.text.join(theirs, "\n"), "")
+        for w in used { if !has(free, w) { out.theirs.push(w.clone()) } }
         for (sentence, by) in named {
             if !by.contains(who) { continue }
             let words = [w.clone() for w in clanka.core.lore.stems(sentence, "") if has(used, w) && !has(held, w)]
@@ -127,6 +136,9 @@ pub fn Rumours.check(r: Rumours, text: str, told: bool) fails { Error } {
     let told_in = sentences(text, r.peers)
     for (sentence, by) in told_in { if !by.is_empty() { for w in clanka.core.lore.stems(sentence, "") { introduced.push(w.clone()) } } }
     for (sentence, by) in told_in {
+        // The user told all of it that evening, and the peer only repeated it.
+        let claim = [w.clone() for w in clanka.core.lore.stems(sentence, "") if has(r.theirs, w)]
+        if r.nights.any({ n => n.told_earlier(.User, claim) }) { continue }
         for word in clanka.core.text.split(sentence, { c => !std.text.is_alphanumeric(c) }) {
             for w in clanka.core.lore.stems(word, "") {
                 let held = [one.clone() for one in r.claims if has(one.words, w)]
