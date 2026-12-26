@@ -19,6 +19,8 @@ const TOLD_LIMIT: i64 = 12
 
 const TIRED_HINT: str = "You're getting tired. Your replies get shorter."
 const SLEEPY_HINT: str = "You're very tired. Ask to sleep soon, but don't force it."
+/// For a companion with no pushbacks to spend, before it has made any.
+const YIELDING_HINT: str = "You rarely push back on the user. Let a disagreement go, unless it touches a core value."
 const LET_GO_HINT: str = "You've pushed back on the user a lot lately. Let the next disagreement go, unless it touches a core value."
 
 /// Most that time away shifts warmth, reached after AWAY_FULL_HOURS.
@@ -78,8 +80,9 @@ pub struct Context {
     /// The whole conversation, what was left out included.
     pub conversation_tokens: u64
     pub allowance: u64
-    /// At the pushback limit: the next clash of opinions is let go.
-    pub let_go: bool
+    /// At the pushback limit, what it is told: the next clash of opinions is
+    /// let go.
+    pub let_go: Option<str>
     /// What the memory budget holds.
     pub tokens: u64
 }
@@ -237,7 +240,7 @@ priv fn built(c: Companion, message: str, budget: u64, ranking: Ranking, seen: O
         conversation_tokens: said
         allowance: c.session_tokens
         // Nothing is kept of a dream as it happens, pushbacks included.
-        let_go: !dreaming && pushbacks >= limit
+        let_go: if dreaming || pushbacks < limit { .None } else if pushbacks == 0 { .Some(YIELDING_HINT.clone()) } else { .Some(LET_GO_HINT.clone()) }
         tokens: left.used
     }
 }
@@ -297,7 +300,7 @@ pub fn Context.render(x: Context) -> str needs { Now } {
     } else {
         match x.fatigue { .Rested => {}, .Tired(_) => out.push(TIRED_HINT.clone()), .Sleepy => out.push(SLEEPY_HINT.clone()) }
     }
-    if x.let_go { out.push(LET_GO_HINT.clone()) }
+    if x.let_go is .Some(hint) { out.push(hint.clone()) }
     std.text.join(out, "\n\n")
 }
 

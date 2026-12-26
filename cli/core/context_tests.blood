@@ -187,12 +187,27 @@ test "it lets go at its pushback limit, core values aside" {
             for _ in 0u64..6 { turns.push(c.record_turn(c.open_session()?, .Companion, "No.")?) }
             for t in turns { c.record_pushback(.Writer, t, true, "honesty")? }
             for i in 0u64..2 { c.record_pushback(.Writer, turns[i], false, "Sam's job")? }
-            assert !asked(c, 10_000)?.let_go
+            assert asked(c, 10_000)?.let_go is .None
             c.record_pushback(.Writer, turns[2], false, "Sam's diet")?
-            assert asked(c, 10_000)?.let_go && asked(c, 10_000)?.render().contains("Let the next disagreement go")
+            assert asked(c, 10_000)?.render().contains("Let the next disagreement go")
             // Twenty turns on, the first has left the window.
             for _ in 0u64..15 { let _ = c.record_turn(c.open_session()?, .User, "ok")? }
-            assert !asked(c, 10_000)?.let_go
+            assert asked(c, 10_000)?.let_go is .None
+        }?
+    }
+}
+
+test "one that never pushes back is told so, not that it has" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            c.soul.traits.contrariness = 0.0
+            let text = asked(c, 10_000)?.render()
+            assert text.contains("Let a disagreement go, unless it touches a core value") && !text.contains("lately")
+            let turn = c.record_turn(c.open_session()?, .Companion, "No.")?
+            c.record_pushback(.Writer, turn, false, "Sam's job")?
+            assert asked(c, 10_000)?.render().contains("You've pushed back on the user a lot lately")
         }?
     }
 }
