@@ -39,7 +39,7 @@ priv fn refused(c: Companion, d: Draft) -> str needs { Embedder, Now, std.sys.Fs
 
 priv fn ids(c: Companion, message: str) -> Vec<i64> needs { Embedder, std.sys.Fs } fails { Error } {
     let out: Vec<i64> = []
-    for r in c.recall(message, Ranking {})? { out.push(r.memory.id) }
+    for r in c.recall(.None, message, Ranking {})? { out.push(r.memory.id) }
     out
 }
 
@@ -289,8 +289,8 @@ test "names in facts count, moods pull, and nothing typed breaks the search" {
             assert ids(c, "Marta's dad?")? == [marta, other]
             c.set_mood(.Writer, Mood { valence: -0.9, energy: 0.0, warmth: 0.0, cause: "test" })?
             assert ids(c, "Dad?")? == [marta, other]
-            for hostile in ["Marta\" OR -NEAR(dad*", "\"", "", "a b", "*:^-"] { let _ = c.recall(hostile, Ranking {})? }
-            assert (try { let _ = c.recall("x", Ranking { faint_half_life: 0.0 })?; "" } catch { e => e.message() }).ends_with("it must be above 0")
+            for hostile in ["Marta\" OR -NEAR(dad*", "\"", "", "a b", "*:^-"] { let _ = c.recall(.None, hostile, Ranking {})? }
+            assert (try { let _ = c.recall(.None, "x", Ranking { faint_half_life: 0.0 })?; "" } catch { e => e.message() }).ends_with("it must be above 0")
         }?
     }
 }

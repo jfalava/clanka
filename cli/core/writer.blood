@@ -694,7 +694,8 @@ priv fn Companion.shown_to_reflection(c: Companion, spoken: Spoken) -> Shown nee
     let threads = c.all_of("SELECT id FROM memories WHERE type = 'open_thread' AND status = 'active' AND resolved_at IS NULL AND (urgency = 'hot' OR id IN (SELECT id FROM memories WHERE type = 'open_thread' AND status = 'active' AND resolved_at IS NULL AND urgency IS NOT 'hot' ORDER BY id DESC LIMIT 10)) ORDER BY id DESC", [])?
     let told = c.told()?
     let brought_up: Vec<Memory> = []
-    for r in c.recall("$said\n${spoken.replied}", c.ranking)? { if !told.any({ t => t.id == r.memory.id }) { brought_up.push(r.memory.clone()) } }
+    let chat: Option<str> = if row(c.db, "SELECT chat FROM turns WHERE id = ?", [.Int(spoken.reply)])? is .Some(r) { opt_text(r, 0)? } else { .None }
+    for r in c.recall(chat, "$said\n${spoken.replied}", c.ranking)? { if !told.any({ t => t.id == r.memory.id }) { brought_up.push(r.memory.clone()) } }
     Shown { threads, told, brought_up }
 }
 

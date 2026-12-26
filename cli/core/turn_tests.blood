@@ -16,7 +16,7 @@ priv fn opened(mut c: Companion, message: str) -> OpenTurn needs { Embedder, Now
     }
 }
 
-priv fn history(c: Companion) -> Vec<str> needs { Embedder, Now, std.sys.Fs } fails { Error } { [t.content.clone() for t in c.assemble("x", 100_000, Ranking {})?.turns] }
+priv fn history(c: Companion) -> Vec<str> needs { Embedder, Now, std.sys.Fs } fails { Error } { [t.content.clone() for t in c.assemble(.None, "x", 100_000, Ranking {})?.turns] }
 
 test "a mark at the start of a message says what it is, and anywhere else it is text" {
     for text in ["zzz", "so zz", "zzap", "z z"] { assert clanka.core.turn.goodnight(text) == (false, text.clone()) }
@@ -191,13 +191,33 @@ test "what one chat was told, another that goes on beside it still hears" {
             let _ = c.read_lore("manor", .Some("b"))?
             assert hosted(mut c, "ok", false, "b")?.for_host() == "" && hosted(mut c, "ok", false, "a")?.for_host().contains("Cold.")
             // It tired in b: a is told so on its own next turn, and once.
-            let said = c.assemble("x", 0, Ranking {})?.conversation_tokens
+            let said = c.assemble(.None, "x", 0, Ranking {})?.conversation_tokens
             c.session_tokens = said * 2
             let _ = c.end_turn(hosted(mut c, std.text.repeat("so ", said * 6 / 10), false, "b")?, "Well.")?
             let tired = hosted(mut c, "So?", false, "a")?
             assert tired.for_host().contains("getting tired")
             let _ = c.end_turn(tired, "So.")?
             assert !hosted(mut c, "Hm.", false, "a")?.for_host().contains("getting tired")
+        }?
+    }
+}
+
+test "what is said in one chat brings nothing up in another" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let kept = c.write(.Writer, draft(.Episode, "Laura visited"))?
+            let _ = c.end_turn(hosted(mut c, "nothing much", true, "a")?, "Hm.")?
+            let _ = c.end_turn(hosted(mut c, "Laura called", true, "b")?, "When?")?
+            // On its first turn, a later one and a search of its own.
+            assert !hosted(mut c, "And then?", true, "c")?.recalled.contains(kept) && !hosted(mut c, "And then?", false, "a")?.recalled.contains(kept)
+            assert c.recall(.Some("a"), "And then?", Ranking {})?.is_empty()
+            // The chat itself still goes on from what was said in it, and so
+            // does a front end that shows every chat's words.
+            assert c.recall(.Some("b"), "And then?", Ranking {})?.len() == 1
+            let _ = c.end_turn(hosted(mut c, "Laura again", false, "b")?, "Yes?")?
+            assert c.recall(.None, "And then?", Ranking {})?.len() == 1
         }?
     }
 }

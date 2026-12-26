@@ -181,7 +181,7 @@ priv fn Companion.group_begun(mut c: Companion, lines: Vec<Line>, first: bool, c
         said.push((.User, words))
     }
     let message = std.text.join(query, "\n")
-    let context = if first { c.assemble(message, c.memory_tokens, c.ranking)? } else { c.assemble_new(.Some(chat.clone()), message, c.memory_tokens, c.ranking)? }
+    let context = if first { c.assemble(.Some(chat.clone()), message, c.memory_tokens, c.ranking)? } else { c.assemble_new(.Some(chat.clone()), message, c.memory_tokens, c.ranking)? }
     let session = c.open_session()?
     let lore = try c.lore_context(session, .Some(chat.clone()), message, first)
     if lore is .Ok(shown) { context.lore = shown.clone() }
@@ -207,7 +207,7 @@ priv fn Companion.begun(mut c: Companion, message: str, first: bool, chat: Optio
     let dream = dreaming is .Some(_)
     let (echo, scene) = if dream { clanka.core.turn.echo(unmarked) } else { (false, unmarked) }
     let (stretch, said) = clanka.core.turn.stretch(scene)
-    let context = if first { c.assemble(said, c.memory_tokens, c.ranking)? } else { c.assemble_new(chat, said, c.memory_tokens, c.ranking)? }
+    let context = if first { c.assemble(chat, said, c.memory_tokens, c.ranking)? } else { c.assemble_new(chat, said, c.memory_tokens, c.ranking)? }
     // In a dream, goodnight wakes the companion, as filling the allowance does.
     if goodnight && dream { context.spent = true }
     // A host replays the rule with the turn that needed it.

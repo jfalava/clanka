@@ -97,7 +97,7 @@ priv fn call(mut c: clanka.core.Companion, mut talk: Talk, jobs: std.sync.Channe
         }
         "recall" => {
             c.refresh()?
-            let found = c.recall(given, c.ranking)?
+            let found = c.recall(.Some(talk.chat.clone()), given, c.ranking)?
             if talk.waiting.clone() is .Some(t) {
                 for one in found { t.recalled.push(one.memory.id) }
                 talk.waiting = .Some(t)

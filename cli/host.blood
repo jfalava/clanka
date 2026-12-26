@@ -327,7 +327,7 @@ priv fn answered(mut c: clanka.core.Companion, mut waiting: Vec<clanka.core.Open
         "recall" => {
             let of = r.of<Query>()?
             c.refresh()?
-            let found = c.recall(of.query, c.ranking)?
+            let found = c.recall(.Some(of.chat.clone()), of.query, c.ranking)?
             if taken(mut waiting, of.chat) is .Some(t) {
                 for one in found { t.recalled.push(one.memory.id) }
                 waiting.push(t)

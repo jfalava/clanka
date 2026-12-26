@@ -42,7 +42,7 @@ priv fn furnish(c: Companion) -> i64 needs { Embedder, Now, std.sys.Fs } fails {
     hot
 }
 
-priv fn asked(c: Companion, budget: u64) -> Context needs { Embedder, Now, std.sys.Fs } fails { Error } { c.assemble(ASKED, budget, Ranking {})? }
+priv fn asked(c: Companion, budget: u64) -> Context needs { Embedder, Now, std.sys.Fs } fails { Error } { c.assemble(.None, ASKED, budget, Ranking {})? }
 
 priv fn starts(part: Vec<i64>, whole: Vec<i64>) -> bool { part.len() <= whole.len() && part == [whole[i] for i in 0..part.len()] }
 
@@ -133,7 +133,7 @@ test "a host that replays hears each thing once" {
             // The same two come up, and nothing below them in their stead.
             let again = c.assemble_new(.None, ASKED, 100_000, two)?
             assert again.sections.is_empty() && again.mood is .None && again.memories.is_empty()
-            assert c.assemble(ASKED, 100_000, two)?.memories.len() == 2
+            assert c.assemble(.None, ASKED, 100_000, two)?.memories.len() == 2
             // What changed since is said again.
             c.write_section(.Writer, .Relationship, "Close")?
             let later = c.assemble_new(.None, "And dad's concert?", 100_000, two)?
@@ -144,7 +144,7 @@ test "a host that replays hears each thing once" {
             let _ = exchange(c, "ok, and then what did she say?", "Nothing. That was the point.")?
             for (allowance, whole, kept) in [(40u64, "tired", "tired"), (16, "sleepy", "sleepy"), (12, "sleepy", "rested")] {
                 c.session_tokens = allowance
-                assert c.assemble(ASKED, 0, two)?.fatigue.word() == whole && c.assemble_new(.None, ASKED, 0, two)?.fatigue.word() == kept
+                assert c.assemble(.None, ASKED, 0, two)?.fatigue.word() == whole && c.assemble_new(.None, ASKED, 0, two)?.fatigue.word() == kept
             }
         }?
     }
@@ -157,10 +157,10 @@ test "hot threads never crowd out what the message brings up" {
             defer Companion.close(move c)
             // Without vectors, so none is another's duplicate.
             for i in 1..31 { let _ = run(c.db, "INSERT INTO memories (type, level, urgency, interpretation, persona_hash, created_at, updated_at) VALUES ('open_thread', 'normal', 'hot', ?, 'h', 0, 0)", [clanka.db.text("Sam still owes the miller an answer about the east field, number $i")])? }
-            let fixed = c.assemble(ASKED, 1_000_000, Ranking {})?
+            let fixed = c.assemble(.None, ASKED, 1_000_000, Ranking {})?
             assert fixed.hot_threads.len() == 30 && fixed.memories.is_empty()
             for words in ["Laura moved away", "Laura and dad made up"] { let _ = c.write(.Writer, draft(.Episode, words))? }
-            let x = c.assemble(ASKED, fixed.tokens, Ranking {})?
+            let x = c.assemble(.None, ASKED, fixed.tokens, Ranking {})?
             assert x.memories.len() == 2 && !x.hot_threads.is_empty() && x.hot_threads.len() < 30 && x.tokens <= fixed.tokens
         }?
     }

@@ -124,17 +124,17 @@ priv fn Companion.news(c: Companion, seen: Option<Seen>, sql: str, args: Vec<cla
 
 priv fn unseen(seen: Option<Seen>, m: Memory) -> bool { if seen is .Some(s) { !s.memories.contains(m.id) } else { true } }
 
-/// The context for answering `message`, which isn't recorded yet, with memory
-/// within `budget` estimated tokens.
-pub fn Companion.assemble(c: Companion, message: str, budget: u64, ranking: Ranking) -> Context needs { Embedder, Now, std.sys.Fs } fails { Error } { built(c, message, budget, ranking, .None)? }
+/// The context for answering `message` in `chat`, which isn't recorded yet,
+/// with memory within `budget` estimated tokens.
+pub fn Companion.assemble(c: Companion, chat: Option<str>, message: str, budget: u64, ranking: Ranking) -> Context needs { Embedder, Now, std.sys.Fs } fails { Error } { built(c, chat, message, budget, ranking, .None)? }
 
 /// `assemble` for a host that replays every message, and so pays for what one
 /// turn puts in on every later one: what the model saw earlier in `chat`, in
 /// the open session, is left out before it takes any budget. Threads and
 /// memories count as seen once `mark_recalled` has them.
-pub fn Companion.assemble_new(c: Companion, chat: Option<str>, message: str, budget: u64, ranking: Ranking) -> Context needs { Embedder, Now, std.sys.Fs } fails { Error } { built(c, message, budget, ranking, c.seen(chat)?)? }
+pub fn Companion.assemble_new(c: Companion, chat: Option<str>, message: str, budget: u64, ranking: Ranking) -> Context needs { Embedder, Now, std.sys.Fs } fails { Error } { built(c, chat, message, budget, ranking, c.seen(chat)?)? }
 
-priv fn built(c: Companion, message: str, budget: u64, ranking: Ranking, seen: Option<Seen>) -> Context needs { Embedder, Now, std.sys.Fs } fails { Error } {
+priv fn built(c: Companion, chat: Option<str>, message: str, budget: u64, ranking: Ranking, seen: Option<Seen>) -> Context needs { Embedder, Now, std.sys.Fs } fails { Error } {
     if (meta(c.db, "persona_hash")? ?? "") != c.soul.hash { fail Error.PersonaUnresolved }
     let persona = c.soul.persona()
     let dreaming = c.dreaming()? is .Some(_)
@@ -189,7 +189,7 @@ priv fn built(c: Companion, message: str, budget: u64, ranking: Ranking, seen: O
     let skip = [m.id for m in all_told]
     for m in hot { skip.push(m.id) }
     let memories: Vec<Recalled> = []
-    for r in c.recall_without(message, ranking, skip)? {
+    for r in c.recall_without(chat, message, ranking, skip)? {
         if !unseen(seen, r.memory) { continue }
         if !left.take(shown(r.memory, today)) { break }
         memories.push(r.clone())

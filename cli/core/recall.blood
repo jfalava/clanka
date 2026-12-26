@@ -55,14 +55,16 @@ priv struct Scored { id: i64, seared: bool, relevance: f64, score: f64 }
 
 /// Memories for the turn about to happen. The query is `message`, not yet
 /// recorded, and the user's turns before it in the open session, up to the
-/// soul's `recall_window` in all, without what was said out of earshot.
-pub fn Companion.recall(c: Companion, message: str, ranking: Ranking) -> Vec<Recalled> needs { Embedder, std.sys.Fs } fails { Error } { c.recall_without(message, ranking, [])? }
+/// soul's `recall_window` in all, without what was said out of earshot. In a
+/// host's `chat` only that chat's: another beside it is about something else.
+/// Without one, any, since such a front end shows them all.
+pub fn Companion.recall(c: Companion, chat: Option<str>, message: str, ranking: Ranking) -> Vec<Recalled> needs { Embedder, std.sys.Fs } fails { Error } { c.recall_without(chat, message, ranking, [])? }
 
 /// `recall` without the memories in `skip`, which neither come back nor take
 /// a place of the limit.
-pub fn Companion.recall_without(c: Companion, message: str, ranking: Ranking, skip: Vec<i64>) -> Vec<Recalled> needs { Embedder, std.sys.Fs } fails { Error } {
+pub fn Companion.recall_without(c: Companion, chat: Option<str>, message: str, ranking: Ranking, skip: Vec<i64>) -> Vec<Recalled> needs { Embedder, std.sys.Fs } fails { Error } {
     let query = heard(message)
-    for r in rows(c.db, "SELECT content FROM kept_turns WHERE role = 'user' AND session_id = (SELECT id FROM sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1) ORDER BY id DESC LIMIT ?", [.Int(c.soul.traits.recall_window - 1)])? {
+    for r in rows(c.db, "SELECT content FROM kept_turns WHERE role = 'user' AND (?1 IS NULL OR chat IS ?1) AND session_id = (SELECT id FROM sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1) ORDER BY id DESC LIMIT ?2", [clanka.db.text_or_null(chat), .Int(c.soul.traits.recall_window - 1)])? {
         query = "${heard(text(r, 0)?)}\n$query"
     }
     searched(c, query, ranking, skip)?
