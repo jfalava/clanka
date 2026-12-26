@@ -20,7 +20,7 @@ Documentation: <https://clanka.jfa.dev>
 
 ## Install
 
-Releases are built for Linux (x86_64, arm64) and macOS (Apple Silicon):
+Releases are built for Linux (x86_64, arm64) and macOS 15 or newer (Apple Silicon):
 
 ```sh
 curl -fsSL https://clanka.jfa.dev/install.sh | sh

@@ -87,7 +87,7 @@ jobs:
           # The oldest macOS image GitHub runs (14 was retired on 2026-11-02),
           # not `macos-latest`: v0.1.4's build waited 15 minutes for a
           # `macos-latest` runner and was cancelled. The runner doesn't set
-          # what the binary needs: cli/blood.sh does, macOS 13.4, on any image
+          # what the binary needs: cli/blood.sh does, macOS 15.0, on any image
           # and on the owner's Mac. When GitHub retires this one, name the
           # oldest it has then, here and in `mac`.
           - target: aarch64-apple-darwin

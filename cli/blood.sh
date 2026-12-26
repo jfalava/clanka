@@ -58,9 +58,9 @@ with tarfile.open(fileobj=raw, mode="r|") as tar, open(sys.argv[2], "wb") as out
   mv "$new" vendor/onnxruntime
 fi
 
-# Left alone, Blood builds for the macOS it runs on and for recent CPUs only. 13.4 is
-# what ONNX Runtime was built for.
-export MACOSX_DEPLOYMENT_TARGET=13.4 BLOOD_CPU=generic
+# Left alone, Blood builds for the macOS it runs on and for recent CPUs only. 15.0 is
+# the oldest macOS it builds for: asked for an older one, it uses 15.0 anyway.
+export MACOSX_DEPLOYMENT_TARGET=15.0 BLOOD_CPU=generic
 # A run that is stopped leaves its temporary folders behind, so each gets a
 # folder of its own, named for its process, which `exec` keeps. The next run
 # deletes those of every run that is over, however it ended.

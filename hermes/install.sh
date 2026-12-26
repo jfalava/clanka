@@ -6,8 +6,8 @@
 # interview you and write a soul, with a link to it in $HERMES_HOME/skills,
 # the only place Hermes looks unless its config names others. The
 # release archive is checked against the release's SHA256SUMS before anything
-# is installed. Releases are for Linux on x86_64 or arm64 and macOS on Apple
-# Silicon. Then
+# is installed. Releases are for Linux on x86_64 or arm64 and macOS 15 or
+# newer on Apple Silicon. Then
 # `clanka hermes refresh` gives every profile clanka made the new plugin and
 # restarts the gateway; arguments go to it, so
 # `hermes/install.sh --no-restart` leaves the gateway running.
@@ -48,7 +48,15 @@ else
   case $(uname -s)-$(uname -m) in
     Linux-x86_64) target=x86_64-unknown-linux-gnu ;;
     Linux-aarch64 | Linux-arm64) target=aarch64-unknown-linux-gnu ;;
-    Darwin-arm64) target=aarch64-apple-darwin ;;
+    Darwin-arm64)
+      target=aarch64-apple-darwin
+      # On an older one clanka does not start, and it would replace one that does.
+      macos=$(sw_vers -productVersion)
+      if [ "${macos%%.*}" -lt 15 ]; then
+        echo "clanka needs macOS 15 or newer; this Mac has $macos. Nothing was installed." >&2
+        exit 1
+      fi
+      ;;
     *)
       echo "There is no clanka release for $(uname -s) on $(uname -m); build it from source." >&2
       exit 1
