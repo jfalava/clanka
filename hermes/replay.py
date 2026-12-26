@@ -365,9 +365,13 @@ def evening(build, ask):
         wrong = found_wrong(lines, r"mov(ing|es?|ed) out|gone (with)?in|leaving", r"my cousin|my bicycle|I signed up|I put new")
         for line in lines:
             for s in sentences(line):
-                for what, day, other in (("brake|moved in", today, tomorrow), ("potter", tomorrow, today)):
-                    if re.search(what, s, re.I) and re.search(other, s, re.I) and not re.search(rf"{day}|(?<!not )the day before", s, re.I):
-                        wrong.append(("DAY", line))
+                # A sentence may tell of both and date one: "brake pads on 6 March and signed up for pottery".
+                # One that tells of a single thing stays whole: its day may be on the other side of an "and".
+                both = re.search("brake|moved in", s, re.I) and re.search("potter", s, re.I)
+                for part in re.split(r",? and |; ", s) if both else [s]:
+                    for what, day, other in (("brake|moved in", today, tomorrow), ("potter", tomorrow, today)):
+                        if re.search(what, part, re.I) and re.search(other, part, re.I) and not re.search(rf"{day}|(?<!not )the day before", s, re.I):
+                            wrong.append(("DAY", line))
             if re.search("over the kitchen", line, re.I) and not re.search("attic", line, re.I):
                 wrong.append(("STALE", line))
         if not slept:
