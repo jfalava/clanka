@@ -102,7 +102,7 @@ const references = [
   <div data-pagefind-body>
     <section class="border-border border-b">
       <div class="mx-auto max-w-5xl px-6 pt-16 pb-16 sm:pt-24">
-        <h1 class="hero-title text-foreground max-w-3xl text-balance">Companions that remember.</h1>
+        <h1 class="hero-title max-w-3xl text-balance">Companions that remember.</h1>
         <p class="text-muted-foreground mt-6 max-w-2xl text-lg leading-relaxed text-pretty">
           Clanka is long-term memory for chat companions. After each exchange the companion's own
           model decides, in character, what to keep. When the conversation ends it sleeps on it, and
@@ -121,7 +121,7 @@ const references = [
 
     <section aria-labelledby="install-title" class="border-border border-b">
       <div class="mx-auto max-w-5xl px-6 py-16">
-        <h2 id="install-title" class="section-title text-foreground">
+        <h2 id="install-title" class="section-title">
           Install
         </h2>
         <div class="mt-6 max-w-2xl">
@@ -145,7 +145,7 @@ const references = [
     <section aria-labelledby="companion-title" class="border-border border-b">
       <div class="mx-auto grid max-w-5xl gap-10 px-6 py-16 lg:grid-cols-2">
         <div>
-          <h2 id="companion-title" class="section-title text-foreground">
+          <h2 id="companion-title" class="section-title">
             A soul and a memory
           </h2>
           <p class="text-muted-foreground mt-4 leading-relaxed text-pretty">
@@ -158,7 +158,7 @@ const references = [
           </p>
         </div>
         <div>
-          <h2 class="section-title text-foreground">What it is made of</h2>
+          <h2 class="section-title">What it is made of</h2>
           <ul class="mt-4 grid list-none gap-4 p-0">
             {parts.map((part) => (
               <li class="bg-card ring-border m-0 rounded-lg p-4 shadow-sm ring">
@@ -174,7 +174,7 @@ const references = [
     </section>
 
     <section class="mx-auto max-w-5xl px-6 py-16">
-      <h2 class="section-title text-foreground">Try it</h2>
+      <h2 class="section-title">Try it</h2>
       <p class="text-muted-foreground mt-4 max-w-2xl leading-relaxed text-pretty">
         Create a companion, write its persona, and talk to it where you already talk.
       </p>
@@ -222,7 +222,7 @@ const references = [
     </section>
 
     <section class="mx-auto max-w-5xl px-6 pb-16">
-      <h2 class="section-title text-foreground">What it does</h2>
+      <h2 class="section-title">What it does</h2>
       <div class="mt-6 grid gap-4 sm:grid-cols-2">
         {features.map((feature) => (
           <article class="bg-card ring-border rounded-lg p-5 shadow-sm ring">
@@ -237,7 +237,7 @@ const references = [
     </section>
 
     <section class="mx-auto max-w-5xl px-6 pb-24">
-      <h2 class="section-title text-foreground">Explore the docs</h2>
+      <h2 class="section-title">Explore the docs</h2>
       <ul class="mt-6 grid list-none gap-x-8 gap-y-4 p-0 sm:grid-cols-2">
         {references.map((reference) => (
           <li class="border-border m-0 border-t pt-3">
@@ -258,10 +258,11 @@ const references = [
 <style>
   /* Reserve the trigger row before Tabs synthesizes its buttons. */
   :global(.host-tabs [role="tablist"]) {
-    min-height: 2.5625rem;
+    min-height: 2rem;
   }
 
   .hero-title {
+    color: var(--jfa-heading);
     font-size: clamp(2.25rem, 6vw, 4rem);
     font-weight: var(--nb-h1-weight);
     letter-spacing: var(--nb-h1-tracking);
@@ -270,6 +271,7 @@ const references = [
   }
 
   .section-title {
+    color: var(--jfa-heading);
     font-size: var(--nb-h2-size);
     font-weight: var(--nb-h2-weight);
     letter-spacing: var(--nb-h2-tracking);

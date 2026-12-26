@@ -2,7 +2,7 @@
 import { getSidebarSections } from "@cloudflare/nimbus-docs";
 /**
  * Site header aligned to jfa.dev SiteHeader:
- * full-bleed, bg-background, min-h-11, brand mark `/TITLE by JFA`.
+ * full-bleed, the brand's header fill, min-h-11, brand mark `/TITLE by JFA`.
  */
 import Icon from "@cloudflare/nimbus-docs/components/Icon.astro";
 import { Button } from "@jfalava/ui-astro/ui/button";
@@ -43,7 +43,7 @@ const sections = (await getSidebarSections(currentSlug, { collection })).map((se
 const showSections = sections.length >= 2;
 ---
 
-<header class="site-header border-border bg-background sticky top-0 z-30 shrink-0 border-b">
+<header class="site-header sticky top-0 z-30 shrink-0 bg-(image:--jfa-header-fill)">
   <div class="flex min-h-11 items-center justify-between gap-4 px-2 sm:gap-6 sm:px-3 lg:gap-8 lg:px-4">
     <div class="flex min-w-0 items-center gap-1">
       <a

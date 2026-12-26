@@ -476,7 +476,7 @@ const tokenView = (h: H, { token: made }: AssistantModel, { id }: Assistant) =>
   made !== null &&
   h.div
     .attr("role", "status")
-    .class("grid gap-3 rounded-lg bg-primary/10 p-3 text-[0.8125rem]")
+    .class("grid gap-3 rounded-lg bg-selection p-3 text-[0.8125rem]")
     .children(
       h.p.class("m-0").children(`Copy the token for ${made.name} now. You can't see it again.`),
       copyView(h, "the token", made.token),
