@@ -165,6 +165,43 @@ test "a host's chat is given everything once, then only what is new" {
     }
 }
 
+test "what one chat was told, another that goes on beside it still hears" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = in_world(dir, "lore = [\"mill\", \"manor\"]", [("mill", "The mill", "", "It grinds."), ("manor", "The manor", "", "Cold.")])?
+            defer Companion.close(move c)
+            for chat in ["a", "b"] { let _ = c.end_turn(hosted(mut c, "hi", true, chat)?, "Hi.")? }
+            // Written while both were open, and brought up in b first.
+            let kept = c.write(.Writer, draft(.Episode, "Laura visited"))?
+            c.write_section(.Writer, .AboutUser, "Has a sister")?
+            let other = hosted(mut c, "Laura saw the mill", false, "b")?
+            assert other.recalled == [kept] && other.for_host().contains("Has a sister") && other.for_host().contains("It grinds.")
+            let _ = c.end_turn(other, "When?")?
+            let here = hosted(mut c, "Laura?", false, "a")?
+            assert here.recalled == [kept] && here.for_host().contains("Has a sister") && here.for_host().contains("It grinds.")
+            let _ = c.end_turn(here, "Laura.")?
+            for chat in ["a", "b"] {
+                let again = hosted(mut c, "Laura?", false, chat)?
+                assert again.for_host() == ""
+                let _ = c.end_turn(again, "Laura.")?
+            }
+            assert c.memory(kept)?.recall_count == 1
+            // An entry the user opened, no model has read; one b's read, a's hasn't.
+            let _ = c.read_lore("manor", .None)?
+            let _ = c.read_lore("manor", .Some("b"))?
+            assert hosted(mut c, "ok", false, "b")?.for_host() == "" && hosted(mut c, "ok", false, "a")?.for_host().contains("Cold.")
+            // It tired in b: a is told so on its own next turn, and once.
+            let said = c.assemble("x", 0, Ranking {})?.conversation_tokens
+            c.session_tokens = said * 2
+            let _ = c.end_turn(hosted(mut c, std.text.repeat("so ", said * 6 / 10), false, "b")?, "Well.")?
+            let tired = hosted(mut c, "So?", false, "a")?
+            assert tired.for_host().contains("getting tired")
+            let _ = c.end_turn(tired, "So.")?
+            assert !hosted(mut c, "Hm.", false, "a")?.for_host().contains("getting tired")
+        }?
+    }
+}
+
 test "a chat out of character talks with the model, and its conversation goes on in another" {
     provide { Bench } {
         std.test.with_temp_dir("clanka") { dir =>

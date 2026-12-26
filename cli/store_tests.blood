@@ -208,6 +208,7 @@ test "the transcript of an earlier version is kept, with all that cites it, and 
                     INSERT INTO reflections (companion_turn_id, user_turn_id, state, attempts, updated_at) VALUES (7, 3, 'done', 1, 7);
                     INSERT INTO ooc_sessions (id, chat, started_at) VALUES (1, 'a', 8);
                     INSERT INTO hidden_turns (turn_id, ooc_id, created_at) VALUES (8, 1, 9);
+                    INSERT INTO lore_open (session_id, entry, read_at, shown) VALUES (1, 'mill', 6, 'h'), (1, 'barn', 6, NULL);
                     """)?
             }
             let db = open(path, NOVA)?
@@ -215,7 +216,8 @@ test "the transcript of an earlier version is kept, with all that cites it, and 
             assert version(db)? == clanka.migrations.ALL.len().to_i64()
             let turns = db.rows("SELECT id, role, content FROM kept_turns ORDER BY id", [])?
             assert turns.len() == 2 && turns[0].int(0)? == 3 && turns[0].text(2)? == "Dad called" && turns[1].text(1)? == "companion"
-            for (table, rows) in [("memory_sources", 2i64), ("reflections", 1), ("hidden_turns", 1), ("turns", 3)] { assert db.count("SELECT count(*) FROM $table", [])? == rows }
+            for (table, rows) in [("memory_sources", 2i64), ("reflections", 1), ("hidden_turns", 1), ("turns", 3), ("lore_open", 2)] { assert db.count("SELECT count(*) FROM $table", [])? == rows }
+            assert db.row("SELECT entry FROM lore_open ORDER BY read_at DESC, rowid DESC", [])? is .Some(r) && r.text(0)? == "barn"
             assert db.rows("PRAGMA foreign_key_check", [])?.is_empty() && db.row("PRAGMA integrity_check", [])? is .Some(r) && r.text(0)? == "ok"
             db.exec("INSERT INTO turns (session_id, role, peer, in_group, content, created_at) VALUES (1, 'peer', '@ada', 1, 'Hi', 9)")?
             for wrong in ["INSERT INTO turns (session_id, role, in_group, content, created_at) VALUES (1, 'peer', 1, 'Hi', 9)", "INSERT INTO turns (session_id, role, peer, content, created_at) VALUES (1, 'peer', '@ada', 'Hi', 9)", "INSERT INTO turns (session_id, role, peer, content, created_at) VALUES (1, 'user', '@ada', 'Hi', 9)", "UPDATE turns SET content = 'x' WHERE id = 3", "INSERT INTO turns (session_id, role, content, created_at) VALUES (99, 'user', 'Hi', 9)"] { assert (try db.exec(wrong)) is .Err(_) }

@@ -96,13 +96,13 @@ priv fn Companion.open_entry(c: Companion, session: i64, entry: clanka.core.lore
     commit(c.db)?
 }
 
-/// Notes what of an open entry the model is shown, for a host that replays its
-/// history. Whether it is new to it.
-priv fn Companion.mark_shown(c: Companion, session: i64, id: str, shown: str) -> bool needs { std.sys.Fs } fails { Error } {
+/// Notes what of an open entry the model is shown in `chat`, for a host that
+/// replays its history. Whether it is new to it there.
+priv fn Companion.mark_shown(c: Companion, session: i64, chat: Option<str>, id: str, shown: str) -> bool needs { std.sys.Fs } fails { Error } {
     let hash = clanka.core.soul.sha256(shown)
     let was: Option<str> = .None
-    if row(c.db, "SELECT shown FROM lore_open WHERE session_id = ? AND entry = ?", [.Int(session), clanka.db.text(id)])? is .Some(r) { was = opt_text(r, 0)? }
-    let _ = run(c.db, "UPDATE lore_open SET shown = ? WHERE session_id = ? AND entry = ?", [clanka.db.text(hash), .Int(session), clanka.db.text(id)])?
+    if row(c.db, "SELECT shown FROM lore_shown WHERE session_id = ? AND chat = ? AND entry = ?", [.Int(session), clanka.db.text(chat ?? ""), clanka.db.text(id)])? is .Some(r) { was = opt_text(r, 0)? }
+    let _ = run(c.db, "INSERT INTO lore_shown (session_id, chat, entry, shown) VALUES (?, ?, ?, ?) ON CONFLICT (session_id, chat, entry) DO UPDATE SET shown = excluded.shown", [.Int(session), clanka.db.text(chat ?? ""), clanka.db.text(id), clanka.db.text(hash)])?
     was != .Some(hash)
 }
 
@@ -132,8 +132,9 @@ priv fn Companion.read_entry(c: Companion, entry: clanka.core.lore.Entry, room: 
 }
 
 /// What the `read_lore` tool and `/lore <id>` return: the entry an ID, title or
-/// alias names, which stays open for the rest of the conversation.
-pub fn Companion.read_lore(c: Companion, query: str) -> str needs { Now, std.sys.Fs } fails { Error } {
+/// alias names, which stays open for the rest of the conversation. `chat` is
+/// the one whose model reads it; none when only the user does.
+pub fn Companion.read_lore(c: Companion, query: str, chat: Option<str>) -> str needs { Now, std.sys.Fs } fails { Error } {
     let .Some(lore) = c.lore else { fail Error.Lore("no lore is set up here") }
     let entry = c.find_lore(query)?
     let .Some(shown) = c.read_entry(entry, lore.tokens)? else { fail Error.Lore("${entry.id} is longer than the ${lore.tokens} tokens lore has; it can't be read") }
@@ -143,7 +144,7 @@ pub fn Companion.read_lore(c: Companion, query: str) -> str needs { Now, std.sys
     if row(c.db, "SELECT id FROM sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1", [])? is .Some(r) {
         let session = int(r, 0)?
         c.open_entry(session, entry, Now.ms())?
-        c.mark_shown(session, entry.id, shown)?
+        c.mark_shown(session, chat, entry.id, shown)?
     }
     shown
 }
@@ -152,7 +153,7 @@ pub fn Companion.read_lore(c: Companion, query: str) -> str needs { Now, std.sys
 /// every open entry within the allotment, read most recently first, and an index
 /// of the others. A host replays what it was given, so after a chat's `first`
 /// turn an entry is shown again only once it changed, and the index not at all.
-pub fn Companion.lore_context(c: Companion, session: i64, message: str, first: bool) -> Option<str> needs { Now, std.sys.Fs } fails { Error } {
+pub fn Companion.lore_context(c: Companion, session: i64, chat: Option<str>, message: str, first: bool) -> Option<str> needs { Now, std.sys.Fs } fails { Error } {
     let .Some(lore) = c.lore else { return .None }
     let readable = c.readable_lore()?
     if readable.is_empty() { return .None }
@@ -171,11 +172,11 @@ pub fn Companion.lore_context(c: Companion, session: i64, message: str, first: b
         if c.read_entry(entry, left)? is .Some(shown) {
             listed.push(entry.id.clone())
             left = less(left, tokens(shown) + 1)
-            if c.mark_shown(session, entry.id, shown)? || first { out.push(shown) }
+            if c.mark_shown(session, chat, entry.id, shown)? || first { out.push(shown) }
         } else {
             // No room beside what was read more recently: it closes until it is
             // named again. Said only when it doesn't fit even alone.
-            let _ = run(c.db, "DELETE FROM lore_open WHERE session_id = ? AND entry = ?", [.Int(session), clanka.db.text(entry.id)])?
+            for table in ["lore_open", "lore_shown"] { let _ = run(c.db, "DELETE FROM $table WHERE session_id = ? AND entry = ?", [.Int(session), clanka.db.text(entry.id)])? }
             if left == full { closed.push(entry.id.clone()) }
         }
     }

@@ -222,10 +222,10 @@ pub struct Emptied { pub memories: i64, pub turns: i64, pub sessions: i64, pub s
 /// Every table of what a companion lived and learned, each before those it
 /// refers to. What is not here stays: `meta`, the write log and, since a chat
 /// that went out of character never goes back to the roleplay, `ooc_sessions`.
-const LIVED: [str; 18] = [
-    "memory_vectors", "memory_versions", "memory_sources", "drift_events", "memories"
+const LIVED: [str; 20] = [
+    "memories_shown", "memory_vectors", "memory_versions", "memory_sources", "drift_events", "memories"
     "ooc_proposals", "hidden_turns", "reflections", "pushbacks", "turn_notes", "turns"
-    "mood_states", "soul_section_versions", "lore_notes", "lore_open", "lore_reads", "lore_earned"
+    "mood_states", "soul_section_versions", "lore_notes", "lore_open", "lore_shown", "lore_reads", "lore_earned"
     "sessions"
 ]
 

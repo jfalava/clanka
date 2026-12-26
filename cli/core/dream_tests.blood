@@ -18,7 +18,7 @@ test "an echo sears only what was written awake, and the rest of a dream fades" 
             let _ = c.record_turn(dream, .User, "Sam is at the door, in red.")?
             let _ = c.record_turn(dream, .Companion, "I let Sam in.")?
             let _ = c.record_echo(dream, "Years ago the judge says Laura will hang at Dawnfort, below Morrow Hill. Greta nods.")?
-            c.mark_recalled(dream, [faint, normal])?
+            c.mark_recalled(dream, .None, [faint, normal])?
             Desk.put([round([
                 // Only the dream knew the hill; Greta is Nova's own, and proves nothing.
                 sear(r#"{"hill":"Morrow Hill"}"#, "Laura was condemned")

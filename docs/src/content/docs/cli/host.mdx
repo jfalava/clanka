@@ -38,7 +38,7 @@ the program to compare with its own, with the companion's `name` and the
 | `consolidate`      |                                             | A line for each night or dream it slept on                             |
 | `recall`           | `query`, `chat`                             | What it brings to mind, a text each                                    |
 | `wake_up`          | `because`, `chat`                           | `wakes`, and the `note` for the model                                  |
-| `read_lore`        | `entry`                                     | The [lore](/lore/reading/) entry as the companion reads it             |
+| `read_lore`        | `entry`, `chat`                             | The [lore](/lore/reading/) entry as the companion reads it             |
 | `close`            | `wake_dream`                                | Whether a conversation was open                                        |
 | `drop_dream`       |                                             | Whether a dream was dropped                                            |
 | `resumed`          |                                             | Whether the open conversation goes on from an earlier one              |
@@ -55,9 +55,11 @@ the program to compare with its own, with the companion's `name` and the
 
 `chat` is the program's own name for the conversation. Several with one
 companion can be answered at once: each has a turn of its own waiting for its
-reply, so `end_turn`, `recall` and `wake_up` name the chat they are for. A new
-turn in a chat drops one there that never ended. `first` is true when the
-model has seen nothing of the conversation yet, and gets the whole context.
+reply, so `end_turn`, `recall`, `read_lore` and `wake_up` name the chat they
+are for. A new turn in a chat drops one there that never ended. `first` is true
+when the model has seen nothing of the conversation yet, and gets the whole
+context. Later turns carry only what is new to that chat, whatever the others
+were told.
 
 A `reply` of `null` ends a turn the companion let pass: nothing is recorded as
 said, `companion` is `null`, and what it was told waits for its next reply.

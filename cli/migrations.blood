@@ -3,7 +3,7 @@ namespace clanka.migrations
 // The schema, one step per version. A shipped step never changes: a schema
 // change is a new one at the end of ALL.
 
-pub const ALL: [str; 2] = [INIT, ROOMS]
+pub const ALL: [str; 3] = [INIT, ROOMS, CHATS]
 
 const INIT: str = """
     -- One database per companion. Rules that must hold for every process that
@@ -396,4 +396,43 @@ const ROOMS: str = """
 
     -- The peer a memory is about, by handle. NULL for any other.
     ALTER TABLE memories ADD COLUMN about TEXT CHECK (about LIKE '@_%');
+    """
+
+// Chats that go on side by side: what one was shown, another wasn't.
+const CHATS: str = """
+    -- The memories each of a host's chats was shown in a session, so it isn't
+    -- sent them again. `chat` is '' where a front end has only one.
+    CREATE TABLE memories_shown (
+      session_id INTEGER NOT NULL REFERENCES sessions(id),
+      chat TEXT NOT NULL,
+      memory_id INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+      PRIMARY KEY (session_id, chat, memory_id)
+    ) STRICT, WITHOUT ROWID;
+
+    -- The same for lore: the hash of an open entry as the chat last saw it.
+    CREATE TABLE lore_shown (
+      session_id INTEGER NOT NULL REFERENCES sessions(id),
+      chat TEXT NOT NULL,
+      entry TEXT NOT NULL,
+      shown TEXT NOT NULL,
+      PRIMARY KEY (session_id, chat, entry)
+    ) STRICT, WITHOUT ROWID;
+
+    -- `lore_open` without its `shown`, by way of a copy: bsqlite can't drop a
+    -- column. In rowid order, which settles which of two was read last.
+    CREATE TABLE lore_aside (session_id INTEGER, entry TEXT, read_at INTEGER) STRICT;
+    INSERT INTO lore_aside (session_id, entry, read_at)
+    SELECT session_id, entry, read_at FROM lore_open ORDER BY rowid;
+    DROP TABLE lore_open;
+
+    -- Entries open in a session, read most recently last.
+    CREATE TABLE lore_open (
+      session_id INTEGER NOT NULL REFERENCES sessions(id),
+      entry TEXT NOT NULL,
+      read_at INTEGER NOT NULL,
+      PRIMARY KEY (session_id, entry)
+    ) STRICT;
+    INSERT INTO lore_open (session_id, entry, read_at)
+    SELECT session_id, entry, read_at FROM lore_aside ORDER BY rowid;
+    DROP TABLE lore_aside;
     """

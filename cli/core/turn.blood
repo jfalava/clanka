@@ -181,9 +181,9 @@ priv fn Companion.group_begun(mut c: Companion, lines: Vec<Line>, first: bool, c
         said.push((.User, words))
     }
     let message = std.text.join(query, "\n")
-    let context = if first { c.assemble(message, c.memory_tokens, c.ranking)? } else { c.assemble_new(message, c.memory_tokens, c.ranking)? }
+    let context = if first { c.assemble(message, c.memory_tokens, c.ranking)? } else { c.assemble_new(.Some(chat.clone()), message, c.memory_tokens, c.ranking)? }
     let session = c.open_session()?
-    let lore = try c.lore_context(session, message, first)
+    let lore = try c.lore_context(session, .Some(chat.clone()), message, first)
     if lore is .Ok(shown) { context.lore = shown.clone() }
     let resumed = first && c.is_resumed()?
     let recalled = context.shown()
@@ -207,7 +207,7 @@ priv fn Companion.begun(mut c: Companion, message: str, first: bool, chat: Optio
     let dream = dreaming is .Some(_)
     let (echo, scene) = if dream { clanka.core.turn.echo(unmarked) } else { (false, unmarked) }
     let (stretch, said) = clanka.core.turn.stretch(scene)
-    let context = if first { c.assemble(said, c.memory_tokens, c.ranking)? } else { c.assemble_new(said, c.memory_tokens, c.ranking)? }
+    let context = if first { c.assemble(said, c.memory_tokens, c.ranking)? } else { c.assemble_new(chat, said, c.memory_tokens, c.ranking)? }
     // In a dream, goodnight wakes the companion, as filling the allowance does.
     if goodnight && dream { context.spent = true }
     // A host replays the rule with the turn that needed it.
@@ -215,7 +215,7 @@ priv fn Companion.begun(mut c: Companion, message: str, first: bool, chat: Optio
     let session = if dreaming is .Some(id) { id } else { c.open_session()? }
     // Reference, not memory: lore that can't be read is left out of the turn, and
     // doesn't fail it.
-    let lore = try c.lore_context(session, said, first)
+    let lore = try c.lore_context(session, chat, said, first)
     if lore is .Ok(shown) { context.lore = shown.clone() }
     let resumed = first && chat is .Some(_) && c.is_resumed()?
     let place = Place { chat: chat.clone() }
@@ -251,7 +251,7 @@ pub fn Companion.end_turn(mut c: Companion, t: OpenTurn, reply: str) -> i64 need
 pub fn Companion.pass_turn(mut c: Companion, t: OpenTurn) needs { Now, std.sys.Fs } fails { Error } {
     let started = Now.ms()
     let ended: Result<(), Error> = try {
-        c.mark_recalled(t.session, t.recalled)?
+        c.mark_recalled(t.session, t.place.chat, t.recalled)?
         c.close_turn(t)?
     }
     c.note("turn_end", [("ms", since(started)), ("reply_tokens", .Count(0)), ("recalled", .Count(t.recalled.len())), ("error", fault(ended))])
@@ -267,7 +267,7 @@ priv fn Companion.close_turn(mut c: Companion, t: OpenTurn) needs { Now, std.sys
 priv fn Companion.ended(mut c: Companion, t: OpenTurn, reply: str) -> i64 needs { Now, std.sys.Fs } fails { Error } {
     let said = clanka.core.tics.without_dashes(reply)
     let turn = c.record_said(t.session, [(.Companion, said)], t.place, false)?
-    c.mark_recalled(t.session, t.recalled)?
+    c.mark_recalled(t.session, t.place.chat, t.recalled)?
     c.close_turn(t)?
     turn
 }

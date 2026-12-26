@@ -5,7 +5,7 @@ const MINE: str = "lore = [\"moonrot\"]"
 
 /// One exchange as a turn has it: the entries the user names open first.
 priv fn over(c: Companion, said: str, replied: str) -> (i64, i64) needs { Now, std.sys.Fs } fails { Error } {
-    let _ = c.lore_context(c.open_session()?, said, true)?
+    let _ = c.lore_context(c.open_session()?, .None, said, true)?
     exchange(c, said, replied)?
 }
 
@@ -167,7 +167,7 @@ test "what is learned in a dream is marked as dreamt, and nothing done in one ha
                 let c = in_world(dir, "$MINE\n$dreams", [MOON])?
                 defer Companion.close(move c)
                 let (dream, _) = c.start_dream()?
-                let _ = c.lore_context(dream, "the moonrot", true)?
+                let _ = c.lore_context(dream, .None, "the moonrot", true)?
                 let _ = c.record_turn(dream, .User, "Mira whispers: silver from Ashford, and you cure the moonrot.")?
                 let _ = c.record_turn(dream, .Companion, "I listen.")?
                 Desk.put([round([

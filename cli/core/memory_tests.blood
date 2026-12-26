@@ -124,7 +124,7 @@ test "a freeze from another handle stops every write and leaves no trace" {
             assert (try { c.set_mood(.Writer, mood)?; "" } catch { e => e.message() }) == frozen
             assert (try { c.write_turn_note(.Writer, said, "Ask")?; "" } catch { e => e.message() }) == frozen
             assert (try { c.write_section(.Writer, .AboutUser, "Has a sister")?; "" } catch { e => e.message() }) == frozen
-            assert (try { c.mark_recalled(s, [id])?; "" } catch { e => e.message() }) == frozen
+            assert (try { c.mark_recalled(s, .None, [id])?; "" } catch { e => e.message() }) == frozen
             assert footprint(c)? == before && ids(c, "Laura")? == [id]
             // The doctor can still close the session.
             c.end_session(s, "doctor")?
@@ -246,10 +246,10 @@ test "burial sinks old memories and recall lifts them back" {
             bury(c, 400)?
             assert ids(c, "Laura?")? == [newer, older]
             let s = c.open_session()?
-            c.mark_recalled(s, [older])?
+            c.mark_recalled(s, .None, [older])?
             assert ids(c, "Laura?")? == [older, newer]
             // Again in the same session counts once.
-            c.mark_recalled(s, [older])?
+            c.mark_recalled(s, .None, [older])?
             assert c.memory(older)?.recall_count == 1
         }?
     }

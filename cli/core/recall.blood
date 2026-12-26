@@ -130,13 +130,15 @@ priv fn burial(level: clanka.core.words.Level, age: f64, r: Ranking) -> f64 {
 
 /// Records that these came up in a session. Each session one comes up in
 /// slows its burial, however many turns of it, and sleep drifts only those.
-pub fn Companion.mark_recalled(c: Companion, session: i64, ids: Vec<i64>) needs { Now, std.sys.Fs } fails { Error } {
+/// `chat` was shown them, and `assemble_new` leaves them out there from now on.
+pub fn Companion.mark_recalled(c: Companion, session: i64, chat: Option<str>, ids: Vec<i64>) needs { Now, std.sys.Fs } fails { Error } {
     let now = Now.ms()
     begin(c.db)?
     defer c.db.settle()
     ensure_writable(c.db, c.soul.hash, .Writer)?
     for id in ids {
         let _ = run(c.db, "UPDATE memories SET recall_count = recall_count + (last_recalled_session IS NOT ?1), last_recalled_session = ?1 WHERE id = ?2", [.Int(session), .Int(id)])?
+        let _ = run(c.db, "INSERT OR IGNORE INTO memories_shown (session_id, chat, memory_id) VALUES (?, ?, ?)", [.Int(session), clanka.db.text(chat ?? ""), .Int(id)])?
     }
     log(c.db, "writer", "recalled", "memory", .None, "{\"ids\":${std.json.encode(ids)}}", now)?
     commit(c.db)?

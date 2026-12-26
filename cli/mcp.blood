@@ -46,6 +46,9 @@ struct Refusal { code: i64, message: str, data: str = "" }
 
 /// How far the host's model has come.
 struct Talk {
+    /// This server's own name for its chat: another may be up for the same
+    /// companion, with a model that saw other things.
+    chat: str
     waiting: Option<clanka.core.OpenTurn> = .None
     /// It was given the companion's memory once. The host replays that on every
     /// later turn, so they carry only what is new.
@@ -64,10 +67,10 @@ priv fn call(mut c: clanka.core.Companion, mut talk: Talk, jobs: std.sync.Channe
             // A turn the host never ended can't be ended now: a refusal sent as
             // this one's reply would be kept as the answer to it.
             talk.waiting = .None
-            match c.begin_host_turn(given, !talk.seen, .None)? {
+            match c.begin_host_turn(given, !talk.seen, .Some(talk.chat.clone()))? {
                 .Doctor => "Doctor mode: memory is now frozen and this message was not recorded. Reply only: \"Memory frozen.\" Do not call end_turn."
                 .Frozen => "Memory is frozen by the doctor, so nothing is recorded. Reply without memories and do not call end_turn."
-                // Only a chat with a name is ever out of character itself, or a group.
+                // This chat is never out of character itself, nor a group.
                 .OutOfCharacter | .AsItself(_) | .Spent | .Dreaming | .Asleep => "Memory is frozen while a Hermes chat is out of character, so nothing is recorded. Reply without memories and do not call end_turn."
                 .Open(t) => {
                     talk.seen = true
@@ -102,7 +105,7 @@ priv fn call(mut c: clanka.core.Companion, mut talk: Talk, jobs: std.sync.Channe
             if found.is_empty() { return "Nothing comes to mind." }
             std.text.join(["- ${one.memory.interpretation}" for one in found], "\n")
         }
-        "read_lore" => c.read_lore(given)?
+        "read_lore" => c.read_lore(given, .Some(talk.chat.clone()))?
         "wake_up" => {
             let Some(t) = talk.waiting.clone() else { fail clanka.failed("No turn is open: call wake_up after begin_turn, before your reply.") }
             let said = c.wake_in_turn(mut t, given)?
@@ -197,7 +200,7 @@ priv fn hear(mut c: clanka.core.Companion, mut talk: Talk, jobs: std.sync.Channe
 /// Answers the host until stdin ends. A dream that didn't end by waking is
 /// dropped then.
 fn attend(mut c: clanka.core.Companion, jobs: std.sync.Channel<clanka.chat.Job>, writes: bool) needs { Talking, std.sys.Stdio } fails { clanka.core.Error } {
-    let talk = Talk { writes }
+    let talk = Talk { chat: "mcp-${clanka.core.Seeds.next()?}", writes }
     let heard = std.bytes.Bytes.new()
     while (std.sys.Stdio.read_in(mut heard) ?? 0) > 0 {
         while heard.view_of().find_byte_opt('\n') is .Some(end) {

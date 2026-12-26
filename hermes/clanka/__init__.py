@@ -1306,7 +1306,7 @@ def wake_up(
     "stays open for the rest of the conversation."
 )
 def read_lore(ctx: ToolCall, entry: str) -> object:
-    return _of(ctx).ask("read_lore", entry=entry)
+    return _of(ctx).ask_in_turn(ctx, "read_lore", entry=entry)
 
 
 @_tool(

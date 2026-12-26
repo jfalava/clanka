@@ -238,7 +238,7 @@ pub fn lore(mut c: clanka.core.Companion, args: str) -> str needs { clanka.core.
         if known.is_empty() { return "${c.soul.traits.name} knows of no lore. Grant entries with `lore = [...]` in its soul.md; they live in ${all.dir}." }
         return std.text.join(["${e.id}: ${e.title}${if e.stub { " (stub)" } else { "" }}" for e in known], "\n")
     }
-    if words[0] != "strike" { return c.read_lore(args)? }
+    if words[0] != "strike" { return c.read_lore(args, .None)? }
     if words.len() != 3 { return "Usage: /lore strike <id> <line>" }
     let struck = all.strike(words[1], words[2])?
     "Struck [${struck.short()}] from ${words[1]}: ${struck.text}"
@@ -273,7 +273,7 @@ priv fn answer(c: clanka.core.Companion, mut t: clanka.core.OpenTurn, name: str)
                 "read_lore" => {
                     let arguments = std.json.Value.parse(call.arguments) ?? std.json.Value.Null
                     let entry = (arguments.get("entry") ?? std.json.Value.Null).as_str() ?? ""
-                    let read = try c.read_lore(entry)
+                    let read = try c.read_lore(entry, .None)
                     c.note("tool", [("name", .Word("read_lore")), ("error", clanka.core.fault(read))])
                     match read { .Ok(text) => text.clone(), .Err(e) => "error: ${e.message()}" }
                 }

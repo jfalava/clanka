@@ -101,16 +101,18 @@ priv fn Budget.take(mut b: Budget, text: str) -> bool {
     true
 }
 
-/// What the model of a host that replays its history has seen: the open
-/// session, and when anyone last spoke to it there.
-@derive(Copy)
-priv struct Seen { session: i64, since: i64 }
+/// What the model of a host that replays its history has seen in one chat of
+/// the open session: the last turn anyone spoke to it there, when that was, and
+/// the memories it was shown.
+priv struct Seen { turn: i64, since: i64, memories: Vec<i64> }
 
-/// None before the session's first message.
-priv fn Companion.seen(c: Companion) -> Option<Seen> needs { std.sys.Fs } fails { Error } {
-    let .Some(r) = row(c.db, "SELECT session_id, max(created_at) FROM kept_turns WHERE role != 'companion' AND session_id = (SELECT id FROM sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1)", [])? else { return .None }
-    if opt_int(r, 0)? is .Some(session) { if opt_int(r, 1)? is .Some(since) { return .Some(Seen { session, since }) } }
-    .None
+/// None before the session's first message in `chat`. What was said and shown
+/// in another chat, this one's model hasn't seen.
+priv fn Companion.seen(c: Companion, chat: Option<str>) -> Option<Seen> needs { std.sys.Fs } fails { Error } {
+    let .Some(r) = row(c.db, "SELECT session_id, id, created_at FROM kept_turns WHERE role != 'companion' AND chat IS ? AND session_id = (SELECT id FROM sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1) ORDER BY id DESC LIMIT 1", [clanka.db.text_or_null(chat)])? else { return .None }
+    let memories: Vec<i64> = []
+    for m in rows(c.db, "SELECT memory_id FROM memories_shown WHERE session_id = ? AND chat = ?", [.Int(int(r, 0)?), clanka.db.text(chat ?? "")])? { memories.push(int(m, 0)?) }
+    .Some(Seen { turn: int(r, 1)?, since: int(r, 2)?, memories })
 }
 
 /// Whether the newest time `sql` finds is one the model hasn't seen.
@@ -120,17 +122,17 @@ priv fn Companion.news(c: Companion, seen: Option<Seen>, sql: str, args: Vec<cla
     if opt_int(r, 0)? is .Some(newest) { newest >= s.since } else { false }
 }
 
-priv fn unseen(seen: Option<Seen>, m: Memory) -> bool { if seen is .Some(s) { m.last_recalled_session != .Some(s.session) } else { true } }
+priv fn unseen(seen: Option<Seen>, m: Memory) -> bool { if seen is .Some(s) { !s.memories.contains(m.id) } else { true } }
 
 /// The context for answering `message`, which isn't recorded yet, with memory
 /// within `budget` estimated tokens.
 pub fn Companion.assemble(c: Companion, message: str, budget: u64, ranking: Ranking) -> Context needs { Embedder, Now, std.sys.Fs } fails { Error } { built(c, message, budget, ranking, .None)? }
 
 /// `assemble` for a host that replays every message, and so pays for what one
-/// turn puts in on every later one: what the model saw earlier in the open
-/// session is left out before it takes any budget. Threads and memories count
-/// as seen once `mark_recalled` has them.
-pub fn Companion.assemble_new(c: Companion, message: str, budget: u64, ranking: Ranking) -> Context needs { Embedder, Now, std.sys.Fs } fails { Error } { built(c, message, budget, ranking, c.seen()?)? }
+/// turn puts in on every later one: what the model saw earlier in `chat`, in
+/// the open session, is left out before it takes any budget. Threads and
+/// memories count as seen once `mark_recalled` has them.
+pub fn Companion.assemble_new(c: Companion, chat: Option<str>, message: str, budget: u64, ranking: Ranking) -> Context needs { Embedder, Now, std.sys.Fs } fails { Error } { built(c, message, budget, ranking, c.seen(chat)?)? }
 
 priv fn built(c: Companion, message: str, budget: u64, ranking: Ranking, seen: Option<Seen>) -> Context needs { Embedder, Now, std.sys.Fs } fails { Error } {
     if (meta(c.db, "persona_hash")? ?? "") != c.soul.hash { fail Error.PersonaUnresolved }
@@ -204,10 +206,11 @@ priv fn built(c: Companion, message: str, budget: u64, ranking: Ranking, seen: O
         session.push(Turn { id: int(r, 3)?, speaker: speaker_of(r)?, content: text(r, 2)? })
     }
     let said: u64 = 0
-    // The previous exchange saw the session up to the last message to it.
+    // The previous exchange, of this chat if it is replayed, saw the session up
+    // to the last message to it.
     let before: u64 = 0
     for t in session {
-        if t.speaker != .Companion { before = said }
+        if if seen is .Some(s) { t.id == s.turn } else { t.speaker != .Companion } { before = said }
         said += tokens(t.content)
     }
     let room = Budget { total: c.session_tokens, used: 0 }

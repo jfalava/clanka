@@ -14,7 +14,7 @@ namespace clanka.host
 // many seconds, and never hold up a turn.
 
 /// Raise it with any change to a method; hermes/clanka/memory.py has the same.
-pub const PROTOCOL: u64 = 4
+pub const PROTOCOL: u64 = 5
 
 const PARSE: i64 = -32700
 const NO_METHOD: i64 = -32601
@@ -142,7 +142,7 @@ priv struct Closing { wake_dream: bool }
 @derive(std.Json)
 priv struct Args { args: str }
 @derive(std.Json)
-priv struct Entry { entry: str }
+priv struct Entry { entry: str, chat: str }
 @derive(std.Json)
 priv struct Typed { chat: str, args: str }
 @derive(std.Json)
@@ -342,7 +342,10 @@ priv fn answered(mut c: clanka.core.Companion, mut waiting: Vec<clanka.core.Open
             "${c.close_open()?}"
         }
         "lore" => std.json.encode(clanka.chat.lore(mut c, r.of<Args>()?.args)?)
-        "read_lore" => std.json.encode(c.read_lore(r.of<Entry>()?.entry)?)
+        "read_lore" => {
+            let of = r.of<Entry>()?
+            std.json.encode(c.read_lore(of.entry, .Some(of.chat))?)
+        }
         "triage" => std.json.encode(clanka.chat.triage(c)?)
         "ooc_chat" => if c.stretch()? is .Some(open) { std.json.encode(open.chat) } else { "null" }
         "ooc" => {

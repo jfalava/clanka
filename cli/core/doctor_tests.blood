@@ -376,7 +376,7 @@ test "delete-all leaves nothing of what was lived, in the tables or in the file"
             let new = c.supersede(.Writer, old, fact("{}", "Laura left Zanzibar", [said]))?
             let born = c.write(.Writer, Draft { level: .Seared, ..draft(.Relationship, "Zanzibar, forever") })?
             c.drift_memory(s, "Laura misses Zanzibar", Offer { id: new, seed: 7, magnitude: 0.5 })?
-            c.mark_recalled(s, [new, born])?
+            c.mark_recalled(s, .None, [new, born])?
             c.set_mood(.Writer, mooded("Zanzibar"))?
             c.write_section(.Writer, .AboutUser, "Has seen Zanzibar")?
             c.record_pushback(.Writer, replied, false, "Zanzibar")?
@@ -384,6 +384,7 @@ test "delete-all leaves nothing of what was lived, in the tables or in the file"
             for sql in [
                 "INSERT INTO lore_notes (entry, text, provenance, session_id, created_at) VALUES ('isle', 'Zanzibar is mine', 'told', $s, 1)"
                 "INSERT INTO lore_open (session_id, entry, read_at) VALUES ($s, 'isle', 1)"
+                "INSERT INTO lore_shown (session_id, chat, entry, shown) VALUES ($s, 'a', 'isle', 'h')"
                 "INSERT INTO lore_reads (entry, text_hash, read_at) VALUES ('isle', 'h', 1)"
                 "INSERT INTO lore_earned (entry, via, earned_at) VALUES ('isle', 'sea', 1)"
                 "INSERT INTO lore_outbox (entry, kind, line, session_id, created_at, flushed_at) VALUES ('isle', 'deed', '{\"text\":\"Zanzibar\"}', $s, 1, 2)"
