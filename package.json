@@ -42,7 +42,7 @@
       "ui": {
         "@hugeicons/core-free-icons": "4.4.0",
         "@jfalava/ui-effect-ui": "0.24.0",
-        "@jfalava/ui-look": "0.7.1"
+        "@jfalava/ui-look": "0.8.0"
       },
       "styling": {
         "@tailwindcss/vite": "4.3.5",
