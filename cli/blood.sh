@@ -61,6 +61,17 @@ fi
 # Left alone, Blood builds for the macOS it runs on and for recent CPUs only. 13.4 is
 # what ONNX Runtime was built for.
 export MACOSX_DEPLOYMENT_TARGET=13.4 BLOOD_CPU=generic
+# A run that is stopped leaves its temporary folders behind, so each gets a
+# folder of its own, named for its process, which `exec` keeps. The next run
+# deletes those of every run that is over, however it ended.
+temp=${TMPDIR:-/tmp}
+temp=${temp%/}/clanka-blood
+for old in "$temp".*; do
+  pid=${old##*.}
+  [ "$pid" != $$ ] && kill -0 "$pid" 2>/dev/null || rm -rf "$old" || :
+done
+export TMPDIR="$temp.$$"
+mkdir -m 700 "$TMPDIR"
 # The packages package.lock pins, which Blood does not fetch by itself. Not
 # before `pkg`, which is what mends a lock that no longer fits.
 [ "${1-}" = pkg ] || "$blood" pkg fetch >/dev/null
