@@ -13,11 +13,11 @@ import { HubRoute } from "../routes";
 import {
   failure,
   filterSelect,
-  intro,
   meta,
   mono,
   nothing,
   plural,
+  reloadButton,
   section,
   toast,
   when,
@@ -210,7 +210,10 @@ const problemView = (h: H, model: AssistantModel, place: Change["_tag"]) =>
 const isAsked = (model: AssistantModel, change: Change) =>
   model.asked !== null && askId(model.asked) === askId(change);
 
-/** The button that asks for a change. It is gone while `confirmView` shows. */
+/**
+ * The button that asks for a change. It is gone while `confirmView` shows. Only the one that deletes
+ * the whole assistant is red: in a list, a red button on every row says nothing.
+ */
 const askView = (h: H, model: AssistantModel, change: Change, label: string, about: string) =>
   !isAsked(model, change) &&
   h.button
@@ -218,7 +221,7 @@ const askView = (h: H, model: AssistantModel, change: Change, label: string, abo
     .attrs({
       type: "button",
       "aria-label": `${label} ${about}`,
-      "data-variant": "danger",
+      "data-variant": change._tag === "Remove" ? "danger" : undefined,
       "data-size": "sm",
     })
     .disabled(model.isChanging)
@@ -263,7 +266,7 @@ const confirmView = (
 const copyView = (h: H, what: string, text: string) =>
   h.div.class("flex items-start gap-2").children(
     h.code
-      .class(`${mono} min-w-0 flex-1 rounded-lg bg-background p-2 break-all select-all`)
+      .class(`${mono} min-w-0 flex-1 rounded-lg bg-surface p-2 break-all select-all`)
       .children(text),
     h.button
       .attrs({ type: "button", "aria-label": `Copy ${what}`, "data-size": "sm" })
@@ -276,13 +279,13 @@ const addressOf = (key: string) => `${location.origin}/a/${key}`;
 
 // MEMORIES
 
-const filtersView = (h: H, { filters }: AssistantModel, { memories }: Kept) => {
+const filtersView = (h: H, { filters, isLoading }: AssistantModel, { memories }: Kept) => {
   const apps = [...new Set(memories.map(({ app }) => app))].toSorted();
   return h.div.class("grid grid-cols-2 gap-3 sm:flex sm:flex-wrap").children(
-    h.label.class("ui-field col-span-2 sm:w-56").children(
+    h.label.class("ui-field col-span-2 sm:max-w-56 sm:min-w-40 sm:flex-1").children(
       "Search",
       h.input
-        .attrs({ type: "search", placeholder: "A word, a name, #12" })
+        .attrs({ type: "search", placeholder: "Text or #12" })
         .value(filters.text)
         .on("input", ({ value }) => Message.ChangedFilter({ field: "text", value })),
     ),
@@ -304,40 +307,42 @@ const filtersView = (h: H, { filters }: AssistantModel, { memories }: Kept) => {
       onChange: (value) => Message.ChangedFilter({ field: "kind", value }),
     }),
     filterSelect(h, {
-      label: "Kept by",
+      label: "Saved by",
       value: filters.app,
       options: [["", "Every app"], ...apps.map((name) => [name, name] as const)],
       onChange: (value) => Message.ChangedFilter({ field: "app", value }),
     }),
+    reloadButton(h, isLoading, Message.ClickedReload()),
   );
 };
 
 const memoryView = (h: H, model: AssistantModel, kept: Kept, memory: Memory) => {
   const state = standing(memory);
   const change = Change.DeleteMemory({ memory: memory.id });
-  const pill = (text: string) => h.span.attr("data-tone", "plain").class("ui-pill").children(text);
   return h.li
     .key(String(memory.id))
-    .class("ui-card grid gap-2")
+    .class("grid gap-2 border-t py-4")
     .children(
-      h.div
-        .class("flex min-h-control-sm items-start justify-between gap-3")
-        .children(
-          h.div
-            .class("flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1")
-            .children(
-              h.span.class(`${mono} text-muted-foreground`).children(`#${memory.id}`),
-              pill(KIND_NAMES[memory.kind]),
-              state !== "current" &&
-                pill(
+      h.div.class("flex min-h-control-sm items-start justify-between gap-3").children(
+        h.div
+          .class("flex min-h-control-sm min-w-0 flex-wrap items-center gap-x-2 gap-y-1")
+          .children(
+            h.span.class(`${mono} text-muted-foreground`).children(`#${memory.id}`),
+            h.span
+              .class(meta)
+              .children(`${KIND_NAMES[memory.kind]} · ${memory.app} · ${when(memory.createdAt)}`),
+            state !== "current" &&
+              h.span
+                .attr("data-tone", "plain")
+                .class("ui-pill")
+                .children(
                   memory.supersededBy === null
                     ? "Forgotten"
                     : `Replaced by #${memory.supersededBy}`,
                 ),
-              h.span.class(meta).children(`${memory.app}, ${when(memory.createdAt)}`),
-            ),
-          askView(h, model, change, "Delete", `memory #${memory.id}`),
-        ),
+          ),
+        askView(h, model, change, "Delete", `memory #${memory.id}`),
+      ),
       h.p
         .class(
           `m-0 max-w-prose text-sm leading-relaxed break-words whitespace-pre-line ${state === "current" ? "" : "text-muted-foreground"}`,
@@ -376,7 +381,8 @@ const memoriesView = (h: H, model: AssistantModel, kept: Kept) => {
     return section(
       h,
       "Memories",
-      nothing(h, "Nothing yet. An app keeps the first one when you tell it something."),
+      nothing(h, "No memories yet."),
+      reloadButton(h, model.isLoading, Message.ClickedReload()),
     );
   }
   const found = matching(kept.memories, model.filters);
@@ -389,7 +395,7 @@ const memoriesView = (h: H, model: AssistantModel, kept: Kept) => {
     found.length === 0
       ? nothing(h, "No memory matches these filters.")
       : h.ul
-          .class("m-0 grid list-none gap-2 p-0")
+          .class("m-0 list-none border-b p-0")
           .children(
             found.slice(0, model.shown).map((memory) => memoryView(h, model, kept, memory)),
           ),
@@ -403,7 +409,7 @@ const memoriesView = (h: H, model: AssistantModel, kept: Kept) => {
           .attrs({ type: "button", "data-size": "sm" })
           .on("click", Message.ClickedShowMore())
           .class("ui-button")
-          .children("Show older ones"),
+          .children("Show older memories"),
     ),
   );
 };
@@ -415,18 +421,15 @@ const notesView = (h: H, model: AssistantModel, kept: Kept) => {
   const isWritten = notes !== kept.notes;
   return section(
     h,
-    "What you tell every app",
-    h.div.class("ui-card grid gap-3").children(
+    "Notes",
+    h.div.class("grid gap-3").children(
       h.label
         .class("ui-field")
         .attr("data-changed", isWritten ? "" : undefined)
         .children(
-          "Your notes",
+          "Shown to every app",
           h.textarea
-            .attrs({
-              rows: "3",
-              placeholder: "For example: answer in Spanish. This is for work: keep it short.",
-            })
+            .attrs({ rows: "3", placeholder: "Answer in Spanish, and keep it short." })
             .value(notes)
             .on("input", ({ value }) => Message.TypedNotes({ value })),
         ),
@@ -437,7 +440,7 @@ const notesView = (h: H, model: AssistantModel, kept: Kept) => {
           .disabled(model.isChanging)
           .on("click", Message.Requested({ change: Change.SetNotes({ notes }) }))
           .class("ui-button justify-self-start")
-          .children("Save"),
+          .children("Save notes"),
     ),
   );
 };
@@ -459,27 +462,23 @@ const appView = (h: H, model: AssistantModel, { name, createdAt, lastReadAt }: A
       h.p
         .class(`${meta} m-0`)
         .children(
-          `Let in ${when(createdAt)}. ${lastReadAt === null ? "No read in the last 90 days." : `Last read ${when(lastReadAt)}.`}`,
+          `Added ${when(createdAt)}. ${lastReadAt === null ? "Not used in the last 90 days." : `Last used ${when(lastReadAt)}.`}`,
         ),
       confirmView(h, model, change, {
         title: `Revoke ${name}?`,
-        warning: `${name}'s token stops working at its next call. What it kept stays.`,
+        warning: `${name} loses access at once. The memories it saved stay.`,
         confirm: "Revoke",
       }),
     );
 };
 
-const tokenView = (h: H, { token: made }: AssistantModel, { id, alias }: Assistant) =>
+const tokenView = (h: H, { token: made }: AssistantModel, { id }: Assistant) =>
   made !== null &&
   h.div
     .attr("role", "status")
     .class("grid gap-3 rounded-lg bg-primary/10 p-3 text-[0.8125rem]")
     .children(
-      h.p
-        .class("m-0")
-        .children(
-          `The token for ${made.name}, for ${alias} alone. Copy it now: it is shown once and kept nowhere.`,
-        ),
+      h.p.class("m-0").children(`Copy the token for ${made.name} now. You can't see it again.`),
       copyView(h, "the token", made.token),
       h.p
         .class("m-0")
@@ -493,17 +492,17 @@ const tokenView = (h: H, { token: made }: AssistantModel, { id, alias }: Assista
         .attrs({ type: "button", "data-size": "sm" })
         .on("click", Message.ClickedDismissToken())
         .class("ui-button justify-self-start")
-        .children("I have it"),
+        .children("Done"),
     );
 
 const appsView = (h: H, model: AssistantModel, kept: Kept) => {
   const name = model.newApp.trim();
   return section(
     h,
-    "Apps let in",
-    h.div.class("ui-card grid gap-4").children(
+    "Apps",
+    h.div.class("grid gap-4").children(
       kept.apps.length === 0
-        ? h.p.class(`${meta} m-0`).children("None. An app needs a token to read or keep anything.")
+        ? nothing(h, "No apps connected.")
         : h.ul
             .class("m-0 grid list-none gap-3 p-0")
             .children(kept.apps.map((app) => appView(h, model, app))),
@@ -513,7 +512,7 @@ const appsView = (h: H, model: AssistantModel, kept: Kept) => {
         .on("submit", Message.Requested({ change: Change.LetIn({ name }) }))
         .children(
           h.label.class("ui-field").children(
-            "Let in another",
+            "Add an app",
             h.input
               .attrs({ placeholder: "claude-ai", autocomplete: "off", spellcheck: "false" })
               .value(model.newApp)
@@ -524,7 +523,7 @@ const appsView = (h: H, model: AssistantModel, kept: Kept) => {
             .attr("type", "submit")
             .disabled(model.isChanging || name === "")
             .class("ui-button justify-self-start")
-            .children("Make a token"),
+            .children("Create token"),
         ),
     ),
   );
@@ -539,7 +538,7 @@ const nameView = (h: H, model: AssistantModel, { id, alias }: Assistant) => {
   return section(
     h,
     "Name and address",
-    h.div.class("ui-card grid gap-4 text-[0.8125rem]").children(
+    h.div.class("grid gap-4 text-[0.8125rem]").children(
       h.form
         .class("grid gap-3")
         .on("submit", Message.Requested({ change: Change.Rename({ alias: wanted }) }))
@@ -574,7 +573,6 @@ const nameView = (h: H, model: AssistantModel, { id, alias }: Assistant) => {
       h.div
         .class("grid gap-1.5")
         .children("Address by name", copyView(h, "the address by name", addressOf(alias))),
-      h.p.class(`${meta} m-0`).children("An app also needs its token."),
     ),
   );
 };
@@ -585,7 +583,7 @@ const removeView = (h: H, model: AssistantModel, { assistant, memories, apps }: 
     h.div.children(askView(h, model, change, "Delete assistant", assistant.alias)),
     confirmView(h, model, change, {
       title: `Delete ${assistant.alias}?`,
-      warning: `This deletes ${plural(memories.length, "memory", "memories")} and your notes, and shuts out ${plural(apps.length, "app", "apps")}. It can't be undone here. The daily copies hold it for up to 90 days more.`,
+      warning: `This deletes ${plural(memories.length, "memory", "memories")} and your notes, and disconnects ${plural(apps.length, "app", "apps")}. It can't be undone. Backups keep it for up to 90 days.`,
       confirm: `Delete ${assistant.alias} for good`,
     }),
   );
@@ -593,13 +591,13 @@ const removeView = (h: H, model: AssistantModel, { assistant, memories, apps }: 
 
 const keptView = (h: H, model: AssistantModel, kept: Kept) =>
   h.div
-    .class("grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]")
+    .class("grid grid-cols-1 items-start gap-10 lg:grid-cols-[minmax(0,48rem)_20rem] lg:gap-14")
     .children(
       h.div
-        .class("grid min-w-0 gap-6")
+        .class("grid min-w-0 gap-10")
         .children(notesView(h, model, kept), memoriesView(h, model, kept)),
       h.div
-        .class("grid min-w-0 gap-6")
+        .class("grid min-w-0 gap-10")
         .children(
           appsView(h, model, kept),
           nameView(h, model, kept.assistant),
@@ -611,15 +609,10 @@ const contentView = (h: H, model: AssistantModel): View.Input<AssistantMessage> 
   h.div
     .class("grid gap-6")
     .children(
-      intro(
-        h,
-        "What your apps keep of you, in their words, with yours beside them to check.",
-        model.isLoading,
-        Message.ClickedReload(),
-      ),
-      model.error !== null && failure(h, "The assistant could not be read", model.error),
-      model.isMissing &&
-        nothing(h, "There is no assistant here. It may have been renamed or deleted."),
+      model.error !== null &&
+        failure(h, "The assistant could not be read", model.error, Message.ClickedReload()),
+      model.isMissing && nothing(h, "No such assistant. It may have been renamed or deleted."),
+      model.kept === null && model.isLoading && nothing(h, "Loading…"),
       model.kept !== null && keptView(h, model, model.kept),
     );
 

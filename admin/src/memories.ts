@@ -54,7 +54,7 @@ export const matching = (
 /** What deleting a memory does to the ones it had replaced. */
 export const removal = (memory: Memory, memories: ReadonlyArray<Memory>): string => {
   const older = memories.filter(({ supersededBy }) => supersededBy === memory.id);
-  const gone = `No app sees #${memory.id} again, and this can't be undone here. The daily copies hold it for up to 90 days more.`;
+  const gone = `This can't be undone. Backups keep #${memory.id} for up to 90 days.`;
   if (older.length === 0 || standing(memory) !== "current") {
     return gone;
   }

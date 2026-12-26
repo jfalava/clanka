@@ -6,7 +6,7 @@ import { Html } from "effect/ui/html";
 import { Assistant } from "../api";
 import { AdminClient, errorText } from "../client";
 import { HubRoute } from "../routes";
-import { failure, intro, meta, mono, nothing, when } from "./parts";
+import { failure, meta, nothing, when } from "./parts";
 
 /** The user's assistants, which the root reads for its sidebar too, and a form to make another. */
 
@@ -58,50 +58,59 @@ type H = Html.H<AssistantsMessage>;
 
 const listView = (h: H, assistants: ReadonlyArray<Assistant>) =>
   assistants.length === 0
-    ? nothing(
-        h,
-        "None yet. Make one, such as home or work. Each has its own memories, notes and apps, and none sees another's.",
-      )
-    : h.ul.class("m-0 grid list-none gap-2 p-0").children(
+    ? nothing(h, "No assistants yet. Each one has its own memories, notes and apps.")
+    : h.ul.class("m-0 list-none border-y p-0").children(
         assistants.map(({ id, alias, createdAt }) =>
-          h.li.key(id).children(
-            h.a
-              .attr("href", HubRoute.Assistant.href({ params: { id: alias } }))
-              .class("ui-card grid gap-0.5 text-inherit no-underline hover:bg-raised")
-              .children(
-                h.strong.class("text-sm font-semibold").children(alias),
-                h.span.class(`${mono} break-all text-muted-foreground`).children(id),
-                h.span.class(meta).children(`Made ${when(createdAt)}`),
-              ),
-          ),
+          h.li
+            .key(id)
+            .class("border-t first:border-t-0")
+            .children(
+              h.a
+                .attr("href", HubRoute.Assistant.href({ params: { id: alias } }))
+                .class(
+                  "flex flex-wrap items-baseline justify-between gap-x-4 px-2 py-3 text-inherit no-underline hover:bg-raised",
+                )
+                .children(
+                  h.strong.class("text-sm font-semibold break-all").children(alias),
+                  h.span.class(meta).children(`Created ${when(createdAt)}`),
+                ),
+            ),
         ),
       );
 
 const createView = (h: H, model: AssistantsModel) =>
   h.form
-    .class("ui-card grid content-start gap-3")
+    .class("grid content-start gap-2")
     .on("submit", Message.SubmittedAlias())
     .children(
-      h.label
-        .class("ui-field")
-        .attr("data-invalid", model.problem === null ? undefined : "")
-        .children(
-          "New assistant",
-          h.input
-            .attrs({ name: "alias", placeholder: "work", autocomplete: "off", spellcheck: "false" })
-            .value(model.alias)
-            .on("input", ({ value }) => Message.TypedAlias({ value })),
-        ),
+      h.div.class("flex items-end gap-2").children(
+        h.label
+          .class("ui-field min-w-0 flex-1")
+          .attr("data-invalid", model.problem === null ? undefined : "")
+          .children(
+            "New assistant",
+            h.input
+              .attrs({
+                name: "alias",
+                autocomplete: "off",
+                spellcheck: "false",
+                "aria-describedby": "alias-rule",
+              })
+              .value(model.alias)
+              .on("input", ({ value }) => Message.TypedAlias({ value })),
+          ),
+        h.button
+          .attrs({ type: "submit", "data-variant": "primary" })
+          .disabled(model.isCreating || model.alias.trim() === "")
+          .class("ui-button")
+          .children(model.isCreating ? "Creating…" : "Create"),
+      ),
       h.p
+        .attr("id", "alias-rule")
         .class(`${meta} m-0`)
-        .children("Lowercase letters, digits and hyphens. You can change its name later."),
+        .children("Lowercase letters, digits and hyphens."),
       model.problem !== null &&
         h.p.attr("role", "alert").class("m-0 text-xs text-destructive").children(model.problem),
-      h.button
-        .attrs({ type: "submit", "data-variant": "primary" })
-        .disabled(model.isCreating || model.alias.trim() === "")
-        .class("ui-button justify-self-start")
-        .children(model.isCreating ? "Making it…" : "Make it"),
     );
 
 export const AssistantsPage = Html.component({
@@ -140,19 +149,13 @@ export const AssistantsPage = Html.component({
         title: "Assistants",
         onOpenNavigation: Message.ClickedOpenNavigation(),
         content: h.div
-          .class("grid gap-card")
+          .class("grid max-w-2xl gap-8")
           .children(
-            intro(
-              h,
-              "What your AI apps remember of you. An app let in to an assistant reads all of that one and nothing of the others.",
-              isLoading,
-              Message.ClickedReload(),
-            ),
-            error !== null && failure(h, "Your assistants could not be read", error),
-            assistants !== null &&
-              h.div
-                .class("grid items-start gap-card lg:grid-cols-[minmax(0,1fr)_20rem]")
-                .children(listView(h, assistants), createView(h, model)),
+            error !== null &&
+              failure(h, "Your assistants could not be read", error, Message.ClickedReload()),
+            assistants === null
+              ? isLoading && nothing(h, "Loading…")
+              : [listView(h, assistants), createView(h, model)],
           ),
       });
     },

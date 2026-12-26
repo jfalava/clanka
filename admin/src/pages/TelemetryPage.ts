@@ -10,7 +10,18 @@ import { Html } from "effect/ui/html";
 import { Cursor, EventsPage, Filters, Overview, Range } from "../api";
 import type { EventRow } from "../api";
 import { AdminClient, errorText } from "../client";
-import { count, failure, filterSelect, intro, meta, mono, nothing, section, when } from "./parts";
+import {
+  count,
+  failure,
+  filterSelect,
+  meta,
+  mono,
+  nothing,
+  plural,
+  reloadButton,
+  section,
+  when,
+} from "./parts";
 
 /** The numbers clanka's installs sent: totals, what failed, and the events behind them. */
 
@@ -110,13 +121,12 @@ const RANGES: ReadonlyArray<readonly [Range, string]> = [
 const ms = (value: number | null) => (value === null ? "—" : `${count(value)} ms`);
 const word = (value: string | null) => value ?? "—";
 
-const pill = (h: H, text: string, tone: "plain" | "red" = "plain") =>
-  h.span.attr("data-tone", tone).class("ui-pill inline-block font-mono").children(text);
+const errorName = (h: H, name: string) => h.span.class(`${mono} text-destructive`).children(name);
 
 const errors = (h: H, value: number) =>
   h.span.class(value > 0 ? "text-destructive" : "text-muted-foreground").children(count(value));
 
-const filtersView = (h: H, { filters, overview }: TelemetryModel) => {
+const filtersView = (h: H, { filters, overview, isLoading }: TelemetryModel) => {
   const select = (
     field: FilterField,
     label: string,
@@ -144,60 +154,72 @@ const filtersView = (h: H, { filters, overview }: TelemetryModel) => {
       ["", "Everything"],
       ["only", "Failures only"],
     ]),
+    reloadButton(h, isLoading, Message.ClickedReload()),
   );
 };
 
-const statsView = (h: H, { totals }: Overview) => {
-  const stat = (label: string, value: string, tone = "") =>
-    h.div
-      .class("ui-card grid gap-1")
-      .children(
-        h.dt.class("text-xs text-muted-foreground").children(label),
-        h.dd.class(`m-0 text-xl font-semibold tracking-tight tabular-nums ${tone}`).children(value),
-      );
-  return h.dl
-    .class("m-0 grid grid-cols-2 gap-3 md:grid-cols-5")
+const totalsView = (h: H, { totals }: Overview) =>
+  h.p
+    .class("m-0 text-xl font-semibold tracking-tight tabular-nums")
     .children(
-      stat("Events", count(totals.events)),
-      stat("Failures", count(totals.errors), totals.errors > 0 ? "text-destructive" : ""),
-      stat("Installs", count(totals.installs)),
-      stat("Senders", count(totals.senders)),
-      stat("Last event", totals.lastAt === null ? "—" : when(totals.lastAt), "text-sm!"),
+      `${plural(totals.events, "event", "events")} from ${plural(totals.installs, "install", "installs")}, `,
+      h.span
+        .class(totals.errors > 0 ? "text-destructive" : "")
+        .children(plural(totals.errors, "failure", "failures")),
     );
-};
+
+/** As many days as fit with a date under each bar, on a phone too. */
+const DATED_DAYS = 8;
+const shortDay = (day: string) =>
+  new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  });
 
 /** Events per day as bars, failures stacked in red on top of the rest. */
 const daysView = (h: H, { byDay }: Overview) => {
   const highest = Math.max(1, ...byDay.map((day) => day.count));
   const share = (value: number) => ({ height: `${(value / highest) * 100}%` });
+  const areAllDated = byDay.length <= DATED_DAYS;
+  const dated = areAllDated ? byDay : [...byDay.slice(0, 1), ...byDay.slice(-1)];
   return section(
     h,
     "Per day",
     h.div
       .attrs({ role: "img", "aria-label": "Events per day" })
-      .class("ui-card flex h-32 items-end gap-1")
+      .class("flex h-28 items-end gap-1 border-b")
       .children(
         byDay.map(({ day, count: total, errors: failed }) =>
           h.div
             .key(day)
             .attr("title", `${day}: ${count(total)} events, ${count(failed)} failures`)
-            .class("flex h-full min-w-1 flex-1 flex-col justify-end overflow-hidden rounded-t-sm")
+            .class("flex h-full min-w-0 flex-1 flex-col justify-end")
             .children(
               h.div.class("bg-destructive").style(share(failed)),
               h.div.class("bg-primary").style(share(total - failed)),
             ),
         ),
       ),
+    h.div.class(`${meta} flex justify-between gap-1`).children(
+      dated.map(({ day }) =>
+        h.span
+          .key(day)
+          .class(areAllDated ? "min-w-0 flex-1 text-center" : "")
+          .children(shortDay(day)),
+      ),
+    ),
   );
 };
 
-const table = "ui-card";
+/** Its cells' text lines up with the headings above it. */
+const table = "-mx-2";
 
 const overviewView = (h: H, overview: Overview) =>
-  h.div.class("grid gap-6").children(
-    statsView(h, overview),
+  h.div.class("grid gap-10").children(
+    totalsView(h, overview),
     daysView(h, overview),
-    h.div.class("grid gap-6 xl:grid-cols-2").children(
+    h.div.class("grid gap-10 xl:grid-cols-2").children(
       section(
         h,
         "By event",
@@ -245,7 +267,7 @@ const overviewView = (h: H, overview: Overview) =>
               id: "error",
               heading: "Error",
               isRowHeader: true,
-              cell: ({ error }) => pill(h, error, "red"),
+              cell: ({ error }) => errorName(h, error),
             },
             {
               id: "event",
@@ -278,7 +300,7 @@ const overviewView = (h: H, overview: Overview) =>
             id: "sender",
             heading: "Sender",
             isRowHeader: true,
-            cell: (row) => pill(h, row.sender),
+            cell: ({ sender }) => sender,
           },
           {
             id: "install",
@@ -335,9 +357,9 @@ const eventRows = (h: H, row: EventRow, isOpen: boolean) => {
         ),
         cell.class(mono).children(row.event),
         cell.class(`${mono} text-muted-foreground`).children(word(row.name ?? row.companion)),
-        cell.children(row.error === null ? "—" : pill(h, row.error, "red")),
+        cell.children(row.error !== null && errorName(h, row.error)),
         cell.class("whitespace-nowrap tabular-nums").children(ms(row.ms)),
-        cell.children(pill(h, row.sender)),
+        cell.children(row.sender),
       ),
     isOpen &&
       h.tr
@@ -354,7 +376,7 @@ const eventRows = (h: H, row: EventRow, isOpen: boolean) => {
                   `#${row.id} · install ${row.install} · ${word(row.host)} ${word(row.version)} · received ${when(row.receivedAt)}`,
                 ),
               h.pre
-                .class(`${mono} m-0 overflow-x-auto rounded-lg bg-background p-3`)
+                .class(`${mono} m-0 overflow-x-auto rounded-lg bg-surface p-3`)
                 .children(JSON.stringify(JSON.parse(row.body), null, 2)),
             ),
         ),
@@ -371,7 +393,7 @@ const eventsView = (h: H, model: TelemetryModel) => {
     "Events",
     listed.events.length === 0
       ? nothing(h, "No events match these filters.")
-      : h.div.class("ui-ledger ui-card").children(
+      : h.div.class(`ui-ledger ${table}`).children(
           h.table
             .class("ui-ledger-table")
             .attr("aria-label", "Events")
@@ -485,23 +507,18 @@ export const TelemetryPage = TelemetryDef.make({
     Frame(h, {
       title: "Telemetry",
       onOpenNavigation: Message.ClickedOpenNavigation(),
-      content: h.div
-        .class("grid gap-6")
-        .children(
-          intro(
-            h,
-            "Numbers and fixed words clanka's installs sent, never what was said. Read-only; events are kept for 90 days.",
-            model.isLoading,
-            Message.ClickedReload(),
-          ),
-          filtersView(h, model),
-          model.overviewError !== null &&
-            failure(h, "The totals could not be read", model.overviewError),
-          model.overview !== null && overviewView(h, model.overview),
-          model.listedError !== null &&
-            failure(h, "The events could not be read", model.listedError),
-          eventsView(h, model),
-        ),
+      content: h.div.class("grid gap-8").children(
+        filtersView(h, model),
+        model.overviewError !== null &&
+          failure(h, "The totals could not be read", model.overviewError, Message.ClickedReload()),
+        // Without events, the list below says so once.
+        model.overview !== null &&
+          model.overview.totals.events > 0 &&
+          overviewView(h, model.overview),
+        model.listedError !== null &&
+          failure(h, "The events could not be read", model.listedError, Message.ClickedReload()),
+        eventsView(h, model),
+      ),
     }),
 }).pipe(
   Component.provide(
