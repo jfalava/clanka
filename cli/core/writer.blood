@@ -271,7 +271,7 @@ fn Spoken.check_named(s: Spoken, text: str, known: str) fails { Error } {
 
 /// Words that hold no claim by themselves, so one a peer happened to use is no
 /// sign of theirs.
-const PLAIN: str = "about above across again also always another around because been before being below between both came come could does doing done down during else even ever from gave getting give goes going gone have having here into itself just kept know last less like made make many mean might month months more most much must next often once other over quite rather really said same says should since some soon still such take talk tell than thank thats them then thing think though thought through today together told tomorrow tonight very wait waiting want week weeks went were what when which while will without would wouldn year years yesterday"
+const PLAIN: str = "about above across again also always another around because been before being below between both came come could does doing done down during else even ever from gave getting give goes going gone have having here into itself just kept knew know known last less like made make many mean might month months more most much must next often once other over quite rather really said same says should since some soon still such take taken talk tell than thank thats them then thing think though thought through today together told tomorrow tonight took very wait waiting want week weeks went were what when which while will without would wouldn year years yesterday"
 
 /// Words anyone uses, which say nothing of whom they are about: a companion that
 /// was glad to know, or will keep it in mind, needs them for itself. Matched
@@ -852,6 +852,7 @@ priv fn Companion.run_tool(c: Companion, call: Call, spoken: Spoken, rumours: Ru
             if !old.kind.is_told() || old.about is .None { rumours.check(m.interpretation, old.kind.is_told())? }
             draft.about = old.about.clone()
             draft.urgency = old.urgency
+            if m.strength is .None { draft.strength = old.strength }
             "memory ${c.supersede(.Writer, old.id, draft)?} replaces ${old.id}$note$cut"
         }
         "raise_level" => {
@@ -1027,6 +1028,10 @@ pub fn Arguments.memory(a: Arguments) -> Written fails { Error } {
     Written { interpretation: a.text("interpretation", .None)?, level: a.text("level", .Some(""))?, facts: clanka.core.json.fields(facts), valence: a.number("valence")?, strength: a.number("strength")?, said: a.text_if_any("said")? }
 }
 
+/// How strongly an opinion is held when the model doesn't say: the tool calls
+/// `strength` optional, and small models leave it out.
+const HELD: f64 = 0.5
+
 /// Every memory cites the exchange it came from, so the doctor can check its
 /// facts and read it again from what was said. A fact that isn't in `spoken`
 /// is left out before anything is written: the model made it up or put it in
@@ -1052,7 +1057,7 @@ pub fn Written.draft(w: Written, kind: clanka.core.words.Kind, level: clanka.cor
         if keep { facts.push((key.clone(), value.clone())) } else { left_out.push(std.json.encode(key)) }
     }
     let note = if left_out.is_empty() { "" } else { "; $LEFT_OUT ${std.text.join(left_out, ", ")}: not the user's exact words" }
-    (Draft { kind, level, interpretation: w.interpretation.clone(), facts: clanka.core.json.encode(clanka.core.json.object(facts)), turns, strength: w.strength, valence: w.valence }, note)
+    (Draft { kind, level, interpretation: w.interpretation.clone(), facts: clanka.core.json.encode(clanka.core.json.object(facts)), turns, strength: if kind == .Opinion { .Some(w.strength ?? HELD) } else { .None }, valence: w.valence }, note)
 }
 
 /// Whether `fact` was said in `spoken`, ignoring case, runs of whitespace, and

@@ -500,8 +500,8 @@ test "a consequence drawn in another's words is cut from what the user told, and
             assert c.memory(1)?.interpretation == "Jorge told me he is allergic to walnuts. I want to be careful."
 
             // Words that claim nothing are nobody's.
-            for (note, ok) in [("Remind me to hear the ones with names, like a story", true), ("Ask who is staying", false)] {
-                let said = grouped(mut c, [user("Hm."), by("@bee", "Remind him to hear the names in my story, the ones staying.")], false)?
+            for (note, ok) in [("Remind me they took to the ones with names, like a story", true), ("Ask who is staying", false)] {
+                let said = grouped(mut c, [user("Hm."), by("@bee", "Remind him to hear the names in my story, the ones staying. He took it.")], false)?
                 let back = c.end_turn(said, "Yes?")?
                 Desk.put([round([("leave_note", "{\"note\":\"$note\"}")]), round([])])
                 assert [o.ok for o in c.reflect(said.user_turn, back)?.calls] == [ok]
