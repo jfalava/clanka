@@ -1,6 +1,6 @@
 # clanka architecture
 
-clanka gives a chat companion long-term memory. A person writes the companion's persona in a soul.md. Before each reply, a host (Hermes Agent, an MCP client or `clanka chat`) asks clanka for the companion's context; after it, the host hands back the exchange. The companion then reflects on it, using the same model it chats with, and turns each finished conversation into memory while it sleeps. Everything a companion remembers lives in one SQLite database on the user's machine. An assistant is the other kind of soul: a memory without a persona that every AI app the user talks to shares. Beside the Rust workspace, a Bun workspace deploys the documentation site, a diagnostics endpoint and a console that reads it to Cloudflare.
+clanka gives a chat companion long-term memory. A person writes the companion's persona in a soul.md. Before each reply, a host (Hermes Agent, an MCP client or `clanka chat`) asks clanka for the companion's context; after it, the host hands back the exchange. The companion then reflects on it, using the same model it chats with, and turns each finished conversation into memory while it sleeps. Everything a companion remembers lives in one SQLite database on the user's machine. An assistant is the other kind of soul: a memory without a persona that every AI app the user talks to shares. Beside the Rust workspace, a Bun workspace deploys the documentation site, a diagnostics endpoint, a console that reads it and an assistant's online memory to Cloudflare.
 
 ## Packages
 
@@ -22,8 +22,9 @@ crates/protocol ◄── crates/app    the macOS app (runs `clanka rpc` as a pr
 
 The Bun workspace is the root `package.json`. One Alchemy stack deploys all of it:
 
-- `iac`: `iac/alchemy.run.ts` is the stack; `iac/src/deploy-config.ts` reads the deploy config that decides a deployment's hostname, the names of its Workers and, with an Access application, whether it has the console. The stack also deploys the router, the only Worker with a hostname: the npm package `@jfalava/router`, with the route table in `iac/src/routes.ts`. It sends `/ingest` to `ingest`, `/admin` to `admin` and everything else to the docs, over service bindings.
+- `iac`: `iac/alchemy.run.ts` is the stack; `iac/src/deploy-config.ts` reads the deploy config that decides a deployment's hostname, the names of its Workers and whether it has the console, which needs an Access application, and the memory. The stack also deploys the router, the only Worker with a hostname: the npm package `@jfalava/router`, with the route table in `iac/src/routes.ts`. It sends `/ingest` to `ingest`, `/memory` to `memory`, `/admin` to `admin` and everything else to the docs, over service bindings.
 - `ingest`: `ingest/src/index.ts`, the diagnostics endpoint `clanka diagnostics send` can post to. It checks the sender's token and keeps events in D1 (schema in `ingest/migrations/`).
+- `memory`: an assistant's memory online, an MCP server for apps with a token. It is a second implementation of `cli/core/assistant.blood`, with a schema of its own. `memory/src/store.ts` holds the rules over any SQLite, `mcp.ts` the protocol and its tools, `http.ts` who gets in, `embed.ts` the Workers AI model, and `index.ts` the Worker, its Durable Object and `Owner`, the entrypoint for what only the user may do. `memory/bench/recall.ts` measures embedding models on `recall.json`.
 - `admin`: the telemetry console. `admin/src/worker.ts` serves the page (`admin/src/main.ts`) and its read API (`admin/src/api.ts`) after the Access check in `admin/src/server/access.ts`.
 - `docs`: the Nimbus (Astro) site. The CLI pages in `docs/src/content/docs/cli/` mirror `clanka help`, `docs/src/content/docs/cli/rpc.mdx` documents the protocol, and `docs/src/pages/install.sh.ts` serves `hermes/install.sh`.
 
@@ -47,6 +48,7 @@ The Bun workspace is the root `package.json`. One Alchemy stack deploys all of i
 - The diagnostics log, `diagnostics.jsonl` in the data directory: appended to by every process through `cli/core/diagnostics.blood`, which starts it over at 8 MB, and counted by `clanka diagnostics` (`cli/diagnostics.blood`), whose last events of one companion `/triage` shows. `cli/sending.blood` sends it to the endpoint of `[diagnostics.upload]`, if there is one, and keeps the token, the machine's random name and how far it got in files beside the log. A `Companion` notes its own turns, memory passes and nights in the `Log` its opener gave it; commands, chores and the app's failed requests are noted by the CLI.
 - config.toml and the embedding model files: read by `cli/config.blood` and `cli/core/embed.blood`; `clanka init` and `clanka embedding` download the model.
 - The `clanka-diagnostics` D1 database: the events senders were let in to send, for 90 days. `ingest` writes it, `admin` only reads it.
+- An online memory: the SQLite of the one Durable Object of `clanka-memory`, which also holds the hashes of its apps' tokens. Every day it writes a copy without the tokens to the `clanka-memory-copies` R2 bucket, which keeps each for 90 days.
 - The `clanka-router-blocklist` KV namespace: the countries and crawlers the router turns away. The owner edits it in the Cloudflare dashboard; the router only reads it, and no deploy writes to it.
 
 ## Entry points
@@ -68,4 +70,5 @@ The Bun workspace is the root `package.json`. One Alchemy stack deploys all of i
 - The diagnostics log holds numbers, yes or no, and words clanka spells out, never what was said or remembered, a path or an error's text, and clanka sends it only to the endpoint its owner names in config.toml. The other hosts it reaches are the model config.toml names, Hugging Face for the embedding model, GitHub for an upgrade and, from the app, the machines you add over SSH.
 - The app opens no database; it only talks to `clanka rpc`, which listens on no port. Only `cli/keys.blood` opens a keychain, through `/usr/bin/security`.
 - `admin` never writes to D1, and only the router has a hostname.
+- `Owner` in `memory/src/index.ts` has no route: only a Worker bound to it can let an app in or restore a copy.
 - The Rust build reads nothing from the Bun workspace.

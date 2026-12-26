@@ -10,6 +10,9 @@
   `/admin` to the console, everything else to the docs.
 - `clanka-router-blocklist`: the KV namespace with the countries and crawlers the router turns
   away. See [Blocking visitors](#blocking-visitors).
+- `clanka-memory` (`memory/`), optional: an assistant's memory, an MCP server at `/memory/mcp` for
+  apps with a token, and `clanka-memory-copies`, the R2 bucket with a copy of it for each of the last
+  90 days. `destroy` leaves both in the account.
 - `clanka-admin` (`admin/`), optional: a read-only telemetry console behind Cloudflare Access.
 
 ## Configuration
@@ -25,6 +28,12 @@ config with an unknown key, is an error.
 | `domain`            | The router answers on its `workers.dev` URL. |
 | `access.teamDomain` | No console; `/admin` answers 404.            |
 | `access.aud`        | (Both `access` fields go together.)          |
+| `memory.timeZone`   | No memory; `/memory` answers 404.            |
+| `memory.jurisdiction` | The database may be anywhere; `eu` keeps it in the EU. |
+
+**Set `memory.jurisdiction` before the first deploy and leave it.** Another value is another, empty
+memory. It covers the database and its copies; Workers AI, which turns texts into vectors, isn't
+bound by it here.
 
 Everything lives in the account that deploys it, so a deployment in another account does not
 touch this repository's. A second deployment in the same account needs its own `name`: with the

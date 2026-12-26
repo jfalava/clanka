@@ -61,6 +61,44 @@ const Ingest = Cloudflare.Worker("Ingest", {
   crons: ["17 4 * * *"],
 });
 
+const DAY_SECONDS = 24 * 60 * 60;
+
+// The memory's daily copies, for 90 days. Kept when the stack is destroyed.
+const MemoryCopies = (memory: NonNullable<typeof config.memory>) =>
+  Cloudflare.R2.Bucket("MemoryCopies", {
+    name: `${config.name}-memory-copies`,
+    jurisdiction: memory.jurisdiction ?? "default",
+    lifecycleRules: [
+      {
+        id: "expire",
+        deleteObjectsTransition: { condition: { type: "Age", maxAge: 90 * DAY_SECONDS } },
+      },
+    ],
+  }).pipe(retain());
+
+// The assistant's memory (memory/), for apps with a token. Its database is in
+// the Worker's Durable Object and would go with it, so the Worker is kept when
+// the stack is destroyed. Only the router and a Worker bound to it reach it.
+const ClankaMemory = (memory: NonNullable<typeof config.memory>) =>
+  Cloudflare.Worker("Memory", {
+    name: `${config.name}-memory`,
+    main: "../memory/src/index.ts",
+    workersDev: false,
+    observability,
+    compatibility: {
+      date: "2026-11-10",
+    },
+    env: {
+      AI: Cloudflare.Workers.AI(),
+      MEMORY: Cloudflare.DurableObject("Memory"),
+      COPIES: MemoryCopies(memory),
+      TIME_ZONE: memory.timeZone,
+      JURISDICTION: memory.jurisdiction ?? "",
+    },
+    // Daily, for the copy.
+    crons: ["41 3 * * *"],
+  }).pipe(retain());
+
 // The telemetry console (admin/): a Foldkit page that reads the diagnostics
 // database and changes nothing in it. The router mounts it at /admin, which a
 // Cloudflare Access application guards; the Worker checks each request's Access
@@ -96,6 +134,8 @@ const RouterBlocklist = Cloudflare.KV.Namespace("RouterBlocklist", {
 const services = {
   INGEST: Ingest,
   DOCS: ClankaDocs,
+  // oxlint-disable-next-line quality/no-conditional-empty-object-spread -- the deployed bindings; a rewrite cannot be checked without a plan against Cloudflare.
+  ...(config.memory ? { MEMORY: ClankaMemory(config.memory) } : {}),
   // oxlint-disable-next-line quality/no-conditional-empty-object-spread -- the deployed bindings; a rewrite cannot be checked without a plan against Cloudflare.
   ...(config.access ? { ADMIN: ClankaAdmin(config.access) } : {}),
 };

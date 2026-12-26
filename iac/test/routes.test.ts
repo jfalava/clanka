@@ -7,13 +7,19 @@ import { routerTable } from "../src/routes";
 
 interface Services {
   INGEST: Upstream;
+  MEMORY?: Upstream;
   ADMIN?: Upstream;
   DOCS: Upstream;
 }
 
 /** The deployed router's bindings, with services that note the requests each got. */
-function deployment(console: boolean) {
-  const calls: Record<keyof Services, Array<string>> = { INGEST: [], ADMIN: [], DOCS: [] };
+function deployment(whole: boolean) {
+  const calls: Record<keyof Services, Array<string>> = {
+    INGEST: [],
+    MEMORY: [],
+    ADMIN: [],
+    DOCS: [],
+  };
   const stub = (service: keyof Services) => ({
     fetch: async (request: Request) => {
       const url = new URL(request.url);
@@ -25,7 +31,8 @@ function deployment(console: boolean) {
     },
   });
   const services: Services = { INGEST: stub("INGEST"), DOCS: stub("DOCS") };
-  if (console) {
+  if (whole) {
+    services.MEMORY = stub("MEMORY");
     services.ADMIN = stub("ADMIN");
   }
   const env = {
@@ -50,6 +57,7 @@ test("a send reaches the endpoint without the /ingest prefix, as it was sent", a
   await ask("/ingest");
   expect(calls).toEqual({
     INGEST: ['POST /v1/events?x=1 Bearer s3cret {"event":"open"}', "GET /"],
+    MEMORY: [],
     ADMIN: [],
     DOCS: [],
   });
@@ -61,7 +69,23 @@ test("the console gets /admin with its prefix, files and API alike", async () =>
   for (const path of paths) {
     expect(await (await ask(path)).text()).toBe("ADMIN");
   }
-  expect(calls).toEqual({ INGEST: [], ADMIN: paths.map((path) => `GET ${path}`), DOCS: [] });
+  expect(calls).toEqual({
+    INGEST: [],
+    MEMORY: [],
+    ADMIN: paths.map((path) => `GET ${path}`),
+    DOCS: [],
+  });
+});
+
+test("an app's message reaches the memory at /mcp with its token", async () => {
+  const { calls, ask } = deployment(true);
+  await ask("/memory/mcp", {
+    method: "POST",
+    headers: { Authorization: "Bearer clanka_1" },
+    body: "{}",
+  });
+  expect(calls.MEMORY).toEqual(["POST /mcp Bearer clanka_1 {}"]);
+  expect((await deployment(false).ask("/memory/mcp", { method: "POST" })).status).toBe(404);
 });
 
 test("without the console /admin answers 404, not the docs", async () => {
@@ -89,5 +113,10 @@ test("every other path goes to the docs untouched", async () => {
   for (const path of paths) {
     expect(await (await ask(path)).text()).toBe("DOCS");
   }
-  expect(calls).toEqual({ INGEST: [], ADMIN: [], DOCS: paths.map((path) => `GET ${path}`) });
+  expect(calls).toEqual({
+    INGEST: [],
+    MEMORY: [],
+    ADMIN: [],
+    DOCS: paths.map((path) => `GET ${path}`),
+  });
 });
