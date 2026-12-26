@@ -62,7 +62,7 @@ const memory = <A>(ask: (owner: MemoryOwner) => Promise<A>) =>
     if (owner === undefined) {
       return yield* Effect.fail(
         NoMemory.make({
-          error: "This deployment has no memory. Add `memory` to its deploy config.",
+          error: 'This deployment has no memory. Add "memory" to its deploy config.',
         }),
       );
     }

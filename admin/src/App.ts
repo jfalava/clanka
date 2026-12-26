@@ -235,7 +235,7 @@ const pageView = (h: H, model: AppModel) => {
     title: "Not found",
     onOpenNavigation: AppMessage.RequestedOpenDrawer(),
     content: h.p
-      .class("ui-card m-0 max-w-2xl text-sm")
+      .class("m-0 text-sm")
       .children(
         "There is no such page. ",
         h.a.attr("href", HubRoute.Assistants.href()).children("Go to your assistants"),

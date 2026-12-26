@@ -22,13 +22,14 @@ export const toast = (id: string, type: "success" | "error", title: string, desc
 
 export const section = <M>(h: Html.H<M>, title: string, ...content: Array<View.Input<M>>) =>
   h.section
-    .class("grid min-w-0 content-start gap-2")
+    .class("grid min-w-0 content-start gap-3")
     .children(h.h2.class("m-0 text-sm font-semibold tracking-tight").children(title), ...content);
 
 export const nothing = <M>(h: Html.H<M>, text: string) =>
-  h.p.class("ui-card m-0 text-[0.8125rem] text-muted-foreground").children(text);
+  h.p.class("m-0 text-[0.8125rem] text-muted-foreground").children(text);
 
-export const failure = <M>(h: Html.H<M>, title: string, error: string) =>
+/** What could not be read, and a button to try again. */
+export const failure = <M>(h: Html.H<M>, title: string, error: string, onRetry: M) =>
   h.div
     .attr("role", "alert")
     .class(
@@ -37,25 +38,24 @@ export const failure = <M>(h: Html.H<M>, title: string, error: string) =>
     .children(
       Icon(h, Alert02Icon, "size-5 shrink-0 text-destructive"),
       h.strong.class("font-semibold text-destructive").children(title),
-      h.span.class("min-w-0").children(error),
+      h.span.class("min-w-48 flex-1").children(error),
+      h.button
+        .attrs({ type: "button", "data-size": "sm" })
+        .on("click", onRetry)
+        .class("ui-button")
+        .children("Try again"),
     );
 
-/** What a page is about, beside the button that reads it again. */
-export const intro = <M>(h: Html.H<M>, about: string, isLoading: boolean, onReload: M) =>
-  h.div.class("flex flex-wrap items-center gap-x-3 gap-y-2").children(
-    h.p
-      .class("m-0 min-w-56 flex-1 text-[0.8125rem] text-pretty text-muted-foreground")
-      .children(about),
-    h.button
-      .attr("type", "button")
-      .disabled(isLoading)
-      .on("click", onReload)
-      .class("ui-button")
-      .children(
-        Icon(h, Refresh01Icon, isLoading ? "size-4 animate-spin" : "size-4"),
-        isLoading ? "Loading…" : "Reload",
-      ),
-  );
+export const reloadButton = <M>(h: Html.H<M>, isLoading: boolean, onReload: M) =>
+  h.button
+    .attr("type", "button")
+    .disabled(isLoading)
+    .on("click", onReload)
+    .class("ui-button self-end justify-self-start sm:ml-auto")
+    .children(
+      Icon(h, Refresh01Icon, isLoading ? "size-4 animate-spin" : "size-4"),
+      isLoading ? "Loading…" : "Reload",
+    );
 
 /** A captioned select for a filter. */
 export const filterSelect = <M>(
