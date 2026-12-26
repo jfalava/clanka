@@ -1,0 +1,196 @@
+[
+  {
+    "tool": "remember",
+    "arguments": {
+      "kind": "decision",
+      "text": "Dad picks the boat",
+      "said": "dad picks the boat"
+    },
+    "says": ["Kept as #1."],
+    "refused": false
+  },
+  {
+    "tool": "remember",
+    "arguments": {
+      "kind": "decision",
+      "text": "Dad picks the boat",
+      "said": "dad picks the boat"
+    },
+    "says": [
+      "Not kept yet: #1 reads much like it: Dad picks the boat If that says the same, leave it. If this corrects it, call remember again with replaces 1. If both are true, call remember again with anyway true."
+    ],
+    "refused": false
+  },
+  {
+    "tool": "remember",
+    "arguments": {
+      "kind": "decision",
+      "text": "Dad picks the boat",
+      "said": "dad picks the boat",
+      "anyway": true
+    },
+    "says": ["Kept as #2."],
+    "refused": false
+  },
+  {
+    "tool": "remember",
+    "arguments": {
+      "kind": "decision",
+      "text": "Dad sells the boat",
+      "said": "he sells it",
+      "replaces": 1,
+      "anyway": true
+    },
+    "says": ["Kept as #3."],
+    "refused": false
+  },
+  {
+    "tool": "forget",
+    "arguments": {
+      "id": 1
+    },
+    "says": ["memory 1 was replaced by 3"],
+    "refused": true
+  },
+  {
+    "tool": "forget",
+    "arguments": {
+      "id": 2
+    },
+    "says": ["Forgotten: #2 Dad picks the boat"],
+    "refused": false
+  },
+  {
+    "tool": "forget",
+    "arguments": {
+      "id": 2
+    },
+    "says": ["memory 2 is already forgotten"],
+    "refused": true
+  },
+  {
+    "tool": "forget",
+    "arguments": {
+      "id": 2,
+      "undo": true
+    },
+    "says": ["Remembered again: #2 Dad picks the boat"],
+    "refused": false
+  },
+  {
+    "tool": "forget",
+    "arguments": {
+      "id": 9
+    },
+    "says": ["memory 9 not found"],
+    "refused": true
+  },
+  {
+    "tool": "remember",
+    "arguments": {
+      "kind": "decision",
+      "text": "Dad picks the boat",
+      "said": "dad picks the boat",
+      "replaces": 9
+    },
+    "says": ["memory 9 not found"],
+    "refused": true
+  },
+  {
+    "tool": "remember",
+    "arguments": {
+      "kind": "fact",
+      "text": "Laura",
+      "said": "laura",
+      "sources": ["https://example.org"]
+    },
+    "says": ["only an inquiry has sources and open questions"],
+    "refused": true
+  },
+  {
+    "tool": "remember",
+    "arguments": {
+      "kind": "inquiry",
+      "text": "Laura",
+      "said": "laura",
+      "sources": ["file:///etc/passwd"]
+    },
+    "says": ["is no web address"],
+    "refused": true
+  },
+  {
+    "tool": "remember",
+    "arguments": {
+      "kind": "fact",
+      "text": "Laura",
+      "said": " "
+    },
+    "says": ["it needs the user's words it comes from"],
+    "refused": true
+  },
+  {
+    "tool": "remember",
+    "arguments": {
+      "kind": "episode",
+      "text": "Laura",
+      "said": "laura"
+    },
+    "says": [],
+    "refused": true
+  },
+  {
+    "tool": "remember",
+    "arguments": {
+      "kind": "inquiry",
+      "text": "The election",
+      "said": "who wins?",
+      "sources": ["https://example.org/a"],
+      "open": "who won?"
+    },
+    "says": ["Kept as #4."],
+    "refused": false
+  },
+  {
+    "tool": "recall",
+    "arguments": {
+      "query": " "
+    },
+    "says": ["there is nothing to look for"],
+    "refused": true
+  },
+  {
+    "tool": "recall",
+    "arguments": {
+      "query": 3
+    },
+    "says": [],
+    "refused": true
+  },
+  {
+    "tool": "recall",
+    "arguments": {
+      "query": "election"
+    },
+    "says": [
+      "- #4 (",
+      "\"The election\" Found at https://example.org/a Still open: who won?",
+      "(inquiry)",
+      "They said: \"who wins?\""
+    ],
+    "refused": false
+  },
+  {
+    "tool": "context",
+    "arguments": {},
+    "says": [
+      "This is their assistant \"",
+      "They may keep others apart from it, which you can't see.",
+      "## Always\n- Ask them before you do anything that can't be undone",
+      "- Never buy or sell anything for them.",
+      "## What they are still looking into\n- #4 (",
+      "## What they decided lately\n- #3 (",
+      "Now look at their message again."
+    ],
+    "refused": false
+  }
+]

@@ -73,7 +73,7 @@ test "what is refused leaves nothing behind" {
             let turns = c.kept()?
             let before = footprint(c)?
             for (n, why) in [
-                (first.clone(), "Nothing new was kept: #1 already says much the same: Dad picks the boat")
+                (first.clone(), "Not kept yet: #1 reads much like it: Dad picks the boat")
                 (Note { said: " ", ..memo_note("fact", "Laura is his sister") }, "needs the user's words")
                 (Note { sources: ["https://example.org"], ..memo_note("fact", "Laura is his sister") }, "only an inquiry has sources")
                 (Note { open: .Some("when?"), ..memo_note("instruction", "Laura pays") }, "only an inquiry has sources")

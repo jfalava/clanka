@@ -43,6 +43,8 @@ pub struct Note {
     pub open: Option<str> = Option.None
     /// The memory it takes the place of.
     pub replaces: Option<i64> = Option.None
+    /// Keep it beside one that reads much like it.
+    pub anyway: bool = false
 }
 
 /// An assistant's kinds as an app names them.
@@ -74,10 +76,10 @@ pub fn Companion.note_down(c: Companion, app: str, n: Note) -> str needs { Embed
         for s in n.sources { if !(s.starts_with("https://") || s.starts_with("http://")) || s.contains(" ") || s.contains("\n") { fail invalid("${std.json.encode(s)} is no web address") } }
         facts.push(("sources", std.json.Value.parse(std.json.encode(n.sources)) ?? std.json.Value.Null))
     }
-    let kept = try c.keep(app, n.said, Draft { kind, level: .Normal, interpretation: words, facts: clanka.core.json.encode(clanka.core.json.object(facts)) }, n.replaces)
+    let kept = try c.keep(app, n.said, Draft { kind, level: .Normal, interpretation: words, facts: clanka.core.json.encode(clanka.core.json.object(facts)), anyway: n.anyway }, n.replaces)
     match kept {
         .Ok(id) => "Kept as #$id."
-        .Err(.Duplicate { existing, .. }) => "Nothing new was kept: #$existing already says much the same: ${one_line(c.memory(existing)?.interpretation)} To correct it, call remember again with replaces $existing."
+        .Err(.Duplicate { existing, .. }) => "Not kept yet: #$existing reads much like it: ${one_line(c.memory(existing)?.interpretation)} If that says the same, leave it. If this corrects it, call remember again with replaces $existing. If both are true, call remember again with anyway true."
         .Err(e) => fail e
     }
 }
@@ -112,7 +114,7 @@ pub fn Companion.briefing(c: Companion, app: str) -> str needs { Now, std.sys.Fs
     let current = c.memories()?.filter({ m => m.superseded_by is .None && m.forgotten_at is .None })
     // The newest first.
     current.sort_by({ a, b => b.id.cmp(a.id) })
-    let out: Vec<str> = ["Today is ${day(now)}.", LIMITS.trim()]
+    let out: Vec<str> = ["Today is ${day(now)}. This is their assistant ${std.json.encode(c.soul.traits.name)}. They may keep others apart from it, which you can't see.", LIMITS.trim()]
     let notes = clanka.core.text.trim(c.soul.body)
     if !notes.is_empty() { out.push("## What they wrote for you\n$notes") }
     let budget = Budget { total: c.memory_tokens, used: tokens(std.text.join(out, "\n\n")) + tokens(REMINDER) }

@@ -81,3 +81,23 @@ test "over HTTP only an app with a token of its own gets in" {
         }?
     }
 }
+
+@derive(std.Json)
+priv struct Case { tool: str, arguments: std.json.Value, says: Vec<str>, refused: bool }
+
+// The online assistant's tests (memory/test/parity.test.ts) make the same calls.
+test "it answers the calls that the online one answers, and alike" {
+    provide { Bench, std.sys.SystemEnv } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let place = memo(dir)?
+            for c in std.json.decode<Vec<Case>>(std.sys.Fs.read_text("assistant_cases.json")?)? {
+                let said = try { called(place, "a", std.json.Value.parse("{\"name\":\"${c.tool}\",\"arguments\":${c.arguments.encode()}}")?)? } catch { _ => "" }
+                assert said.ends_with("\"isError\":${c.refused}}")
+                for part in c.says {
+                    let quoted = std.json.encode(part)
+                    assert said.contains(quoted[1..quoted.len() - 1])
+                }
+            }
+        }?
+    }
+}

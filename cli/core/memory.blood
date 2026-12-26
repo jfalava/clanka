@@ -27,6 +27,8 @@ pub struct Draft {
     pub dreamt: bool = false
     /// The peer it is about, by handle; none is the user, or nobody else.
     pub about: Option<str> = Option.None
+    /// Keep it beside one that reads much like it: both are true.
+    pub anyway: bool = false
 }
 
 pub struct Memory {
@@ -363,7 +365,7 @@ priv fn add(c: Companion, actor: clanka.core.words.Actor, d: Draft, embedding: c
             closest = like
         }
     }
-    if closest >= c.duplicate_similarity { fail Error.Duplicate { existing: nearest, similarity: closest } }
+    if !d.anyway && closest >= c.duplicate_similarity { fail Error.Duplicate { existing: nearest, similarity: closest } }
     let urgency = if d.urgency is .Some(u) { clanka.db.text(u.text()) } else { clanka.db.Value.Null }
     let id = insert(c.db, "INSERT INTO memories (type, level, facts, interpretation, occurred_at, persona_hash, strength, urgency, valence, created_at, updated_at, dreamt, about) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [clanka.db.text(d.kind.text()), clanka.db.text(d.level.text()), clanka.db.text(d.facts), clanka.db.text(d.interpretation), clanka.db.int_or_null(occurred_at), clanka.db.text(c.soul.hash), clanka.db.real_or_null(d.strength), urgency, clanka.db.real_or_null(d.valence), .Int(now), .Int(now), .Int(if d.dreamt { 1 } else { 0 }), clanka.db.text_or_null(d.about)])?
     for t in turns { let _ = run(c.db, "INSERT INTO memory_sources (memory_id, turn_id) VALUES (?, ?)", [.Int(id), .Int(t)])? }
