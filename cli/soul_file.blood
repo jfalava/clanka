@@ -73,7 +73,38 @@ pub fn template(name: str) -> str {
     """
 }
 
+/// The soul.md of an assistant, over the user's notes to their apps.
+priv fn assistant_text(id: str, name: str, body: str) -> str {
+    let text = """
+    +++
+    id = "$id"
+    name = ${toml.format_toml_string(name)}
+    kind = "assistant"
+    +++
+    ${clanka.core.text.trim_end(body)}
+    """
+    "$text\n"
+}
+
+/// What a new assistant's notes start from.
+pub fn notes() -> str {
+    """
+    <!-- Every app reads what you write here at the start of every chat, before
+    anything it kept itself. Put what should always hold: your name, the languages
+    you speak, where you live, how you want answers. Keep it short; the rest is for
+    them to remember. A comment like this one is never sent. -->
+    """
+}
+
 pub struct Made { pub id: str, pub text: str }
+
+/// A new assistant's soul.md. Nothing is written.
+pub fn made_assistant(name: str, body: str) -> Made needs { clanka.core.Now, clanka.core.Seeds } fails { clanka.core.Error } {
+    let id = new_id()?
+    let text = assistant_text(id, name, body)
+    let _ = clanka.core.soul.parse(text)?
+    Made { id, text }
+}
 
 /// A new companion's soul.md, refused when the body makes none. Nothing is
 /// written.

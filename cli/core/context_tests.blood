@@ -42,7 +42,7 @@ priv fn furnish(c: Companion) -> i64 needs { Embedder, Now, std.sys.Fs } fails {
     hot
 }
 
-priv fn asked(c: Companion, budget: u64) -> Context needs { Embedder, Now, std.sys.Fs } fails { Error } { c.assemble(ASKED, budget, Ranking {})? }
+priv fn asked(c: Companion, budget: u64) -> Context needs { Embedder, Now, std.sys.Fs } fails { Error } { c.assemble(.None, ASKED, budget, Ranking {})? }
 
 priv fn starts(part: Vec<i64>, whole: Vec<i64>) -> bool { part.len() <= whole.len() && part == [whole[i] for i in 0..part.len()] }
 
@@ -126,17 +126,17 @@ test "a host that replays hears each thing once" {
             for words in ["Laura moved away", "Laura went to the concert", "Laura, dad and the concert ticket"] { let _ = c.write(.Writer, draft(.Episode, words))? }
             let two = Ranking { limit: 2 }
             // Before the user's first message it has seen nothing.
-            let first = c.assemble_new(ASKED, 100_000, two)?
+            let first = c.assemble_new(.None, ASKED, 100_000, two)?
             assert first.sections.len() == 1 && first.mood is .Some(_) && first.memories.len() == 2
             let _ = exchange(c, ASKED, "She's gone quiet.")?
-            c.mark_recalled(c.open_session()?, [r.memory.id for r in first.memories])?
+            c.mark_recalled(c.open_session()?, .None, [r.memory.id for r in first.memories])?
             // The same two come up, and nothing below them in their stead.
-            let again = c.assemble_new(ASKED, 100_000, two)?
+            let again = c.assemble_new(.None, ASKED, 100_000, two)?
             assert again.sections.is_empty() && again.mood is .None && again.memories.is_empty()
-            assert c.assemble(ASKED, 100_000, two)?.memories.len() == 2
+            assert c.assemble(.None, ASKED, 100_000, two)?.memories.len() == 2
             // What changed since is said again.
             c.write_section(.Writer, .Relationship, "Close")?
-            let later = c.assemble_new("And dad's concert?", 100_000, two)?
+            let later = c.assemble_new(.None, "And dad's concert?", 100_000, two)?
             assert later.sections.len() == 1 && later.sections[0].1 == "Close"
 
             // Each step of tiredness, too. The conversation was 12 tokens at the
@@ -144,7 +144,7 @@ test "a host that replays hears each thing once" {
             let _ = exchange(c, "ok, and then what did she say?", "Nothing. That was the point.")?
             for (allowance, whole, kept) in [(40u64, "tired", "tired"), (16, "sleepy", "sleepy"), (12, "sleepy", "rested")] {
                 c.session_tokens = allowance
-                assert c.assemble(ASKED, 0, two)?.fatigue.word() == whole && c.assemble_new(ASKED, 0, two)?.fatigue.word() == kept
+                assert c.assemble(.None, ASKED, 0, two)?.fatigue.word() == whole && c.assemble_new(.None, ASKED, 0, two)?.fatigue.word() == kept
             }
         }?
     }
@@ -157,10 +157,10 @@ test "hot threads never crowd out what the message brings up" {
             defer Companion.close(move c)
             // Without vectors, so none is another's duplicate.
             for i in 1..31 { let _ = run(c.db, "INSERT INTO memories (type, level, urgency, interpretation, persona_hash, created_at, updated_at) VALUES ('open_thread', 'normal', 'hot', ?, 'h', 0, 0)", [clanka.db.text("Sam still owes the miller an answer about the east field, number $i")])? }
-            let fixed = c.assemble(ASKED, 1_000_000, Ranking {})?
+            let fixed = c.assemble(.None, ASKED, 1_000_000, Ranking {})?
             assert fixed.hot_threads.len() == 30 && fixed.memories.is_empty()
             for words in ["Laura moved away", "Laura and dad made up"] { let _ = c.write(.Writer, draft(.Episode, words))? }
-            let x = c.assemble(ASKED, fixed.tokens, Ranking {})?
+            let x = c.assemble(.None, ASKED, fixed.tokens, Ranking {})?
             assert x.memories.len() == 2 && !x.hot_threads.is_empty() && x.hot_threads.len() < 30 && x.tokens <= fixed.tokens
         }?
     }
@@ -187,12 +187,27 @@ test "it lets go at its pushback limit, core values aside" {
             for _ in 0u64..6 { turns.push(c.record_turn(c.open_session()?, .Companion, "No.")?) }
             for t in turns { c.record_pushback(.Writer, t, true, "honesty")? }
             for i in 0u64..2 { c.record_pushback(.Writer, turns[i], false, "Sam's job")? }
-            assert !asked(c, 10_000)?.let_go
+            assert asked(c, 10_000)?.let_go is .None
             c.record_pushback(.Writer, turns[2], false, "Sam's diet")?
-            assert asked(c, 10_000)?.let_go && asked(c, 10_000)?.render().contains("Let the next disagreement go")
+            assert asked(c, 10_000)?.render().contains("Let the next disagreement go")
             // Twenty turns on, the first has left the window.
             for _ in 0u64..15 { let _ = c.record_turn(c.open_session()?, .User, "ok")? }
-            assert !asked(c, 10_000)?.let_go
+            assert asked(c, 10_000)?.let_go is .None
+        }?
+    }
+}
+
+test "one that never pushes back is told so, not that it has" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            c.soul.traits.contrariness = 0.0
+            let text = asked(c, 10_000)?.render()
+            assert text.contains("Let a disagreement go, unless it touches a core value") && !text.contains("lately")
+            let turn = c.record_turn(c.open_session()?, .Companion, "No.")?
+            c.record_pushback(.Writer, turn, false, "Sam's job")?
+            assert asked(c, 10_000)?.render().contains("You've pushed back on the user a lot lately")
         }?
     }
 }
@@ -228,7 +243,7 @@ test "how long ago goes by the calendar" {
     }
 }
 
-priv fn replayed(c: Companion) -> Context needs { Embedder, Now, std.sys.Fs } fails { Error } { c.assemble_new(ASKED, 4000, Ranking {})? }
+priv fn replayed(c: Companion) -> Context needs { Embedder, Now, std.sys.Fs } fails { Error } { c.assemble_new(.None, ASKED, 4000, Ranking {})? }
 
 test "it knows what day it is here, and a chat that is replayed hears it once a day" {
     provide { std.sys.Host, Embedder.Keywords, Hands.Turned, Now.Turned, clanka.keys.Keys.Same } {

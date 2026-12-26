@@ -1,0 +1,142 @@
+---
+title: Assistant
+description: One memory that every AI app you talk to shares, over stdio, SSH or HTTP.
+---
+
+An assistant is a memory with no character. A companion is someone you talk
+to; an assistant is what Claude, opencode, Hermes and any other app that
+speaks MCP know about you, kept in one place. What you told one app yesterday,
+the next one knows today.
+
+It only remembers. Searching, acting and schedules stay with the app that
+calls it.
+
+## Make one
+
+```sh
+clanka init Memory --assistant
+```
+
+This writes a `soul.md` with an ID, a name and `kind = "assistant"`. Under
+the frontmatter you write your own notes to every app: the languages you
+speak, how you want answers. Every app reads them at the start of a chat. You
+can edit them at any time, and nothing has to be settled afterwards.
+
+If you talk to your apps in a language other than English, set
+[`[embedding] model`](/configuration/#embedding) to `multilingual` before you
+make it. On a test of 43 questions in Spanish and English over 20 memories, it
+found 42 of the memories they asked for, against 35 for the default model.
+The setting is for every companion on the machine;
+[a home of its own](#a-home-of-its-own) keeps the assistant's apart.
+
+## Connect an app
+
+### On this machine
+
+Register [`clanka mcp`](/cli/mcp/) as a stdio server:
+
+```json
+{
+  "mcpServers": {
+    "memory": {
+      "command": "clanka",
+      "args": ["mcp", "/home/you/.config/clanka/souls/<id>.md"]
+    }
+  }
+}
+```
+
+### Over SSH
+
+An app on another machine starts it through SSH, with no port open and no
+token. SSH must log in without asking anything:
+
+```json
+{
+  "mcpServers": {
+    "memory": {
+      "command": "ssh",
+      "args": [
+        "-o",
+        "BatchMode=yes",
+        "box",
+        "clanka",
+        "mcp",
+        "/home/you/.config/clanka/souls/<id>.md"
+      ]
+    }
+  }
+}
+```
+
+### Over HTTP
+
+Apps that run in someone's cloud, such as Claude.ai, only take a public
+HTTPS address. Give each one a token and start the server:
+
+```sh
+clanka access add ~/.config/clanka/souls/<id>.md claude-ai
+clanka mcp --http 8765 ~/.config/clanka/souls/<id>.md
+```
+
+It answers at `http://127.0.0.1:8765/mcp`, to this machine alone. Put a proxy
+with TLS in front of it, such as a Cloudflare Tunnel or Caddy, and give the
+app the public address and the token, sent as `Authorization: Bearer <token>`.
+Whoever has a token can read everything the assistant keeps.
+[`clanka access revoke`](/cli/access/#revoke) shuts one app out at once.
+
+## What the apps can do
+
+| Tool       | When                         | What it does                                                              |
+| ---------- | ---------------------------- | ------------------------------------------------------------------------- |
+| `context`  | At the start of every chat   | Gives your notes, instructions, preferences, and what is open or decided. |
+| `recall`   | Before answering or research | Searches everything kept.                                                 |
+| `remember` | When something will matter   | Keeps one memory, with your own words beside it.                          |
+| `forget`   | When you ask                 | Hides a memory from every app. It can be undone.                          |
+
+A memory is a fact, a preference, an instruction, a decision or an inquiry:
+something an app looked into for you, with its sources and what is still open.
+Nothing fades, and a corrected memory replaces the old one.
+
+Every chat starts with fixed limits: ask before anything that can't be undone,
+ask before acting on someone else's text, never buy or sell. They are
+instructions to the app's model. clanka can't enforce what an app does with
+its other tools.
+
+If an app doesn't call `context` by itself, add a line to its own
+instructions: "At the start of every chat, call context from my memory
+server."
+
+## Check what was kept
+
+```sh
+clanka memories ~/.config/clanka/souls/<id>.md
+```
+
+Each memory shows the app it came through and the words that app said you
+used. The app's own model writes the memory, and clanka never sees the chat, so
+it can't check those words. Reading them over now and then is how you catch
+a wrong one.
+
+What an app found on a web page can only be kept as an inquiry. It is always
+shown in quotes, marked as found, with its sources, so that a page can't pass
+off its text as something you want. This relies on the app's model naming the
+kind honestly.
+
+`forget` hides a memory. To delete it for good, use
+[`clanka doctor delete`](/cli/doctor/#delete) with its number.
+[`clanka doctor rollback`](/cli/doctor/#rollback) undoes everything since a
+time, whichever app wrote it.
+
+## A home of its own
+
+[`CLANKA_HOME`](/configuration/) keeps an assistant's settings, database and
+keys apart from your companions':
+
+```sh
+env CLANKA_HOME=$HOME/memory clanka init Memory --assistant
+```
+
+Give every command, and every app's server entry, the same variable. Over SSH,
+write it before the command: `ssh box env CLANKA_HOME=/home/you/memory clanka
+mcp …`.

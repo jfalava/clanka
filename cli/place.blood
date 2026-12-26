@@ -13,6 +13,8 @@ pub struct Place {
     pub name: str
     pub duplicate_similarity: f64
     pub ranking: clanka.core.Ranking
+    /// `ranking.min_relevance` for an assistant.
+    pub sought_relevance: f64 = clanka.core.embed.SOUGHT_RELEVANCE
     pub session_tokens: u64
     pub memory_tokens: u64
     pub lore: clanka.core.lore.Lore
@@ -50,6 +52,7 @@ pub fn place(config: clanka.config.Config, soul: str, name: str, budget: Option<
         name: name.clone()
         duplicate_similarity: similar
         ranking: config.ranking.clone()
+        sought_relevance: config.sought_relevance
         session_tokens: session_tokens ?? config.session_tokens
         memory_tokens: budget ?? config.memory_tokens
     }
@@ -66,6 +69,11 @@ pub fn Place.open(p: Place) -> clanka.core.Companion needs { Memory, std.sys.Fs,
     }
     c.duplicate_similarity = p.duplicate_similarity
     c.ranking = p.ranking.clone()
+    if c.soul.traits.assistant {
+        // What it keeps never sinks under what came after it.
+        c.ranking.normal_half_life = clanka.core.UNFADING
+        c.ranking.min_relevance = p.sought_relevance
+    }
     c.session_tokens = p.session_tokens
     c.memory_tokens = p.memory_tokens
     c.lore = .Some(p.lore.clone())

@@ -19,6 +19,7 @@ pub fn print_lint(mut t: clanka.term.Term, report: clanka.wire.Lint, soul: str) 
         for n in report.notes { t.print("note: $n") }
         t.print(summary)
     }
+    if report.memory_tokens == 0 { return t.print("Its notes are about ${report.chat_tokens} tokens at the start of every chat. An estimate, before what is kept.") }
     t.print("The persona is about ${report.chat_tokens} tokens on every chat turn; writing memory after the turn sends about ${report.memory_tokens} (persona, instructions and actions). Estimates, before the conversation and the memories recalled for it.")
 }
 
@@ -30,7 +31,9 @@ pub fn lint(mut t: clanka.term.Term, soul: str, json: bool, strict: bool) -> boo
 }
 
 pub fn persona(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine } fails { clanka.Failed } {
-    t.print(clanka.done(try clanka.core.soul.load(soul))?.persona())
+    let who = clanka.done(try clanka.core.soul.load(soul))?
+    clanka.done(try who.ensure_companion())?
+    t.print(who.persona())
 }
 
 /// A choice about its persona is no use to an archived companion.
@@ -95,14 +98,18 @@ pub fn fork(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine, cla
     t.success("Forked $soul: ${done.archived} is archived and read-only, and the soul.md now starts ${done.id} with no memories. Restart anything that has it open.")
 }
 
-pub fn init(mut t: clanka.term.Term, name: str, from: Option<str>) needs { clanka.term.Machine, clanka.core.Now, clanka.core.Seeds, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
-    let body = if from is .Some(file) { if file == "-" { clanka.read_stdin()? } else { clanka.read_file(file)? } } else { template(name) }
+pub fn init(mut t: clanka.term.Term, name: str, from: Option<str>, assistant: bool) needs { clanka.term.Machine, clanka.core.Now, clanka.core.Seeds, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
+    let body = if from is .Some(file) { if file == "-" { clanka.read_stdin()? } else { clanka.read_file(file)? } } else if assistant { notes() } else { template(name) }
     // Refused before anything is downloaded for it.
-    let new = clanka.done(try made(name, body))?
+    let new = clanka.done(if assistant { try made_assistant(name, body) } else { try made(name, body) })?
     clanka.embedding.sure(mut t)?
     let soul = clanka.done(try create(new))?
     t.summary = "Created $name"
     t.success("Created $name (${new.id}).")
+    if assistant {
+        t.print("Write what every app should know: $soul")
+        return t.print("Then serve it to them: clanka mcp $soul")
+    }
     t.print("Edit the persona: $soul")
     t.print("Then try it: clanka chat $soul")
 }

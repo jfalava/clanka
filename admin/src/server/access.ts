@@ -1,7 +1,7 @@
-// Cloudflare Access stands in front of clanka.jfa.dev/admin and signs every request it lets
-// through with a JWT in `Cf-Access-Jwt-Assertion`. The Worker checks that signature against the
-// team's published keys before it reads anything, so a request that reaches it some other way
-// (a misrouted binding, an Access app removed by mistake) gets no data.
+// Cloudflare Access stands in front of clanka.jfa.dev/telemetry and /assistants, and signs every
+// request it lets through with a JWT in `Cf-Access-Jwt-Assertion`. The Worker checks that signature
+// against the team's published keys before it reads anything, so a request that reaches it some
+// other way (a misrouted binding, an Access app removed by mistake) gets no data.
 import { Clock, Effect, Option, Schema } from "effect";
 
 const SKEW_MS = 60 * 1000;

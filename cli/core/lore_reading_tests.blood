@@ -18,11 +18,11 @@ priv fn in_world(dir: str, more: str, entries: Vec<(str, str, str, str)>) -> Com
 }
 
 /// What naming nothing or something in `message` puts in the context.
-priv fn told_of(c: Companion, message: str) -> str needs { Now, std.sys.Fs } fails { Error } { c.lore_context(c.open_session()?, message, true)? ?? "" }
+priv fn told_of(c: Companion, message: str) -> str needs { Now, std.sys.Fs } fails { Error } { c.lore_context(c.open_session()?, .None, message, true)? ?? "" }
 
 /// Why an entry can't be read, or nothing.
 priv fn unread(c: Companion, query: str) -> str needs { Now, std.sys.Fs } {
-    try { let _ = c.read_lore(query)?; "" } catch { e => e.message() }
+    try { let _ = c.read_lore(query, .None)?; "" } catch { e => e.message() }
 }
 
 test "a companion knows of what it is granted, and of what it reads there" {
@@ -34,13 +34,13 @@ test "a companion knows of what it is granted, and of what it reads there" {
             assert known.contains("- ashford/manor: Ashford Manor\n- ashford/mill: The mill") && !known.contains("moonrot") && !known.contains("Night City") && !known.contains("cold house")
             assert unread(c, "rot").contains("you know of ashford/manor, ashford/mill")
             assert told_of(c, "Let's go to Ashford Manor.")?.contains("### Ashford Manor (ashford/manor)\nA cold house.")
-            assert c.read_lore(" ROT ")? == "### The moonrot (moonrot)\nThought incurable." && unread(c, "Night City") != ""
+            assert c.read_lore(" ROT ", .None)? == "### The moonrot (moonrot)\nThought incurable." && unread(c, "Night City") != ""
             // Read once, both stay open, the last read first.
             assert [e.id.clone() for e in c.open_lore(c.open_session()?)?] == ["moonrot", "ashford/manor"] && told_of(c, "And?")?.contains("Thought incurable.")
 
             // Out of character, reading opens nothing in the roleplay.
             let _ = run(c.db, "INSERT INTO ooc_sessions (chat, started_at) VALUES ('x', 1)", [])?
-            assert c.read_lore("The mill")?.contains("It grinds.") && c.open_lore(c.open_session()?)?.len() == 2
+            assert c.read_lore("The mill", .None)?.contains("It grinds.") && c.open_lore(c.open_session()?)?.len() == 2
 
             // A grant taken away goes at once.
             let soul = std.path.join(dir, "soul.md")
@@ -56,7 +56,7 @@ test "an entry opens by its own name, before another's alias and not inside a lo
         std.test.with_temp_dir("clanka") { dir =>
             let c = in_world(dir, "lore = [\"city/\"]", [("city/key", "Dreamkey", "aliases = [\"dreamscape\"]", "A device."), ("city/scape", "Dreamscape", "", "A reflection."), ("city/watch", "The City Watch", "aliases = [\"guard\", \"guards\"]", "Grey cloaks."), ("city/obsidian-guard", "The Obsidian Guard", "", "The empress's own.")])?
             defer Companion.close(move c)
-            assert c.read_lore("dreamscape")?.contains("A reflection.") && c.read_lore("Dreamkey")?.contains("A device.")
+            assert c.read_lore("dreamscape", .None)?.contains("A reflection.") && c.read_lore("Dreamkey", .None)?.contains("A device.")
             let one = told_of(c, "The OBSIDIAN Guard came through.")?
             assert one.contains("The empress's own.") && !one.contains("Grey cloaks.")
             assert told_of(c, "And the guards on the wall?")?.contains("Grey cloaks.")
@@ -93,14 +93,14 @@ test "an entry says when it changed since it was read" {
             defer Companion.close(move c)
             let lore = c.lore ?? fail Error.Lore("set above")
             let news = "changed since you"
-            assert !c.read_lore("rot")?.contains(news) && !c.read_lore("rot")?.contains(news)
+            assert !c.read_lore("rot", .None)?.contains(news) && !c.read_lore("rot", .None)?.contains(news)
             // Its own line is no news to it; another's is, once.
             lore.append("rot", [clanka.core.lore.Line { text: "Mine.", ..clanka.core.lore.line(.Note, c.soul.traits.id, "Nova")? }], .None)?
-            assert !c.read_lore("rot")?.contains(news)
+            assert !c.read_lore("rot", .None)?.contains(news)
             lore.append("rot", [clanka.core.lore.Line { text: "Theirs.", ..clanka.core.lore.line(.Note, "w", "Wren")? }], .None)?
-            assert c.read_lore("rot")?.contains(news) && !c.read_lore("rot")?.contains(news)
+            assert c.read_lore("rot", .None)?.contains(news) && !c.read_lore("rot", .None)?.contains(news)
             std.sys.Fs.write(lore.entry_path("rot"), std.bytes.of_str("+++\ntitle = \"The moonrot\"\n+++\nCured."))?
-            assert c.read_lore("rot")?.contains(news)
+            assert c.read_lore("rot", .None)?.contains(news)
         }?
     }
 }

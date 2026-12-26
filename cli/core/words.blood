@@ -24,8 +24,10 @@ pub fn Level.escalated(l: Level) -> Level {
     match l { .Faint => .Normal, .Normal => .Vivid, .Vivid => .Vivid, .Seared => .Seared }
 }
 
+/// The last three are an assistant's, which has only those and what someone told
+/// of themselves; a companion has the others.
 @derive(Copy, Eq)
-pub enum Kind { UserFact, Preference, Episode, Relationship, Promise, Opinion, OpenThread, PersonaNote }
+pub enum Kind { UserFact, Preference, Episode, Relationship, Promise, Opinion, OpenThread, PersonaNote, Instruction, Decision, Inquiry }
 
 pub fn Kind.text(k: Kind) -> str {
     match k {
@@ -37,10 +39,15 @@ pub fn Kind.text(k: Kind) -> str {
         .Opinion => "opinion"
         .OpenThread => "open_thread"
         .PersonaNote => "persona_note"
+        .Instruction => "instruction"
+        .Decision => "decision"
+        .Inquiry => "inquiry"
     }
 }
 /// Whether it is what someone told of themselves, in their words.
 pub fn Kind.is_told(k: Kind) -> bool { k == .UserFact || k == .Preference }
+/// Whether an assistant keeps such a memory, or else a companion.
+pub fn Kind.fits(k: Kind, assistant: bool) -> bool { k.is_told() || (k == .Instruction || k == .Decision || k == .Inquiry) == assistant }
 pub fn kind(s: str) -> Option<Kind> {
     match s {
         "user_fact" => .Some(.UserFact)
@@ -51,6 +58,9 @@ pub fn kind(s: str) -> Option<Kind> {
         "opinion" => .Some(.Opinion)
         "open_thread" => .Some(.OpenThread)
         "persona_note" => .Some(.PersonaNote)
+        "instruction" => .Some(.Instruction)
+        "decision" => .Some(.Decision)
+        "inquiry" => .Some(.Inquiry)
         _ => .None
     }
 }

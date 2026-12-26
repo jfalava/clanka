@@ -12,14 +12,16 @@ pub fn souls() -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { clanka.Fail
     out
 }
 
-/// Every soul.md, whose it is and how big its memory. Opens no database.
-pub fn listed() -> Vec<clanka.wire.Listed> needs { std.sys.Env, std.sys.Fs } fails { clanka.Failed } {
+/// Every soul.md, whose it is and how big its memory. Opens no database. The
+/// app shows no `assistants`.
+pub fn listed(assistants: bool) -> Vec<clanka.wire.Listed> needs { std.sys.Env, std.sys.Fs } fails { clanka.Failed } {
     let out: Vec<clanka.wire.Listed> = []
     for path in souls()? {
         let loaded = try clanka.core.soul.load(path)
         out.push(match loaded {
             .Err(e) => clanka.wire.Listed { soul: path.clone(), error: .Some(e.message()) }
             .Ok(soul) => {
+                if soul.traits.assistant && !assistants { continue }
                 let db = try std.sys.Fs.stat(std.path.join(clanka.config.data(), "${soul.traits.id}.db"))
                 clanka.wire.Listed { soul: path.clone(), id: .Some(soul.traits.id.clone()), name: .Some(soul.traits.name.clone()), db_bytes: if db is .Ok(file) { .Some(file.len) } else { .None } }
             }
@@ -29,7 +31,7 @@ pub fn listed() -> Vec<clanka.wire.Listed> needs { std.sys.Env, std.sys.Fs } fai
 }
 
 pub fn list(mut t: clanka.term.Term) needs { clanka.term.Machine } fails { clanka.Failed } {
-    let all = listed()?
+    let all = listed(true)?
     if all.is_empty() {
         t.print("No companions in ${clanka.config.dir()}/souls. Make one with `clanka init <name>`.")
     }
@@ -53,7 +55,11 @@ pub fn memories(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine,
 }
 
 /// The companion's state and what it remembers, as `clanka memories` prints it.
-pub fn shown(c: clanka.core.Companion) -> Vec<str> needs { std.sys.Fs } fails { clanka.core.Error } {
+pub fn shown(c: clanka.core.Companion) -> Vec<str> needs { clanka.core.Now, std.sys.Fs } fails { clanka.core.Error } {
+    if c.soul.traits.assistant {
+        let kept = c.kept()?
+        return if kept.is_empty() { ["Nothing is kept yet."] } else { kept }
+    }
     let out: Vec<str> = []
     if c.is_out_of_character()? {
         out.push("Out of character in a Hermes chat (/ooc): memory is frozen until `/ooc resume`, `sleep` or `discard` there.")

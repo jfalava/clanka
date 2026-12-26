@@ -100,6 +100,21 @@ says "Talk with a companion in the terminal" help chat
 says "Serve a companion to an MCP host" help mcp
 fails 1 "clanka embedding" mcp "$nova"
 fails 1 "memory tokens is 0" mcp --budget 0 "$nova"
+memo=$CLANKA_HOME/config/souls/memo.md
+printf '+++\nid = "01a2a373-c7cc-777e-9839-af5727d68625"\nname = "Memo"\nkind = "assistant"\n+++\nAnswer in Spanish.\n' >"$memo"
+says "memo.md: ok" soul lint "$memo"
+says "Nothing is kept yet." memories "$memo"
+fails 1 "Memo is an assistant" chat "$memo"
+fails 1 "Memo is an assistant" soul persona "$memo"
+fails 1 "is a companion" access add "$nova" puck
+fails 1 "can't be an app's name" access add "$memo" "Claude AI"
+says "clanka_" access add "$memo" puck
+fails 1 "has a token already" access add "$memo" puck
+says "puck  since " access list "$memo"
+says "Shut puck out" access revoke "$memo" puck
+says "No app is let in" access list "$memo"
+fails 1 "clanka embedding" mcp "$memo"
+rm "$memo"
 # answers <command> <words> <line...>: the server says the words back.
 answers() {
   server=$1 want=$2

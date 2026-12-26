@@ -90,7 +90,7 @@ pub fn Companion.ooc_call(c: Companion, given: str) -> str needs { Embedder, Now
         "recall" => {
             let query = a.text_if_any("query")? ?? ""
             if clanka.core.text.is_blank(query) { fail invalid("recall needs a query") }
-            let found = [r.memory.clone() for r in c.recall(query, c.ranking)?]
+            let found = [r.memory.clone() for r in c.recall(.None, query, c.ranking)?]
             if found.is_empty() { "Nothing comes up." } else { listed(found, .Some(Now.ms())) }
         }
         "soul" => c.shown_soul()?

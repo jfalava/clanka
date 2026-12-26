@@ -243,7 +243,8 @@ priv fn Found.memory(mut f: Found, o: Order, s: Subject, place: clanka.Place, id
     if frozen { f.add(.Frozen) }
     let facts = c.check_facts()?.len()
     if facts > 0 { f.add(.UnsaidFacts { facts }) }
-    if c.session_in_progress()? is .Some(session) {
+    // An assistant's never ends.
+    if !c.soul.traits.assistant && c.session_in_progress()? is .Some(session) {
         if c.last_turn_at(session)? is .Some(at) {
             let days = (clanka.core.Now.ms() - at) / (24 * 60 * 60 * 1000)
             if days >= STALE_DAYS { f.add(.OpenConversation { days }) }

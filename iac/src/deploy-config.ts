@@ -1,9 +1,9 @@
 // What a deployment of this stack is: the names of its Workers and database,
-// its hostname, and the Cloudflare Access application in front of the telemetry
-// console. Everything lives in the deploying account, so a clone in another
-// account deploys its own copy; a second deployment in the same account needs a
-// `name` of its own, or it takes over the first one's Workers
-// and database.
+// its hostname, the Cloudflare Access application in front of the hub, and
+// whether it has the assistants. Everything lives in the deploying account, so a
+// clone in another account deploys its own copy; a second deployment in the same
+// account needs a `name` of its own, or it takes over the first one's Workers
+// and databases.
 //
 // CLANKA_DEPLOY_CONFIG holds the config itself (JSON, starting with `{`) or
 // names its file; unset, the file is clanka.deploy.json in the directory
@@ -20,8 +20,28 @@ import { Schema } from "effect";
 const Access = Schema.Struct({
   /** The Access team's domain, `<team>.cloudflareaccess.com`. */
   teamDomain: Schema.String.check(Schema.isPattern(/^[a-z0-9-]+\.cloudflareaccess\.com$/)),
-  /** The audience tag of the Access application on `<domain>/admin`. */
+  /** The audience tag of the Access application on `<domain>/telemetry` and `/assistants`. */
   aud: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+});
+
+const isTimeZone = (name: string) => {
+  try {
+    return new Intl.DateTimeFormat("en", { timeZone: name }).resolvedOptions().timeZone !== "";
+  } catch {
+    return false;
+  }
+};
+
+const Memory = Schema.Struct({
+  /** Whose midnight a day ends at, as "Europe/Madrid". */
+  timeZone: Schema.String.check(
+    Schema.makeFilter((name) => isTimeZone(name) || "it is no IANA time zone"),
+  ),
+  /**
+   * "eu" keeps the database in the EU. Another value is another, empty database: set it before
+   * the first deploy and leave it.
+   */
+  jurisdiction: Schema.optional(Schema.Literal("eu")),
 });
 
 const DeployFile = Schema.Struct({
@@ -35,14 +55,17 @@ const DeployFile = Schema.Struct({
    * fail this one. It goes once the variable no longer sets it.
    */
   docs: Schema.optional(Schema.Unknown),
-  /** Deploy the telemetry console at /admin, behind this Access application. */
+  /** Deploy the hub at /telemetry and /assistants, behind this Access application. */
   access: Schema.optional(Access),
+  /** Deploy the assistants at /a. */
+  memory: Schema.optional(Memory),
 });
 
 export interface DeployConfig {
   readonly name: string;
   readonly domain: string | undefined;
   readonly access: typeof Access.Type | undefined;
+  readonly memory: typeof Memory.Type | undefined;
   /** The file read, `CLANKA_DEPLOY_CONFIG` when the variable held the config, or undefined when there was none. */
   readonly source: string | undefined;
 }
@@ -66,6 +89,7 @@ export function loadDeployConfig(
       name: DEFAULT_NAME,
       domain: undefined,
       access: undefined,
+      memory: undefined,
       source: undefined,
     };
   }
@@ -86,6 +110,7 @@ function fromJson(json: string, source: string): DeployConfig {
     name: file.name ?? DEFAULT_NAME,
     domain: file.domain,
     access: file.access,
+    memory: file.memory,
     source,
   };
 }

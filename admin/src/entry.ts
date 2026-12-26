@@ -1,29 +1,26 @@
 import "./styles.css";
-import { Effect, Match } from "effect";
-import { Runtime } from "foldkit";
+import { readRailCollapsed, readThemeMode } from "@jfalava/ui-effect-ui/preferences";
+import { Effect, Layer } from "effect";
+import { Router } from "effect/ui";
+import { BrowserHost, BrowserRouter } from "effect/ui/html";
 
-import { Message, Model, Theme, applyTheme, init, update } from "./main";
-import { view } from "./view";
+import { App } from "./App";
+import { HubRoute } from "./routes";
 
-/** The theme jfa.dev apps keep in the `jfa-theme` cookie; index.html painted it already. */
-const saved = /(?:^|;\s*)jfa-theme=(light|dark|system)/.exec(document.cookie)?.[1] ?? "system";
-const theme = Match.value(saved).pipe(
-  Match.withReturnType<Theme>(),
-  Match.when("light", () => "Light"),
-  Match.when("dark", () => "Dark"),
-  Match.orElse(() => "System"),
-);
-applyTheme(theme);
+const root = document.getElementById("root");
+if (root === null) {
+  throw new Error("index.html has no #root element");
+}
 
-Runtime.run(
-  Runtime.makeApplication({
-    Model,
-    Flags: Theme,
-    init,
-    update,
-    view,
-    container: document.getElementById("root"),
-    devTools: { Message },
-  }),
-  { flags: Effect.succeed(theme) },
-);
+// A deploy replaces the hashed files, so a page from before it may ask for one that is gone.
+window.addEventListener("vite:preloadError", () => location.reload());
+
+const chrome = { theme: readThemeMode(), isRailCollapsed: readRailCollapsed() };
+
+Layer.suspend(() =>
+  BrowserHost.mount(
+    App,
+    Router.props(HubRoute).pipe(Effect.map(({ route }) => ({ route, ...chrome }))),
+    root,
+  ),
+).pipe(Layer.provide(BrowserRouter.layer({ routes: HubRoute })), Layer.launch, Effect.runFork);

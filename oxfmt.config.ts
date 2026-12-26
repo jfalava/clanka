@@ -43,6 +43,7 @@ export default defineConfig({
     "docs/**",
     "iac/**",
     "ingest/**",
+    "memory/**",
     "crates/**",
     ".cargo/**",
     "Cargo.toml",

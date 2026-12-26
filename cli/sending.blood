@@ -27,7 +27,7 @@ priv fn beside(file: str, what: str) -> str { "${file.strip_suffix(".jsonl") ?? 
 pub fn token_file(file: str) -> str { beside(file, "token") }
 
 /// Puts a file there whole, for its owner alone.
-priv fn keep(path: str, text: str) needs { std.sys.Fs } fails { clanka.Failed } {
+fn keep(path: str, text: str) needs { std.sys.Fs } fails { clanka.Failed } {
     try {
         let file = std.sys.AtomicFile.create(path, 0o600)?
         let wrote = try file.write_all(std.bytes.of_str(text).view_of())
@@ -125,7 +125,7 @@ priv fn sender(file: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Random
 }
 
 /// `bytes` random ones, as hex.
-priv fn random(bytes: u64) -> str needs { std.sys.Random } fails { clanka.Failed } {
+fn random(bytes: u64) -> str needs { std.sys.Random } fails { clanka.Failed } {
     std.enc.hex_str(std.sys.Random.bytes(bytes) ?? fail clanka.failed("this system gives no random bytes"))
 }
 

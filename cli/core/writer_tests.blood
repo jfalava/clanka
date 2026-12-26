@@ -153,6 +153,24 @@ test "a failed call goes back so the model can correct it" {
     }
 }
 
+test "an opinion without a strength is held halfway, and a new one as strongly as the old" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let firm = c.write(.Writer, Draft { strength: .Some(0.9), ..draft(.Opinion, "Laura is wrong about jazz") })?
+            let (said, replied) = exchange(c, "Dad hates the concert hall.", "He would.")?
+            Desk.put([round([
+                ("remember", r#"{"type":"opinion","level":"normal","interpretation":"The concert hall is ugly"}"#)
+                ("remember", r#"{"type":"relationship","level":"normal","strength":0.4,"interpretation":"Sam talks of dad to me"}"#)
+                ("supersede", "{\"memory_id\":$firm,\"interpretation\":\"Laura has a point about jazz\"}")
+            ])])
+            assert c.reflect(said, replied)?.calls.all({ o => o.ok })
+            assert [c.memory(firm + i)?.strength for i in 1i64..4] == [.Some(0.5), .None, .Some(0.9)]
+        }?
+    }
+}
+
 test "there is no way around the guardrails" {
     provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>

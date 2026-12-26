@@ -311,6 +311,7 @@ priv fn Work.becomes(w: Work, path: str, runs: Runs) -> Came needs { clanka.chat
     let begun = false
     try {
         let soul = clanka.done(try clanka.core.soul.load(path))?
+        clanka.done(try soul.ensure_companion())?
         let real = std.path.resolve(path) ?? path.clone()
         if !clanka.hermes.has_plugin(w.hermes.plugin()) { fail clanka.failed("no clanka plugin at ${w.hermes.plugin()}; run hermes/install.sh first") }
         created = w.create()?

@@ -28,6 +28,11 @@ pub fn Choice.dimensions(c: Choice) -> u64 { if c == .Nomic { 768 } else { 384 }
 
 /// The relevance below which a memory never comes up, when config.toml names none.
 pub fn Choice.min_relevance(c: Choice) -> f64 { if c == .Nomic { 0.6 } else { clanka.core.Ranking {}.min_relevance } }
+/// The same for an assistant, whose recall is always asked for. A companion's
+/// memories come up unasked, so a stray one costs more than one that stays
+/// away; an app that looks for something is better given the nearest there is.
+pub fn Choice.sought_relevance(c: Choice) -> f64 { if c == .Nomic { 0.45 } else { SOUGHT_RELEVANCE } }
+pub const SOUGHT_RELEVANCE: f64 = 0.1
 /// The similarity from which a memory is a copy, when config.toml names none.
 pub fn Choice.duplicate_similarity(c: Choice) -> f64 { if c == .Nomic { 0.87 } else { clanka.core.DUPLICATE_SIMILARITY } }
 

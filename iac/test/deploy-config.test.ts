@@ -29,6 +29,7 @@ test("with no config a clone deploys on its workers.dev URL, without the console
     name: "clanka",
     domain: undefined,
     access: undefined,
+    memory: undefined,
     source: undefined,
   });
 });
@@ -45,6 +46,7 @@ test("clanka.deploy.json is found where Alchemy runs; CLANKA_DEPLOY_CONFIG wins 
     name: "clanka-staging",
     domain: undefined,
     access: undefined,
+    memory: undefined,
     source: join(dir, "other.json"),
   });
 });
@@ -58,6 +60,7 @@ test("CLANKA_DEPLOY_CONFIG can hold the config itself, as Workers Builds sets it
     name: "clanka",
     domain: "clanka.jfa.example",
     access: undefined,
+    memory: undefined,
     source: "CLANKA_DEPLOY_CONFIG",
   });
   for (const bad of ['{"domian": "clanka.example.com"}', "{"]) {
@@ -78,6 +81,7 @@ test("an Access application brings the console, and the docs key of 0.15 still d
     name: "clanka",
     domain: "clanka.jfa.example",
     access,
+    memory: undefined,
     source: "CLANKA_DEPLOY_CONFIG",
   });
 });
@@ -89,9 +93,20 @@ test("a named file that is missing, a typo or a malformed value is an error, not
     "team.json": JSON.stringify({
       access: { teamDomain: "https://team.cloudflareaccess.com", aud: "0".repeat(64) },
     }),
+    "zone.json": JSON.stringify({ memory: { timeZone: "Europe/Valencia" } }),
     "broken.json": "{",
   });
-  for (const name of ["missing.json", "typo.json", "name.json", "team.json", "broken.json"]) {
+  expect(
+    loadDeployConfig({ CLANKA_DEPLOY_CONFIG: '{"memory":{"timeZone":"Europe/Madrid"}}' }, dir),
+  ).toMatchObject({ memory: { timeZone: "Europe/Madrid" } });
+  for (const name of [
+    "zone.json",
+    "missing.json",
+    "typo.json",
+    "name.json",
+    "team.json",
+    "broken.json",
+  ]) {
     expect(() => loadDeployConfig({ CLANKA_DEPLOY_CONFIG: name }, dir)).toThrow(name);
   }
 });

@@ -15,6 +15,8 @@ pub enum Error {
     NotOutOfCharacter
     Archived
     PersonaUnresolved
+    /// The soul of this name is an assistant's, and a companion was needed.
+    NoCompanion(str)
     SessionClosed(i64)
     NotFound(i64)
     Duplicate { existing: i64, similarity: f64 }
@@ -51,6 +53,7 @@ pub fn Error.message(e: Error) -> str {
         .NotOutOfCharacter => "this is done only out of character (`/ooc`), and memory is not out of character"
         .Archived => "this companion is archived and read-only"
         .PersonaUnresolved => "the persona changed; resolve it with `clanka soul continue`, `update` or `fork`, then reopen the companion"
+        .NoCompanion(name) => "$name is an assistant, a memory for your apps, not a companion to talk with; serve it to them with `clanka mcp`"
         .SessionClosed(id) => "session $id has ended"
         .NotFound(id) => "memory $id not found"
         .Duplicate { existing, similarity } => "near-duplicate of memory $existing (similarity ${std.text.fmt_f64_fixed(similarity, 2)}); supersede it instead, or leave it if it is seared"

@@ -37,7 +37,7 @@ test "a night keeps one episode, and only what came up in it drifts" {
             let _ = exchange(c, "Laura called again", "What did she want?")?
             // It came up only because it was just made.
             let tonight = c.write(.Writer, at(.Episode, .Normal, "Laura wants Sam at her concert"))?
-            c.mark_recalled(s, [faint, normal, vivid, seared, told, tonight])?
+            c.mark_recalled(s, .None, [faint, normal, vivid, seared, told, tonight])?
             let talked = Hands.now()
             Hands.pass(DAY)
             Desk.put([round([
@@ -109,7 +109,7 @@ test "a night with no episode waits for another pass, and nothing drifts twice i
             let id = c.write(.Writer, at(.Episode, .Faint, "Laura likes jazz"))?
             Hands.pass(HOUR)
             let s = c.open_session()?
-            c.mark_recalled(s, [id])?
+            c.mark_recalled(s, .None, [id])?
             Desk.put([round([drift(id, "Laura likes some music")])])
             assert sleepless(mut c, s).contains("without an episode")
             // The night is over all the same.

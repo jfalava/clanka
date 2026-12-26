@@ -79,7 +79,7 @@ priv fn plain() -> clanka.term.Term {
 priv fn conversation(place: clanka.Place) -> Vec<str> needs { clanka.core.Embedder, clanka.core.Now, std.sys.Fs, std.sys.Clock, clanka.keys.Keys } fails { clanka.core.Error } {
     let c = place.open()?
     defer clanka.core.Companion.close(move c)
-    [t.content.clone() for t in c.assemble("x", 4000, clanka.core.Ranking {})?.turns]
+    [t.content.clone() for t in c.assemble(.None, "x", 4000, clanka.core.Ranking {})?.turns]
 }
 
 /// Each message of a request as `role: text`.

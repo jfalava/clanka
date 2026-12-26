@@ -114,7 +114,7 @@ priv fn soul_of(given: str) -> (str, clanka.core.soul.Soul) needs { std.sys.Env,
     let id = id_of(given)?
     let souls = try { clanka.memory.souls()? } catch { e => fail internal(e.message) }
     for path in souls {
-        if (try clanka.core.soul.load(path)) is .Ok(soul) { if soul.traits.id == id { return (path.clone(), soul.clone()) } }
+        if (try clanka.core.soul.load(path)) is .Ok(soul) { if soul.traits.id == id && !soul.traits.assistant { return (path.clone(), soul.clone()) } }
     }
     fail Refusal { code: NOT_FOUND, message: "no companion $id here" }
 }
@@ -150,7 +150,7 @@ pub bundle Desk = { App, clanka.Memory, clanka.core.Seeds, std.sys.Env, std.sys.
 pub fn answer(r: Asked) -> str needs { Desk } fails { Refusal, clanka.core.Error } {
     match r.method {
         "hello" => std.json.encode(hello())
-        "list" => std.json.encode(try { clanka.memory.listed()? } catch { e => fail internal(e.message) })
+        "list" => std.json.encode(try { clanka.memory.listed(false)? } catch { e => fail internal(e.message) })
         "overview" => {
             let of = r.of<clanka.wire.Of>()?
             let model = model_name(of.companion)?
