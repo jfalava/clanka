@@ -180,7 +180,7 @@ priv fn Companion.wake_prompt(c: Companion, session: i64, offers: Vec<Offer>) ->
 priv fn Companion.run_wake_tool(c: Companion, call: Call, session: i64, offers: Vec<Offer>, mut waking: Waking) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
     match call.name {
         "settle_mood" => {
-            let done = c.settle_mood_call(call)?
+            let done = c.settle_mood_call(call, true)?
             waking.mood = true
             done
         }
@@ -320,6 +320,9 @@ pub const WAKE_WORDS: u64 = 3
 pub const WAKING: str = "You wake. Your reply is the moment you wake, in your own words."
 pub const STAY: str = "You are still here. Only what happens to you can wake you, quoted exactly, three words or more, and those words aren't from it. Your reply goes on living this moment."
 pub const NOT_DREAMING: str = "You are awake already."
+
+/// Before the cause of the mood a dream leaves.
+pub const LEFT_BY_DREAM: str = "A dream you had, nothing in it happened:"
 
 pub const MAX_FRAGMENTS: u64 = 3
 /// An image, not a retelling.

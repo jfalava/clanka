@@ -150,7 +150,7 @@ test "a dream wakes with the reply after a wake_up that quotes it" {
             let c = place.open()?
             defer clanka.core.Companion.close(move c)
             // What stays of it is decided behind, before the server is over.
-            assert c.unconsolidated()?.is_empty() && c.mood()? is .Some(mood) && mood.cause == "a bell under the water"
+            assert c.unconsolidated()?.is_empty() && c.mood()? is .Some(mood) && mood.cause == "A dream you had, nothing in it happened: a bell under the water"
             // In a dream, `sleep` is waking up.
             assert told(served(place, "${begins(1, "~~ A pier.")}${ends(2, "I look.")}$SLEEP", true)?, 90) == (ASLEEP.clone(), false)
             assert c.unconsolidated()?.is_empty() && clanka.core.row(c.db, "SELECT count(*) FROM mood_states", [])? is .Some(r) && clanka.core.int(r, 0)? == 2

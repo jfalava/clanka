@@ -53,7 +53,7 @@ test "an echo sears only what was written awake, and the rest of a dream fades" 
 
             let prompt = Desk.asked()[0].messages[0].content.clone()
             assert prompt.contains("(echo) Years ago the judge") && prompt.contains("(around you) Sam is at the door") && !prompt.contains("Nova is busy")
-            assert c.dreaming()? is .None && c.mood()? is .Some(m) && m.cause == "I woke cold, and I don't know why"
+            assert c.dreaming()? is .None && c.mood()? is .Some(m) && m.cause == "A dream you had, nothing in it happened: I woke cold, and I don't know why"
 
             // Fragments come back only in the next dream.
             assert ids(c, "Laura at the concert")?.contains(id) && !ids(c, "Laura at the concert")?.contains(r.fragments[1])
