@@ -1,6 +1,6 @@
 ---
 title: Assistant
-description: One memory that every AI app you talk to shares, over stdio, SSH or HTTP.
+description: One memory that every AI app you talk to shares, on your machine or online.
 ---
 
 An assistant is a memory with no character. A companion is someone you talk
@@ -10,6 +10,15 @@ the next one knows today.
 
 It only remembers. Searching, acting and schedules stay with the app that
 calls it.
+
+It can live in two places, with the same tools:
+
+- **On a machine of yours**, in a database that `clanka` keeps. The next
+  sections make one and connect apps to it.
+- **Online**, in your own Cloudflare account, for apps that only take a public
+  address, such as Claude.ai. See [Online](#online).
+
+The two don't share memories.
 
 ## Make one
 
@@ -103,9 +112,33 @@ ask before acting on someone else's text, never buy or sell. They are
 instructions to the app's model. clanka can't enforce what an app does with
 its other tools.
 
-If an app doesn't call `context` by itself, add a line to its own
-instructions: "At the start of every chat, call context from my memory
-server."
+## Choose when apps use it
+
+The assistant asks every app to read it at the start of each chat and to save
+as you talk. The app's own model decides whether it does. Put one of these in
+the app's instructions to choose, with the name you gave the server or
+connector in place of `My memory`.
+
+In every chat:
+
+```text
+My memory is the connector "My memory", and every AI I use
+shares it. In every chat, load its tools and call context before
+your first answer, and call remember as soon as I say something
+that holds beyond the chat.
+```
+
+Only when you ask:
+
+```text
+My memory is the connector "My memory". Use it only when I ask,
+such as "check my memory" or "remember this". Otherwise don't
+read from it or save to it.
+```
+
+These steer the model, they don't lock it. To keep an app out, revoke its token
+or remove the server from the app. With the second one, don't also keep a
+memory or a note that tells apps to use it in every chat: they would read both.
 
 ## Check what was kept
 
@@ -140,3 +173,31 @@ env CLANKA_HOME=$HOME/memory clanka init Memory --assistant
 Give every command, and every app's server entry, the same variable. Over SSH,
 write it before the command: `ssh box env CLANKA_HOME=/home/you/memory clanka
 mcp …`.
+
+## Online
+
+An online assistant runs in your own Cloudflare account, so no machine of yours
+has to stay on. Set it up with
+[Deploying your own](https://github.com/jfalava/clanka/blob/main/iac/README.md#deploying-your-own),
+with `memory` and `access` in the deploy config. Cloudflare holds the memories
+and can read them. `clanka` commands don't reach them; you manage them on a web
+page behind your Cloudflare Access login.
+
+1. Open `https://<your domain>/assistants` and create an assistant. You can have
+   several, such as home and work. Each has its own memories, notes and apps,
+   and none sees another's.
+2. On its page, under **Add an app**, name the app and create a token. The token
+   is shown once.
+3. Give the app the permanent address, `https://<your domain>/a/<id>`, and the
+   token, sent as `Authorization: Bearer <token>`. In Claude.ai, add it as a
+   custom connector with an API key.
+4. [Choose when the app uses it](#choose-when-apps-use-it). Claude.ai seldom
+   uses it without being told to.
+
+The address by name, `/a/<name>`, stops working when you rename the assistant.
+The permanent one doesn't change.
+
+The same page lists every memory with the app that saved it and the words it
+said you used. There you can also edit the notes every app reads, delete a
+memory for good or revoke an app. Backups keep what you delete for up to 90
+days.

@@ -43,14 +43,24 @@ None sees another's. Make the first at `/assistants`.
 
 Make each app a token there, in the assistant it is for, and give the app the address shown beside
 it, `<url>/a/<id>`, with the token as `Authorization: Bearer`. That address never changes. The one
-by name, `<url>/a/<name>`, stops working when you rename the assistant. Claude.ai takes it as a custom connector with an API key, but shows its
-model only the names of a connector's tools, so it seldom calls them by itself. Name the connector
-for what it is, such as "My memory" (one connector for each assistant), and add this to your instructions in Claude's settings:
+by name, `<url>/a/<name>`, stops working when you rename the assistant.
+
+Claude.ai takes it as a custom connector with an API key, but shows its model only the names of a
+connector's tools, so it seldom calls them by itself. Name the connector for what it is, such as
+"My memory" (one connector for each assistant), and add one of these to your instructions in
+Claude's settings. To use it in every chat:
 
 ```text
 My memory is the connector "My memory", and every AI I use shares it. In every chat, load its tools
 and call context before your first answer, and call remember as soon as I say something that holds
 beyond the chat.
+```
+
+To use it only when you ask:
+
+```text
+My memory is the connector "My memory". Use it only when I ask, such as "check my memory" or
+"remember this". Otherwise don't read from it or save to it.
 ```
 
 Everything lives in the account that deploys it, so a deployment in another account does not
