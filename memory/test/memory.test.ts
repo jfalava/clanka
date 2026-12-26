@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import { serve } from "../src/http";
 import type { Answer } from "../src/http";
 import { hear } from "../src/mcp";
-import { Copy, Store } from "../src/store";
+import { asked, Copy, Store } from "../src/store";
 import { database } from "./database";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -159,6 +159,39 @@ test("what is forgotten is hidden everywhere and comes back when asked", async (
   expect(await call("b", "recall", { query: "laura" })).toContain("#1");
 });
 
+test("what the user deletes is gone, and what it had replaced is left as it was", async () => {
+  const { db, store, call } = memory();
+  await call("a", "remember", note("decision", "Dad picks the boat"));
+  await call("a", "remember", note("decision", "Dad sells the boat", { replaces: 1 }));
+  await call("a", "remember", note("decision", "Dad keeps the boat", { replaces: 2 }));
+  const kept = () =>
+    store.memories().map(({ id, supersededBy, forgottenAt }) => [id, supersededBy, forgottenAt]);
+
+  // From the middle: the first is still replaced, by the last.
+  store.delete(2);
+  expect(kept()).toEqual([
+    [1, 3, null],
+    [3, null, null],
+  ]);
+  // The last, forgotten: the first doesn't come back by itself.
+  await call("a", "forget", { id: 3 });
+  store.delete(3);
+  expect(kept()).toEqual([[1, null, NIGHT]]);
+
+  await call("a", "forget", { id: 1, undo: true });
+  await call("a", "remember", note("decision", "Marisol buys a kayak", { replaces: 1 }));
+  store.delete(4);
+  expect(await call("a", "recall", { query: "marisol kayak boat" })).toMatch(/^- #1 [^\n]*$/u);
+  expect(db.all("SELECT memory_id FROM vectors")).toEqual([{ memory_id: 1 }]);
+  expect(
+    asked(() => {
+      store.delete(4);
+    }),
+  ).toEqual({ refused: "memory 4 not found" });
+  // Its number never names another.
+  expect(await call("a", "remember", note("fact", "New"))).toBe("Kept as #5.");
+});
+
 test("a name counts for more than its share of the words", async () => {
   const { store, call } = memory();
   await call("a", "remember", note("fact", "one two three four Marisol"));
@@ -283,8 +316,10 @@ test("only an app with a token gets in, and what can't be one asks nobody", asyn
   expect(asked).toHaveLength(2);
 });
 
-test("an app is let in once by name, and shut out alone", () => {
-  const { store } = memory();
+test("an app is let in once by name, and shut out alone", async () => {
+  const { store, call, clock } = memory();
+  await call("puck", "context");
+  clock.now += 1;
   store.letIn("puck", "h1");
   store.letIn("claude-ai", "h2");
   expect(() => {
@@ -293,6 +328,12 @@ test("an app is let in once by name, and shut out alone", () => {
   expect(() => {
     store.letIn("My app", "h3");
   }).toThrow("lowercase letters");
+  await call("claude-ai", "recall", { query: "boat" });
+  // What an earlier puck read is not this one's.
+  expect(store.apps()).toEqual([
+    { name: "claude-ai", createdAt: NIGHT + 1, lastReadAt: NIGHT + 1 },
+    { name: "puck", createdAt: NIGHT + 1, lastReadAt: null },
+  ]);
   store.shutOut("puck");
   expect([store.appOf("h1"), store.appOf("h2")]).toEqual([null, "claude-ai"]);
   expect(() => {

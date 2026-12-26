@@ -1,6 +1,6 @@
 // The route table of the Worker on the deployment's hostname, which is the npm
 // package @jfalava/router. /ingest goes to the diagnostics endpoint (ingest/),
-// /memory to the assistant's memory (memory/), /admin to the telemetry console
+// /memory to the assistant's memory (memory/), /admin to the console
 // (admin/) and everything else to the docs. All
 // are reached over service bindings, never a hostname: a subrequest to the
 // same zone answers 522.

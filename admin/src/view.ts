@@ -1,19 +1,19 @@
 import { Option } from "effect";
 import { AsyncData } from "foldkit";
 import type { Document, Html, HtmlBuilder } from "foldkit/html";
-import { ChevronDown, ChevronRight, Monitor, Moon, RefreshCw, Sun } from "lucide";
+import { ChevronDown, ChevronRight } from "lucide";
 
 import type { EventRow, Overview, Range } from "./api";
 import { badge } from "./components/ui/badge";
 import { button } from "./components/ui/button";
 import { Card } from "./components/ui/card";
-import { Empty } from "./components/ui/empty";
 import { nativeSelect, nativeSelectOption } from "./components/ui/native-select";
 import { skeleton } from "./components/ui/skeleton";
 import { Table } from "./components/ui/table";
 import { icon } from "./lib/icons";
 import { Message } from "./main";
-import type { Model, Theme } from "./main";
+import type { Model } from "./main";
+import { count, failure, nothing, section, shell, when } from "./shell";
 
 type Builder = HtmlBuilder<Message>;
 
@@ -24,74 +24,8 @@ const RANGES: ReadonlyArray<readonly [Range, string]> = [
   ["90", "Last 90 days"],
 ];
 
-const count = (value: number) => value.toLocaleString("en-GB");
-const when = (at: number) =>
-  new Date(at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
 const ms = (value: number | null) => (value === null ? "—" : `${count(value)} ms`);
 const word = (value: string | null) => value ?? "—";
-
-// HEADER
-
-const NEXT_THEME: Record<Theme, Theme> = { System: "Light", Light: "Dark", Dark: "System" };
-const THEME_ICON = { System: Monitor, Light: Sun, Dark: Moon } as const;
-
-/** jfa.dev's SiteHeader: the brand on the left, the app's actions, a divider, the theme. */
-const header = (model: Model, h: Builder): Html =>
-  h.header(
-    [h.Class("site-header sticky top-0 z-30 shrink-0 border-b border-border bg-background")],
-    [
-      h.div(
-        [h.Class("header-gutters flex min-h-11 items-center justify-between gap-4 sm:gap-6")],
-        [
-          h.div(
-            [h.Class("flex min-w-0 items-baseline gap-3 truncate"), h.AriaLabel("CLANKA by JFA")],
-            [
-              h.span(
-                [h.Class("shrink-0 text-sm font-bold tracking-tight text-primary")],
-                ["CLANKA", h.span([h.Class("pl-0.5 text-xs tracking-tight")], ["by JFA"])],
-              ),
-              h.span([h.Class("hidden text-xs text-muted-foreground/75 sm:inline")], ["/"]),
-              h.span(
-                [h.Class("hidden truncate text-xs text-muted-foreground sm:inline")],
-                ["Diagnostics sent by installs that opted in"],
-              ),
-            ],
-          ),
-          h.nav(
-            [h.Class("flex shrink-0 items-center gap-1"), h.AriaLabel("Console")],
-            [
-              button(
-                {
-                  onClick: Message.ClickedRefresh(),
-                  variant: "ghost",
-                  size: "lg",
-                  isDisabled: AsyncData.isPending(model.overview),
-                  className: "text-muted-foreground hover:text-foreground",
-                },
-                [icon(h, RefreshCw, "size-4"), h.span([h.Class("hidden lg:inline")], ["Refresh"])],
-                h,
-              ),
-              h.span([h.AriaHidden(true), h.Class("mx-1 h-4 w-px shrink-0 bg-border sm:mx-1.5")]),
-              button(
-                {
-                  onClick: Message.ClickedTheme({ theme: NEXT_THEME[model.theme] }),
-                  variant: "ghost",
-                  size: "lg",
-                  className: "gap-1.5 px-2 text-muted-foreground hover:text-foreground",
-                  attributes: [h.AriaLabel(`Theme: ${model.theme}`)],
-                },
-                [
-                  icon(h, THEME_ICON[model.theme], "size-4"),
-                  h.span([h.Class("hidden lg:inline")], [model.theme]),
-                ],
-                h,
-              ),
-            ],
-          ),
-        ],
-      ),
-    ],
-  );
 
 // FILTERS
 
@@ -196,17 +130,8 @@ const days = (overview: Overview, h: Builder): Html => {
   );
 };
 
-const section = (title: string, content: Html, h: Builder): Html =>
-  h.section(
-    [h.Class("flex flex-col gap-2")],
-    [h.h2([h.Class("type-label text-muted-foreground")], [title]), content],
-  );
-
 const framed = (content: Html, h: Builder) =>
   h.div([h.Class("overflow-hidden rounded-lg border border-border")], [content]);
-
-const nothing = (text: string, h: Builder) =>
-  h.p([h.Class("rounded-lg border border-dashed border-border p-4 type-meta")], [text]);
 
 const head = (labels: ReadonlyArray<string>, h: Builder) =>
   Table.header(
@@ -438,7 +363,7 @@ const recent = (model: Model, h: Builder): Html =>
     "Events",
     AsyncData.matchData(model.listed, {
       onEmpty: () => skeleton({ className: "h-40" }, [], h),
-      onFailure: (error) => failure(error, h),
+      onFailure: (error) => failure(error, Message.ClickedRefresh(), h),
       onData: (listed) =>
         listed.events.length === 0
           ? nothing("No events match these filters.", h)
@@ -483,27 +408,6 @@ const recent = (model: Model, h: Builder): Html =>
 
 // VIEW
 
-const failure = (error: string, h: Builder): Html =>
-  Empty(
-    { className: "rounded-lg border border-dashed border-destructive/40" },
-    [
-      Empty.header(
-        {},
-        [
-          Empty.title({ className: "text-destructive" }, ["The console could not load this"], h),
-          Empty.description({}, [error], h),
-        ],
-        h,
-      ),
-      Empty.content(
-        {},
-        [button({ onClick: Message.ClickedRefresh(), variant: "outline" }, ["Retry"], h)],
-        h,
-      ),
-    ],
-    h,
-  );
-
 const loading = (h: Builder): Html =>
   h.div(
     [h.Class("flex flex-col gap-6"), h.AriaBusy(true)],
@@ -521,7 +425,7 @@ const loading = (h: Builder): Html =>
 const overview = (model: Model, h: Builder): Html =>
   AsyncData.matchData(model.overview, {
     onEmpty: () => loading(h),
-    onFailure: (error) => failure(error, h),
+    onFailure: (error) => failure(error, Message.ClickedRefresh(), h),
     onData: (data) =>
       h.div(
         [h.Class("flex flex-col gap-8"), h.AriaBusy(AsyncData.isPending(model.overview))],
@@ -539,30 +443,17 @@ const overview = (model: Model, h: Builder): Html =>
 
 export const view = (model: Model, h: Builder): Document => ({
   title: "Telemetry | clanka",
-  body: h.div(
-    [h.Class("min-h-screen")],
-    [
-      header(model, h),
-      h.main(
-        [h.Class("app-frame page-gutters flex min-h-[calc(100vh-2.75rem)] flex-col gap-8 py-8")],
-        [
-          h.div(
-            [h.Class("flex flex-col gap-2")],
-            [
-              h.h1([h.Class("type-section-title")], ["Telemetry"]),
-              h.p(
-                [h.Class("type-meta reading-measure")],
-                [
-                  "Numbers and fixed words clanka's installs sent, never what was said. Read-only; events are kept for 90 days.",
-                ],
-              ),
-            ],
-          ),
-          filters(model, h),
-          overview(model, h),
-          recent(model, h),
-        ],
-      ),
-    ],
+  body: shell(
+    {
+      page: "Telemetry",
+      about:
+        "Numbers and fixed words clanka's installs sent, never what was said. Read-only; events are kept for 90 days.",
+      theme: model.theme,
+      isLoading: AsyncData.isPending(model.overview),
+      onRefresh: Message.ClickedRefresh(),
+      onTheme: (theme) => Message.ClickedTheme({ theme }),
+    },
+    [filters(model, h), overview(model, h), recent(model, h)],
+    h,
   ),
 });

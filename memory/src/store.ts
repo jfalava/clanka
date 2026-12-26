@@ -58,6 +58,8 @@ export interface Memory {
 export interface App {
   readonly name: string;
   readonly createdAt: number;
+  /** When it last asked for the context or a memory, in the 90 days that is known for. */
+  readonly lastReadAt: number | null;
 }
 
 /** Everything the user would miss, as a copy holds it. It has no app's token: none gets back in. */
@@ -85,6 +87,23 @@ export type Copy = typeof Copy.Type;
 /** Something the store won't do, worded for the model or the user who asked. */
 export class Refused extends Error {
   override readonly name = "Refused";
+}
+
+/**
+ * What came of something the user asked for. A Refused loses its class on the way to another
+ * Worker, so it goes there as a value; any other error is still thrown.
+ */
+export type Asked<A> = { readonly done: A } | { readonly refused: string };
+
+export function asked<A>(work: () => A): Asked<A> {
+  try {
+    return { done: work() };
+  } catch (error) {
+    if (error instanceof Refused) {
+      return { refused: error.message };
+    }
+    throw error;
+  }
 }
 
 /** How a memory's or a question's text becomes a vector, and how to read likeness. */
@@ -442,6 +461,28 @@ export class Store {
     });
   }
 
+  /** Every memory, those replaced and forgotten too, oldest first. */
+  memories(): Memory[] {
+    return this.#db.all(`SELECT ${COLUMNS} FROM memories ORDER BY id`).map(memoryOf);
+  }
+
+  /**
+   * Deletes a memory for good. What it had replaced is left as it was itself: current again, or
+   * replaced by the same one, or forgotten.
+   */
+  delete(id: number): void {
+    this.#db.atomic(() => {
+      const { supersededBy, forgottenAt } = this.memory(id);
+      this.#db.all(
+        "UPDATE memories SET superseded_by = ?, forgotten_at = ? WHERE superseded_by = ?",
+        supersededBy,
+        forgottenAt,
+        id,
+      );
+      this.#db.all("DELETE FROM memories WHERE id = ?", id);
+    });
+  }
+
   /** The memories nearest to a question, best first. */
   search(query: string, vector: Float32Array): Memory[] {
     const words = wordsQuery(query);
@@ -622,7 +663,7 @@ export class Store {
       version: 1,
       at: this.#settings.now(),
       notes: this.notes(),
-      memories: this.#db.all(`SELECT ${COLUMNS} FROM memories ORDER BY id`).map(memoryOf),
+      memories: this.memories(),
     }));
   }
 
@@ -688,15 +729,22 @@ export class Store {
   }
 
   apps(): App[] {
-    return this.#db.all("SELECT name, created_at FROM apps ORDER BY name").map((row) => ({
-      name: string(row.name) ?? "",
-      createdAt: number(row.created_at) ?? 0,
-    }));
+    return this.#db
+      .all(
+        `SELECT name, created_at,
+                (SELECT max(at) FROM reads WHERE app = name AND at >= created_at) AS last_read_at
+         FROM apps ORDER BY name`,
+      )
+      .map((row) => ({
+        name: string(row.name) ?? "",
+        createdAt: number(row.created_at) ?? 0,
+        lastReadAt: number(row.last_read_at),
+      }));
   }
 
   letIn(name: string, hash: string): void {
     if (!APP_NAME.test(name)) {
-      throw new Refused("an app's name is 1 to 40 lowercase letters, digits and hyphens");
+      throw new Refused("An app's name is 1 to 40 lowercase letters, digits and hyphens");
     }
     if (this.apps().some((app) => app.name === name)) {
       throw new Refused(`${name} has a token already; revoke it first to make another`);

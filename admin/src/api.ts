@@ -1,6 +1,6 @@
 // What the console asks the Worker for. The Worker (src/worker.ts) serves it with HttpApiBuilder
-// and the page (src/main.ts) calls it through HttpApiClient, so both read the same Schemas.
-// Every endpoint reads: the console changes nothing in the diagnostics database.
+// and its two pages (src/main.ts, src/memory.ts) call it through HttpApiClient, so both ends read
+// the same Schemas. Only the memory's endpoints change anything.
 import { Schema } from "effect";
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
 
@@ -114,7 +114,65 @@ export class TelemetryApi extends HttpApiGroup.make("telemetry").add(
   }),
 ) {}
 
-export class AdminApi extends HttpApi.make("admin").add(TelemetryApi) {}
+export const KINDS = ["fact", "preference", "instruction", "decision", "inquiry"] as const;
+
+/** A memory of the assistant (memory/src/store.ts), as the app that kept it wrote it. */
+export const Memory = Schema.Struct({
+  id: Schema.Int,
+  kind: Schema.Literals(KINDS),
+  text: Schema.String,
+  /** The user's own words, as the app quoted them. */
+  said: Schema.String,
+  app: Schema.String,
+  /** Inquiries only: where it was found, and what is still unanswered. */
+  sources: Schema.Array(Schema.String),
+  open: Word,
+  supersededBy: Schema.NullOr(Schema.Int),
+  forgottenAt: Schema.NullOr(Time),
+  createdAt: Time,
+});
+export type Memory = typeof Memory.Type;
+
+export const App = Schema.Struct({
+  name: Schema.String,
+  createdAt: Time,
+  lastReadAt: Schema.NullOr(Time),
+});
+export type App = typeof App.Type;
+
+/** Every memory kept, oldest first, and the apps let in to them. */
+export const Kept = Schema.Struct({
+  memories: Schema.Array(Memory),
+  apps: Schema.Array(App),
+});
+export type Kept = typeof Kept.Type;
+
+/** The deployment has no memory (`memory` in its deploy config). */
+export const NoMemory = failure("NoMemory", 404);
+/** The memory won't do it, and says why. */
+export const Refused = failure("Refused", 409);
+
+export class MemoryApi extends HttpApiGroup.make("memory").add(
+  HttpApiEndpoint.get("kept", "/admin/api/memory", {
+    success: Kept,
+    error: [...error, NoMemory],
+  }),
+  HttpApiEndpoint.delete("remove", "/admin/api/memory/memories/:id", {
+    params: { id: Schema.FiniteFromString.check(Schema.isInt()) },
+    error: [...error, NoMemory, Refused],
+  }),
+  HttpApiEndpoint.post("letIn", "/admin/api/memory/apps", {
+    payload: Schema.Struct({ name: Schema.String }),
+    success: Schema.Struct({ token: Schema.String }),
+    error: [...error, NoMemory, Refused],
+  }),
+  HttpApiEndpoint.delete("shutOut", "/admin/api/memory/apps/:name", {
+    params: { name: Schema.String },
+    error: [...error, NoMemory, Refused],
+  }),
+) {}
+
+export class AdminApi extends HttpApi.make("admin").add(TelemetryApi).add(MemoryApi) {}
 
 /** The server's message for a declared failure, or a hint for a request that never got one. */
 export const errorText = (cause: unknown) =>

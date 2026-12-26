@@ -4,9 +4,11 @@ import { DatabaseSync } from "node:sqlite";
 import { Schema } from "effect";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 
-import { EventsPage, Forbidden, Overview } from "../src/api";
+import { asked, Store } from "../../memory/src/store";
+import { database } from "../../memory/test/database";
+import { EventsPage, Forbidden, Kept, Overview } from "../src/api";
 import worker from "../src/worker";
-import type { Env } from "../src/worker";
+import type { Env, MemoryOwner } from "../src/worker";
 
 const TEAM = "team.cloudflareaccess.com";
 const AUD = "console-aud";
@@ -175,7 +177,7 @@ test("without an Access application the API refuses everything", async () => {
   expect((await get("/admin/api/overview?days=7", await valid())).status).toBe(503);
 });
 
-test("the page's files come from ASSETS; the API only reads", async () => {
+test("the page's files come from ASSETS; the telemetry is only read", async () => {
   const { assets, env } = console_();
   const response = await worker.fetch(new Request("https://clanka.jfa.dev/admin/"), env);
   expect(await response.text()).toBe("<html>console</html>");
@@ -249,4 +251,103 @@ test("events come newest first, a page at a time", async () => {
   const seen = [...first.events, ...second.events].map((event) => event.id);
   expect(new Set(seen).size).toBe(55);
   expect(second.events.at(-1)?.at).toBe(NOW - 53 * 1000);
+});
+
+/** The real store, answering as the memory's `Owner` does. */
+function memory() {
+  const store = new Store(database(), {
+    embedding: { model: "none", minRelevance: 0, duplicate: 2 },
+    timeZone: "Europe/Madrid",
+    now: () => NOW,
+  });
+  const owner: MemoryOwner = {
+    memories: async () => store.memories(),
+    apps: async () => store.apps(),
+    delete: async (id) =>
+      asked(() => {
+        store.delete(id);
+      }),
+    letIn: async (name) =>
+      asked(() => {
+        store.letIn(name, `hash of ${name}`);
+        return `token of ${name}`;
+      }),
+    shutOut: async (name) =>
+      asked(() => {
+        store.shutOut(name);
+      }),
+  };
+  return { store, owner };
+}
+
+const kept = Schema.decodeUnknownSync(Kept);
+const json = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
+
+test("the memory page reads, deletes, and lets apps in and out", async () => {
+  const { env, get } = console_();
+  const { store, owner } = memory();
+  env.MEMORY = owner;
+  const vector = new Float32Array([1]);
+  store.keep("puck", { kind: "decision", text: "The boat", said: "el barco" }, vector);
+  store.keep("puck", { kind: "decision", text: "No boat", said: "sin", replaces: 1 }, vector);
+
+  const change = async (method: string, path: string, body?: object, site = "same-origin") => {
+    const response = await worker.fetch(
+      new Request(`https://clanka.jfa.dev/admin/api/memory/${path}`, {
+        method,
+        body: body === undefined ? null : JSON.stringify(body),
+        headers: {
+          "Cf-Access-Jwt-Assertion": await valid(),
+          "Content-Type": "application/json",
+          "Sec-Fetch-Site": site,
+        },
+      }),
+      env,
+    );
+    const text = await response.text();
+    return { status: response.status, body: text === "" ? null : json(text) };
+  };
+
+  // Another site's page has the user's Access session too.
+  for (const site of ["cross-site", "same-site", "none"]) {
+    expect((await change("DELETE", "memories/1", undefined, site)).status).toBe(403);
+    expect((await change("POST", "apps", { name: "evil" }, site)).status).toBe(403);
+  }
+  expect(await change("POST", "apps", { name: "claude-ai" })).toEqual({
+    status: 200,
+    body: { token: "token of claude-ai" },
+  });
+  expect(await change("POST", "apps", { name: "claude-ai" })).toMatchObject({
+    status: 409,
+    body: { error: "claude-ai has a token already; revoke it first to make another" },
+  });
+  expect(await change("DELETE", "memories/2")).toEqual({ status: 204, body: null });
+  expect(await change("DELETE", "memories/2")).toMatchObject({
+    status: 409,
+    body: { error: "memory 2 not found" },
+  });
+  expect((await change("DELETE", "memories/first")).status).toBe(400);
+
+  const read = kept((await get("/admin/api/memory", await valid())).body);
+  expect(read.memories).toMatchObject([
+    { id: 1, text: "The boat", said: "el barco", app: "puck", supersededBy: null },
+  ]);
+  expect(read.apps).toEqual([{ name: "claude-ai", createdAt: NOW, lastReadAt: null }]);
+
+  expect((await change("DELETE", "apps/claude-ai")).status).toBe(204);
+  expect(store.apps()).toEqual([]);
+});
+
+test("without a memory, or with one that fails, the page is told which", async () => {
+  const { env, get } = console_();
+  expect(await get("/admin/api/memory", await valid())).toMatchObject({
+    status: 404,
+    body: { _tag: "NoMemory" },
+  });
+  env.MEMORY = { ...memory().owner, memories: () => Promise.reject(new Error("Dad's boat")) };
+  const failed = await get("/admin/api/memory", await valid());
+  expect(failed).toMatchObject({ status: 503, body: { _tag: "Unavailable" } });
+  expect(JSON.stringify(failed)).not.toContain("boat");
+  // And nobody gets to it without Access.
+  expect((await get("/admin/api/memory", null)).status).toBe(403);
 });

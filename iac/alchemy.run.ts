@@ -99,10 +99,13 @@ const ClankaMemory = (memory: NonNullable<typeof config.memory>) =>
     crons: ["41 3 * * *"],
   }).pipe(retain());
 
-// The telemetry console (admin/): a Foldkit page that reads the diagnostics
-// database and changes nothing in it. The router mounts it at /admin, which a
-// Cloudflare Access application guards; the Worker checks each request's Access
-// token against that application's audience too. Deployed only with one.
+const memory = config.memory && ClankaMemory(config.memory);
+
+// The console (admin/): Foldkit pages that read the diagnostics database, and
+// read and change the assistant's memory through its `Owner`. The router mounts
+// it at /admin, which a Cloudflare Access application guards; the Worker checks
+// each request's Access token against that application's audience too. Deployed
+// only with one.
 const ClankaAdmin = (access: NonNullable<typeof config.access>) =>
   Cloudflare.Website.Foldkit("ClankaAdmin", {
     name: `${config.name}-admin`,
@@ -121,6 +124,14 @@ const ClankaAdmin = (access: NonNullable<typeof config.access>) =>
       DB: Diagnostics,
       ACCESS_TEAM_DOMAIN: access.teamDomain,
       ACCESS_AUD: access.aud,
+      // oxlint-disable-next-line quality/no-conditional-empty-object-spread -- a deployment without the memory has no such binding.
+      ...(memory
+        ? {
+            MEMORY: Effect.map(memory, (worker) =>
+              Cloudflare.WorkerEntrypoint(worker, { entrypoint: "Owner" }),
+            ),
+          }
+        : {}),
     },
   });
 
@@ -135,7 +146,7 @@ const services = {
   INGEST: Ingest,
   DOCS: ClankaDocs,
   // oxlint-disable-next-line quality/no-conditional-empty-object-spread -- the deployed bindings; a rewrite cannot be checked without a plan against Cloudflare.
-  ...(config.memory ? { MEMORY: ClankaMemory(config.memory) } : {}),
+  ...(memory ? { MEMORY: memory } : {}),
   // oxlint-disable-next-line quality/no-conditional-empty-object-spread -- the deployed bindings; a rewrite cannot be checked without a plan against Cloudflare.
   ...(config.access ? { ADMIN: ClankaAdmin(config.access) } : {}),
 };

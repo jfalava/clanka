@@ -12,8 +12,8 @@ import { embedder, EMBEDDING } from "./embed";
 import { serve } from "./http";
 import type { Answer } from "./http";
 import { hear } from "./mcp";
-import { Copy, Store } from "./store";
-import type { App } from "./store";
+import { asked, Copy, Store } from "./store";
+import type { App, Asked, Memory as Remembered } from "./store";
 
 export interface Env {
   AI: Ai;
@@ -90,12 +90,26 @@ export class Memory extends DurableObject<Env> {
     return this.#store.apps();
   }
 
-  letIn(name: string, hash: string): void {
-    this.#store.letIn(name, hash);
+  letIn(name: string, hash: string): Asked<void> {
+    return asked(() => {
+      this.#store.letIn(name, hash);
+    });
   }
 
-  shutOut(name: string): void {
-    this.#store.shutOut(name);
+  shutOut(name: string): Asked<void> {
+    return asked(() => {
+      this.#store.shutOut(name);
+    });
+  }
+
+  memories(): Remembered[] {
+    return this.#store.memories();
+  }
+
+  delete(id: number): Asked<void> {
+    return asked(() => {
+      this.#store.delete(id);
+    });
   }
 
   notes(): string {
@@ -114,19 +128,27 @@ function memoryOf(env: Env) {
 }
 
 export class Owner extends WorkerEntrypoint<Env> {
-  apps() {
+  async apps(): Promise<App[]> {
     return memoryOf(this.env).apps();
   }
 
   /** Lets an app in and returns its token, which is kept nowhere. */
-  async letIn(name: string): Promise<string> {
+  async letIn(name: string): Promise<Asked<string>> {
     const token = `clanka_${hex(crypto.getRandomValues(new Uint8Array(32)))}`;
-    await memoryOf(this.env).letIn(name, await sha256(token));
-    return token;
+    const answer = await memoryOf(this.env).letIn(name, await sha256(token));
+    return "refused" in answer ? answer : { done: token };
   }
 
-  async shutOut(name: string): Promise<void> {
-    await memoryOf(this.env).shutOut(name);
+  async shutOut(name: string): Promise<Asked<void>> {
+    return memoryOf(this.env).shutOut(name);
+  }
+
+  async memories(): Promise<Remembered[]> {
+    return memoryOf(this.env).memories();
+  }
+
+  async delete(id: number): Promise<Asked<void>> {
+    return memoryOf(this.env).delete(id);
   }
 
   copy() {

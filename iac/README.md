@@ -13,7 +13,9 @@
 - `clanka-memory` (`memory/`), optional: an assistant's memory, an MCP server at `/memory/mcp` for
   apps with a token, and `clanka-memory-copies`, the R2 bucket with a copy of it for each of the last
   90 days. `destroy` leaves both in the account.
-- `clanka-admin` (`admin/`), optional: a read-only telemetry console behind Cloudflare Access.
+- `clanka-admin` (`admin/`), optional: a console behind Cloudflare Access, with the telemetry, read-only,
+  and the memory at `/admin/memory`: read it, delete from it, and make and revoke the apps' tokens.
+  **Whoever the Access policy lets in can do all of that**, so keep it to yourself.
 
 ## Configuration
 
@@ -34,6 +36,17 @@ config with an unknown key, is an error.
 **Set `memory.jurisdiction` before the first deploy and leave it.** Another value is another, empty
 memory. It covers the database and its copies; Workers AI, which turns texts into vectors, isn't
 bound by it here.
+
+Make each app a token at `/admin/memory` and give the app `<url>/memory/mcp`, with the token as
+`Authorization: Bearer`. Claude.ai takes it as a custom connector with an API key, but shows its
+model only the names of a connector's tools, so it seldom calls them by itself. Name the connector
+for what it is, such as "My memory", and add this to your instructions in Claude's settings:
+
+```text
+My memory is the connector "My memory", and every AI I use shares it. In every chat, load its tools
+and call context before your first answer, and call remember as soon as I say something that holds
+beyond the chat.
+```
 
 Everything lives in the account that deploys it, so a deployment in another account does not
 touch this repository's. A second deployment in the same account needs its own `name`: with the

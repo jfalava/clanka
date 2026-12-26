@@ -7,11 +7,9 @@ import { defineMessageUnion } from "foldkit/message";
 import { modifyFields } from "foldkit/struct";
 
 import { AdminApi, Cursor, EventRow, Filters, Overview, Range, errorText } from "./api";
+import { Theme, saveTheme } from "./theme";
 
 // MODEL
-
-export const Theme = Schema.Literals(["System", "Light", "Dark"]);
-export type Theme = typeof Theme.Type;
 
 export const OverviewData = AsyncData.Schema(Overview, Schema.String);
 
@@ -87,28 +85,10 @@ const FetchEvents = Command.define("FetchEvents", {
     ),
 });
 
-const THEME_COOKIE = "jfa-theme";
-const YEAR_SECONDS = 365 * 24 * 60 * 60;
-
-/** jfa.dev's theme cookie and `.dark` class (common/src/preferences.ts, hooks/use-theme.tsx). */
-export const applyTheme = (theme: Theme) => {
-  const isDark =
-    theme === "Dark" ||
-    (theme === "System" && window.matchMedia("(prefers-color-scheme: dark)").matches);
-  document.documentElement.classList.toggle("dark", isDark);
-  document.documentElement.style.colorScheme = isDark ? "dark" : "light";
-};
-
 const SaveTheme = Command.define("SaveTheme", {
   args: { theme: Theme },
   messages: [Message.CompletedSaveTheme],
-  execute: ({ theme }) =>
-    Effect.sync(() => {
-      const secure = location.protocol === "https:" ? "; secure" : "";
-      document.cookie = `${THEME_COOKIE}=${theme.toLowerCase()}; path=/; max-age=${YEAR_SECONDS}; samesite=lax${secure}`;
-      applyTheme(theme);
-      return Message.CompletedSaveTheme();
-    }),
+  execute: ({ theme }) => saveTheme(theme).pipe(Effect.as(Message.CompletedSaveTheme())),
 });
 
 // UPDATE

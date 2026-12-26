@@ -1,18 +1,25 @@
-// clanka-admin: the telemetry console at clanka.jfa.dev/admin. The router (iac/src/routes.ts) sends it
-// every /admin request over a service binding, which skips the platform's asset routing, so this
-// Worker serves the page's files from ASSETS itself and answers /admin/api with the reads in
-// src/api.ts, after checking the request came through Cloudflare Access.
+// clanka-admin: the console at clanka.jfa.dev/admin, with the telemetry and the assistant's memory.
+// The router (iac/src/routes.ts) sends it every /admin request over a service binding, which skips
+// the platform's asset routing, so this Worker serves the pages' files from ASSETS itself and
+// answers /admin/api with src/api.ts, after checking the request came through Cloudflare Access.
 import { Context, Effect, Layer, Schema } from "effect";
 import { HttpRouter, HttpServer } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 
-import { AdminApi, Forbidden, Unavailable } from "./api";
+import type { Owner } from "../../memory/src/index";
+import type { Asked } from "../../memory/src/store";
+import { AdminApi, Forbidden, NoMemory, Refused, Unavailable } from "./api";
 import { verifyAccess } from "./server/access";
 import * as Telemetry from "./server/telemetry";
+
+/** What the console asks of the memory's `Owner`. */
+export type MemoryOwner = Pick<Owner, "apps" | "delete" | "letIn" | "memories" | "shutOut">;
 
 export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
+  /** The assistant's memory, when the deployment has one. */
+  MEMORY?: MemoryOwner;
   /** The Access team's domain, `<team>.cloudflareaccess.com`. */
   ACCESS_TEAM_DOMAIN: string;
   /** The Access application's audience tag. Empty until the application exists. */
@@ -45,9 +52,51 @@ const TelemetryHandlers = HttpApiBuilder.group(AdminApi, "telemetry", (handlers)
     ),
 );
 
+/** Asks the memory, whose own errors go to the logs. */
+const memory = <A>(ask: (owner: MemoryOwner) => Promise<A>) =>
+  Effect.gen(function* () {
+    const { MEMORY: owner } = yield* Bindings;
+    if (owner === undefined) {
+      return yield* Effect.fail(
+        NoMemory.make({
+          error: "This deployment has no memory. Add `memory` to its deploy config.",
+        }),
+      );
+    }
+    return yield* Effect.tryPromise(() => ask(owner)).pipe(
+      Effect.tapError(({ cause }) => Effect.logError("The memory failed", cause)),
+      Effect.mapError(() => unavailable("The memory did not answer. Retry in a moment.")),
+    );
+  });
+
+/** What the memory did, or its refusal. */
+const change = <A>(ask: (owner: MemoryOwner) => Promise<Asked<A>>) =>
+  Effect.gen(function* () {
+    const asked = yield* memory(ask);
+    if ("refused" in asked) {
+      return yield* Effect.fail(Refused.make({ error: asked.refused }));
+    }
+    return asked.done;
+  });
+
+const MemoryHandlers = HttpApiBuilder.group(AdminApi, "memory", (handlers) =>
+  handlers
+    .handle("kept", () =>
+      memory(async (owner) => {
+        const [memories, apps] = await Promise.all([owner.memories(), owner.apps()]);
+        return { memories, apps };
+      }),
+    )
+    .handle("remove", ({ params: { id } }) => change((owner) => owner.delete(id)))
+    .handle("letIn", ({ payload: { name } }) =>
+      change((owner) => owner.letIn(name)).pipe(Effect.map((token) => ({ token }))),
+    )
+    .handle("shutOut", ({ params: { name } }) => change((owner) => owner.shutOut(name))),
+);
+
 const api = HttpRouter.toWebHandler(
   HttpApiBuilder.layer(AdminApi).pipe(
-    Layer.provide(TelemetryHandlers),
+    Layer.provide([TelemetryHandlers, MemoryHandlers]),
     Layer.provide(HttpServer.layerServices),
   ),
   { disableLogger: true },
@@ -80,7 +129,14 @@ const refusal = (request: Request, env: Env) =>
 
 const answer = async (request: Request, env: Env): Promise<Response> => {
   if (request.method !== "GET" && request.method !== "HEAD") {
-    return json(405, MethodNotAllowed.make({ error: "The console only reads." }));
+    if (!new URL(request.url).pathname.startsWith("/admin/api/memory/")) {
+      return json(405, MethodNotAllowed.make({ error: "The telemetry is only read." }));
+    }
+    // Access lets in whatever the user's browser sends, also from another site's page. Browsers
+    // set this header themselves, so a page can't fake it.
+    if (request.headers.get("Sec-Fetch-Site") !== "same-origin") {
+      return json(403, Forbidden.make({ error: "Only the console's own page may change this." }));
+    }
   }
   const refused = await Effect.runPromise(refusal(request, env));
   if (refused) {

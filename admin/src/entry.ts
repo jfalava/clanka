@@ -1,29 +1,46 @@
 import "./styles.css";
-import { Effect, Match } from "effect";
+import { Effect } from "effect";
 import { Runtime } from "foldkit";
 
-import { Message, Model, Theme, applyTheme, init, update } from "./main";
-import { view } from "./view";
+import * as Telemetry from "./main";
+import * as Memory from "./memory";
+import { view as memoryView } from "./memory-view";
+import { Theme, applyTheme, savedTheme } from "./theme";
+import { view as telemetryView } from "./view";
 
-/** The theme jfa.dev apps keep in the `jfa-theme` cookie; index.html painted it already. */
-const saved = /(?:^|;\s*)jfa-theme=(light|dark|system)/.exec(document.cookie)?.[1] ?? "system";
-const theme = Match.value(saved).pipe(
-  Match.withReturnType<Theme>(),
-  Match.when("light", () => "Light"),
-  Match.when("dark", () => "Dark"),
-  Match.orElse(() => "System"),
-);
+const theme = savedTheme();
 applyTheme(theme);
 
-Runtime.run(
-  Runtime.makeApplication({
-    Model,
-    Flags: Theme,
-    init,
-    update,
-    view,
-    container: document.getElementById("root"),
-    devTools: { Message },
-  }),
-  { flags: Effect.succeed(theme) },
-);
+const container = document.getElementById("root");
+const flags = { flags: Effect.succeed(theme) };
+
+// Two applications, one for each page; the links between them load the page again.
+if (/^\/admin\/memory\/?$/.test(location.pathname)) {
+  const { Model, Message, init, update } = Memory;
+  Runtime.run(
+    Runtime.makeApplication({
+      Model,
+      Flags: Theme,
+      init,
+      update,
+      view: memoryView,
+      container,
+      devTools: { Message },
+    }),
+    flags,
+  );
+} else {
+  const { Model, Message, init, update } = Telemetry;
+  Runtime.run(
+    Runtime.makeApplication({
+      Model,
+      Flags: Theme,
+      init,
+      update,
+      view: telemetryView,
+      container,
+      devTools: { Message },
+    }),
+    flags,
+  );
+}
