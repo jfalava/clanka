@@ -154,6 +154,8 @@ pub fn on_this_machine(soul: clanka.core.soul.Soul) -> clanka.wire.Lint needs { 
 /// person, and as JSON for a script or a model rewriting the persona.
 pub fn lint(soul: clanka.core.soul.Soul) -> clanka.wire.Lint {
     let warnings = ["still to fill in: \"$line\"" for line in todos(soul.body)]
+    // The rest is about a voice, and an assistant's notes have none.
+    if soul.traits.assistant { return clanka.wire.Lint { valid: true, core_values: 0, chat_tokens: clanka.core.tokens(soul.body), memory_tokens: 0, warnings, notes: [] } }
     if soul.core_values.is_empty() { warnings.push("no core values: nothing is defended against the user") }
     for value in soul.core_values {
         if clanka.core.text.words(value).len() < 3 { warnings.push("core value \"$value\" may be too vague to defend") }

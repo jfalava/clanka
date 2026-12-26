@@ -43,7 +43,8 @@ pub struct FactIssue { pub memory: i64, pub fact: Option<(str, str)> }
 pub fn Companion.check_facts(c: Companion) -> Vec<FactIssue> needs { std.sys.Fs } fails { Error } {
     let out: Vec<FactIssue> = []
     for m in c.memories()? {
-        if m.superseded_by is .Some(_) || m.facts == "{}" { continue }
+        // What an inquiry found is no one's words.
+        if m.superseded_by is .Some(_) || m.facts == "{}" || m.kind == .Inquiry { continue }
         if m.turns.is_empty() {
             out.push(FactIssue { memory: m.id, fact: .None })
             continue
@@ -141,6 +142,8 @@ fn Companion.undo(c: Companion, to: i64, seen: i64, keep: bool, rewind: Option<V
         let _ = run(c.db, "UPDATE memories SET interpretation = ?, level = ?, updated_at = ? WHERE id = ?", [clanka.db.text(one.was), clanka.db.text(one.level), .Int(now), .Int(one.id)])?
         if embedding is .Some(v) { set_vector(c.db, one.id, v)? }
     }
+    for r in rows(c.db, "SELECT id FROM memories WHERE forgotten_at >= ?", [.Int(to)])? { done.restored.push(int(r, 0)?) }
+    let _ = run(c.db, "UPDATE memories SET status = 'active', forgotten_at = NULL, updated_at = ? WHERE forgotten_at >= ?", [.Int(now), .Int(to)])?
     done.reopened = reopen(c.db, to, now)?
     for table in ["mood_states", "turn_notes", "soul_section_versions", "pushbacks"] {
         done.state_rows += run(c.db, "DELETE FROM $table WHERE created_at >= ?", [.Int(to)])?
@@ -268,6 +271,7 @@ const REREAD_AT_ONCE: u64 = 20
 /// turns has nothing to re-read. `told` hears how many were gone through, of
 /// how many, before the first request and after each.
 pub fn Companion.reinterpret(c: Companion, ids: Vec<i64>, told: (u64, u64) -> ()) -> Reflection needs { Llm, Embedder, Now, std.sys.Fs } fails { Error } {
+    c.soul.ensure_companion()?
     ensure_doctor(c.db)?
     if (meta(c.db, "persona_hash")? ?? "") != c.soul.hash { fail Error.PersonaUnresolved }
     let listed: Vec<str> = []

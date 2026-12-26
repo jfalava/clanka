@@ -39,6 +39,10 @@ pub struct Soul {
 pub struct Traits {
     pub id: str
     pub name: str
+    /// `kind = "assistant"`: a memory every app the user talks to shares. It
+    /// has no persona, so none of the traits below; its body is the user's own
+    /// notes to those apps.
+    pub assistant: bool
     pub contrariness: f64
     pub persistence: f64
     pub time_sense: bool
@@ -81,7 +85,9 @@ pub fn parse(text: str) -> Soul fails { clanka.core.Error } {
     }
     Soul {
         cast: cast(body, traits.name)
-        hash: sha256(clanka.core.text.trim(body))
+        // An assistant's notes are no persona: its memories stay what they are
+        // whatever it says there.
+        hash: sha256(if traits.assistant { ASSISTANT } else { clanka.core.text.trim(body) })
         legacy_hash: sha256(text)
         traits
         body
@@ -96,6 +102,9 @@ pub fn Soul.persona(s: Soul) -> str { "${s.talking()}\n\n$MEMORY_HINT" }
 /// The persona for a model that has to save each turn itself, as over MCP:
 /// told there is nothing to save, it might not.
 pub fn Soul.talking(s: Soul) -> str { "${clanka.core.text.trim(s.body)}\n\n$TALK_HINT" }
+
+/// Refuses an assistant, for whatever only a companion can do.
+pub fn Soul.ensure_companion(s: Soul) fails { clanka.core.Error } { if s.traits.assistant { fail clanka.core.Error.NoCompanion(s.traits.name.clone()) } }
 
 /// Whether a message is the doctor token, compared in constant time so a near
 /// miss tells nothing.
@@ -113,7 +122,10 @@ pub fn sha256(text: str) -> str {
     std.enc.hex_32(std.crypto.sha256(raw.view_of()))
 }
 
-const FIELDS: [str; 13] = ["id", "name", "contrariness", "persistence", "time_sense", "recall_window", "drift", "tired_at", "sleep_at", "pushback_window", "doctor_token", "lore", "dreams"]
+/// What `kind` says of an assistant's soul.md. Without it, or with
+/// `companion`, it is a companion's.
+const ASSISTANT: str = "assistant"
+const FIELDS: [str; 14] = ["id", "name", "kind", "contrariness", "persistence", "time_sense", "recall_window", "drift", "tired_at", "sleep_at", "pushback_window", "doctor_token", "lore", "dreams"]
 
 priv fn text_of(front: toml.Value, name: str) -> str fails { clanka.core.Error } {
     match front.get(name) {
@@ -149,11 +161,17 @@ priv fn traits_of(text: str) -> Traits fails { clanka.core.Error } {
     let front = try { toml.parse(text)? } catch {
         toml.Error { line, msg, .. } => fail bad("frontmatter: line ${line + 1}: $msg")
     }
+    let assistant = match if front.get("kind") is .None { "companion" } else { text_of(front, "kind")? } {
+        "companion" => false
+        "assistant" => true
+        other => fail bad("frontmatter: kind is \"$other\"; it is companion or assistant")
+    }
     if front is .Table { entries } {
         for entry in entries {
             let known = false
             for field in FIELDS { if field == entry.key { known = true } }
             if !known { fail bad("frontmatter: unknown field `${entry.key}`") }
+            if assistant && entry.key != "id" && entry.key != "name" && entry.key != "kind" { fail bad("frontmatter: an assistant has only an id, a name and a kind, no `${entry.key}`") }
         }
     }
     let written = text_of(front, "id")?
@@ -163,6 +181,9 @@ priv fn traits_of(text: str) -> Traits fails { clanka.core.Error } {
     if id.version() != 7 { fail bad("id $id must be a UUIDv7") }
     let name = text_of(front, "name")?
     if clanka.core.text.is_blank(name) { fail bad("name is empty") }
+    if assistant {
+        return Traits { id: "$id", name, assistant, contrariness: 0.0, persistence: 0.0, time_sense: true, recall_window: 1, drift: 0.0, tired_at: 1.0, sleep_at: 1.0, pushback_window: 1, doctor_token: "", lore: [], shared_dreams: false }
+    }
     let time_sense = match front.get("time_sense") {
         .None => fail bad("frontmatter: missing field `time_sense`")
         .Some(.Bool { v }) => v
@@ -171,6 +192,7 @@ priv fn traits_of(text: str) -> Traits fails { clanka.core.Error } {
     let traits = Traits {
         id: "$id"
         name
+        assistant
         contrariness: share(front, "contrariness")?
         persistence: share(front, "persistence")?
         time_sense

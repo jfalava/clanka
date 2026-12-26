@@ -45,6 +45,8 @@ pub struct Memory {
     pub valence: Option<f64>
     pub dreamt: bool
     pub about: Option<str>
+    /// When the user had an assistant forget it: hidden, not gone.
+    pub forgotten_at: Option<i64> = Option.None
     pub recall_count: i64
     pub last_recalled_session: Option<i64>
     pub turns: Vec<i64>
@@ -230,12 +232,14 @@ pub fn Companion.record_said(c: Companion, session: i64, said: Vec<(clanka.core.
         if dream is .None { fail invalid("session $session is no dream; echoes happen only in dreams") }
     }
     let id: i64 = 0
-    for (speaker, content) in said {
-        let peer: Option<str> = if speaker is .Peer(who) { .Some(who.clone()) } else { .None }
-        id = insert(c.db, "INSERT INTO turns (session_id, role, peer, in_group, chat, content, created_at, echo) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [.Int(session), clanka.db.text(speaker.text()), clanka.db.text_or_null(peer), .Int(if place.grouped { 1 } else { 0 }), clanka.db.text_or_null(place.chat), clanka.db.text(content), .Int(now), .Int(if echo { 1 } else { 0 })])?
-    }
+    for (speaker, content) in said { id = add_turn(c.db, session, speaker, content, place, echo, now)? }
     commit(c.db)?
     id
+}
+
+priv fn add_turn(db: clanka.db.Db, session: i64, speaker: clanka.core.words.Speaker, content: str, place: Place, echo: bool, now: i64) -> i64 needs { std.sys.Fs } fails { Error } {
+    let peer: Option<str> = if speaker is .Peer(who) { .Some(who.clone()) } else { .None }
+    insert(db, "INSERT INTO turns (session_id, role, peer, in_group, chat, content, created_at, echo) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [.Int(session), clanka.db.text(speaker.text()), clanka.db.text_or_null(peer), .Int(if place.grouped { 1 } else { 0 }), clanka.db.text_or_null(place.chat), clanka.db.text(content), .Int(now), .Int(if echo { 1 } else { 0 })])?
 }
 
 priv fn within(x: f64, lo: f64, hi: f64) -> bool { x >= lo && x <= hi }
@@ -280,21 +284,63 @@ pub fn Companion.supersede(c: Companion, actor: clanka.core.words.Actor, old: i6
     defer c.db.settle()
     ensure_writable(c.db, c.soul.hash, actor)?
     ensure_embedder(c.db)?
+    let new = replace(c, actor, old, d, embedding, now)?
+    commit(c.db)?
+    new
+}
+
+/// `supersede`'s work, inside a transaction.
+priv fn replace(c: Companion, actor: clanka.core.words.Actor, old: i64, d: Draft, embedding: clanka.db.Value, now: i64) -> i64 needs { std.sys.Fs } fails { Error } {
     let .Some(was) = row(c.db, "SELECT type, status, level FROM memories WHERE id = ?", [.Int(old)])? else { fail Error.NotFound(old) }
-    if text(was, 1)? == "superseded" { fail invalid("memory $old is already superseded") }
+    if text(was, 1)? != "active" { fail invalid("memory $old is already ${text(was, 1)?}") }
     if text(was, 2)? == "seared" { fail Error.Seared(old) }
     let kind = text(was, 0)?
     if kind != d.kind.text() { fail invalid("memory $old is a $kind, not a ${d.kind.text()}") }
     let new = add(c, actor, d, embedding, now, .Some(old))?
     let _ = run(c.db, "UPDATE memories SET status = 'superseded', superseded_by = ?, updated_at = ? WHERE id = ?", [.Int(new), .Int(now), .Int(old)])?
     log(c.db, actor.text(), "supersede", "memory", .Some(old), "{\"by\":$new}", now)?
-    commit(c.db)?
     new
+}
+
+/// What an app has an assistant keep, new or in place of `replaces`, with the
+/// user's words it comes from: both, or neither when one is refused.
+pub fn Companion.keep(c: Companion, app: str, said: str, d: Draft, replaces: Option<i64>) -> i64 needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    if clanka.core.text.is_blank(said) { fail invalid("it needs the user's words it comes from") }
+    let session = c.open_session()?
+    let embedding = vector(c.db, d.interpretation)?
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    ensure_writable(c.db, c.soul.hash, .Writer)?
+    ensure_embedder(c.db)?
+    ensure_open(c.db, session)?
+    let cited = Draft { turns: [add_turn(c.db, session, .User, said, Place { chat: .Some(app.clone()) }, false, now)?], ..d.clone() }
+    validate(cited)?
+    let id = if replaces is .Some(old) { replace(c, .Writer, old, cited, embedding, now)? } else { add(c, .Writer, cited, embedding, now, .None)? }
+    commit(c.db)?
+    id
+}
+
+/// Hides a memory of an assistant's, or with `back` shows it again.
+pub fn Companion.forget(c: Companion, id: i64, back: bool) -> Memory needs { Now, std.sys.Fs } fails { Error } {
+    let now = Now.ms()
+    begin(c.db)?
+    defer c.db.settle()
+    ensure_writable(c.db, c.soul.hash, .Writer)?
+    let m = c.memory(id)?
+    if m.superseded_by is .Some(by) { fail invalid("memory $id was replaced by $by") }
+    if (m.forgotten_at is .Some(_)) != back { fail invalid(if back { "memory $id is not forgotten" } else { "memory $id is already forgotten" }) }
+    let at: Option<i64> = if back { .None } else { .Some(now) }
+    let _ = run(c.db, "UPDATE memories SET status = ?, forgotten_at = ?, updated_at = ? WHERE id = ?", [clanka.db.text(if back { "active" } else { "forgotten" }), clanka.db.int_or_null(at), .Int(now), .Int(id)])?
+    log(c.db, "writer", if back { "remember_again" } else { "forget" }, "memory", .Some(id), "{}", now)?
+    commit(c.db)?
+    m
 }
 
 /// `replaces` is left out of the copy check: what replaces it is meant to be
 /// like it.
 priv fn add(c: Companion, actor: clanka.core.words.Actor, d: Draft, embedding: clanka.db.Value, now: i64, replaces: Option<i64>) -> i64 needs { std.sys.Fs } fails { Error } {
+    if !d.kind.fits(c.soul.traits.assistant) { fail invalid("${if c.soul.traits.assistant { "an assistant" } else { "a companion" }} keeps no ${d.kind.text()}") }
     let turns: Vec<i64> = []
     for t in d.turns { if !turns.contains(t) { turns.push(t) } }
     // One written late, days after the exchange, still happened when its last
@@ -468,7 +514,7 @@ pub fn speaker_of(r: clanka.db.Row) -> clanka.core.words.Speaker fails { Error }
 /// Whose own words count as evidence for a memory about `about`.
 pub fn speaker_about(about: Option<str>) -> clanka.core.words.Speaker { if about is .Some(who) { .Peer(who.clone()) } else { .User } }
 
-const COLUMNS: str = "id, type, level, facts, interpretation, superseded_by, occurred_at, persona_hash, strength, urgency, resolved_at, valence, dreamt, recall_count, last_recalled_session, created_at, updated_at, about"
+const COLUMNS: str = "id, type, level, facts, interpretation, superseded_by, occurred_at, persona_hash, strength, urgency, resolved_at, valence, dreamt, recall_count, last_recalled_session, created_at, updated_at, about, forgotten_at"
 
 priv fn read(r: clanka.db.Row) -> Memory fails { Error } {
     let kind = text(r, 1)?
@@ -488,6 +534,7 @@ priv fn read(r: clanka.db.Row) -> Memory fails { Error } {
         valence: opt_real(r, 11)?
         dreamt: int(r, 12)? != 0
         about: opt_text(r, 17)?
+        forgotten_at: opt_int(r, 18)?
         recall_count: int(r, 13)?
         last_recalled_session: opt_int(r, 14)?
         turns: []

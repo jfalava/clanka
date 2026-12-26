@@ -473,6 +473,7 @@ pub fn watched_or<T: std.Clone>(work: () -> Result<T, clanka.core.Error>, stoppe
 pub fn run(mut t: clanka.term.Term, soul: str, budget: Option<u64>, session_tokens: Option<u64>) -> bool needs { clanka.term.Machine, clanka.Memory, Online, std.tasks.Tasks } fails { clanka.Failed } {
     let config = try { clanka.config.load()? } catch { e => fail clanka.failed(e.message) }
     let who = clanka.done(try clanka.core.soul.load(soul))?
+    clanka.done(try who.ensure_companion())?
     let client = model_of(config, who)?
     let place = clanka.place(config, soul, who.traits.name, budget, session_tokens)?
     place.log.by = "chat"

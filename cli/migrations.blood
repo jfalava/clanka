@@ -3,7 +3,7 @@ namespace clanka.migrations
 // The schema, one step per version. A shipped step never changes: a schema
 // change is a new one at the end of ALL.
 
-pub const ALL: [str; 3] = [INIT, ROOMS, CHATS]
+pub const ALL: [str; 4] = [INIT, ROOMS, CHATS, ASSISTANT]
 
 const INIT: str = """
     -- One database per companion. Rules that must hold for every process that
@@ -435,4 +435,99 @@ const CHATS: str = """
     INSERT INTO lore_open (session_id, entry, read_at)
     SELECT session_id, entry, read_at FROM lore_aside ORDER BY rowid;
     DROP TABLE lore_aside;
+    """
+
+// What an assistant keeps, and a memory that is hidden but not gone. The table
+// goes aside and back as in ROOMS, for its CHECKs. Its search index stays: it
+// goes by the memories' IDs, which don't change, so the triggers that feed it
+// come after the rows.
+const ASSISTANT: str = """
+    CREATE TABLE memories_aside (
+      id INTEGER PRIMARY KEY, type TEXT, level TEXT, facts TEXT, interpretation TEXT, status TEXT, superseded_by INTEGER,
+      occurred_at INTEGER, persona_hash TEXT, strength REAL, urgency TEXT, resolved_at INTEGER, recall_count INTEGER,
+      last_recalled_session INTEGER, created_at INTEGER, updated_at INTEGER, valence REAL, dreamt INTEGER, about TEXT
+    ) STRICT;
+    INSERT INTO memories_aside (id, type, level, facts, interpretation, status, superseded_by, occurred_at, persona_hash, strength, urgency, resolved_at, recall_count, last_recalled_session, created_at, updated_at, valence, dreamt, about)
+    SELECT id, type, level, facts, interpretation, status, superseded_by, occurred_at, persona_hash, strength, urgency, resolved_at, recall_count, last_recalled_session, created_at, updated_at, valence, dreamt, about FROM memories;
+    DROP TABLE memories;
+
+    -- The companion's interpretation of the transcript.
+    CREATE TABLE memories (
+      id INTEGER PRIMARY KEY,
+      type TEXT NOT NULL CHECK (type IN (
+        'user_fact', 'preference', 'episode', 'relationship',
+        'promise', 'opinion', 'open_thread', 'persona_note',
+        -- An assistant's.
+        'instruction', 'decision', 'inquiry')),
+      level TEXT NOT NULL CHECK (level IN ('faint', 'normal', 'vivid', 'seared')),
+      -- JSON object of checkable facts (names, dates, places). Immutable.
+      facts TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(facts) AND json_type(facts) = 'object'),
+      interpretation TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'superseded', 'forgotten')),
+      superseded_by INTEGER REFERENCES memories(id),
+      occurred_at INTEGER,
+      persona_hash TEXT NOT NULL,
+      -- Opinions: how strongly the companion holds the stance (0–1).
+      strength REAL CHECK (strength IS NULL OR strength BETWEEN 0 AND 1),
+      -- Open threads.
+      urgency TEXT CHECK (urgency IN ('simmering', 'hot')),
+      resolved_at INTEGER,
+      recall_count INTEGER NOT NULL DEFAULT 0,
+      last_recalled_session INTEGER REFERENCES sessions(id),
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      -- How the memory feels to the companion, −1 to 1. Drives mood-congruent
+      -- recall: a sad mood surfaces sad memories first. NULL means neutral or
+      -- unknown.
+      valence REAL CHECK (valence IS NULL OR valence BETWEEN -1 AND 1),
+      -- Made in a dream: a fragment (faint, no facts, recalled only in later
+      -- dreams) or the one thing an echo seared in, recalled awake as learned in a
+      -- dream.
+      dreamt INTEGER NOT NULL DEFAULT 0
+        CHECK (dreamt IN (0, 1) AND (dreamt = 0 OR level = 'seared' OR (level = 'faint' AND facts = '{}'))),
+      -- The peer a memory is about, by handle. NULL for any other.
+      about TEXT CHECK (about LIKE '@_%'),
+      -- When the user had an assistant forget it. It is hidden, not gone.
+      forgotten_at INTEGER,
+      CHECK ((type = 'opinion') = (strength IS NOT NULL)),
+      CHECK ((type = 'open_thread') = (urgency IS NOT NULL)),
+      CHECK ((status = 'superseded') = (superseded_by IS NOT NULL)),
+      CHECK ((status = 'forgotten') = (forgotten_at IS NOT NULL))
+    ) STRICT;
+
+    INSERT INTO memories (id, type, level, facts, interpretation, status, superseded_by, occurred_at, persona_hash, strength, urgency, resolved_at, recall_count, last_recalled_session, created_at, updated_at, valence, dreamt, about)
+    SELECT id, type, level, facts, interpretation, status, superseded_by, occurred_at, persona_hash, strength, urgency, resolved_at, recall_count, last_recalled_session, created_at, updated_at, valence, dreamt, about FROM memories_aside;
+    DROP TABLE memories_aside;
+
+    CREATE INDEX memories_active ON memories(status, type);
+
+    CREATE TRIGGER memories_facts_immutable BEFORE UPDATE OF facts ON memories
+    WHEN NEW.facts IS NOT OLD.facts
+    BEGIN
+      SELECT RAISE(ABORT, 'facts are immutable; supersede the memory instead');
+    END;
+
+    CREATE TRIGGER memories_seared_frozen BEFORE UPDATE OF interpretation, level ON memories
+    WHEN OLD.level = 'seared'
+      AND (NEW.interpretation IS NOT OLD.interpretation OR NEW.level IS NOT OLD.level)
+    BEGIN
+      SELECT RAISE(ABORT, 'seared memories never change');
+    END;
+
+    CREATE TRIGGER memories_fts_ai AFTER INSERT ON memories BEGIN
+      INSERT INTO memories_fts(rowid, interpretation, facts)
+      VALUES (NEW.id, NEW.interpretation, NEW.facts);
+    END;
+
+    CREATE TRIGGER memories_fts_ad AFTER DELETE ON memories BEGIN
+      INSERT INTO memories_fts(memories_fts, rowid, interpretation, facts)
+      VALUES ('delete', OLD.id, OLD.interpretation, OLD.facts);
+    END;
+
+    CREATE TRIGGER memories_fts_au AFTER UPDATE OF interpretation, facts ON memories BEGIN
+      INSERT INTO memories_fts(memories_fts, rowid, interpretation, facts)
+      VALUES ('delete', OLD.id, OLD.interpretation, OLD.facts);
+      INSERT INTO memories_fts(rowid, interpretation, facts)
+      VALUES (NEW.id, NEW.interpretation, NEW.facts);
+    END;
     """

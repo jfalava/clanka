@@ -11,7 +11,7 @@ priv fn refusal(text: str) -> str { try { let _ = parse(text)?; "" } catch { e =
 
 test "every section is optional and what one leaves out keeps its default" {
     let empty = parse("")?
-    assert empty.embedding == .English && empty.duplicate_similarity == 0.92 && empty.ranking.min_relevance == 0.25
+    assert empty.embedding == .English && empty.duplicate_similarity == 0.92 && empty.ranking.min_relevance == 0.25 && empty.sought_relevance == 0.1
     assert empty.session_tokens == clanka.core.SESSION_TOKENS && empty.memory_tokens == clanka.core.MEMORY_TOKENS
     assert empty.model_for(NAMED) is .None
 
@@ -24,10 +24,10 @@ test "every section is optional and what one leaves out keeps its default" {
 
 test "thresholds left out are the embedding model's own" {
     let nomic = parse("[embedding]\nmodel = \"nomic\"\n")?
-    assert nomic.ranking.min_relevance == 0.6 && nomic.duplicate_similarity == 0.87
+    assert nomic.ranking.min_relevance == 0.6 && nomic.sought_relevance == 0.45 && nomic.duplicate_similarity == 0.87
     // One the file sets is kept, even to the English model's.
     let set = parse("[embedding]\nmodel = \"nomic\"\nduplicate_similarity = 0.92\n[recall]\nmin_relevance = 0.25\n")?
-    assert set.ranking.min_relevance == 0.25 && set.duplicate_similarity == 0.92
+    assert set.ranking.min_relevance == 0.25 && set.sought_relevance == 0.25 && set.duplicate_similarity == 0.92
 }
 
 test "a companion sets its own model and effort over the shared one" {

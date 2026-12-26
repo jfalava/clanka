@@ -1,0 +1,82 @@
+namespace clanka.access
+
+// `clanka access`: which apps may use an assistant over HTTP. Each has a token
+// of its own, so one can be shut out without the others. Only the tokens' hashes
+// are kept, in a file beside the souls and not in the database: a snapshot
+// restored later must not let an app back in.
+
+@derive(std.Json)
+pub struct App {
+    /// Also what its reads and what it kept are noted under.
+    pub name: str
+    /// SHA-256 of its token.
+    pub hash: str
+    pub created_at: i64
+}
+
+/// Longest name of an app.
+const NAME_MOST: u64 = 40
+
+priv fn file(id: str) -> str needs { std.sys.Env } { std.path.join(std.path.join(clanka.config.dir(), "access"), "$id.json") }
+
+/// The apps let in to the assistant `id`. A file that can't be read lets none in.
+pub fn apps(id: str) -> Vec<App> needs { std.sys.Env, std.sys.Fs } fails { clanka.Failed } {
+    let path = file(id)
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound { return [] } else { fail clanka.failed("reading $path: ${kind.message()}") }
+        std.Malformed { .. } => fail clanka.failed("reading $path: it is not valid UTF-8")
+    }
+    try { std.json.decode<Vec<App>>(text)? } catch { bad => fail clanka.failed("reading $path: ${bad.format()}") }
+}
+
+/// The app that `token` lets in to the assistant `id`. The tokens are random
+/// and only hashes are compared, so how long it takes tells nothing.
+pub fn whose(id: str, token: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } fails { clanka.Failed } {
+    let hash = clanka.core.soul.sha256(token)
+    for app in apps(id)? { if app.hash == hash { return .Some(app.name.clone()) } }
+    .None
+}
+
+/// A name as `clanka access` takes it: lowercase letters, digits and hyphens.
+fn valid(name: str) -> bool { !name.is_empty() && name.len() <= NAME_MOST && std.bytes.of_str(name).all({ b => b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '-' }) }
+
+fn save(id: str, all: Vec<App>) needs { std.sys.Env, std.sys.Fs } fails { clanka.Failed } {
+    let dir = std.path.join(clanka.config.dir(), "access")
+    try { std.sys.Fs.make_dir_all(dir)? } catch { e => fail clanka.failed("making $dir: ${e.kind.message()}") }
+    clanka.diagnostics.keep(file(id), "${clanka.pretty(std.json.encode(all))}\n")?
+}
+
+priv fn assistant(soul: str) -> clanka.core.soul.Traits needs { std.sys.Fs } fails { clanka.Failed } {
+    let traits = clanka.done(try clanka.core.soul.load(soul))?.traits
+    if !traits.assistant { fail clanka.failed("${traits.name} is a companion; only an assistant is served to apps over HTTP") }
+    traits
+}
+
+pub fn add(mut t: clanka.term.Term, soul: str, app: str) needs { clanka.term.Machine, clanka.core.Now, std.sys.Random } fails { clanka.Failed } {
+    let who = assistant(soul)?
+    if !valid(app) { fail clanka.failed("${clanka.quoted(app)} can't be an app's name: use lowercase letters, digits and hyphens, $NAME_MOST at most") }
+    let all = apps(who.id)?
+    if all.any({ a => a.name == app }) { fail clanka.failed("$app has a token already; `clanka access revoke` it first to make another") }
+    let token = "clanka_${clanka.diagnostics.random(32)?}"
+    all.push(App { name: app.clone(), hash: clanka.core.soul.sha256(token), created_at: clanka.core.Now.ms() })
+    save(who.id, all)?
+    t.success("Let $app in to ${who.name}. Its token, which is not shown again:")
+    // Alone on the last line of stdout, for a script to take.
+    t.print(token)
+}
+
+pub fn list(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine } fails { clanka.Failed } {
+    let who = assistant(soul)?
+    let all = apps(who.id)?
+    if all.is_empty() { t.print("No app is let in to ${who.name}. `clanka access add` lets one in.") }
+    for a in all { t.print("${a.name}  since ${clanka.when.date(a.created_at)}") }
+}
+
+pub fn revoke(mut t: clanka.term.Term, soul: str, app: str) needs { clanka.term.Machine } fails { clanka.Failed } {
+    let who = assistant(soul)?
+    let all = apps(who.id)?
+    let left = all.filter({ a => a.name != app })
+    if left.len() == all.len() { fail clanka.failed("no app called ${clanka.quoted(app)} is let in to ${who.name}") }
+    save(who.id, left)?
+    t.success("Shut $app out of ${who.name}: its token no longer works.")
+}

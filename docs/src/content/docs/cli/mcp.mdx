@@ -1,10 +1,11 @@
 ---
 title: mcp
-description: Serve a companion to an MCP host over stdio.
+description: Serve a companion to an MCP host, or an assistant to your apps.
 ---
 
 ```sh
 clanka mcp [--budget <tokens>] [--session-tokens <tokens>] <soul>
+clanka mcp [--budget <tokens>] [--http <port>] <assistant>
 ```
 
 Serves one companion to an MCP host over stdio, for trying it out. The host
@@ -33,7 +34,30 @@ stdout carries the MCP protocol; notes go to stderr.
 clanka mcp ~/.config/clanka/souls/<id>.md
 ```
 
+## An assistant
+
+For an [assistant](/assistant/), the tools are `context`, `recall`, `remember`
+and `forget`. The app's own model writes what is kept, so `[model]` isn't used.
+Several apps can have it open at once, and the database is opened for each
+call alone.
+
+An app on another machine can start it over SSH:
+
+```sh
+ssh box clanka mcp /home/you/.config/clanka/souls/<id>.md
+```
+
 ## Flags
+
+### `--http <port>`
+
+Assistants only. Serves at `http://127.0.0.1:<port>/mcp` instead of stdio, to
+the apps [`clanka access`](/cli/access/) lets in. It listens on this machine
+alone; put a proxy with TLS in front of it. Ctrl-C stops it.
+
+```sh
+clanka mcp --http 8765 ~/.config/clanka/souls/<id>.md
+```
 
 ### `--budget <tokens>`
 

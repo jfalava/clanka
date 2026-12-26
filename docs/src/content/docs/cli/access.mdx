@@ -1,0 +1,46 @@
+---
+title: access
+description: Choose which apps may use an assistant over HTTP.
+---
+
+```sh
+clanka access add <soul> <app>
+clanka access list <soul>
+clanka access revoke <soul> <app>
+```
+
+[`clanka mcp --http`](/cli/mcp/#--http-port) answers only a request that
+carries an app's token, as `Authorization: Bearer <token>`. Each app has its
+own, so you can shut one out without touching the others, and each memory of an
+[assistant](/assistant/) says which app it came through. Over stdio there are
+no tokens.
+
+Only the tokens' SHA-256 hashes are kept, in
+`~/.config/clanka/access/<id>.json`. A change counts from the next request on,
+with nothing to restart.
+
+## `add`
+
+Lets an app in, and prints its token once. The token is the last line of
+standard output, alone. When it is lost, revoke the app and add it again. A name
+is lowercase letters, digits and hyphens, 40 at most.
+
+```sh
+clanka access add ~/.config/clanka/souls/<id>.md claude-ai
+```
+
+## `list`
+
+Lists the apps let in, and since when.
+
+```sh
+clanka access list ~/.config/clanka/souls/<id>.md
+```
+
+## `revoke`
+
+Shuts an app out: its token no longer works. What came through it is kept.
+
+```sh
+clanka access revoke ~/.config/clanka/souls/<id>.md claude-ai
+```

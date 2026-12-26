@@ -45,6 +45,7 @@ const nimbusConfig = defineNimbusConfig({
         label: "Plugins",
         items: ["plugins/hermes", "plugins/mcp"],
       },
+      "assistant",
       "configuration",
       {
         label: "App",
@@ -69,6 +70,7 @@ const nimbusConfig = defineNimbusConfig({
           "cli/soul",
           "cli/chat",
           "cli/mcp",
+          "cli/access",
           "cli/hermes",
           "cli/memories",
           "cli/lore",

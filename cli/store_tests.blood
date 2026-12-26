@@ -221,6 +221,14 @@ test "the transcript of an earlier version is kept, with all that cites it, and 
             assert db.rows("PRAGMA foreign_key_check", [])?.is_empty() && db.row("PRAGMA integrity_check", [])? is .Some(r) && r.text(0)? == "ok"
             db.exec("INSERT INTO turns (session_id, role, peer, in_group, content, created_at) VALUES (1, 'peer', '@ada', 1, 'Hi', 9)")?
             for wrong in ["INSERT INTO turns (session_id, role, in_group, content, created_at) VALUES (1, 'peer', 1, 'Hi', 9)", "INSERT INTO turns (session_id, role, peer, content, created_at) VALUES (1, 'peer', '@ada', 'Hi', 9)", "INSERT INTO turns (session_id, role, peer, content, created_at) VALUES (1, 'user', '@ada', 'Hi', 9)", "UPDATE turns SET content = 'x' WHERE id = 3", "INSERT INTO turns (session_id, role, content, created_at) VALUES (99, 'user', 'Hi', 9)"] { assert (try db.exec(wrong)) is .Err(_) }
+            // The rebuilt memories are found by their words still, once each,
+            // and those the search is fed later are too.
+            assert db.count("SELECT count(*) FROM memories_fts WHERE memories_fts MATCH 'dad'", [])? == 1
+            db.exec("INSERT INTO memories (id, type, level, interpretation, persona_hash, created_at, updated_at) VALUES (2, 'decision', 'normal', 'Dad moves', 'x', 9, 9)")?
+            assert db.count("SELECT count(*) FROM memories_fts WHERE memories_fts MATCH 'dad'", [])? == 2
+            db.exec("DELETE FROM memories WHERE id = 2")?
+            assert db.count("SELECT count(*) FROM memories_fts WHERE memories_fts MATCH 'dad'", [])? == 1
+            for wrong in ["UPDATE memories SET facts = '{\"a\":1}' WHERE id = 1", "UPDATE memories SET status = 'forgotten' WHERE id = 1", "UPDATE memories SET forgotten_at = 9 WHERE id = 1"] { assert (try db.exec(wrong)) is .Err(_) }
             // Deleting a turn still takes what cites it along.
             db.exec("DELETE FROM turns WHERE id = 7")?
             assert db.count("SELECT count(*) FROM memory_sources", [])? == 1 && db.count("SELECT count(*) FROM reflections", [])? == 0

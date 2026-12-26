@@ -108,6 +108,7 @@ pub fn Error.kind(e: Error) -> str {
         .NotOutOfCharacter => "not_out_of_character"
         .Archived => "archived"
         .PersonaUnresolved => "persona_unresolved"
+        .NoCompanion(_) => "no_companion"
         .SessionClosed(_) => "session_closed"
         .NotFound(_) => "not_found"
         .Duplicate { .. } => "duplicate"

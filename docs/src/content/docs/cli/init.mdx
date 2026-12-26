@@ -1,10 +1,10 @@
 ---
 title: init
-description: Create a new companion, with a soul.md to edit, and the embedding model.
+description: Create a new companion or assistant, with a soul.md to edit, and the embedding model.
 ---
 
 ```sh
-clanka init [--from <file>] <name>
+clanka init [--from <file>] [--assistant] <name>
 ```
 
 Downloads the embedding model if it is missing, then writes a `soul.md` template under `~/.config/clanka/souls/` with a fresh ID and
@@ -18,7 +18,7 @@ Prints the `soul.md` path that every other command takes.
 
 ### `<name>`
 
-The companion's display name.
+The companion's or assistant's display name.
 
 ```sh
 clanka init Nova
@@ -34,4 +34,14 @@ soul afterwards.
 
 ```sh
 clanka init Nova --from body.md
+```
+
+### `--assistant`
+
+Makes an [assistant](/assistant/) instead: one memory for every AI app you talk
+to. Its `soul.md` has only an ID, a name and `kind = "assistant"`, over your
+own notes to those apps. With `--from`, the file is those notes.
+
+```sh
+clanka init Memory --assistant
 ```

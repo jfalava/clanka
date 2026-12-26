@@ -1,0 +1,83 @@
+namespace clanka.assistant
+
+priv bundle Bench = { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, clanka.core.Embedder.Keywords, clanka.core.Now.Ticks, clanka.keys.Keys.Same }
+
+const ID: str = "01a2a373-c7cc-777e-9839-af5727d68625"
+
+priv fn memo(dir: str) -> clanka.Place needs { std.sys.Fs } fails { std.sys.IoError } {
+    let soul = std.path.join(dir, "soul.md")
+    std.sys.Fs.write(soul, std.bytes.of_str("+++\nid = \"$ID\"\nname = \"Memo\"\nkind = \"assistant\"\n+++\nAnswer in Spanish.\n"))?
+    clanka.Place { data: dir.clone(), soul, name: "Memo", duplicate_similarity: 0.92, ranking: clanka.core.Ranking {}, session_tokens: 64_000, memory_tokens: 16_000, lore: clanka.core.lore.Lore { dir: std.path.join(dir, "lore"), tokens: clanka.core.lore.TOKENS }, snapshots_kept: 3 }
+}
+
+priv fn asks(id: u64, method: str, params: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"$method\",\"params\":$params}" }
+priv fn calls(id: u64, name: str, arguments: str) -> str { asks(id, "tools/call", "{\"name\":\"$name\",\"arguments\":$arguments}") }
+const LAURA: str = "{\"kind\":\"fact\",\"text\":\"Laura is his sister\",\"said\":\"my sister Laura\"}"
+
+test "a host on stdio is served, and named by what it calls itself" {
+    provide { Bench, std.sys.SystemEnv } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let place = memo(dir)?
+            std.sys.Stdio.Capture.clear_stdout()
+            std.sys.Stdio.Capture.feed_text(std.text.join([
+                asks(1, "initialize", "{\"protocolVersion\":\"2025-06-18\",\"clientInfo\":{\"name\":\"Claude Code\",\"version\":\"2\"}}")
+                "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"
+                asks(2, "tools/list", "{}")
+                calls(3, "remember", LAURA)
+                calls(4, "recall", "{\"query\":\"laura\"}")
+                calls(5, "recall", "{\"query\":3}")
+                calls(6, "sing", "{}")
+                calls(7, "forget", "{\"id\":9}")
+                asks(8, "tools/call", "{\"name\":\"context\"}")
+                asks(9, "sing", "{}")
+                ""
+            ], "\n"))
+            attend(place)
+            let lines = [l.clone() for l in std.sys.Stdio.Capture.stdout_text()?.lines()]
+            assert lines.len() == 9
+            for l in lines { let _ = std.json.Value.parse(l)? }
+            assert lines[0].contains("\"protocolVersion\":\"2025-06-18\"") && lines[0].contains("call context")
+            for name in NAMES { assert lines[1].contains("{\"name\":\"$name\",") }
+            assert lines[2].contains("Kept as #1.") && lines[3].contains("Laura is his sister") && lines[3].ends_with("\"isError\":false}}")
+            assert lines[4].contains("recall was not called as it asks") && lines[4].ends_with("\"isError\":true}}")
+            assert lines[5].contains("\"code\":-32602") && lines[6].contains("memory 9 not found") && lines[7].contains("Answer in Spanish.") && lines[8].contains("\"code\":-32601")
+            let c = place.open()?
+            defer clanka.core.Companion.close(move c)
+            assert c.kept()?[1].contains("said in claude-code: ")
+        }?
+    }
+}
+
+priv fn post(token: str, body: str) -> http.TestRes needs { http.App } { http.call_req(http.TestReq.post("/mcp").bearer(token).body_json(body)) }
+
+test "over HTTP only an app with a token of its own gets in" {
+    provide { Bench, std.sys.SystemEnv } {
+        std.test.with_temp_dir("clanka") { dir =>
+            provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("CLANKA_HOME", dir.clone())]) ?? std.sys.EnvMap.empty()) } {
+                let place = memo(dir)?
+                clanka.access.save(ID, [clanka.access.App { name: "puck", hash: clanka.core.soul.sha256("p"), created_at: 1 }, clanka.access.App { name: "claude-ai", hash: clanka.core.soul.sha256("c"), created_at: 1 }])?
+                provide { App.Behind(place, ID) } {
+                    let ping = asks(1, "ping", "{}")
+                    assert http.call_req(http.TestReq.post("/mcp").body_json(ping)).status == 401
+                    // Neither a guess nor the hash that is on disk.
+                    for wrong in ["x", clanka.core.soul.sha256("p")] { assert post(wrong, ping).status == 401 }
+                    let ok = post("p", ping)
+                    assert ok.status == 200 && ok.body_text()? == "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}" && ok.content_type() == .Some("application/json")
+                    let quiet = post("p", "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")
+                    assert quiet.status == 202 && quiet.body_text()? == ""
+                    assert http.call_req(http.TestReq.get("/mcp").bearer("p")).status == 405 && http.call_req(http.TestReq.post("/").bearer("p")).status == 404
+                    assert post("p", calls(2, "remember", LAURA)).body_text()?.contains("Kept as #1.") && post("c", calls(3, "recall", "{\"query\":\"laura\"}")).body_text()?.contains("sister")
+                    // Shut out, with the server still up; the other stays.
+                    clanka.access.save(ID, clanka.access.apps(ID)?.filter({ a => a.name != "puck" }))?
+                    assert post("p", ping).status == 401 && post("c", ping).status == 200
+                    // A list that can't be read lets nobody in.
+                    std.sys.Fs.write("$dir/config/access/$ID.json", std.bytes.of_str("[{"))?
+                    assert post("c", ping).status == 500
+                }
+                let c = place.open()?
+                defer clanka.core.Companion.close(move c)
+                assert c.kept()?[1].contains("said in puck: ")
+            }
+        }?
+    }
+}

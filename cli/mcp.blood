@@ -6,6 +6,9 @@ namespace clanka.mcp
 // prompt. The doctor is never a tool: its token freezes memory, and the command
 // line does the rest.
 //
+// An assistant has other tools and is served by cli/assistant.blood, which
+// shares the protocol's messages with this.
+//
 // Requests are answered in the order they come, on one handle. What takes the
 // companion's own model runs behind it on another (`clanka.chat.write`), as in
 // cli/chat.blood; without a [model], turns are kept and wait for one.
@@ -148,9 +151,7 @@ priv fn called(mut c: clanka.core.Companion, mut talk: Talk, jobs: std.sync.Chan
 priv fn answer(mut c: clanka.core.Companion, mut talk: Talk, jobs: std.sync.Channel<clanka.chat.Job>, method: str, params: std.json.Value) -> str needs { Talking } fails { Refusal } {
     match method {
         "initialize" => {
-            let asked = (params.get("protocolVersion") ?? std.json.Value.Null).as_str() ?? ""
-            let version = if VERSIONS.any({ v => v == asked }) { asked.clone() } else { VERSIONS[0].clone() }
-            "{\"protocolVersion\":\"$version\",\"capabilities\":{\"prompts\":{},\"tools\":{}},\"serverInfo\":{\"name\":\"clanka\",\"version\":\"${clanka.VERSION}\"},\"instructions\":${std.json.encode(INSTRUCTIONS)}}"
+            "{\"protocolVersion\":\"${version(params)}\",\"capabilities\":{\"prompts\":{},\"tools\":{}},\"serverInfo\":{\"name\":\"clanka\",\"version\":\"${clanka.VERSION}\"},\"instructions\":${std.json.encode(INSTRUCTIONS)}}"
         }
         "ping" => "{}"
         "tools/list" => "{\"tools\":[${std.text.join([t.listed() for t in tools()], ",")}]}"
@@ -176,15 +177,22 @@ priv fn failure(id: jsonrpc.Id, e: Refusal) -> str {
     "{\"jsonrpc\":\"2.0\",$of\"error\":{\"code\":${e.code},\"message\":${std.json.encode(e.message)}$data}}"
 }
 
-/// What one line from the host gets back, if anything.
-priv fn hear(mut c: clanka.core.Companion, mut talk: Talk, jobs: std.sync.Channel<clanka.chat.Job>, line: [u8]) -> Option<str> needs { Talking } {
+/// The protocol's version to speak with a host that asked for one.
+fn version(params: std.json.Value) -> str {
+    let asked = (params.get("protocolVersion") ?? std.json.Value.Null).as_str() ?? ""
+    if VERSIONS.any({ v => v == asked }) { asked } else { VERSIONS[0].clone() }
+}
+
+/// What one message from the host gets back, if anything, when `answer` gives
+/// the result of a method and its parameters.
+fn hear(line: [u8], answer: |str, std.json.Value| -> Result<str, Refusal>) -> Option<str> {
     if line.all({ b => std.bytes.is_space(b) }) { return .None }
     let got = try { jsonrpc.parse_incoming_bytes(line)? } catch { e => return .Some(failure(.Null, Refusal { code: e.code.to_i64(), message: e.message })) }
     match got {
         .Single { item: .Request { request } } => {
             let params = std.json.Value.parse(request.params ?? "{}") ?? std.json.Value.Null
             let id = match request.id { .Int { value } => "$value", .Str { value } => std.json.encode(value), .Null => return .Some(failure(.Null, Refusal { code: jsonrpc.ERR_INVALID_REQUEST.to_i64(), message: "a request needs an id" })) }
-            match try answer(mut c, mut talk, jobs, request.method, params) {
+            match answer(request.method, params) {
                 .Ok(result) => .Some("{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}")
                 .Err(e) => .Some(failure(request.id, e))
             }
@@ -204,7 +212,7 @@ fn attend(mut c: clanka.core.Companion, jobs: std.sync.Channel<clanka.chat.Job>,
     let heard = std.bytes.Bytes.new()
     while (std.sys.Stdio.read_in(mut heard) ?? 0) > 0 {
         while heard.view_of().find_byte_opt('\n') is .Some(end) {
-            if hear(mut c, mut talk, jobs, heard.view_of()[..end]) is .Some(said) { let _ = try std.sys.Stdio.write_out("$said\n") }
+            if hear(heard.view_of()[..end], { method, params => try answer(mut c, mut talk, jobs, method, params) }) is .Some(said) { let _ = try std.sys.Stdio.write_out("$said\n") }
             heard.consume(end + 1)
         }
     }
@@ -235,11 +243,17 @@ priv fn online(mut c: clanka.core.Companion, client: clanka.llm.Client, place: c
 }
 
 /// `clanka mcp <soul>`. `budget` and `session_tokens` win over config.toml's.
-pub fn run(mut t: clanka.term.Term, soul: str, budget: Option<u64>, session_tokens: Option<u64>) needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
+/// `http` is the port to serve an assistant on, in place of stdio.
+pub fn run(mut t: clanka.term.Term, soul: str, budget: Option<u64>, session_tokens: Option<u64>, http: Option<u64>) needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
     let config = try { clanka.config.load()? } catch { e => fail clanka.failed(e.message) }
     let who = clanka.done(try clanka.core.soul.load(soul))?
     let place = clanka.place(config, soul, who.traits.name, budget, session_tokens)?
     place.log.by = "mcp"
+    if who.traits.assistant {
+        if !clanka.config.embedded(config.embedding) { fail clanka.Failed { message: clanka.chat.NO_EMBEDDING.clone(), kind: "embedder" } }
+        return clanka.assistant.run(mut t, place, who.traits.id, http)?
+    }
+    if http is .Some(_) { fail clanka.failed("--http is for an assistant; $soul is a companion, which is served over stdio alone") }
     let model = config.model_for(who.traits.id)
     let client: Option<clanka.llm.Client> = if model is .Some(_) { .Some(clanka.chat.model_of(config, who)?) } else { .None }
     if !clanka.config.embedded(config.embedding) { fail clanka.Failed { message: clanka.chat.NO_EMBEDDING.clone(), kind: "embedder" } }

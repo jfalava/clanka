@@ -35,6 +35,7 @@ pub fn Companion.talkable(c: Companion) needs { Now, std.sys.Fs } fails { Error 
 }
 
 priv fn Companion.settled(c: Companion) needs { std.sys.Fs } fails { Error } {
+    c.soul.ensure_companion()?
     if c.persona is .Changed { .. } { fail Error.PersonaUnresolved }
     let wrong = c.lore_problems()?
     if !wrong.is_empty() { fail Error.LoreInvalid(wrong) }

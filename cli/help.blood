@@ -34,6 +34,10 @@ pub fn of(command: str) -> Option<str> {
         "memories" => .Some(MEMORIES)
         "tics" => .Some(TICS)
         "mcp" => .Some(MCP)
+        "access" => .Some(ACCESS)
+        "access add" => .Some(ACCESS_ADD)
+        "access list" => .Some(ACCESS_LIST)
+        "access revoke" => .Some(ACCESS_REVOKE)
         "rpc" => .Some(RPC)
         "host" => .Some(HOST)
         "list" => .Some(LIST)
@@ -110,16 +114,19 @@ const ROOT: str = r##"Long-term memory for chat companions.
 
 A companion is a soul.md (its persona and traits) plus a database of what it remembers. Start with `clanka init`, edit the soul.md it prints, then talk with the companion through `clanka chat` or serve it to an MCP host with `clanka mcp`.
 
+An assistant (`clanka init --assistant`) has no persona: it is one memory that every AI app you talk to shares.
+
 Usage: clanka <COMMAND>
 
 Commands:
-  init         Create a new companion: a soul.md to edit, and the embedding model
+  init         Create a new companion or assistant: a soul.md to edit, and the embedding model
   soul         Check or print a soul.md, or settle a change to its persona
   doctor       The doctor's tools for when a companion's memory goes wrong
   memories     Print what a companion remembers: mood, sections, open threads and every memory
   tics         Find the prose tics in replies: the shapes a model repeats
   chat         Talk with a companion in the terminal, on its [model]
-  mcp          Serve a companion to an MCP host over stdio, for trying it out
+  mcp          Serve a companion to an MCP host for trying it out, or an assistant to your apps
+  access       Choose which apps may use an assistant over HTTP
   list         List the companions set up on this machine
   export       Copy a companion into a new directory, to move it to another machine or keep a copy
   import       Set up the companion a `clanka export` directory holds
@@ -158,26 +165,32 @@ Environment:
 
 Every command explains itself: `clanka help <command>`, `clanka <command> help` or `clanka <command> --help`."##
 
-const INIT: str = r##"Create a new companion: a soul.md to edit, and the embedding model.
+const INIT: str = r##"Create a new companion or assistant: a soul.md to edit, and the embedding model.
 
 Downloads the embedding model if it is missing, then writes a soul.md template under ~/.config/clanka/souls/ with a fresh ID and doctor token. A download that fails makes nothing. The database itself is created the first time the companion opens. Prints the soul.md path that every other command takes.
+
+With --assistant it makes one memory for every AI app you talk to, in place of a companion. Its soul.md has an ID, a name and `kind = "assistant"`, and under them your own notes to those apps, which you can edit at any time. Serve it with `clanka mcp`.
 
 Usage: clanka init [OPTIONS] <NAME>
 
 Arguments:
   <NAME>
-          The companion's display name
+          The companion's or assistant's display name
 
 Options:
       --from <FILE>
-          A Markdown persona body to use instead of the template; `-` reads stdin. The body should start at `# Name`; the frontmatter is added. Lint it after
+          A Markdown body to use instead of the template; `-` reads stdin. The frontmatter is added. A persona should start at `# Name`; lint it after. For an assistant, it is your notes
+
+      --assistant
+          Make an assistant instead of a companion
 
   -h, --help
           Print help (see a summary with '-h')
 
 Example:
   clanka init Nova
-  clanka init Nova --from body.md     # a persona you or a model already wrote"##
+  clanka init Nova --from body.md     # a persona you or a model already wrote
+  clanka init Memory --assistant      # one memory for every app"##
 
 const SOUL: str = r##"Check or print a soul.md, or settle a change to its persona.
 
@@ -769,15 +782,17 @@ Options:
 Example, as the app runs it:
   ssh oci-box clanka rpc"##
 
-const MCP: str = r##"Serve a companion to an MCP host over stdio, for trying it out.
+const MCP: str = r##"Serve a companion to an MCP host for trying it out, or an assistant to your apps.
 
-The host does the talking and calls the tools: begin_turn before each reply, end_turn after it, recall to search memory on purpose, read_lore to open an entry of the lore, and sleep to end the conversation. The persona prompt tells the host's model how to use them. Memory is written by the [model] in ~/.config/clanka/config.toml, so set the host to the same model; without one, turns are recorded but never turned into memories and sleep is unavailable. Many hosts start a server without your shell's environment, so give them the variable `api_key_env` names. Refuses to start if the persona changed since its memories were written, or if the lore it reads has an error `clanka lore lint` reports. stdout carries the MCP protocol; notes go to stderr.
+For a companion, the host does the talking and calls the tools: begin_turn before each reply, end_turn after it, recall to search memory on purpose, read_lore to open an entry of the lore, and sleep to end the conversation. The persona prompt tells the host's model how to use them. Memory is written by the [model] in ~/.config/clanka/config.toml, so set the host to the same model; without one, turns are recorded but never turned into memories and sleep is unavailable. Many hosts start a server without your shell's environment, so give them the variable `api_key_env` names. Refuses to start if the persona changed since its memories were written, or if the lore it reads has an error `clanka lore lint` reports. stdout carries the MCP protocol; notes go to stderr.
+
+For an assistant, the tools are context, which an app calls at the start of a chat, recall, remember and forget. The app's own model writes what is kept, so [model] isn't used. Several apps can have it open at once. An app on another machine can start it over ssh: `ssh <machine> clanka mcp <SOUL>`. For one that only takes a URL, --http serves it at http://127.0.0.1:<PORT>/mcp to the apps `clanka access` lets in. That listens on this machine alone; put a proxy with TLS, such as a Cloudflare Tunnel, in front of it. Ctrl-C stops it.
 
 Usage: clanka mcp [OPTIONS] <SOUL>
 
 Arguments:
   <SOUL>
-          The companion's soul.md, as printed by `clanka init`
+          The companion's or assistant's soul.md, as printed by `clanka init`
 
 Options:
       --budget <BUDGET>
@@ -786,11 +801,88 @@ Options:
       --session-tokens <SESSION_TOKENS>
           Estimated tokens of conversation before the companion tires, for this companion; wins over [session] tokens in config.toml (default 64000)
 
+      --http <PORT>
+          Assistants only: serve over HTTP on this port of 127.0.0.1 instead of stdio
+
   -h, --help
           Print help (see a summary with '-h')
 
 Example, as an MCP server command:
-  clanka mcp ~/.config/clanka/souls/<id>.md"##
+  clanka mcp ~/.config/clanka/souls/<id>.md
+  ssh box clanka mcp ~/.config/clanka/souls/<id>.md"##
+
+const ACCESS: str = r##"Choose which apps may use an assistant over HTTP.
+
+`clanka mcp --http` answers only a request that carries an app's token, as `Authorization: Bearer <token>`. Each app has its own, so you can shut one out without touching the others, and each memory says which app it came through. Over stdio there are no tokens: whoever can start clanka as you can read the files anyway.
+
+Only the tokens' SHA-256 hashes are kept, in ~/.config/clanka/access/<id>.json. A change counts from the next request on, with nothing to restart.
+
+Usage: clanka access <COMMAND>
+
+Commands:
+  add     Let an app in, and print its token once
+  list    List the apps let in
+  revoke  Shut an app out
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Example:
+  clanka access add ~/.config/clanka/souls/<id>.md claude-ai"##
+
+const ACCESS_ADD: str = r##"Let an app in, and print its token once.
+
+The token is the last line of standard output, alone, and is not kept: when it is lost, revoke the app and add it again.
+
+Usage: clanka access add <SOUL> <APP>
+
+Arguments:
+  <SOUL>
+          The assistant's soul.md, as printed by `clanka init`
+
+  <APP>
+          A name for the app: lowercase letters, digits and hyphens, 40 at most
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Example:
+  clanka access add ~/.config/clanka/souls/<id>.md claude-ai"##
+
+const ACCESS_LIST: str = r##"List the apps let in, and since when.
+
+Usage: clanka access list <SOUL>
+
+Arguments:
+  <SOUL>
+          The assistant's soul.md, as printed by `clanka init`
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')"##
+
+const ACCESS_REVOKE: str = r##"Shut an app out: its token no longer works.
+
+What came through it is kept.
+
+Usage: clanka access revoke <SOUL> <APP>
+
+Arguments:
+  <SOUL>
+          The assistant's soul.md, as printed by `clanka init`
+
+  <APP>
+          The app's name, as `clanka access list` prints it
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Example:
+  clanka access revoke ~/.config/clanka/souls/<id>.md claude-ai"##
 
 const HOST: str = r##"Remember for a program that has its own model, on stdin and stdout.
 

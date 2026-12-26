@@ -91,10 +91,10 @@ pub struct Context {
 /// a budget by it fits the model.
 pub fn tokens(text: str) -> u64 { (clanka.core.text.length(text) + 2) / 3 }
 
-priv struct Budget { total: u64, used: u64 }
+struct Budget { total: u64, used: u64 }
 
 /// Spends the text's tokens if they fit.
-priv fn Budget.take(mut b: Budget, text: str) -> bool {
+fn Budget.take(mut b: Budget, text: str) -> bool {
     let cost = tokens(text)
     if b.used + cost > b.total { return false }
     b.used += cost

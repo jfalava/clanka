@@ -9,6 +9,7 @@ pub enum Clanka {
     Init {
         @cli.Command(positional: true) name: str
         @cli.Command(value_name: "FILE") from: Option<str>
+        assistant: bool
     }
     Chat {
         @cli.Command(positional: true) soul: str
@@ -19,7 +20,9 @@ pub enum Clanka {
         @cli.Command(positional: true) soul: str
         budget: Option<u64>
         session_tokens: Option<u64>
+        @cli.Command(value_name: "PORT") http: Option<u64>
     }
+    Access { command: Access }
     Soul { command: Soul }
     Doctor { command: Doctor }
     Memories { @cli.Command(positional: true) soul: str }
@@ -55,6 +58,19 @@ pub enum Clanka {
         sleep: bool
         strike_repeats: bool
         @cli.Command(conflicts: "apply sleep strike_repeats") unattended: bool
+    }
+}
+
+@derive(cli.Command)
+pub enum Access {
+    Add {
+        @cli.Command(positional: true) soul: str
+        @cli.Command(positional: true) app: str
+    }
+    List { @cli.Command(positional: true) soul: str }
+    Revoke {
+        @cli.Command(positional: true) soul: str
+        @cli.Command(positional: true) app: str
     }
 }
 
@@ -221,9 +237,12 @@ priv fn help_text(words: Vec<str>) -> Option<str> {
 /// report is printed and the exit status says the rest.
 priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Models, clanka.core.Seeds, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
     match command {
-        .Init { name, from } => clanka.soul.init(mut t, name, from)?
+        .Init { name, from, assistant } => clanka.soul.init(mut t, name, from, assistant)?
         .Chat { soul, budget, session_tokens } => return clanka.chat.run(mut t, soul, budget, session_tokens)?
-        .Mcp { soul, budget, session_tokens } => clanka.mcp.run(mut t, soul, budget, session_tokens)?
+        .Mcp { soul, budget, session_tokens, http } => clanka.mcp.run(mut t, soul, budget, session_tokens, http)?
+        .Access(.Add { soul, app }) => clanka.access.add(mut t, soul, app)?
+        .Access(.List(soul)) => clanka.access.list(mut t, soul)?
+        .Access(.Revoke { soul, app }) => clanka.access.revoke(mut t, soul, app)?
         .Rpc => clanka.rpc.run()
         .Host => clanka.host.run()
         .Memories(soul) => clanka.memory.memories(mut t, soul)?
@@ -341,7 +360,7 @@ pub fn main() -> u8 needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc
     }
     // A group alone is a question about it.
     let first = if args.len() == 1 { first_word(args) } else { "" }
-    if args.is_empty() || first == "soul" || first == "doctor" || first == "hermes" || first == "lore" || first == "debug" {
+    if args.is_empty() || first == "access" || first == "soul" || first == "doctor" || first == "hermes" || first == "lore" || first == "debug" {
         t.log(clanka.help.painted(clanka.help.short(help_text(args) ?? ""), t.err))
         return USAGE
     }

@@ -34,10 +34,16 @@
     "/app/updates/index.md",
     "/app/updates/index.mdx",
     "/apple-touch-icon.png",
+    "/assistant",
+    "/assistant/index.md",
+    "/assistant/index.mdx",
     "/building",
     "/building/index.md",
     "/building/index.mdx",
     "/cli",
+    "/cli/access",
+    "/cli/access/index.md",
+    "/cli/access/index.mdx",
     "/cli/chat",
     "/cli/chat/index.md",
     "/cli/chat/index.mdx",
@@ -162,8 +168,10 @@
     "/og/app/tidy.jpg",
     "/og/app/toolbox.jpg",
     "/og/app/updates.jpg",
+    "/og/assistant.jpg",
     "/og/building.jpg",
     "/og/cli.jpg",
+    "/og/cli/access.jpg",
     "/og/cli/chat.jpg",
     "/og/cli/debug.jpg",
     "/og/cli/diagnostics.jpg",
@@ -230,5 +238,5 @@
     "docs": ""
   },
   "opaqueNamespaces": [],
-  "builtAt": "2026-12-25T03:17:42.965Z"
+  "builtAt": "2026-12-26T03:29:42.148Z"
 }

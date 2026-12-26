@@ -13,6 +13,8 @@ pub struct Config {
     /// The similarity from which a new memory is a copy of one already kept.
     pub duplicate_similarity: f64
     pub ranking: clanka.core.Ranking
+    /// `ranking.min_relevance` for an assistant.
+    pub sought_relevance: f64
     pub session_tokens: u64
     pub memory_tokens: u64
     /// How many snapshots taken without being asked each companion keeps.
@@ -135,6 +137,7 @@ pub fn parse(text: str) -> Config fails { Error } {
         embedding: choice
         duplicate_similarity: embedding.number("duplicate_similarity")? ?? choice.duplicate_similarity()
         ranking: ranking(top, choice)?
+        sought_relevance: top.part("recall", RECALL)?.number("min_relevance")? ?? choice.sought_relevance()
         session_tokens: top.part("session", ["tokens"])?.count("tokens")? ?? clanka.core.SESSION_TOKENS
         memory_tokens: top.part("memory", ["tokens"])?.count("tokens")? ?? clanka.core.MEMORY_TOKENS
         snapshots_kept: top.part("snapshots", ["keep"])?.count("keep")? ?? 3
@@ -236,8 +239,10 @@ priv fn own(top: Part) -> Map<str, Own> fails { Error } {
     out
 }
 
+const RECALL: Vec<str> = ["limit", "seared_limit", "min_relevance", "min_score", "fts_weight", "mood_weight", "thread_boost", "faint_half_life", "normal_half_life", "vivid_floor", "level_weights"]
+
 priv fn ranking(top: Part, choice: clanka.core.embed.Choice) -> clanka.core.Ranking fails { Error } {
-    let recall = top.part("recall", ["limit", "seared_limit", "min_relevance", "min_score", "fts_weight", "mood_weight", "thread_boost", "faint_half_life", "normal_half_life", "vivid_floor", "level_weights"])?
+    let recall = top.part("recall", RECALL)?
     let usual = clanka.core.Ranking {}
     clanka.core.Ranking {
         limit: recall.count("limit")? ?? usual.limit
