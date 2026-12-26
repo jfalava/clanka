@@ -6,15 +6,16 @@
 - `clanka-ingest` (`ingest/`): the diagnostics endpoint `clanka diagnostics send` posts to, and
   the `clanka-diagnostics` D1 database it keeps events in for 90 days.
 - `clanka-router` ([`@jfalava/router`](https://www.npmjs.com/package/@jfalava/router), with the
-  routes in `src/routes.ts`): the only Worker with a hostname. `/ingest` goes to the endpoint,
-  `/admin` to the console, everything else to the docs.
+  routes in `src/routes.ts`): the only Worker with a hostname. `/ingest` goes to the endpoint, `/a`
+  to the assistants, `/telemetry` and `/assistants` to the hub, everything else to the docs.
 - `clanka-router-blocklist`: the KV namespace with the countries and crawlers the router turns
   away. See [Blocking visitors](#blocking-visitors).
-- `clanka-memory` (`memory/`), optional: an assistant's memory, an MCP server at `/memory/mcp` for
-  apps with a token, and `clanka-memory-copies`, the R2 bucket with a copy of it for each of the last
-  90 days. `destroy` leaves both in the account.
-- `clanka-admin` (`admin/`), optional: a console behind Cloudflare Access, with the telemetry, read-only,
-  and the memory at `/admin/memory`: read it, delete from it, and make and revoke the apps' tokens.
+- `clanka-memory` (`memory/`), optional: your assistants, each an MCP server at `/a/<id or name>`
+  for apps with a token, and `clanka-memory-copies`, the R2 bucket with a copy of each for each of
+  the last 90 days. `destroy` leaves both in the account.
+- `clanka-admin` (`admin/`), optional: a hub behind Cloudflare Access, with the telemetry at `/telemetry`,
+  read-only, and your assistants at `/assistants`: make, rename and delete them, read and delete
+  what they remember, and make and revoke the apps' tokens.
   **Whoever the Access policy lets in can do all of that**, so keep it to yourself.
 
 ## Configuration
@@ -28,19 +29,23 @@ config with an unknown key, is an error.
 | ------------------- | -------------------------------------------- |
 | `name`              | `clanka`: `clanka-router`, `clanka-docs`…    |
 | `domain`            | The router answers on its `workers.dev` URL. |
-| `access.teamDomain` | No console; `/admin` answers 404.            |
+| `access.teamDomain` | No hub; its paths answer 404.                |
 | `access.aud`        | (Both `access` fields go together.)          |
-| `memory.timeZone`   | No memory; `/memory` answers 404.            |
-| `memory.jurisdiction` | The database may be anywhere; `eu` keeps it in the EU. |
+| `memory.timeZone`   | No assistants; `/a` answers 404.             |
+| `memory.jurisdiction` | The databases may be anywhere; `eu` keeps them in the EU. |
 
 **Set `memory.jurisdiction` before the first deploy and leave it.** Another value is another, empty
-memory. It covers the database and its copies; Workers AI, which turns texts into vectors, isn't
+set of databases. It covers them and their copies; Workers AI, which turns texts into vectors, isn't
 bound by it here.
 
-Make each app a token at `/admin/memory` and give the app `<url>/memory/mcp`, with the token as
-`Authorization: Bearer`. Claude.ai takes it as a custom connector with an API key, but shows its
+You can have several assistants, such as home and work, each with its own memories, notes and apps.
+None sees another's. Make the first at `/assistants`.
+
+Make each app a token there, in the assistant it is for, and give the app the address shown beside
+it, `<url>/a/<id>`, with the token as `Authorization: Bearer`. That address never changes. The one
+by name, `<url>/a/<name>`, stops working when you rename the assistant. Claude.ai takes it as a custom connector with an API key, but shows its
 model only the names of a connector's tools, so it seldom calls them by itself. Name the connector
-for what it is, such as "My memory", and add this to your instructions in Claude's settings:
+for what it is, such as "My memory" (one connector for each assistant), and add this to your instructions in Claude's settings:
 
 ```text
 My memory is the connector "My memory", and every AI I use shares it. In every chat, load its tools
@@ -65,9 +70,9 @@ deployment.
    with a domain, DNS.
 2. Copy `clanka.deploy.example.json` to `iac/clanka.deploy.json`. Set `domain` to a hostname in a
    zone of your account, or remove it to use the `workers.dev` URL.
-3. For the console, add a Cloudflare Access self-hosted application on `<domain>/admin` (Zero
-   Trust → Access → Applications) and put its team domain and Application Audience (AUD) tag in
-   `access`. Leave `access` out to skip the console.
+3. For the hub, add one Cloudflare Access self-hosted application with two paths,
+   `<domain>/telemetry` and `<domain>/assistants` (Zero Trust → Access → Applications), and put its
+   team domain and Application Audience (AUD) tag in `access`. Leave `access` out to skip the hub.
 4. In `iac/`: `bunx alchemy plan`, then `bunx alchemy deploy`. The output's `url` is the router.
 
 Point a clanka install at it with `url = "<url>/ingest/v1/events"` under

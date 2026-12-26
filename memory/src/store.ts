@@ -1,5 +1,4 @@
-// What the assistant keeps, over one SQLite database: a Durable Object's in
-// the Worker, node:sqlite in the tests. It has the rules of the assistant in
+// What the assistant keeps for one assistant, in a SQLite database of its own. It has the rules of the assistant in
 // cli/core/assistant.blood, and a schema of its own, since a memory here has one
 // app and one quote.
 //
@@ -11,17 +10,8 @@
 
 import { Schema } from "effect";
 
-export type Value = string | number | null | ArrayBuffer;
-export type Row = Record<string, Value | bigint | Uint8Array>;
-
-/** The part of SQLite this needs. */
-export interface Database {
-  all: (sql: string, ...values: Value[]) => Row[];
-  /** Runs several statements. */
-  script: (sql: string) => void;
-  /** Runs `work` in a transaction, undone when it throws. */
-  atomic: <A>(work: () => A) => A;
-}
+import { migrate, number, Refused, string } from "./database";
+import type { Database, Row } from "./database";
 
 export const KINDS = ["fact", "preference", "instruction", "decision", "inquiry"] as const;
 export type Kind = (typeof KINDS)[number];
@@ -54,14 +44,6 @@ export interface Memory {
   readonly createdAt: number;
 }
 
-/** An app let in, without its token's hash. */
-export interface App {
-  readonly name: string;
-  readonly createdAt: number;
-  /** When it last asked for the context or a memory, in the 90 days that is known for. */
-  readonly lastReadAt: number | null;
-}
-
 /** Everything the user would miss, as a copy holds it. It has no app's token: none gets back in. */
 export const Copy = Schema.Struct({
   version: Schema.Literal(1),
@@ -83,28 +65,6 @@ export const Copy = Schema.Struct({
   ),
 });
 export type Copy = typeof Copy.Type;
-
-/** Something the store won't do, worded for the model or the user who asked. */
-export class Refused extends Error {
-  override readonly name = "Refused";
-}
-
-/**
- * What came of something the user asked for. A Refused loses its class on the way to another
- * Worker, so it goes there as a value; any other error is still thrown.
- */
-export type Asked<A> = { readonly done: A } | { readonly refused: string };
-
-export function asked<A>(work: () => A): Asked<A> {
-  try {
-    return { done: work() };
-  } catch (error) {
-    if (error instanceof Refused) {
-      return { refused: error.message };
-    }
-    throw error;
-  }
-}
 
 /** How a memory's or a question's text becomes a vector, and how to read likeness. */
 export interface Embedding {
@@ -139,7 +99,6 @@ const FOUND_MOST = 8;
 /** Added to the likeness for the best match by words, less for weaker ones: names count. */
 const WORDS_WEIGHT = 0.15;
 const READS_KEPT_MS = 90 * 24 * 60 * 60 * 1000;
-const APP_NAME = /^[a-z0-9-]{1,40}$/;
 
 /** The limits the user set on whatever acts for them. */
 const LIMITS = `## Always
@@ -194,13 +153,6 @@ const STEPS = [
      VALUES ('delete', OLD.id, OLD.text, OLD.sources, OLD.open);
    END;
 
-   -- The apps let in. Only the hash of a token is kept.
-   CREATE TABLE apps (
-     name TEXT PRIMARY KEY,
-     hash TEXT NOT NULL UNIQUE,
-     created_at INTEGER NOT NULL
-   ) STRICT;
-
    -- Which memories an app was given, so that a leaked token shows what it read.
    CREATE TABLE reads (
      id INTEGER PRIMARY KEY,
@@ -217,8 +169,6 @@ const COLUMNS = "id, kind, text, said, app, sources, open, superseded_by, forgot
 const CURRENT = "superseded_by IS NULL AND forgotten_at IS NULL";
 
 const isKind = (value: unknown): value is Kind => KINDS.some((kind) => kind === value);
-const number = (value: unknown) => (typeof value === "number" ? value : null);
-const string = (value: unknown) => (typeof value === "string" ? value : null);
 
 function memoryOf(row: Row): Memory {
   const { id, kind, text, said, app, created_at: createdAt } = row;
@@ -300,28 +250,19 @@ export class Store {
   constructor(db: Database, settings: Settings) {
     this.#db = db;
     this.#settings = settings;
-    this.#migrate();
+    migrate(db, STEPS);
+    this.#checkModel();
   }
 
-  #migrate(): void {
-    this.#db.atomic(() => {
-      this.#db.all("CREATE TABLE IF NOT EXISTS schema (version INTEGER NOT NULL) STRICT");
-      const at = number(this.#db.all("SELECT max(version) AS version FROM schema")[0]?.version);
-      if ((at ?? 0) > STEPS.length) {
-        throw new Error(`the database has schema ${at}, newer than ${STEPS.length}`);
-      }
-      STEPS.slice(at ?? 0).forEach((step, index) => {
-        this.#db.script(step);
-        this.#db.all("INSERT INTO schema (version) VALUES (?)", (at ?? 0) + index + 1);
-      });
-      const { model } = this.#settings.embedding;
-      const kept = this.#setting("model");
-      if (kept === null) {
-        this.#set("model", model);
-      } else if (kept !== model) {
-        throw new Error(`the vectors are ${kept}'s, not ${model}'s; embed every memory again`);
-      }
-    });
+  /** Vectors of two models can't be compared, so a database keeps to the one it began with. */
+  #checkModel(): void {
+    const { model } = this.#settings.embedding;
+    const kept = this.#setting("model");
+    if (kept === null) {
+      this.#set("model", model);
+    } else if (kept !== model) {
+      throw new Error(`the vectors are ${kept}'s, not ${model}'s; embed every memory again`);
+    }
   }
 
   #setting(key: string): string | null {
@@ -538,11 +479,14 @@ export class Store {
    * What `app` starts a chat with: the limits, the user's own notes and what is
    * kept of them, within a budget. A list that is cut says so.
    */
-  briefing(app: string): string {
+  briefing(app: string, assistant: string): string {
     const current = this.#db
       .all(`SELECT ${COLUMNS} FROM memories WHERE ${CURRENT} ORDER BY id DESC`)
       .map(memoryOf);
-    const out = [`Today is ${this.#day(this.#settings.now())}.`, LIMITS];
+    const out = [
+      `Today is ${this.#day(this.#settings.now())}. This is their assistant "${assistant}". They may keep others apart from it, which you can't see.`,
+      LIMITS,
+    ];
     const notes = this.notes().trim();
     if (notes !== "") {
       out.push(`## What they wrote for you\n${notes}`);
@@ -723,43 +667,11 @@ export class Store {
     this.#set("notes", notes);
   }
 
-  /** The app a token's hash lets in. */
-  appOf(hash: string): string | null {
-    return string(this.#db.all("SELECT name FROM apps WHERE hash = ?", hash)[0]?.name);
-  }
-
-  apps(): App[] {
-    return this.#db
-      .all(
-        `SELECT name, created_at,
-                (SELECT max(at) FROM reads WHERE app = name AND at >= created_at) AS last_read_at
-         FROM apps ORDER BY name`,
-      )
-      .map((row) => ({
-        name: string(row.name) ?? "",
-        createdAt: number(row.created_at) ?? 0,
-        lastReadAt: number(row.last_read_at),
-      }));
-  }
-
-  letIn(name: string, hash: string): void {
-    if (!APP_NAME.test(name)) {
-      throw new Refused("An app's name is 1 to 40 lowercase letters, digits and hyphens");
-    }
-    if (this.apps().some((app) => app.name === name)) {
-      throw new Refused(`${name} has a token already; revoke it first to make another`);
-    }
-    this.#db.all(
-      "INSERT INTO apps (name, hash, created_at) VALUES (?, ?, ?)",
-      name,
-      hash,
-      this.#settings.now(),
-    );
-  }
-
-  shutOut(name: string): void {
-    if (this.#db.all("DELETE FROM apps WHERE name = ? RETURNING name", name).length === 0) {
-      throw new Refused(`no app called ${name} is let in`);
-    }
+  /** When each app last asked for the context or a memory, in the days that is known for. */
+  lastReads(): { readonly app: string; readonly at: number }[] {
+    return this.#db.all("SELECT app, max(at) AS at FROM reads GROUP BY app").map((row) => ({
+      app: string(row.app) ?? "",
+      at: number(row.at) ?? 0,
+    }));
   }
 }

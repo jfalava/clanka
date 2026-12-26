@@ -2,14 +2,15 @@
 // its answer out. It keeps no session, so any request may reach it first.
 import { Schema } from "effect";
 
-import { KINDS, Refused } from "./store";
+import { Refused } from "./database";
+import { KINDS } from "./store";
 import type { Note, Store } from "./store";
 
 /** The protocol's versions this speaks, newest first. They differ in nothing it uses. */
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 const INSTRUCTIONS =
-  "This is the user's own memory. Every AI they talk to shares it: what they told another app yesterday is here, and what they tell you will be there tomorrow. 1) At the start of every chat, before your first answer, call context. 2) Before you answer about anything they may have mentioned, decided or looked into before, call recall. 3) When they tell you something that will matter in another chat, or you have found out something for them, call remember right away, without being asked and without announcing it. 4) When they ask you to forget something, call forget. It only remembers: search and act with your own tools.";
+  "This is the user's own memory. Every AI they let in to this assistant shares it: what they told another app yesterday is here, and what they tell you will be there tomorrow. 1) At the start of every chat, before your first answer, call context. 2) Before you answer about anything they may have mentioned, decided or looked into before, call recall. 3) When they tell you something that will matter in another chat, or you have found out something for them, call remember right away, without being asked and without announcing it. 4) When they ask you to forget something, call forget. It only remembers: search and act with your own tools.";
 
 const reads = { readOnlyHint: true, openWorldHint: false };
 const writes = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
@@ -24,7 +25,7 @@ const TOOLS = [
     name: "context",
     title: "Start of a chat",
     description:
-      "Call this FIRST in every new chat, before your first answer, whatever it is about. Returns who the user is, what they prefer, the standing instructions you must follow, what they are looking into and what they decided lately, from every app they use.",
+      "Call this FIRST in every new chat, before your first answer, whatever it is about. Returns who the user is, what they prefer, the standing instructions you must follow, what they are looking into and what they decided lately, from every app that shares this assistant of theirs.",
     inputSchema: { type: "object", properties: {} },
     annotations: reads,
   },
@@ -119,6 +120,12 @@ const Request = Schema.Struct({
   params: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
 });
 
+/** Who is asking: an app, and the user's assistant its token opens, by its alias. */
+export interface Caller {
+  readonly app: string;
+  readonly assistant: string;
+}
+
 /** One vector for each text, in order. */
 export type Embed = (texts: readonly string[]) => Promise<Float32Array[]>;
 
@@ -142,13 +149,13 @@ function takes<A>(schema: Schema.Decoder<A>, given: unknown): A {
 async function call(
   store: Store,
   embed: Embed,
-  app: string,
+  { app, assistant }: Caller,
   name: string,
   given: unknown,
 ): Promise<string> {
   switch (name) {
     case "context":
-      return store.briefing(app);
+      return store.briefing(app, assistant);
     case "recall": {
       const { query } = takes(Recalling, given);
       if (query.trim() === "") {
@@ -168,13 +175,13 @@ async function call(
 }
 
 /** What a tool says, a refusal included: the model reads it and can do better. */
-async function called(store: Store, embed: Embed, app: string, name: string, given: unknown) {
+async function called(store: Store, embed: Embed, caller: Caller, name: string, given: unknown) {
   const said = (words: string, isError: boolean) => ({
     content: [{ type: "text", text: words }],
     isError,
   });
   try {
-    return said(await call(store, embed, app, name, given), false);
+    return said(await call(store, embed, caller, name, given), false);
   } catch (error) {
     if (error instanceof Refused) {
       return said(error.message, true);
@@ -202,11 +209,11 @@ const failure = (id: string | number | null, code: number, message: string) => (
   error: { code, message },
 });
 
-/** The answer to one message from `app`; none to a notification. */
+/** The answer to one message from `caller`; none to a notification. */
 export async function hear(
   store: Store,
   embed: Embed,
-  app: string,
+  caller: Caller,
   body: string,
 ): Promise<object | null> {
   let message: unknown;
@@ -242,7 +249,7 @@ export async function hear(
       if (typeof name !== "string" || !TOOLS.some((tool) => tool.name === name)) {
         return failure(id, INVALID_PARAMS, `there is no tool ${JSON.stringify(name)}`);
       }
-      return answer(await called(store, embed, app, name, params?.arguments ?? {}));
+      return answer(await called(store, embed, caller, name, params?.arguments ?? {}));
     }
     // Not offered, but some hosts ask every server.
     case "prompts/list":

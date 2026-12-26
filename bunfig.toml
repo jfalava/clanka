@@ -8,6 +8,8 @@ minimumReleaseAgeExcludes = [
   "@jfalava/router",
   "@jfalava/ui-astro",
   "@jfalava/ui-brand",
+  "@jfalava/ui-effect-ui",
+  "@jfalava/ui-look",
   "@jfalava/ui-og",
   "@types/node",
   "@cloudflare/workers-types",

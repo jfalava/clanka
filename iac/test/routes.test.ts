@@ -3,6 +3,7 @@ import type { Upstream } from "@jfalava/router";
 import router from "@jfalava/router/worker";
 import { expect, test } from "vitest";
 
+import docsRoutes from "../../docs/.nimbus/routes.json" with { type: "json" };
 import { routerTable } from "../src/routes";
 
 interface Services {
@@ -63,9 +64,16 @@ test("a send reaches the endpoint without the /ingest prefix, as it was sent", a
   });
 });
 
-test("the console gets /admin with its prefix, files and API alike", async () => {
+test("the hub gets its two paths with their prefix, pages, files and API alike", async () => {
   const { calls, ask } = deployment(true);
-  const paths = ["/admin", "/admin/", "/admin/assets/index.js", "/admin/api/overview?days=7"];
+  const paths = [
+    "/telemetry",
+    "/telemetry/",
+    "/telemetry/assets/index.js",
+    "/telemetry/api/overview?days=7",
+    "/assistants",
+    "/assistants/home",
+  ];
   for (const path of paths) {
     expect(await (await ask(path)).text()).toBe("ADMIN");
   }
@@ -77,22 +85,29 @@ test("the console gets /admin with its prefix, files and API alike", async () =>
   });
 });
 
-test("an app's message reaches the memory at /mcp with its token", async () => {
+test("an app's message reaches the assistant it names with its token", async () => {
   const { calls, ask } = deployment(true);
-  await ask("/memory/mcp", {
+  await ask("/a/home", {
     method: "POST",
     headers: { Authorization: "Bearer clanka_1" },
     body: "{}",
   });
-  expect(calls.MEMORY).toEqual(["POST /mcp Bearer clanka_1 {}"]);
-  expect((await deployment(false).ask("/memory/mcp", { method: "POST" })).status).toBe(404);
+  expect(calls.MEMORY).toEqual(["POST /home Bearer clanka_1 {}"]);
+  expect((await deployment(false).ask("/a/home", { method: "POST" })).status).toBe(404);
 });
 
-test("without the console /admin answers 404, not the docs", async () => {
+test("the hub's old address leads to its new one", async () => {
+  const { calls, ask } = deployment(true);
+  const response = await ask("/admin");
+  expect([response.status, response.headers.get("Location")]).toEqual([308, "/telemetry"]);
+  expect(calls.ADMIN).toEqual([]);
+});
+
+test("without the hub its paths answer 404, not the docs", async () => {
   const { calls, ask } = deployment(false);
-  expect([(await ask("/admin")).status, (await ask("/admin/api/overview")).status]).toEqual([
-    404, 404,
-  ]);
+  for (const path of ["/telemetry", "/telemetry/api/overview", "/assistants/home"]) {
+    expect((await ask(path)).status).toBe(404);
+  }
   expect(await (await ask("/")).text()).toBe("DOCS");
   expect(calls.DOCS).toEqual(["GET /"]);
 });
@@ -103,12 +118,14 @@ test("every other path goes to the docs untouched", async () => {
     "/",
     "/cli/doctor/?x=1",
     "/install.sh",
-    // These only look like the endpoint's prefix, or the console's. An encoded /admin must
-    // not reach the console: Access guards the path as it is written.
+    // These only look like the endpoint's prefix, or the hub's. An encoded one must not
+    // reach the hub: Access guards the path as it is written.
     "/ingestion",
+    "/about",
     "/cli/ingest/v1/events",
-    "/administration",
-    "/%61dmin/api/overview",
+    "/assistant",
+    "/%74elemetry/api/overview",
+    "/%61ssistants",
   ];
   for (const path of paths) {
     expect(await (await ask(path)).text()).toBe("DOCS");
@@ -119,4 +136,14 @@ test("every other path goes to the docs untouched", async () => {
     ADMIN: [],
     DOCS: paths.map((path) => `GET ${path}`),
   });
+});
+
+test("no mount hides a page of the docs", async () => {
+  const { calls, ask } = deployment(true);
+  const paths = docsRoutes.knownRoutes;
+  expect(paths).toContain("/memory/how-memory-works");
+  for (const path of paths) {
+    await ask(path);
+  }
+  expect(calls.DOCS).toEqual(paths.map((path) => `GET ${path}`));
 });

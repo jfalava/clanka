@@ -1,19 +1,22 @@
-// clanka-admin: the console at clanka.jfa.dev/admin, with the telemetry and the assistant's memory.
-// The router (iac/src/routes.ts) sends it every /admin request over a service binding, which skips
-// the platform's asset routing, so this Worker serves the pages' files from ASSETS itself and
-// answers /admin/api with src/api.ts, after checking the request came through Cloudflare Access.
+// clanka-admin: the hub at clanka.jfa.dev/telemetry and /assistants. The router (iac/src/routes.ts)
+// sends it every request of either over a service binding, which skips the platform's asset
+// routing, so this Worker serves the pages' files from ASSETS itself and answers /telemetry/api
+// with src/api.ts, after checking the request came through Cloudflare Access.
 import { Context, Effect, Layer, Schema } from "effect";
 import { HttpRouter, HttpServer } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 
+import type { Asked } from "../../memory/src/database";
 import type { Owner } from "../../memory/src/index";
-import type { Asked } from "../../memory/src/store";
 import { AdminApi, Forbidden, NoMemory, Refused, Unavailable } from "./api";
 import { verifyAccess } from "./server/access";
 import * as Telemetry from "./server/telemetry";
 
-/** What the console asks of the memory's `Owner`. */
-export type MemoryOwner = Pick<Owner, "apps" | "delete" | "letIn" | "memories" | "shutOut">;
+/** What the hub asks of the memory's `Owner`. */
+export type MemoryOwner = Pick<
+  Owner,
+  "create" | "delete" | "letIn" | "list" | "look" | "remove" | "rename" | "setNotes" | "shutOut"
+>;
 
 export interface Env {
   DB: D1Database;
@@ -79,24 +82,30 @@ const change = <A>(ask: (owner: MemoryOwner) => Promise<Asked<A>>) =>
     return asked.done;
   });
 
-const MemoryHandlers = HttpApiBuilder.group(AdminApi, "memory", (handlers) =>
+const AssistantsHandlers = HttpApiBuilder.group(AdminApi, "assistants", (handlers) =>
   handlers
-    .handle("kept", () =>
-      memory(async (owner) => {
-        const [memories, apps] = await Promise.all([owner.memories(), owner.apps()]);
-        return { memories, apps };
-      }),
+    .handle("list", () => memory((owner) => owner.list()))
+    .handle("look", ({ params: { id } }) => memory((owner) => owner.look(id)))
+    .handle("create", ({ payload: { alias } }) => change((owner) => owner.create(alias)))
+    .handle("remove", ({ params: { id } }) => change((owner) => owner.remove(id)))
+    .handle("rename", ({ params: { id }, payload: { alias } }) =>
+      change((owner) => owner.rename(id, alias)),
     )
-    .handle("remove", ({ params: { id } }) => change((owner) => owner.delete(id)))
-    .handle("letIn", ({ payload: { name } }) =>
-      change((owner) => owner.letIn(name)).pipe(Effect.map((token) => ({ token }))),
+    .handle("setNotes", ({ params: { id }, payload: { notes } }) =>
+      change((owner) => owner.setNotes(id, notes)),
     )
-    .handle("shutOut", ({ params: { name } }) => change((owner) => owner.shutOut(name))),
+    .handle("deleteMemory", ({ params: { id, memory: number } }) =>
+      change((owner) => owner.delete(id, number)),
+    )
+    .handle("letIn", ({ params: { id }, payload: { name } }) =>
+      change((owner) => owner.letIn(id, name)).pipe(Effect.map((token) => ({ token }))),
+    )
+    .handle("shutOut", ({ params: { id, name } }) => change((owner) => owner.shutOut(id, name))),
 );
 
 const api = HttpRouter.toWebHandler(
   HttpApiBuilder.layer(AdminApi).pipe(
-    Layer.provide([TelemetryHandlers, MemoryHandlers]),
+    Layer.provide([TelemetryHandlers, AssistantsHandlers]),
     Layer.provide(HttpServer.layerServices),
   ),
   { disableLogger: true },
@@ -110,7 +119,7 @@ const TEAM_DOMAIN = /^[a-z0-9-]+\.cloudflareaccess\.com$/;
 const refusal = (request: Request, env: Env) =>
   Effect.gen(function* () {
     if (!TEAM_DOMAIN.test(env.ACCESS_TEAM_DOMAIN) || !env.ACCESS_AUD) {
-      return json(503, unavailable("Cloudflare Access is not set up for the console."));
+      return json(503, unavailable("Cloudflare Access is not set up for the hub."));
     }
     const assertion = request.headers.get("Cf-Access-Jwt-Assertion");
     const isAllowed =
@@ -129,13 +138,14 @@ const refusal = (request: Request, env: Env) =>
 
 const answer = async (request: Request, env: Env): Promise<Response> => {
   if (request.method !== "GET" && request.method !== "HEAD") {
-    if (!new URL(request.url).pathname.startsWith("/admin/api/memory/")) {
+    const { pathname } = new URL(request.url);
+    if (!/^\/telemetry\/api\/assistants(?:\/|$)/.test(pathname)) {
       return json(405, MethodNotAllowed.make({ error: "The telemetry is only read." }));
     }
     // Access lets in whatever the user's browser sends, also from another site's page. Browsers
     // set this header themselves, so a page can't fake it.
     if (request.headers.get("Sec-Fetch-Site") !== "same-origin") {
-      return json(403, Forbidden.make({ error: "Only the console's own page may change this." }));
+      return json(403, Forbidden.make({ error: "Only the hub's own page may change this." }));
     }
   }
   const refused = await Effect.runPromise(refusal(request, env));
@@ -153,12 +163,12 @@ const answer = async (request: Request, env: Env): Promise<Response> => {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const { pathname } = new URL(request.url);
-    if (pathname !== "/admin/api" && !pathname.startsWith("/admin/api/")) {
+    if (pathname !== "/telemetry/api" && !pathname.startsWith("/telemetry/api/")) {
       return env.ASSETS.fetch(request);
     }
     const response = await answer(request, env).catch((error: unknown) => {
       console.error("Admin request failed", error);
-      return json(500, ServerError.make({ error: "The console could not answer." }));
+      return json(500, ServerError.make({ error: "The hub could not answer." }));
     });
     const headers = new Headers(response.headers);
     headers.set("Cache-Control", "no-store");

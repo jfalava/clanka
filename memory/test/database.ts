@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 
-import type { Database } from "../src/store";
+import type { Database } from "../src/database";
 
 /** SQLite as the store takes it, in memory. */
 export function database(): Database & { readonly raw: DatabaseSync } {
@@ -35,4 +35,20 @@ export function database(): Database & { readonly raw: DatabaseSync } {
       }
     },
   };
+}
+
+/** Texts are alike by the words they share: one dimension a word, in the order first seen. */
+export function byWords() {
+  const seen: string[] = [];
+  return async (texts: readonly string[]) =>
+    texts.map((text) => {
+      const vector = new Float32Array(256);
+      for (const word of text.toLowerCase().match(/\p{L}+/gu) ?? []) {
+        if (!seen.includes(word)) {
+          seen.push(word);
+        }
+        vector[seen.indexOf(word)] = 1;
+      }
+      return vector;
+    });
 }

@@ -1,9 +1,9 @@
 // What a deployment of this stack is: the names of its Workers and database,
-// its hostname, the Cloudflare Access application in front of the telemetry
-// console, and whether it has the assistant's memory. Everything lives in the deploying account, so a clone in another
-// account deploys its own copy; a second deployment in the same account needs a
-// `name` of its own, or it takes over the first one's Workers
-// and database.
+// its hostname, the Cloudflare Access application in front of the hub, and
+// whether it has the assistants. Everything lives in the deploying account, so a
+// clone in another account deploys its own copy; a second deployment in the same
+// account needs a `name` of its own, or it takes over the first one's Workers
+// and databases.
 //
 // CLANKA_DEPLOY_CONFIG holds the config itself (JSON, starting with `{`) or
 // names its file; unset, the file is clanka.deploy.json in the directory
@@ -20,7 +20,7 @@ import { Schema } from "effect";
 const Access = Schema.Struct({
   /** The Access team's domain, `<team>.cloudflareaccess.com`. */
   teamDomain: Schema.String.check(Schema.isPattern(/^[a-z0-9-]+\.cloudflareaccess\.com$/)),
-  /** The audience tag of the Access application on `<domain>/admin`. */
+  /** The audience tag of the Access application on `<domain>/telemetry` and `/assistants`. */
   aud: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
 });
 
@@ -55,9 +55,9 @@ const DeployFile = Schema.Struct({
    * fail this one. It goes once the variable no longer sets it.
    */
   docs: Schema.optional(Schema.Unknown),
-  /** Deploy the telemetry console at /admin, behind this Access application. */
+  /** Deploy the hub at /telemetry and /assistants, behind this Access application. */
   access: Schema.optional(Access),
-  /** Deploy the assistant's memory at /memory/mcp. */
+  /** Deploy the assistants at /a. */
   memory: Schema.optional(Memory),
 });
 

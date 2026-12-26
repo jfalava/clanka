@@ -24,7 +24,9 @@
         "name": "@effect/language-service",
         // Unstable Effect v4 modules the console's API and its client are built on, by design.
         // Any other unstable API fails unstableApiUsage.
-        "allowedUnstableApis": ["effect/http", "effect/http-api"]
+        "allowedUnstableApis": ["effect/http", "effect/http-api"],
+        // The hub's pages: every effect/ui module is marked experimental while it is in preview.
+        "allowedExperimentalApis": ["effect/ui"]
       }
     ]
   }

@@ -109,13 +109,6 @@ export const packages = [
     "excerpt": ""
   },
   {
-    "name": "@effect/platform-browser",
-    "version": "4.2.2",
-    "license": "MIT",
-    "licenseUrl": "https://github.com/Effect-TS/effect/blob/main/packages/platform/browser/LICENSE",
-    "excerpt": "MIT License\nCopyright (c) 2023 Effectful Technologies Inc\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
-  },
-  {
     "name": "@effect/platform-bun",
     "version": "4.2.2",
     "license": "MIT",
@@ -137,39 +130,11 @@ export const packages = [
     "excerpt": "MIT License\nCopyright (c) 2023 Effectful Technologies Inc\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
   },
   {
-    "name": "@foldkit/ui",
-    "version": "0.171.1",
+    "name": "@hugeicons/core-free-icons",
+    "version": "4.4.0",
     "license": "MIT",
-    "licenseUrl": "https://github.com/foldkit/foldkit/blob/main/LICENSE",
-    "excerpt": "MIT License\nCopyright (c) 2025 Devin Jameson\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
-  },
-  {
-    "name": "@foldkit/vite-plugin",
-    "version": "0.29.1",
-    "license": "MIT",
-    "licenseUrl": "https://github.com/foldkit/foldkit/blob/main/LICENSE",
-    "excerpt": "MIT License\nCopyright (c) 2025 Devin Jameson\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
-  },
-  {
-    "name": "@fontsource/google-sans-code",
-    "version": "5.3.2",
-    "license": "OFL-1.1",
-    "licenseUrl": "https://github.com/fontsource/font-files/blob/main/fonts/google/google-sans-code/LICENSE",
-    "excerpt": "Copyright 2025 The Google Sans Code Project Authors (github.com/googlefonts/googlesans-code) GoogleSansCode-Italic[MONO,wght].ttf: Copyright 2025 The Google Sans Code Project Authors (github.com/googlefonts/googlesans-code)\nThis Font Software is licensed under the SIL Open Font License, Version 1.1.\nThis license is copied below, and is also available with a FAQ at:\nhttp://scripts.sil.org/OFL\n-----------------------------------------------------------"
-  },
-  {
-    "name": "@fontsource/ibm-plex-sans",
-    "version": "5.3.0",
-    "license": "OFL-1.1",
-    "licenseUrl": "https://github.com/fontsource/font-files/blob/main/fonts/google/ibm-plex-sans/LICENSE",
-    "excerpt": "Copyright 2019 IBM Corp. All rights reserved. IBMPlexSans-Italic[wdth,wght].ttf: Copyright 2019 IBM Corp. All rights reserved.\nThis Font Software is licensed under the SIL Open Font License, Version 1.1.\nThis license is copied below, and is also available with a FAQ at:\nhttp://scripts.sil.org/OFL\n-----------------------------------------------------------"
-  },
-  {
-    "name": "@fontsource/zilla-slab",
-    "version": "5.3.0",
-    "license": "OFL-1.1",
-    "licenseUrl": "https://github.com/fontsource/font-files/blob/main/fonts/google/zilla-slab/LICENSE",
-    "excerpt": "Copyright 2017, The Mozilla Foundation ZillaSlab-LightItalic.ttf: Copyright 2017, The Mozilla Foundation ZillaSlab-Regular.ttf: Copyright 2017, The Mozilla Foundation ZillaSlab-Italic.ttf: Copyright 2017, The Mozilla Foundation ZillaSlab-Medium.ttf: Copyright 2017, The Mozilla Foundation ZillaSlab-MediumItalic.ttf: Copyright 2017, The Mozilla Foundation ZillaSlab-SemiBold.ttf: Copyright 2017, The Mozilla Foundation ZillaSlab-SemiBoldItalic.ttf: Copyright 2017, The Mozilla Foundation ZillaSlab-Bold.ttf: Copyright 2017, The Mozilla Foundation ZillaSlab-BoldItalic.ttf: Copyright 2017, The Mozilla Foundation\nThis Font Software is licensed under the SIL Open Font License, Version 1.1.\nThis license is copied below, and is also available with a FAQ at:\nhttp://scripts.sil.org/OFL\n-----------------------------------------------------------"
+    "licenseUrl": "https://github.com/hugeicons/hugeicons/blob/main/packages/core-free-icons/LICENSE.md",
+    "excerpt": "MIT License\nCopyright (c) 2025 Hugeicons\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
   },
   {
     "name": "@iconify-json/ph",
@@ -204,6 +169,20 @@ export const packages = [
     "version": "0.5.0",
     "license": "MIT AND OFL-1.1",
     "licenseUrl": "https://github.com/jfalava/ui/blob/main/brand/LICENSE",
+    "excerpt": "MIT License\nCopyright (c) 2026 Jorge Fernando Álava\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
+  },
+  {
+    "name": "@jfalava/ui-effect-ui",
+    "version": "0.24.0",
+    "license": "MIT",
+    "licenseUrl": "https://github.com/jfalava/ui/blob/main/effect-ui/LICENSE",
+    "excerpt": "MIT License\nCopyright (c) 2026 Jorge Fernando Álava\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
+  },
+  {
+    "name": "@jfalava/ui-look",
+    "version": "0.7.1",
+    "license": "MIT",
+    "licenseUrl": "https://github.com/jfalava/ui/blob/main/look/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2026 Jorge Fernando Álava\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
   },
   {
@@ -249,13 +228,6 @@ export const packages = [
     "excerpt": ""
   },
   {
-    "name": "cn",
-    "version": "0.5.2",
-    "license": "MIT",
-    "licenseUrl": "https://github.com/shadcn-ui/cn/blob/main/LICENSE",
-    "excerpt": "MIT License\nCopyright (c) 2026 shadcn\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
-  },
-  {
     "name": "cross-spawn",
     "version": "8.0.0",
     "license": "MIT",
@@ -268,20 +240,6 @@ export const packages = [
     "license": "MIT",
     "licenseUrl": "https://github.com/Effect-TS/effect/blob/main/packages/effect/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2023 Effectful Technologies Inc\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
-  },
-  {
-    "name": "foldkit",
-    "version": "0.171.1",
-    "license": "MIT",
-    "licenseUrl": "https://github.com/foldkit/foldkit/blob/main/LICENSE",
-    "excerpt": "MIT License\nCopyright (c) 2025 Devin Jameson\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
-  },
-  {
-    "name": "lucide",
-    "version": "1.87.0",
-    "license": "ISC",
-    "licenseUrl": "https://github.com/lucide-icons/lucide/blob/main/LICENSE",
-    "excerpt": "ISC License\nCopyright (c) 2026 Lucide Icons and Contributors\nPermission to use, copy, modify, and/or distribute this software for any\npurpose with or without fee is hereby granted, provided that the above\ncopyright notice and this permission notice appear in all copies."
   },
   {
     "name": "oxfmt",
@@ -324,13 +282,6 @@ export const packages = [
     "license": "Apache-2.0",
     "licenseUrl": "https://github.com/oxc-project/tsrs/blob/main/LICENSE",
     "excerpt": "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n1. Definitions."
-  },
-  {
-    "name": "tw-animate-css",
-    "version": "1.4.0",
-    "license": "MIT",
-    "licenseUrl": "https://unpkg.com/tw-animate-css@1.4.0/LICENSE",
-    "excerpt": "MIT License\nCopyright (c) 2025 Wombosvideo\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
   },
   {
     "name": "vite",

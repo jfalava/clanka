@@ -1,4 +1,4 @@
-// The console's reads from the diagnostics database (ingest/migrations/0001_events.sql). Each
+// The hub's reads from the diagnostics database (ingest/migrations/0001_events.sql). Each
 // query is one D1 statement run as an Effect, its rows decoded with the Schemas in src/api.ts,
 // so a column that changes shape fails here instead of reaching the page.
 import { Clock, Data, Effect, Schema } from "effect";
@@ -8,7 +8,7 @@ import type { EventsPage, Filters, Overview } from "../api";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** D1 did not answer, or answered with rows that are not what the console reads. */
+/** D1 did not answer, or answered with rows that are not what the hub reads. */
 export class StoreError extends Data.TaggedError("StoreError")<{ readonly cause: unknown }> {}
 
 type Value = string | number | null;

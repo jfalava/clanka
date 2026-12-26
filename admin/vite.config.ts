@@ -1,13 +1,24 @@
-import { fileURLToPath } from "node:url";
-
-import { foldkit } from "@foldkit/vite-plugin";
+import { themeModeScript } from "@jfalava/ui-effect-ui/preferences";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 
-// The router mounts the console at clanka.jfa.dev/admin, so its files live under /admin/.
+// The router mounts the hub at clanka.jfa.dev/telemetry and /assistants. Its files live under the
+// first, with its API, since any name under the second could be an assistant's alias.
 export default defineConfig({
-  base: "/admin/",
+  base: "/telemetry/",
   appType: "spa",
-  resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
-  plugins: [tailwindcss(), foldkit()],
+  build: {
+    // ui-brand's small font subsets would otherwise go into the CSS, which the browser must read
+    // whole before the first paint; as files only the used ones load.
+    assetsInlineLimit: (file) => (file.endsWith(".woff2") ? false : undefined),
+  },
+  plugins: [
+    tailwindcss(),
+    {
+      name: "clanka:first-paint",
+      transformIndexHtml: () => [
+        { tag: "script", children: themeModeScript(), injectTo: "head-prepend" },
+      ],
+    },
+  ],
 });

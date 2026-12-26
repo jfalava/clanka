@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import { loadDeployConfig } from "./src/deploy-config";
 import { routerTable } from "./src/routes";
 
-// Which names and hostname, and whether the console is part of it: see
+// Which names and hostname, and whether the hub is part of it: see
 // src/deploy-config.ts and README.md.
 const config = loadDeployConfig();
 
@@ -63,7 +63,7 @@ const Ingest = Cloudflare.Worker("Ingest", {
 
 const DAY_SECONDS = 24 * 60 * 60;
 
-// The memory's daily copies, for 90 days. Kept when the stack is destroyed.
+// The daily copies of each assistant's memory, for 90 days. Kept when the stack is destroyed.
 const MemoryCopies = (memory: NonNullable<typeof config.memory>) =>
   Cloudflare.R2.Bucket("MemoryCopies", {
     name: `${config.name}-memory-copies`,
@@ -76,9 +76,9 @@ const MemoryCopies = (memory: NonNullable<typeof config.memory>) =>
     ],
   }).pipe(retain());
 
-// The assistant's memory (memory/), for apps with a token. Its database is in
-// the Worker's Durable Object and would go with it, so the Worker is kept when
-// the stack is destroyed. Only the router and a Worker bound to it reach it.
+// The assistants (memory/), for apps with a token. Their databases, one for each,
+// are in the Worker's Durable Objects and would go with it, so the Worker is kept
+// when the stack is destroyed. Only the router and a Worker bound to it reach it.
 const ClankaMemory = (memory: NonNullable<typeof config.memory>) =>
   Cloudflare.Worker("Memory", {
     name: `${config.name}-memory`,
@@ -91,6 +91,7 @@ const ClankaMemory = (memory: NonNullable<typeof config.memory>) =>
     env: {
       AI: Cloudflare.Workers.AI(),
       MEMORY: Cloudflare.DurableObject("Memory"),
+      DIRECTORY: Cloudflare.DurableObject("Assistants"),
       COPIES: MemoryCopies(memory),
       TIME_ZONE: memory.timeZone,
       JURISDICTION: memory.jurisdiction ?? "",
@@ -101,13 +102,13 @@ const ClankaMemory = (memory: NonNullable<typeof config.memory>) =>
 
 const memory = config.memory && ClankaMemory(config.memory);
 
-// The console (admin/): Foldkit pages that read the diagnostics database, and
-// read and change the assistant's memory through its `Owner`. The router mounts
-// it at /admin, which a Cloudflare Access application guards; the Worker checks
-// each request's Access token against that application's audience too. Deployed
-// only with one.
+// The hub (admin/): Effect UI pages that read the diagnostics database, and read
+// and change the assistants through their `Owner`. The router mounts it at
+// /telemetry and /assistants, which a Cloudflare Access application guards; the
+// Worker checks each request's Access token against that application's audience
+// too. Deployed only with one.
 const ClankaAdmin = (access: NonNullable<typeof config.access>) =>
-  Cloudflare.Website.Foldkit("ClankaAdmin", {
+  Cloudflare.Website.EffectUI("ClankaAdmin", {
     name: `${config.name}-admin`,
     rootDir: "../admin",
     main: "src/worker.ts",
@@ -152,7 +153,7 @@ const services = {
 };
 
 // The deployment's hostname: the npm package @jfalava/router, with the routes in
-// src/routes.ts. Without the console, /admin answers 404.
+// src/routes.ts. Without the hub, its paths answer 404.
 export const Router = Cloudflare.Worker("Router", {
   name: `${config.name}-router`,
   main: import.meta.resolve("@jfalava/router/worker"),

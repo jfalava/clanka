@@ -1,46 +1,26 @@
 import "./styles.css";
-import { Effect } from "effect";
-import { Runtime } from "foldkit";
+import { readRailCollapsed, readThemeMode } from "@jfalava/ui-effect-ui/preferences";
+import { Effect, Layer } from "effect";
+import { Router } from "effect/ui";
+import { BrowserHost, BrowserRouter } from "effect/ui/html";
 
-import * as Telemetry from "./main";
-import * as Memory from "./memory";
-import { view as memoryView } from "./memory-view";
-import { Theme, applyTheme, savedTheme } from "./theme";
-import { view as telemetryView } from "./view";
+import { App } from "./App";
+import { HubRoute } from "./routes";
 
-const theme = savedTheme();
-applyTheme(theme);
-
-const container = document.getElementById("root");
-const flags = { flags: Effect.succeed(theme) };
-
-// Two applications, one for each page; the links between them load the page again.
-if (/^\/admin\/memory\/?$/.test(location.pathname)) {
-  const { Model, Message, init, update } = Memory;
-  Runtime.run(
-    Runtime.makeApplication({
-      Model,
-      Flags: Theme,
-      init,
-      update,
-      view: memoryView,
-      container,
-      devTools: { Message },
-    }),
-    flags,
-  );
-} else {
-  const { Model, Message, init, update } = Telemetry;
-  Runtime.run(
-    Runtime.makeApplication({
-      Model,
-      Flags: Theme,
-      init,
-      update,
-      view: telemetryView,
-      container,
-      devTools: { Message },
-    }),
-    flags,
-  );
+const root = document.getElementById("root");
+if (root === null) {
+  throw new Error("index.html has no #root element");
 }
+
+// A deploy replaces the hashed files, so a page from before it may ask for one that is gone.
+window.addEventListener("vite:preloadError", () => location.reload());
+
+const chrome = { theme: readThemeMode(), isRailCollapsed: readRailCollapsed() };
+
+Layer.suspend(() =>
+  BrowserHost.mount(
+    App,
+    Router.props(HubRoute).pipe(Effect.map(({ route }) => ({ route, ...chrome }))),
+    root,
+  ),
+).pipe(Layer.provide(BrowserRouter.layer({ routes: HubRoute })), Layer.launch, Effect.runFork);

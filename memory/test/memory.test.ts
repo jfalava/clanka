@@ -1,31 +1,17 @@
 import { Schema } from "effect";
 import { expect, test } from "vitest";
 
+import { asked } from "../src/database";
+import { Directory } from "../src/directory";
 import { serve } from "../src/http";
 import type { Answer } from "../src/http";
 import { hear } from "../src/mcp";
-import { asked, Copy, Store } from "../src/store";
-import { database } from "./database";
+import { Copy, Store } from "../src/store";
+import { byWords, database } from "./database";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** 00:30 on Saturday 26 December in Madrid, still the 25th in UTC. */
 const NIGHT = Date.UTC(2026, 11, 25, 23, 30);
-
-/** Texts are alike by the words they share: one dimension a word, in the order first seen. */
-function byWords() {
-  const seen: string[] = [];
-  return async (texts: readonly string[]) =>
-    texts.map((text) => {
-      const vector = new Float32Array(256);
-      for (const word of text.toLowerCase().match(/\p{L}+/gu) ?? []) {
-        if (!seen.includes(word)) {
-          seen.push(word);
-        }
-        vector[seen.indexOf(word)] = 1;
-      }
-      return vector;
-    });
-}
 
 function memory() {
   const db = database();
@@ -43,7 +29,7 @@ function memory() {
     const answer = await hear(
       store,
       embed,
-      app,
+      { app, assistant: "home" },
       JSON.stringify({
         jsonrpc: "2.0",
         id: 1,
@@ -84,6 +70,7 @@ test("what one app keeps, another is told, with the words it comes from", async 
   const told = await call("opencode", "context");
   for (const part of [
     "Today is Sunday 27 December 2026",
+    'This is their assistant "home"',
     "Never buy or sell",
     "## What they wrote for you\nAnswer in Spanish.",
     "## What they want of you\n- #1 (Saturday 26 December 2026, yesterday) Never suggest a concert",
@@ -222,7 +209,6 @@ test("a briefing keeps to its limits and says what it left out", async () => {
 test("a copy goes back whole into an empty memory, without the tokens", async () => {
   const { store, call } = memory();
   store.setNotes("Answer in Spanish.");
-  store.letIn("a", "h1");
   await call("a", "remember", note("decision", "Dad picks the boat"));
   await call("a", "remember", note("decision", "Dad sells the boat", { replaces: 1 }));
   await call("a", "remember", note("fact", "Laura is his sister"));
@@ -241,7 +227,6 @@ test("a copy goes back whole into an empty memory, without the tokens", async ()
   }).toThrow("no vector");
   other.store.restore(copy, vectors);
   expect(other.store.copy()).toEqual(copy);
-  expect(other.store.appOf("h1")).toBeNull();
   for (const name of ["context", "recall"]) {
     expect(await other.call("a", name, { query: "boat election" })).toBe(
       await call("a", name, { query: "boat election" }),
@@ -264,7 +249,7 @@ test("a memory never changes, and another model's vectors are refused", async ()
 
 test("the protocol's own messages", async () => {
   const { store, embed } = memory();
-  const say = (body: string) => hear(store, embed, "a", body);
+  const say = (body: string) => hear(store, embed, { app: "a", assistant: "home" }, body);
   const ask = (method: string, params: object = {}) =>
     say(JSON.stringify({ jsonrpc: "2.0", id: "x", method, params }));
   for (const [asked, spoken] of [
@@ -289,7 +274,7 @@ test("the protocol's own messages", async () => {
 test("only an app with a token gets in, and what can't be one asks nobody", async () => {
   const good = `clanka_${"a".repeat(64)}`;
   const asked: string[] = [];
-  const send = async (token: string | null, init: RequestInit = {}, path = "/mcp") => {
+  const send = async (token: string | null, init: RequestInit = {}, path = "/home") => {
     const headers = new Headers(token === null ? undefined : { Authorization: `Bearer ${token}` });
     const response = await serve(
       new Request(`https://memory.example${path}`, {
@@ -298,8 +283,8 @@ test("only an app with a token gets in, and what can't be one asks nobody", asyn
         headers,
         ...init,
       }),
-      async (sent): Promise<Answer> => {
-        asked.push(sent);
+      async (sent, key): Promise<Answer> => {
+        asked.push(key);
         return sent === good ? { status: 200, body: "{}" } : { status: 401, body: null };
       },
     );
@@ -307,36 +292,94 @@ test("only an app with a token gets in, and what can't be one asks nobody", asyn
   };
   expect(await send(good)).toBe(200);
   expect(await send(`clanka_${"b".repeat(64)}`)).toBe(401);
-  expect(asked).toHaveLength(2);
+  expect(asked).toEqual(["home", "home"]);
   expect(await send(null)).toBe(401);
   expect(await send("guess")).toBe(401);
   expect(await send(good, { method: "GET", body: null })).toBe(405);
-  expect(await send(good, {}, "/")).toBe(404);
+  for (const path of ["/", "/mcp/home", "/Home", "/%68ome"]) {
+    expect(await send(good, {}, path)).toBe(404);
+  }
   expect(await send(good, { body: "x".repeat(65_537) })).toBe(413);
   expect(asked).toHaveLength(2);
 });
 
-test("an app is let in once by name, and shut out alone", async () => {
+test("a token opens the one assistant it was made for, at its id and its alias", () => {
+  const clock = { now: NIGHT };
+  const directory = new Directory(database(), () => clock.now);
+  const id = (digit: string) => `${digit.repeat(8)}-0000-4000-8000-000000000000`;
+  directory.create(id("1"), "home");
+  clock.now += 1;
+  directory.create(id("2"), "work");
+  directory.letIn("home", "puck", "h1");
+  directory.letIn(id("2"), "puck", "h2");
+  directory.letIn("work", "claude-ai", "h3");
+  const opens = (hash: string, key: string) => {
+    const found = directory.whose(hash, key);
+    return found === null ? null : [found.app, found.assistant.alias, found.assistant.id];
+  };
+  const home = ["puck", "home", id("1")];
+  expect([opens("h1", "home"), opens("h1", id("1"))]).toEqual([home, home]);
+  expect(opens("h2", "work")).toEqual(["puck", "work", id("2")]);
+  // Good elsewhere, or nobody's.
+  expect([opens("h1", "work"), opens("h1", id("2")), opens("h4", "home")]).toEqual([
+    null,
+    null,
+    null,
+  ]);
+  for (const [change, why] of [
+    [() => directory.create(id("3"), "home"), "there is an assistant home already"],
+    [
+      () => directory.create(id("3"), "My home"),
+      "An alias is 1 to 40 lowercase letters, digits and hyphens",
+    ],
+    [() => directory.create(id("3"), id("1")), "an alias can't look like an assistant's id"],
+    [() => directory.rename("work", "home"), "there is an assistant home already"],
+    [() => directory.rename("work", id("1")), "an alias can't look like an assistant's id"],
+    [() => directory.rename("none", "other"), "there is no assistant none"],
+    [
+      () => directory.letIn("work", "puck", "h4"),
+      "puck has a token already; revoke it first to make another",
+    ],
+    [
+      () => directory.letIn("work", "My app", "h4"),
+      "An app's name is 1 to 40 lowercase letters, digits and hyphens",
+    ],
+    [() => directory.letIn("none", "puck", "h4"), "there is no assistant none"],
+    [() => directory.shutOut("home", "claude-ai"), "no app called claude-ai is let in"],
+  ] as const) {
+    expect(asked<unknown>(change)).toEqual({ refused: why });
+  }
+
+  // Renamed, it keeps its id and tokens. Its old alias leads nowhere, then to whoever takes it.
+  directory.rename("home", "personal");
+  directory.rename("personal", "personal");
+  const personal = ["puck", "personal", id("1")];
+  expect([opens("h1", id("1")), opens("h1", "personal"), opens("h1", "home")]).toEqual([
+    personal,
+    personal,
+    null,
+  ]);
+  directory.rename("work", "home");
+  expect([opens("h1", "home"), opens("h2", "home")]).toEqual([null, ["puck", "home", id("2")]]);
+
+  directory.shutOut("home", "puck");
+  expect([opens("h2", "home"), opens("h3", "home")?.[0]]).toEqual([null, "claude-ai"]);
+
+  // Closed, it lets nobody in but is still there, for a deletion that broke off to go on.
+  directory.close("home");
+  expect(opens("h3", "home")).toBeNull();
+  expect(directory.assistants().map(({ alias }) => alias)).toEqual(["personal", "home"]);
+  directory.remove("home");
+  expect(directory.create(id("4"), "home").id).toBe(id("4"));
+  expect(directory.apps("home")).toEqual([]);
+  expect(directory.apps("personal").map(({ name }) => name)).toEqual(["puck"]);
+});
+
+test("a memory knows when each app last read it", async () => {
   const { store, call, clock } = memory();
   await call("puck", "context");
-  clock.now += 1;
-  store.letIn("puck", "h1");
-  store.letIn("claude-ai", "h2");
-  expect(() => {
-    store.letIn("puck", "h3");
-  }).toThrow("has a token already");
-  expect(() => {
-    store.letIn("My app", "h3");
-  }).toThrow("lowercase letters");
-  await call("claude-ai", "recall", { query: "boat" });
-  // What an earlier puck read is not this one's.
-  expect(store.apps()).toEqual([
-    { name: "claude-ai", createdAt: NIGHT + 1, lastReadAt: NIGHT + 1 },
-    { name: "puck", createdAt: NIGHT + 1, lastReadAt: null },
-  ]);
-  store.shutOut("puck");
-  expect([store.appOf("h1"), store.appOf("h2")]).toEqual([null, "claude-ai"]);
-  expect(() => {
-    store.shutOut("puck");
-  }).toThrow("no app called puck");
+  clock.now += 5;
+  await call("puck", "recall", { query: "boat" });
+  await call("claude-ai", "remember", note("fact", "Laura"));
+  expect(store.lastReads()).toEqual([{ app: "puck", at: NIGHT + 5 }]);
 });
