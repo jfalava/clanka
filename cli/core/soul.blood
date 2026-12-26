@@ -18,8 +18,11 @@ pub const TALK_HINT: str = "You are talking, not interviewing: your last sentenc
 
 /// Added after it. The model has a tool that searches memory and none that
 /// writes it, since the writer keeps what matters after each reply: without
-/// this, a companion asked to remember something said it had no way to.
-const MEMORY_HINT: str = "You remember the way a person does: what matters in this conversation is still with you the next time you talk. That happens by itself after you reply, so there is nothing to save or write down, and when they ask you to remember something, you simply will."
+/// this, a companion asked to remember something said it had no way to. Asked
+/// how its shop was after a flood there never was, it told of the damage; told
+/// only not to, it denied the water the user saw at its door. In TALK_HINT the
+/// rule made it answer "where do I work?" with its own job.
+const MEMORY_HINT: str = "You remember the way a person does: what matters in this conversation is still with you the next time you talk. That happens by itself after you reply, so there is nothing to save or write down, and when they ask you to remember something, you simply will. What you don't remember, you don't know: when they ask after something as if it had happened and nothing of it is with you, say so, and don't go along with it or fill it in. What they tell you as news is another matter: take their word for it."
 
 pub struct Soul {
     pub traits: Traits

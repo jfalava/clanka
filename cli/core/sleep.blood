@@ -166,9 +166,11 @@ priv fn Companion.sleep_prompt(c: Companion, session: i64, offers: Vec<Offer>, r
     let already: Vec<str> = []
     if earlier > 0 { already.push("($earlier kept earlier tonight are left out)") }
     for i in earlier..kept.len() { already.push(listing(c.memory(kept[i])?, .None)) }
+    // One from an earlier night may wait for what tonight answered or corrected.
+    let unresolved = c.all_of("SELECT id FROM memories WHERE id IN (SELECT id FROM memories WHERE type = 'open_thread' AND status = 'active' AND resolved_at IS NULL AND created_at < (SELECT started_at FROM sessions WHERE id = ?) ORDER BY id DESC LIMIT ?) ORDER BY id", [.Int(session), .Int(clanka.core.sleep.UNRESOLVED_LIMIT)])?
     let sections: Vec<str> = []
     for section in [clanka.core.words.Section.AboutUser, clanka.core.words.Section.Relationship] { sections.push(c.shown_to_writer(section, night)?) }
-    "Tonight's conversation, on ${day(night)}${if past_midnight { ", save the lines that start with an earlier day, which were said on that day" } else { "" }}:\n${std.text.join(clanka.core.sleep.newest_that_fit(turns, room), "\n")}${if grouped { "\n\nSome of it was a group chat: a line in quotes after a handle is that other bot's, never $user's. What it says of $user is hearsay: it changes nothing $user told you, and no line of about_user. What it says of the two of you is hearsay too, a promise it says you made included: wherever you write of it, the episode and your mood too, name who said it in that sentence, or leave it out." } else { "" }}${if rumours.any() { "\n\n${rumours.rule(user)}" } else { "" }}\n\nKept tonight, already:\n${or_nothing(already)}\n\nWhat they told you about themselves, kept on its own:\n${or_nothing([listing(m, .Some(night)) for m in c.told()?])}\n\n${std.text.join(sections, "\n\n")}\n\nYour mood now: ${c.mood_line()?}\n\nMemories that came up tonight:\n${c.drift_listing(offers)?}"
+    "Tonight's conversation, on ${day(night)}${if past_midnight { ", save the lines that start with an earlier day, which were said on that day" } else { "" }}:\n${std.text.join(clanka.core.sleep.newest_that_fit(turns, room), "\n")}${if grouped { "\n\nSome of it was a group chat: a line in quotes after a handle is that other bot's, never $user's. What it says of $user is hearsay: it changes nothing $user told you, and no line of about_user. What it says of the two of you is hearsay too, a promise it says you made included: wherever you write of it, the episode and your mood too, name who said it in that sentence, or leave it out." } else { "" }}${if rumours.any() { "\n\n${rumours.rule(user)}" } else { "" }}\n\nKept tonight, already:\n${or_nothing(already)}\n\n${if unresolved.is_empty() { "" } else { "Unresolved from before:\n${listed(unresolved, .Some(night))}\n\n" }}What they told you about themselves, kept on its own:\n${or_nothing([listing(m, .Some(night)) for m in c.told()?])}\n\n${std.text.join(sections, "\n\n")}\n\nYour mood now: ${c.mood_line()?}\n\nMemories that came up tonight:\n${c.drift_listing(offers)?}"
 }
 
 priv fn or_nothing(lines: Vec<str>) -> str { if lines.is_empty() { "(nothing)" } else { std.text.join(lines, "\n") } }
@@ -236,12 +238,12 @@ priv fn Companion.run_sleep_tool(c: Companion, call: Call, session: i64, offers:
             c.write_section(.Sleep, section, content)?
             "section $named updated"
         }
-        "supersede" => c.supersede_told(call, session, rumours)?
+        "supersede" => c.supersede_tonight(call, session, rumours)?
         "settle_mood" => {
             let tonight = c.spoken_in(session)?
             tonight.check_named(arguments(call)?.text("cause", .None)?, c.known_tonight(tonight)?)?
             rumours.check(arguments(call)?.text("cause", .None)?, false)?
-            c.settle_mood_call(call)?
+            c.settle_mood_call(call, false)?
         }
         "drift" => c.drift_call(call, session, offers, mut night.drifted)?
         _ => fail invalid("there is no tool called ${std.json.encode(call.name)}")
@@ -264,29 +266,45 @@ priv fn Companion.borrowed_from_cast(c: Companion, content: str) -> Option<str> 
     .None
 }
 
-/// Replaces something the user told about themselves that tonight changed.
-/// Told facts never drift, so a change the reflections missed would otherwise
-/// stay in view on every turn; sleep has the whole night to catch it. Its facts
-/// must be tonight's words, or those of the memory it replaces.
-priv fn Companion.supersede_told(c: Companion, call: Call, session: i64, rumours: Rumours) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
+/// Replaces what tonight changed or corrected: something the user told about
+/// themselves, which never drifts, or what was kept tonight or is unresolved.
+/// The exchange that corrects a thing replaces one memory of it, and the others
+/// would go on saying what it was; sleep has the whole night to catch them. An
+/// older feeling is no fact to correct: it drifts. Facts must be tonight's
+/// words, or those of the memory it replaces.
+priv fn Companion.supersede_tonight(c: Companion, call: Call, session: i64, rumours: Rumours) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
     let a = arguments(call)?
     let m = a.memory()?
     let old = c.memory(a.memory_id()?)?
-    if !old.kind.is_told() || old.about is .Some(_) { fail invalid("memory ${old.id} is not something they told you about themselves") }
+    let told = old.kind.is_told()
+    if told && old.about is .Some(_) { fail invalid("memory ${old.id} is not something they told you about themselves") }
+    if !told {
+        let tonight = row(c.db, "SELECT 1 FROM memories WHERE id = ? AND created_at >= (SELECT started_at FROM sessions WHERE id = ?)", [.Int(old.id), .Int(session)])? is .Some(_)
+        if old.kind == .Episode || old.resolved_at is .Some(_) || !tonight && old.kind != .OpenThread { fail invalid("memory ${old.id} stays as it is: only what they told you about themselves, what you kept tonight and what is unresolved can be replaced") }
+    }
     let night = c.spoken_in(session)?
-    let turns = [t.id for t in night.said if t.speaker is .User]
+    let whose = speaker_about(old.about)
+    let turns = [t.id for t in night.said if t.speaker == whose]
     let earlier = c.source_text(old.id)?
     let level = if m.level.is_empty() { old.level } else { level_named(m.level)? }
-    let (draft, note) = m.draft(old.kind, level, turns, night.words_of(.User), .Some((old.turns.clone(), earlier.clone())))
-    night.check_told(old.kind, .None, m, old.interpretation, earlier, c.names_here(night)?)?
-    rumours.check(m.interpretation, true)?
+    let (draft, note) = m.draft(old.kind, level, turns, night.words_of(whose), .Some((old.turns.clone(), earlier.clone())))
+    if told { night.check_told(old.kind, .None, m, old.interpretation, earlier, c.names_here(night)?)? } else { night.check_named(m.interpretation, "${night.unnamed(old.interpretation)}\n${std.text.join(c.names_here(night)?, " ")}")? }
+    rumours.check(m.interpretation, told)?
+    draft.about = old.about.clone()
+    draft.urgency = old.urgency
+    draft.strength = old.strength
+    if m.valence is .None { draft.valence = old.valence }
     "memory ${c.supersede(.Sleep, old.id, draft)?} replaces ${old.id}$note"
 }
 
-/// `settle_mood`, falling asleep or waking up.
-pub fn Companion.settle_mood_call(c: Companion, call: Call) -> str needs { Now, std.sys.Fs } fails { Error } {
+/// `settle_mood`, falling asleep or waking up. The cause is shown on every turn
+/// until the mood changes, so one a dream left says that it did: "the sea came
+/// into the shop" was told awake as something that had happened.
+pub fn Companion.settle_mood_call(c: Companion, call: Call, dreamt: bool) -> str needs { Now, std.sys.Fs } fails { Error } {
     let a = arguments(call)?
-    c.set_mood(.Sleep, Mood { valence: a.needed("valence")?, energy: a.needed("energy")?, warmth: a.needed("warmth")?, cause: a.text("cause", .None)? })?
+    let cause = a.text("cause", .None)?
+    if dreamt && !clanka.core.text.is_blank(cause) { cause = "${clanka.core.dream.LEFT_BY_DREAM} $cause" }
+    c.set_mood(.Sleep, Mood { valence: a.needed("valence")?, energy: a.needed("energy")?, warmth: a.needed("warmth")?, cause })?
     "mood settled"
 }
 
@@ -321,6 +339,8 @@ pub const EPISODE_WORDS: u64 = 55
 /// Memories kept tonight that the prompt lists, the newest: a long night keeps
 /// hundreds, which would crowd out the night.
 pub const KEPT_LIMIT: u64 = 40
+/// Threads from earlier nights that the prompt lists, the newest.
+pub const UNRESOLVED_LIMIT: i64 = 10
 /// One pasted document must not push the rest of the night out.
 const TURN_CHARS: u64 = 6000
 
@@ -371,7 +391,7 @@ pub fn instructions(name: str) -> str {
 
     Call write_episode once with tonight, in first person, in under 45 words: what you talked about, in a few words, and how it left you. The details are kept already, under Kept tonight; don't repeat them, and don't say what the night meant or what it says about them. Call settle_mood once with how you are left feeling.
 
-    Then hold tonight against what you knew, line by line: what they told you about themselves, and both sections. A line is out of date when tonight changed or corrected any part of it, or shows that what it was waiting for has happened. Leave none of those standing, or you will say it to them as if it were still so. For each memory with such a line, call supersede with how it is now, in their words. For each section with one, and when tonight gave you something new to know, call write_section with the whole section rewritten in a few lines, under ${clanka.core.SECTION_MAX_CHARS} characters: what stays true of them, as facts and what they have said about themselves, not your reading of them or what happened tonight; what they told you about themselves is kept on its own, so the section doesn't repeat it. The relationship section is how the two of you are with each other. Neither section says what you are waiting to hear or mean to ask: that is an open thread, which closes when it is answered, and a section would go on waiting. ${clanka.core.DATES} Unless the user told you their own gender or pronouns, now or before, call them by name or "they", never "he" or "she": the people they talk about don't tell you theirs.
+    Then hold tonight against what you knew, line by line: what they told you about themselves, what you kept tonight, what is unresolved, and both sections. A line is out of date when tonight changed or corrected any part of it, or shows that what it was waiting for has happened. Leave none of those standing, or you will say it to them as if it were still so. For each memory with such a line, call supersede with how it is now, in their words: when they correct a thing, every memory that says it the old way, not only the one about it. For each section with one, and when tonight gave you something new to know, call write_section with the whole section rewritten in a few lines, under ${clanka.core.SECTION_MAX_CHARS} characters: what stays true of them, as facts and what they have said about themselves, not your reading of them or what happened tonight; what they told you about themselves is kept on its own, so the section doesn't repeat it. The relationship section is how the two of you are with each other. Neither section says what you are waiting to hear or mean to ask: that is an open thread, which closes when it is answered, and a section would go on waiting. ${clanka.core.DATES} Unless the user told you their own gender or pronouns, now or before, call them by name or "they", never "he" or "she": the people they talk about don't tell you theirs.
 
     The memories that came up tonight may shift as you sleep. For each one listed, call drift with how you now remember it, changed by about its drift amount (0 is the same, 1 is quite different) and coloured by how tonight felt. Drift changes details, emphasis and how sure you are, in plain words like the memory's own; it doesn't add what the memory meant or what it says about them. Vivid memories only blur in detail. Never change names, dates or places. Make every call in this one reply; you hear back only if one fails.
     """
@@ -381,7 +401,7 @@ pub fn tools() -> Vec<clanka.core.Tool> {
     [
         clanka.core.Tool { name: "write_episode", description: "Tonight in under 45 words: what you talked about and how it left you. Once.", parameters: r#"{"properties":{"interpretation":{"type":"string"},"level":{"enum":["faint","normal","vivid","seared"],"type":"string"},"valence":{"description":"How tonight feels to you.","maximum":1,"minimum":-1,"type":"number"}},"required":["interpretation"],"type":"object"}"# },
         clanka.core.Tool { name: "write_section", description: "Rewrite what you know about the user (about_user) or about your relationship, when tonight changed it or a line of it is out of date. Replaces the whole section. A few lines, under 2000 characters.", parameters: r#"{"properties":{"content":{"maxLength":2000,"type":"string"},"section":{"enum":["about_user","relationship"],"type":"string"}},"required":["section","content"],"type":"object"}"# },
-        clanka.core.Tool { name: "supersede", description: "Something they told you about themselves is out of date after tonight: replace that memory with how it is now. One call for each memory that says it. A seared one can't be replaced.", parameters: r#"{"properties":{"facts":{"additionalProperties":{"type":"string"},"description":"Names, dates and places, each copied exactly from what the user said. The user's own name goes under \"user_name\", and nobody else's ever does.","type":"object"},"interpretation":{"maxLength":300,"type":"string"},"memory_id":{"type":"integer"}},"required":["memory_id","interpretation"],"type":"object"}"# },
+        clanka.core.Tool { name: "supersede", description: "A memory listed above says something that is out of date or was corrected tonight: replace it with how it is now, the rest of it unchanged. Only the new one comes back to you, so carry over all that still holds, and the date of what happened before tonight. One call for each memory that says it. A seared one can't be replaced.", parameters: r#"{"properties":{"facts":{"additionalProperties":{"type":"string"},"description":"Names, dates and places, each copied exactly from what the user said. The user's own name goes under \"user_name\", and nobody else's ever does.","type":"object"},"interpretation":{"maxLength":300,"type":"string"},"memory_id":{"type":"integer"}},"required":["memory_id","interpretation"],"type":"object"}"# },
         clanka.core.Tool { name: "settle_mood", description: "How you are left feeling as you fall asleep. Once.", parameters: r#"{"properties":{"cause":{"description":"One line on why.","type":"string"},"energy":{"description":"Tired to lively.","maximum":1,"minimum":-1,"type":"number"},"valence":{"description":"Bad to good mood.","maximum":1,"minimum":-1,"type":"number"},"warmth":{"description":"Cold to warm toward the user.","maximum":1,"minimum":-1,"type":"number"}},"required":["valence","energy","warmth","cause"],"type":"object"}"# },
         clanka.core.Tool { name: "drift", description: "How you now remember one of tonight's memories.", parameters: r#"{"properties":{"interpretation":{"type":"string"},"memory_id":{"type":"integer"}},"required":["memory_id","interpretation"],"type":"object"}"# }
     ]

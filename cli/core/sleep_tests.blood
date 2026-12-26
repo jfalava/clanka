@@ -82,6 +82,41 @@ test "a night keeps one episode, and only what came up in it drifts" {
     }
 }
 
+test "a correction reaches what was kept tonight and what is unresolved, and nothing else" {
+    provide { std.sys.Host, Embedder.Keywords, Bed, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let waiting = c.write(.Writer, thread(.Hot, "Will Laura like Lisbon?"))?
+            let over = c.write(.Writer, thread(.Hot, "Is dad in Lisbon?"))?
+            c.resolve_thread(.Writer, over)?
+            let feeling = c.write(.Writer, at(.Relationship, .Normal, "Sam misses Lisbon"))?
+            c.end_session(c.open_session()?, "doctor")?
+            Hands.pass(DAY)
+            let s = c.open_session()?
+            let _ = exchange(c, "Laura moved to Madrid, I got it wrong", "Madrid, then.")?
+            let view = c.write(.Writer, Draft { strength: .Some(0.3), ..at(.Opinion, .Faint, "Lisbon suits Laura") })?
+            let evening = c.write(.Writer, at(.Episode, .Normal, "We talked of Lisbon"))?
+            Desk.put([round([
+                EPISODE
+                settled("Easy")
+                ("supersede", "{\"memory_id\":$waiting,\"interpretation\":\"Will Laura like Madrid?\"}")
+                ("supersede", "{\"memory_id\":$view,\"interpretation\":\"Madrid suits Laura\"}")
+                ("supersede", "{\"memory_id\":$over,\"interpretation\":\"Is dad in Madrid?\"}")
+                ("supersede", "{\"memory_id\":$feeling,\"interpretation\":\"Sam misses Madrid\"}")
+                ("supersede", "{\"memory_id\":$evening,\"interpretation\":\"We talked of Madrid\"}")
+            ])])
+            let _ = c.sleep(s)?
+            // Only the thread still open, which isn't from tonight, is shown as such.
+            let prompt = Desk.asked()[0].messages[0].content.clone()
+            assert prompt.contains("Unresolved from before:\n#$waiting [") && !prompt.contains("Is dad in Lisbon?")
+            assert c.memory(waiting)?.superseded_by is .Some(asked) && c.memory(asked)?.urgency == .Some(.Hot) && c.memory(asked)?.interpretation == "Will Laura like Madrid?"
+            assert c.memory(view)?.superseded_by is .Some(held) && c.memory(held)?.strength == .Some(0.3)
+            for id in [over, feeling, evening] { assert c.memory(id)?.superseded_by is .None }
+        }?
+    }
+}
+
 test "what was said before midnight keeps its day" {
     provide { std.sys.Host, Embedder.Keywords, Bed, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>
