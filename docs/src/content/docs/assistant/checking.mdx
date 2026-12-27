@@ -1,0 +1,23 @@
+---
+title: Check what was kept
+description: Read an assistant's memories, see which app wrote each, and hide, delete or undo them.
+---
+
+```sh
+clanka memories ~/.config/clanka/souls/<id>.md
+```
+
+Each memory shows the app it came through and the words that app said you
+used. The app's own model writes the memory, and clanka never sees the chat, so
+it can't check those words. Reading them over now and then is how you catch
+a wrong one.
+
+What an app found on a web page can only be kept as an inquiry. It is always
+shown in quotes, marked as found, with its sources, so that a page can't pass
+off its text as something you want. This relies on the app's model naming the
+kind honestly.
+
+`forget` hides a memory. To delete it for good, use
+[`clanka doctor delete`](/cli/doctor/#delete) with its number.
+[`clanka doctor rollback`](/cli/doctor/#rollback) undoes everything since a
+time, whichever app wrote it.

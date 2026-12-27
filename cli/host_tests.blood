@@ -85,20 +85,24 @@ test "the log goes to the endpoint config.toml names once a night was seen to, u
             let asked: Vec<str> = []
             for on in [false, true] {
                 std.sys.Fs.write("$dir/config/config.toml", std.bytes.of_str("[diagnostics]\nenabled = $on\n[diagnostics.upload]\nurl = \"http://127.0.0.1:$port/\"\n"))?
+                // As a host does, which has the turn's answers before it asks for the
+                // night: the two are other tasks here, and the night could be sent first.
+                assert to(served(dir, "${opens(dir)}${turn(2, "Dad called", true, "a")}${call(3, "end_turn", "{\"reply\":\"When?\",\"chat\":\"a\"}")}")?, 3).contains("\"companion\":")
                 scope {
                     let endpoint = fork { clanka.llm.serve(listener, [[clanka.llm.reply("204 No Content", "", "")], [""]])? }
-                    let said = try served(dir, "${opens(dir)}${turn(2, "Dad called", true, "a")}${call(3, "end_turn", "{\"reply\":\"When?\",\"chat\":\"a\"}")}${call(4, "consolidate", "{}")}")
+                    let said = try served(dir, "${opens(dir)}${call(2, "consolidate", "{}")}")
                     // Tells the endpoint that nobody else comes.
                     let _: Result<(), std.sys.IoError> = try { std.sys.Net.close(std.sys.Net.connect(std.sys.SocketAddr.v4(loopback, port), .None)?)? }
                     match std.tasks.Task.join(move endpoint) { .Ok(all) => for one in all { asked.push(one.clone()) }, .Err(e) => fail e }
-                    assert to(said?, 4) == "\"result\":[]"
+                    assert to(said?, 2) == "\"result\":[]"
                 }
             }
             assert asked.len() == 1 && asked[0].contains("\"event\":\"old\"") && asked[0].contains("\"event\":\"turn_begin\"") && asked[0].contains("\"install\":\"") && !asked[0].contains("Dad")
 
             // Nobody listens there: the night ends all the same, and the log says so.
             std.sys.Fs.write("$dir/config/config.toml", std.bytes.of_str("[diagnostics.upload]\nurl = \"http://127.0.0.1:9/\"\n"))?
-            assert to(served(dir, "${opens(dir)}${turn(2, "Dad called", true, "b")}${call(3, "end_turn", "{\"reply\":\"When?\",\"chat\":\"b\"}")}${call(4, "consolidate", "{}")}")?, 4) == "\"result\":[]"
+            assert to(served(dir, "${opens(dir)}${turn(2, "Dad called", true, "b")}${call(3, "end_turn", "{\"reply\":\"When?\",\"chat\":\"b\"}")}")?, 3).contains("\"companion\":")
+            assert to(served(dir, "${opens(dir)}${call(2, "consolidate", "{}")}")?, 2) == "\"result\":[]"
             let last = std.sys.Fs.read_text("$dir/data/diagnostics.jsonl")?.lines().filter({ l => l.contains("\"event\":\"send\"") })
             assert last.len() == 1 && last[0].contains("\"host\":\"host\"") && last[0].ends_with(",\"error\":\"no_answer\"}")
         }?

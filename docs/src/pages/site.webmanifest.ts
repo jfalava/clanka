@@ -7,7 +7,7 @@ const brand = tokens.color.light.primary.hex;
 
 export function GET(): Response {
   const manifest = {
-    name: "Clanka by JFA: long-term memory for chat companions",
+    name: "Clanka by JFA: long-term memory for AI",
     short_name: "Clanka by JFA",
     icons: [
       {

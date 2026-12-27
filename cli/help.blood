@@ -110,11 +110,11 @@ pub fn short(text: str) -> str {
     "$about\n\n${text[from..to]}Options:\n  -h, --help$pad  Print help (see more with '--help')$version"
 }
 
-const ROOT: str = r##"Long-term memory for chat companions.
+const ROOT: str = r##"Long-term memory for AI: for assistants and for role playing.
 
-A companion is a soul.md (its persona and traits) plus a database of what it remembers. Start with `clanka init`, edit the soul.md it prints, then talk with the companion through `clanka chat` or serve it to an MCP host with `clanka mcp`.
+An assistant is one memory that every AI app you talk to shares. Make it with `clanka init --assistant` and serve it to your apps with `clanka mcp`.
 
-An assistant (`clanka init --assistant`) has no persona: it is one memory that every AI app you talk to shares.
+A companion is a character who remembers your story as its own: a soul.md (its persona and traits) plus a database of what it remembers. Make it with `clanka init`, edit the soul.md it prints, then talk with it through `clanka chat`, on Hermes with `clanka hermes`, or in an MCP host with `clanka mcp`.
 
 Usage: clanka <COMMAND>
 
@@ -151,7 +151,7 @@ Options:
           Print version
 
 Files (Linux):
-  ~/.config/clanka/souls/<id>.md   each companion's soul.md
+  ~/.config/clanka/souls/<id>.md   each companion's or assistant's soul.md
   ~/.config/clanka/lore/           the world's lore (`clanka lore`)
   ~/.config/clanka/config.toml     the [model] chat and memory writing run on, and
                                    optional [recall], [embedding], [session], [lore],

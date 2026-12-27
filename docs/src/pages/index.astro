@@ -1,92 +1,11 @@
 ---
-import Icon from "@cloudflare/nimbus-docs/components/Icon.astro";
-import { Code } from "@jfalava/ui-astro/ui/code";
-import { LinkButton } from "@jfalava/ui-astro/ui/link-button";
-import { Tabs, TabItem } from "@jfalava/ui-astro/ui/tabs";
+import { buttonVariants } from "@jfalava/ui-astro/ui/button";
 import { config } from "virtual:nimbus/config";
 
+import "../styles/comic.css";
+import "../styles/landing.css";
 import DocsLayout from "../layouts/DocsLayout.astro";
 import { withBase } from "../lib/urls";
-
-const terminalCommand = `clanka init Nova
-$EDITOR ~/.config/clanka/souls/<id>.md
-clanka soul lint ~/.config/clanka/souls/<id>.md
-clanka chat ~/.config/clanka/souls/<id>.md`;
-const installCommand = `curl -fsSL https://clanka.jfa.dev/install.sh | sh`;
-const hermesCommand = `clanka hermes profile nova ~/.config/clanka/souls/<id>.md
-hermes -p nova chat`;
-const mcpCommand = `clanka mcp ~/.config/clanka/souls/<id>.md`;
-
-const parts = [
-  {
-    name: "soul.md",
-    body: "The persona and its traits, in one Markdown file you write and edit.",
-  },
-  {
-    name: "A database",
-    body: "The transcript, the memories, the mood and a log of every write, in one SQLite file only you can read.",
-  },
-  {
-    name: "Your model",
-    body: "Any OpenAI-compatible endpoint. The model that talks is the model that remembers.",
-  },
-];
-
-const features = [
-  {
-    icon: "ph:brain",
-    title: "Remembers in character",
-    body: "After each exchange the companion decides what to keep: a fact, a promise, an open thread. Facts must have been said word for word.",
-  },
-  {
-    icon: "ph:moon",
-    title: "Sleeps and dreams",
-    body: "Sleep turns a conversation into the night's episode and lets memories drift. After it, you can send the companion into a dream.",
-  },
-  {
-    icon: "ph:magnifying-glass",
-    title: "Recall you can measure",
-    body: "See the relevance and score behind every recalled memory, tune the ranking, and check the change against a cases file.",
-  },
-  {
-    icon: "ph:first-aid-kit",
-    title: "A doctor for bad memories",
-    body: "Freeze writes, read the write log, roll the memory back to a point in time, or delete a memory for good.",
-  },
-];
-
-const references = [
-  {
-    title: "Getting started",
-    body: "Install clanka, create a companion and have the first conversation.",
-    href: "/getting-started/",
-  },
-  {
-    title: "Writing a persona",
-    body: "What a good persona looks like, and how to brief a model that writes one.",
-    href: "/souls/writing-a-persona/",
-  },
-  {
-    title: "Memory",
-    body: "Levels, open threads, mood and how recall ranks what comes back.",
-    href: "/memory/how-memory-works/",
-  },
-  {
-    title: "Hermes",
-    body: "Run a companion as a Hermes profile, and let an agent write its soul.",
-    href: "/plugins/hermes/",
-  },
-  {
-    title: "Configuration",
-    body: "Every setting config.toml takes, with its default.",
-    href: "/configuration/",
-  },
-  {
-    title: "CLI reference",
-    body: "Every command, argument and flag.",
-    href: "/cli/",
-  },
-];
 ---
 
 <DocsLayout
@@ -99,183 +18,63 @@ const references = [
   mode="custom"
   collection="docs"
 >
-  <div data-pagefind-body>
-    <section class="border-border border-b">
-      <div class="mx-auto max-w-5xl px-6 pt-16 pb-16 sm:pt-24">
-        <h1 class="hero-title max-w-3xl text-balance">Companions that remember.</h1>
-        <p class="text-muted-foreground mt-6 max-w-2xl text-lg leading-relaxed text-pretty">
-          Clanka is long-term memory for chat companions. After each exchange the companion's own
-          model decides, in character, what to keep. When the conversation ends it sleeps on it, and
-          the next one recalls what it wrote down.
+  <div data-pagefind-body class="mx-auto max-w-5xl px-6 pt-12 pb-20 sm:pt-16">
+    <h1 class="hero-title max-w-3xl">Memory that outlives the chat.</h1>
+    <p class="text-muted-foreground mt-6 max-w-2xl text-lg leading-relaxed text-pretty">
+      Clanka is long-term memory for AI, and it belongs to you. What do you want remembered?
+    </p>
+    <div class="mt-10 grid gap-6 md:grid-cols-2">
+      <a
+        href={withBase("/for/assistants/")}
+        class="bg-card border-border focus-visible:outline-ring flex flex-col items-start rounded-lg border p-6 no-underline focus-visible:outline-2 focus-visible:outline-offset-2 sm:p-8"
+      >
+        <h2 class="door-title">For assistants</h2>
+        <p class="text-muted-foreground mt-3 leading-relaxed text-pretty">
+          Tell one app and the others know. Your facts, preferences and decisions, shared by every
+          AI you use.
         </p>
-        <div class="mt-8 flex flex-wrap gap-3">
-          <LinkButton href={withBase("/getting-started/")} variant="primary" size="lg" icon>
-            Get started
-          </LinkButton>
-          <LinkButton href={withBase("/cli/")} variant="secondary" size="lg">
-            CLI reference
-          </LinkButton>
+        <div class="bg-muted my-6 w-full rounded-md px-4 py-3">
+          <p class="text-primary text-sm font-semibold">Kept, with your own words</p>
+          <p class="text-foreground mt-1">“I always want an aisle seat.”</p>
         </div>
-      </div>
-    </section>
-
-    <section aria-labelledby="install-title" class="border-border border-b">
-      <div class="mx-auto max-w-5xl px-6 py-16">
-        <h2 id="install-title" class="section-title">
-          Install
-        </h2>
-        <div class="mt-6 max-w-2xl">
-          <Code code={installCommand} lang="sh" />
-        </div>
-        <p class="text-muted-foreground mt-4 max-w-2xl text-sm leading-relaxed">
-          Linux on x86_64 and arm64, and macOS on Apple Silicon. The script checks the release
-          against its checksums before it installs the <code>clanka</code> CLI and the Hermes
-          plugin. Later, <code>clanka upgrade</code> installs the next release. Anywhere else,{" "}
-          <a
-            href={withBase("/getting-started/#build")}
-            class="text-primary underline underline-offset-2 hover:decoration-2"
-          >
-            build it from source
-          </a>
-          .
+        <span
+          data-slot="button"
+          data-variant="primary"
+          class:list={[buttonVariants({ variant: "primary" }), "mt-auto"]}
+        >
+          See assistants
+        </span>
+      </a>
+      <a
+        href={withBase("/for/role-playing/")}
+        data-half="role-playing"
+        class="bg-accent focus-visible:outline-ring flex flex-col items-start rounded-lg border-3 border-(--jfa-heading) p-6 no-underline focus-visible:outline-2 focus-visible:outline-offset-2 sm:p-8"
+      >
+        <h2 class="door-title section-title">For role playing</h2>
+        <p class="text-foreground mt-3 leading-relaxed text-pretty">
+          Write a character and it remembers your story as its own. It keeps promises, holds moods
+          and dreams.
         </p>
-      </div>
-    </section>
-
-    <section aria-labelledby="companion-title" class="border-border border-b">
-      <div class="mx-auto grid max-w-5xl gap-10 px-6 py-16 lg:grid-cols-2">
-        <div>
-          <h2 id="companion-title" class="section-title">
-            A soul and a memory
-          </h2>
-          <p class="text-muted-foreground mt-4 leading-relaxed text-pretty">
-            A companion is a <code>soul.md</code> plus a database of what it remembers. The soul
-            says who the companion is, how it talks, what it cares about and which values it does
-            not give up. The same text decides what it keeps from a conversation.
-          </p>
-          <p class="text-muted-foreground mt-4 leading-relaxed text-pretty">
-            Everything stays on your machine. Only the conversation goes to the model you choose.
-          </p>
-        </div>
-        <div>
-          <h2 class="section-title">What it is made of</h2>
-          <ul class="mt-4 grid list-none gap-4 p-0">
-            {parts.map((part) => (
-              <li class="bg-card ring-border m-0 rounded-lg p-4 shadow-sm ring">
-                <h3 class="text-foreground m-0 text-base leading-snug font-semibold">
-                  {part.name}
-                </h3>
-                <p class="text-muted-foreground mt-1 text-sm leading-relaxed">{part.body}</p>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </div>
-    </section>
-
-    <section class="mx-auto max-w-5xl px-6 py-16">
-      <h2 class="section-title">Try it</h2>
-      <p class="text-muted-foreground mt-4 max-w-2xl leading-relaxed text-pretty">
-        Create a companion, write its persona, and talk to it where you already talk.
-      </p>
-      <Tabs syncKey="host" class="host-tabs mt-6 max-w-2xl">
-        <TabItem label="Terminal">
-          <Code code={terminalCommand} lang="sh" />
-          <p class="text-muted-foreground mt-4 text-sm leading-relaxed">
-            <code>clanka chat</code> needs a{" "}
-            <a
-              href={withBase("/configuration/#model")}
-              class="text-primary underline underline-offset-2 hover:decoration-2"
-            >
-              <code>[model]</code> in config.toml
-            </a>
-            . Send <code>/sleep</code> to end the conversation and turn it into memories.
-          </p>
-        </TabItem>
-        <TabItem label="Hermes" hidden>
-          <Code code={hermesCommand} lang="sh" />
-          <p class="text-muted-foreground mt-4 text-sm leading-relaxed">
-            The profile is that companion and nothing else. See the{" "}
-            <a
-              href={withBase("/plugins/hermes/")}
-              class="text-primary underline underline-offset-2 hover:decoration-2"
-            >
-              Hermes guide
-            </a>
-            .
-          </p>
-        </TabItem>
-        <TabItem label="MCP" hidden>
-          <Code code={mcpCommand} lang="sh" />
-          <p class="text-muted-foreground mt-4 text-sm leading-relaxed">
-            Register it as a stdio server in any MCP host. See the{" "}
-            <a
-              href={withBase("/plugins/mcp/")}
-              class="text-primary underline underline-offset-2 hover:decoration-2"
-            >
-              MCP guide
-            </a>
-            .
-          </p>
-        </TabItem>
-      </Tabs>
-    </section>
-
-    <section class="mx-auto max-w-5xl px-6 pb-16">
-      <h2 class="section-title">What it does</h2>
-      <div class="mt-6 grid gap-4 sm:grid-cols-2">
-        {features.map((feature) => (
-          <article class="bg-card ring-border rounded-lg p-5 shadow-sm ring">
-            <Icon name={feature.icon} class="text-primary mb-2.5 block h-6 w-6" />
-            <h3 class="text-foreground m-0 text-base leading-snug font-semibold">
-              {feature.title}
-            </h3>
-            <p class="text-muted-foreground mt-1.5 text-sm leading-relaxed">{feature.body}</p>
-          </article>
-        ))}
-      </div>
-    </section>
-
-    <section class="mx-auto max-w-5xl px-6 pb-24">
-      <h2 class="section-title">Explore the docs</h2>
-      <ul class="mt-6 grid list-none gap-x-8 gap-y-4 p-0 sm:grid-cols-2">
-        {references.map((reference) => (
-          <li class="border-border m-0 border-t pt-3">
-            <a
-              href={withBase(reference.href)}
-              class="text-foreground hover:text-primary font-semibold no-underline"
-            >
-              {reference.title}
-            </a>
-            <p class="text-muted-foreground mt-1 text-sm leading-relaxed">{reference.body}</p>
-          </li>
-        ))}
-      </ul>
-    </section>
+        <p class="comic-balloon my-6!">I'll be at her door at first light.</p>
+        <span
+          data-slot="button"
+          data-variant="primary"
+          class:list={[buttonVariants({ variant: "primary" }), "mt-auto"]}
+        >
+          See role playing
+        </span>
+      </a>
+    </div>
   </div>
 </DocsLayout>
 
 <style>
-  /* Reserve the trigger row before Tabs synthesizes its buttons. */
-  :global(.host-tabs [role="tablist"]) {
-    min-height: 2rem;
-  }
-
-  .hero-title {
+  .door-title {
     color: var(--jfa-heading);
-    font-size: clamp(2.25rem, 6vw, 4rem);
+    font-size: 2.25rem;
     font-weight: var(--nb-h1-weight);
     letter-spacing: var(--nb-h1-tracking);
     line-height: 1.05;
-    text-transform: uppercase;
-  }
-
-  .section-title {
-    color: var(--jfa-heading);
-    font-size: var(--nb-h2-size);
-    font-weight: var(--nb-h2-weight);
-    letter-spacing: var(--nb-h2-tracking);
-    line-height: 1.1;
     text-transform: uppercase;
   }
 </style>

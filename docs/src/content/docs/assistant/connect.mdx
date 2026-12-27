@@ -1,0 +1,90 @@
+---
+title: Connect an app
+description: Give an app your assistant on this machine, over SSH or over HTTP, and choose when it uses it.
+---
+
+An app reaches the [assistant you made](/assistant/#make-one) in one of three ways.
+Apps that only take a public address, such as Claude.ai, can also use one that is
+[online](/assistant/online/).
+
+## On this machine
+
+Register [`clanka mcp`](/cli/mcp/) as a stdio server:
+
+```json
+{
+  "mcpServers": {
+    "memory": {
+      "command": "clanka",
+      "args": ["mcp", "/home/you/.config/clanka/souls/<id>.md"]
+    }
+  }
+}
+```
+
+## Over SSH
+
+An app on another machine starts it through SSH, with no port open and no
+token. SSH must log in without asking anything:
+
+```json
+{
+  "mcpServers": {
+    "memory": {
+      "command": "ssh",
+      "args": [
+        "-o",
+        "BatchMode=yes",
+        "box",
+        "clanka",
+        "mcp",
+        "/home/you/.config/clanka/souls/<id>.md"
+      ]
+    }
+  }
+}
+```
+
+## Over HTTP
+
+Apps that run in someone's cloud, such as Claude.ai, only take a public
+HTTPS address. Give each one a token and start the server:
+
+```sh
+clanka access add ~/.config/clanka/souls/<id>.md claude-ai
+clanka mcp --http 8765 ~/.config/clanka/souls/<id>.md
+```
+
+It answers at `http://127.0.0.1:8765/mcp`, to this machine alone. Put a proxy
+with TLS in front of it, such as a Cloudflare Tunnel or Caddy, and give the
+app the public address and the token, sent as `Authorization: Bearer <token>`.
+Whoever has a token can read everything the assistant keeps.
+[`clanka access revoke`](/cli/access/#revoke) shuts one app out at once.
+
+## Choose when apps use it
+
+The assistant asks every app to read it at the start of each chat and to save
+as you talk. The app's own model decides whether it does. Put one of these in
+the app's instructions to choose, with the name you gave the server or
+connector in place of `My memory`.
+
+In every chat:
+
+```text
+My memory is the connector "My memory", and every AI I use
+shares it. In every chat, load its tools and call context before
+your first answer, and call remember as soon as I say something
+that holds beyond the chat.
+```
+
+Only when you ask:
+
+```text
+My memory is the connector "My memory". Use it only when I ask,
+such as "check my memory" or "remember this". Otherwise don't
+read from it or save to it.
+```
+
+These steer the model, they don't lock it. To keep an app out, revoke its token
+or remove the server from the app. With the second one, don't also keep a
+memory or a note that tells apps to use it in every chat: they would read both.

@@ -16,11 +16,19 @@ import { Pagination } from "@jfalava/ui-astro/ui/pagination";
 import { Sidebar, SidebarFilter } from "@jfalava/ui-astro/ui/sidebar";
 import { TOC, MobileTOC } from "@jfalava/ui-astro/ui/toc";
 
+import DocsSwitcher from "@/components/DocsSwitcher.astro";
 import Header from "@/components/Header.astro";
+import comicHeading from "@/fonts/bangers.woff2?url";
+import { halves } from "@/lib/halves";
+import type { Half } from "@/lib/halves";
 
+import "../styles/comic.css";
 import BaseLayout from "./BaseLayout.astro";
 
-type Props = DocsPageProps;
+type Props = DocsPageProps & {
+  /** The half whose look a page outside the sidebar takes. */
+  look?: Half["id"];
+};
 
 const {
   title,
@@ -53,6 +61,27 @@ const isCustom = mode === "custom";
 // from the route as literal `false` (not coerced to `[]`). They drive
 // per-column suppression — chrome, mobile dialog, header menu button.
 const showSidebar = sidebar !== false;
+
+// The half this page is in: its top-level sidebar group, which the breadcrumbs name after Home.
+const half = halves.find((h) => h.label === breadcrumbs[1]?.label);
+const look = Astro.props.look ?? half?.id;
+// As with IBM Plex Sans in BaseLayout: without it the headings jump on every page load.
+const pageHead =
+  look === "role-playing"
+    ? [
+        ...head,
+        {
+          tag: "link" as const,
+          attrs: {
+            rel: "preload",
+            href: comicHeading,
+            as: "font",
+            type: "font/woff2",
+            crossorigin: "anonymous",
+          },
+        },
+      ]
+    : head;
 
 // Versioning: per-page status drives Pagefind faceting, deprecation
 // banner, and the data-pagefind-ignore exclusion for hidden versions.
@@ -101,19 +130,15 @@ const hasPagination = Astro.slots.has("pagination");
   markdownUrl={markdownUrl}
   socialImage={socialImage}
   lastUpdated={lastUpdated}
-  head={head}
+  head={pageHead}
   collection={collection}
   entryId={entryId}
 >
   <div class="flex min-h-screen flex-col">
-    {hasHeader ? (
-      <slot name="header" />
-    ) : (
-      <Header collection={collection} entryId={entryId} showSidebar={showSidebar} />
-    )}
+    {hasHeader ? <slot name="header" /> : <Header half={half} showSidebar={showSidebar} />}
 
     {isCustom ? (
-      <main id="main-content" class="flex-1">
+      <main id="main-content" data-half={look} class="flex-1">
         <slot />
       </main>
     ) : (
@@ -128,7 +153,12 @@ const hasPagination = Astro.slots.has("pagination");
               {hasSidebar ? (
                 <slot name="sidebar" />
               ) : (
-                <nav class="flex-1 px-4 pt-5 pb-12">
+                <nav class:list={["flex-1 px-4 pb-12", { "pt-5": !half }]}>
+                  {half && (
+                    <div class="bg-background sticky top-0 z-20 -mx-4 px-4 pt-5 pb-3">
+                      <DocsSwitcher current={half} />
+                    </div>
+                  )}
                   <SidebarFilter />
                   <Sidebar items={sidebar} persist />
                 </nav>
@@ -211,7 +241,7 @@ const hasPagination = Astro.slots.has("pagination");
             </script>
           )}
 
-          <main id="main-content" class="min-w-0 flex-1">
+          <main id="main-content" data-half={look} class="min-w-0 flex-1">
             <div class="mx-auto max-w-(--nb-content-max) px-4 pt-6 pb-12 lg:px-6">
               {versionStatus?.isDeprecated && (
                 <Banner
@@ -331,6 +361,11 @@ const hasPagination = Astro.slots.has("pagination");
             <slot name="sidebar" />
           ) : (
             <Fragment>
+              {half && (
+                <div class="mb-3">
+                  <DocsSwitcher current={half} />
+                </div>
+              )}
               <SidebarFilter />
               <Sidebar items={sidebar} />
             </Fragment>

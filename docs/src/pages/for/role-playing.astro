@@ -1,0 +1,207 @@
+---
+import { Code } from "@jfalava/ui-astro/ui/code";
+import { LinkButton } from "@jfalava/ui-astro/ui/link-button";
+
+import "../../styles/comic.css";
+import "../../styles/landing.css";
+import DocsLayout from "../../layouts/DocsLayout.astro";
+import { withBase } from "../../lib/urls";
+
+const installCommand = `curl -fsSL https://clanka.jfa.dev/install.sh | sh`;
+const startCommand = `clanka init Nova
+$EDITOR ~/.config/clanka/souls/<id>.md
+clanka chat ~/.config/clanka/souls/<id>.md`;
+
+const traits = [
+  {
+    title: "Written in its own voice",
+    body: "The model that plays the character decides what to keep, and words it as the character would.",
+  },
+  {
+    title: "It blurs like yours",
+    body: "Faint memories drift in sleep. Seared ones never change, and what you told it about yourself never blurs.",
+  },
+  {
+    title: "A world to share",
+    body: "Write lore once. Every character you allow can read it, and adds what it did there.",
+  },
+];
+---
+
+<DocsLayout
+  title="Clanka for role playing"
+  description="Write a character, and it remembers your story as its own."
+  sidebar={false}
+  headings={false}
+  breadcrumbs={[]}
+  prevNext={{}}
+  mode="custom"
+  collection="docs"
+  look="role-playing"
+>
+  <div data-pagefind-body>
+    <section class="mx-auto max-w-5xl px-6 pt-12 pb-12 sm:pt-16">
+      <h1 class="hero-title max-w-3xl">They remember last night.</h1>
+      <p class="text-muted-foreground mt-6 max-w-2xl text-lg leading-relaxed text-pretty">
+        Write a character, and it remembers your story as its own. It keeps promises, holds moods,
+        sleeps on every conversation, and dreams.
+      </p>
+      <div class="mt-8">
+        <LinkButton href={withBase("/getting-started/")} variant="primary" size="lg" icon>
+          Create a companion
+        </LinkButton>
+      </div>
+    </section>
+
+    <section class="border-border border-b">
+      <div class="mx-auto max-w-5xl px-6 pb-16">
+        <h2 class="section-title">An evening with Kestrel</h2>
+        {/* Her lines are the docs' own: conversations/talking, sleep and dreams. */}
+        <div class="mt-6 grid gap-4 md:grid-cols-[1.15fr_1fr]">
+          <div class="comic-panel evening">
+            <p class="comic-caption">Evening, at the healer's door.</p>
+            <p class="comic-balloon you">
+              The Dunmore girl came by the mill today with grey spots on her palms. Is that the
+              moonrot?
+            </p>
+            <p class="comic-balloon">
+              Grey spots on the palms is how it starts. I'll want to see her before the mill bell
+              tomorrow, and I'll tell her mother straight what I'm looking for.
+            </p>
+          </div>
+          <div class="comic-panel">
+            <svg class="moon" width="104" height="104" viewBox="0 0 110 110" aria-hidden="true">
+              <path d="M72 12a42 42 0 1 0 26 60A36 36 0 0 1 72 12Z" fill="#ffedb6"></path>
+            </svg>
+            <p class="comic-caption max-w-[60%]">She sleeps, and writes the night down.</p>
+            <p class="comic-balloon mt-auto! mb-2!">
+              Talked of the Dunmore girl's grey palms, and of Corvin wanting the Old well open. I'll
+              be at her door at first light.
+            </p>
+          </div>
+          <div class="comic-panel dream md:col-span-2">
+            <svg class="well" width="250" height="200" viewBox="0 0 250 200" aria-hidden="true">
+              <circle cx="178" cy="48" r="30" fill="#ffedb6"></circle>
+              <path d="M60 105V200H215V105" fill="#10333b" stroke="#ffedb6" stroke-width="3"></path>
+              <path
+                d="M60 135H215M60 168H215M100 105V135M155 105V135M80 135V168M128 135V168M180 135V168M100 168V200M155 168V200"
+                stroke="#4fa3a8"
+                stroke-width="2"
+              ></path>
+              <ellipse
+                cx="137"
+                cy="105"
+                rx="78"
+                ry="17"
+                fill="#07181c"
+                stroke="#ffedb6"
+                stroke-width="3"
+              ></ellipse>
+            </svg>
+            <p class="comic-caption md:max-w-[62%]">
+              You send her a dream: the Old well, its cover off. Something is knocking from below.
+            </p>
+            <p class="comic-balloon md:max-w-[62%]">
+              Who took it off? Corvin, I'd wager, and I mean to know why before anyone in this town
+              drinks from it.
+            </p>
+            <p class="comic-caption mt-auto! md:max-w-[62%]">
+              She wakes with the mood, and a few fragments that return only in dreams.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="border-border border-b">
+      <div class="mx-auto max-w-5xl px-6 py-16">
+        <h2 class="section-title">A memory with a character</h2>
+        <div class="mt-6 grid gap-8 md:grid-cols-3">
+          {traits.map((trait) => (
+            <div>
+              <h3 class="text-foreground text-base font-semibold">{trait.title}</h3>
+              <p class="text-muted-foreground mt-1 text-sm leading-relaxed">{trait.body}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <section class="border-border border-b">
+      <div class="mx-auto max-w-5xl px-6 py-16">
+        <h2 class="section-title">Start remembering</h2>
+        <div class="max-w-2xl">
+          <Code code={installCommand} lang="sh" />
+          <Code code={startCommand} lang="sh" />
+        </div>
+        <p class="text-muted-foreground mt-4 max-w-2xl text-sm leading-relaxed">
+          Write who Nova is in that file, then talk. <code>clanka chat</code> needs{" "}
+          <a
+            href={withBase("/configuration/#model")}
+            class="text-primary underline underline-offset-2 hover:decoration-2"
+          >
+            a model of your choice
+          </a>
+          , on any OpenAI-compatible endpoint. Releases are for Linux, and macOS 15 or newer on
+          Apple Silicon.
+        </p>
+      </div>
+    </section>
+
+    <section class="border-border border-b">
+      <div class="mx-auto max-w-5xl px-6 py-16">
+        <h2 class="section-title">It's your story</h2>
+        <p class="text-muted-foreground mt-4 max-w-2xl leading-relaxed text-pretty">
+          Memories live in an encrypted database on your machine. The model you choose sees the
+          persona, your messages and the memories it needs to answer.
+        </p>
+        <p class="text-muted-foreground mt-4 max-w-2xl leading-relaxed text-pretty">
+          Talk in the terminal, or through{" "}
+          <a
+            href={withBase("/plugins/hermes/")}
+            class="text-primary underline underline-offset-2 hover:decoration-2"
+          >
+            Hermes
+          </a>{" "}
+          on Telegram and the other platforms it serves. If a night goes wrong, roll the memory back
+          to before it.
+        </p>
+      </div>
+    </section>
+
+    <p class="text-muted-foreground mx-auto max-w-5xl px-6 py-12">
+      Want your apps to share a memory?{" "}
+      <a
+        href={withBase("/for/assistants/")}
+        class="text-primary underline underline-offset-2 hover:decoration-2"
+      >
+        Clanka for assistants
+      </a>
+    </p>
+  </div>
+</DocsLayout>
+
+<style>
+  .comic-panel {
+    min-height: 18rem;
+  }
+  .moon,
+  .well {
+    position: absolute;
+    pointer-events: none;
+  }
+  .moon {
+    top: 0.75rem;
+    right: 0.75rem;
+  }
+  .well {
+    right: 0;
+    bottom: 0;
+  }
+  /* No room beside the words on a phone. */
+  @media (width < 48rem) {
+    .well {
+      display: none;
+    }
+  }
+</style>

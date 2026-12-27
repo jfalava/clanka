@@ -1,0 +1,81 @@
+---
+title: Assistant
+description: One memory that every AI app you talk to shares, on your machine or online.
+---
+
+An assistant is a memory with no character. A companion is someone you talk
+to; an assistant is what Claude, opencode, Hermes and any other app that
+speaks MCP know about you, kept in one place. What you told one app yesterday,
+the next one knows today.
+
+It only remembers. Searching, acting and schedules stay with the app that
+calls it.
+
+It can live in two places, with the same tools:
+
+- **On a machine of yours**, in a database that `clanka` keeps. The
+  steps are below.
+- **Online**, in your own Cloudflare account, for apps that only take a public
+  address, such as Claude.ai. See
+  [Online](/assistant/online/).
+
+The two don't share memories.
+
+## Make one
+
+[Install clanka](/install/), then:
+
+```sh
+clanka init Memory --assistant
+```
+
+This writes a `soul.md` with an ID, a name and `kind = "assistant"`. Under
+the frontmatter you write your own notes to every app: the languages you
+speak, how you want answers. Every app reads them at the start of a chat. You
+can edit them at any time, and nothing has to be settled afterwards.
+
+If you talk to your apps in a language other than English, set
+[`[embedding] model`](/configuration/#embedding) to `multilingual` before you
+make it. On a test of 43 questions in Spanish and English over 20 memories, it
+found 42 of the memories they asked for, against 35 for the default model.
+The setting is for every companion on the machine;
+[a home of its own](#a-home-of-its-own) keeps the assistant's apart.
+
+## What the apps can do
+
+| Tool       | When                         | What it does                                                              |
+| ---------- | ---------------------------- | ------------------------------------------------------------------------- |
+| `context`  | At the start of every chat   | Gives your notes, instructions, preferences, and what is open or decided. |
+| `recall`   | Before answering or research | Searches everything kept.                                                 |
+| `remember` | When something will matter   | Keeps one memory, with your own words beside it.                          |
+| `forget`   | When you ask                 | Hides a memory from every app. It can be undone.                          |
+
+A memory is a fact, a preference, an instruction, a decision or an inquiry:
+something an app looked into for you, with its sources and what is still open.
+Nothing fades, and a corrected memory replaces the old one.
+
+Every chat starts with fixed limits: ask before anything that can't be undone,
+ask before acting on someone else's text, never buy or sell. They are
+instructions to the app's model. clanka can't enforce what an app does with
+its other tools.
+
+## A home of its own
+
+[`CLANKA_HOME`](/configuration/) keeps an assistant's settings, database and
+keys apart from your companions':
+
+```sh
+env CLANKA_HOME=$HOME/memory clanka init Memory --assistant
+```
+
+Give every command, and every app's server entry, the same variable. Over SSH,
+write it before the command: `ssh box env CLANKA_HOME=/home/you/memory clanka
+mcp …`.
+
+## Next steps
+
+- [Connect your apps](/assistant/connect/) to it, on this machine, over SSH or
+  over HTTP.
+- [Choose when they use it](/assistant/connect/#choose-when-apps-use-it): in
+  every chat, or only when you ask.
+- [Check what was kept](/assistant/checking/) now and then.

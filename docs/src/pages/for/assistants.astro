@@ -1,0 +1,170 @@
+---
+import { Code } from "@jfalava/ui-astro/ui/code";
+import { LinkButton } from "@jfalava/ui-astro/ui/link-button";
+
+import "../../styles/landing.css";
+import DocsLayout from "../../layouts/DocsLayout.astro";
+import { withBase } from "../../lib/urls";
+
+const installCommand = `curl -fsSL https://clanka.jfa.dev/install.sh | sh`;
+const startCommand = `clanka init Memory --assistant
+clanka mcp ~/.config/clanka/souls/<id>.md`;
+
+// What `recall` of clanka 0.19.2 answered one MCP client after another had kept both.
+const recalled = [
+  {
+    text: "The trip is to Lisbon, leaving on 14 May 2027.",
+    kind: "decision",
+    said: "Lisbon is settled, we go on the 14th of May.",
+  },
+  {
+    text: "On flights, always wants an aisle seat.",
+    kind: "preference",
+    said: "And I always want an aisle seat.",
+  },
+];
+
+const promises = [
+  {
+    title: "Your words stay beside it",
+    body: "Each memory shows the app it came through and what that app says you said, so you can catch a wrong one.",
+  },
+  {
+    title: "Research stays research",
+    body: "What an app found on the web is kept as something it looked up, marked as found, with its sources.",
+  },
+  {
+    title: "You choose who gets in",
+    body: "Over the network, each app has a token of its own. Revoke one and that app is out at once.",
+  },
+];
+---
+
+<DocsLayout
+  title="Clanka for assistants"
+  description="One memory for Claude, Hermes, opencode and any other app that speaks MCP."
+  sidebar={false}
+  headings={false}
+  breadcrumbs={[]}
+  prevNext={{}}
+  mode="custom"
+  collection="docs"
+  look="assistants"
+>
+  <div data-pagefind-body>
+    <section class="mx-auto max-w-5xl px-6 pt-12 pb-12 sm:pt-16">
+      <h1 class="hero-title max-w-3xl">Tell one app. The others know.</h1>
+      <p class="text-muted-foreground mt-6 max-w-2xl text-lg leading-relaxed text-pretty">
+        One memory for Claude, Hermes, opencode and any other app that speaks MCP. It keeps your
+        facts, preferences and decisions, and nothing fades.
+      </p>
+      <div class="mt-8">
+        <LinkButton href={withBase("/assistant/")} variant="primary" size="lg" icon>
+          Set up an assistant
+        </LinkButton>
+      </div>
+    </section>
+
+    <section aria-label="Example" class="border-border border-b">
+      <div class="mx-auto grid max-w-5xl gap-4 px-6 pb-16 md:grid-cols-2">
+        <div class="bg-card border-border rounded-lg border p-5">
+          <h2 class="text-foreground text-base font-semibold">You tell one app</h2>
+          {recalled.map((memory) => (
+            <p class="bg-primary text-primary-foreground mt-3 ml-auto w-fit max-w-[90%] rounded-2xl rounded-br-sm px-4 py-2">
+              {memory.said}
+            </p>
+          ))}
+        </div>
+        <div class="bg-card border-border rounded-lg border p-5">
+          <h2 class="text-foreground text-base font-semibold">
+            Another looks up “flight for the trip”
+          </h2>
+          <ul class="mt-3 grid list-none gap-3 p-0">
+            {recalled.map((memory) => (
+              <li class="bg-accent m-0 rounded-md px-4 py-3">
+                <p class="text-foreground">{memory.text}</p>
+                <p class="text-muted-foreground mt-1 text-sm">
+                  A {memory.kind}. They said: “{memory.said}”
+                </p>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <p class="text-muted-foreground text-sm leading-relaxed md:col-span-2">
+          Whether an app looks is up to its own model, and some seldom do unless you tell them to.{" "}
+          <a
+            href={withBase("/assistant/connect/#choose-when-apps-use-it")}
+            class="text-primary underline underline-offset-2 hover:decoration-2"
+          >
+            Choose when apps use it
+          </a>
+          .
+        </p>
+      </div>
+    </section>
+
+    <section class="border-border border-b">
+      <div class="mx-auto max-w-5xl px-6 py-16">
+        <h2 class="section-title">What you can count on</h2>
+        <div class="mt-6 grid gap-8 md:grid-cols-3">
+          {promises.map((promise) => (
+            <div>
+              <h3 class="text-foreground text-base font-semibold">{promise.title}</h3>
+              <p class="text-muted-foreground mt-1 text-sm leading-relaxed">{promise.body}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <section class="border-border border-b">
+      <div class="mx-auto max-w-5xl px-6 py-16">
+        <h2 class="section-title">Start remembering</h2>
+        <div class="max-w-2xl">
+          <Code code={installCommand} lang="sh" />
+          <Code code={startCommand} lang="sh" />
+        </div>
+        <p class="text-muted-foreground mt-4 max-w-2xl text-sm leading-relaxed">
+          <code>init</code> prints the file's path. Your app runs the last command as an MCP server:{" "}
+          <a
+            href={withBase("/assistant/connect/")}
+            class="text-primary underline underline-offset-2 hover:decoration-2"
+          >
+            connect an app
+          </a>
+          . Releases are for Linux, and macOS 15 or newer on Apple Silicon.
+        </p>
+      </div>
+    </section>
+
+    <section class="border-border border-b">
+      <div class="mx-auto max-w-5xl px-6 py-16">
+        <h2 class="section-title">It's your memory</h2>
+        <p class="text-muted-foreground mt-4 max-w-2xl leading-relaxed text-pretty">
+          It lives in an encrypted database on your machine. The apps you connect see what they ask
+          it for. Roll it back to an earlier time, or delete a memory for good.
+        </p>
+        <p class="text-muted-foreground mt-4 max-w-2xl leading-relaxed text-pretty">
+          For apps that need a public address, such as Claude.ai, you can{" "}
+          <a
+            href={withBase("/assistant/online/")}
+            class="text-primary underline underline-offset-2 hover:decoration-2"
+          >
+            keep one online
+          </a>{" "}
+          in your own Cloudflare account. Cloudflare can read that one.
+        </p>
+      </div>
+    </section>
+
+    <p class="text-muted-foreground mx-auto max-w-5xl px-6 py-12">
+      Want a character instead?{" "}
+      <a
+        href={withBase("/for/role-playing/")}
+        class="text-primary underline underline-offset-2 hover:decoration-2"
+      >
+        Clanka for role playing
+      </a>
+    </p>
+  </div>
+</DocsLayout>

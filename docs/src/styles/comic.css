@@ -1,0 +1,100 @@
+/*
+ * The role-playing half's look: comic lettering for headings and speech, and the panels a
+ * conversation is drawn in. To change a font, replace its file in src/fonts and its `src` here,
+ * the preload in DocsLayout.astro, and its license in REUSE.toml and licenses.mdx.
+ */
+@font-face {
+  font-family: "Comic Heading";
+  font-display: swap;
+  src: url("../fonts/bangers.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Comic Speech";
+  font-display: swap;
+  font-weight: 700;
+  src: url("../fonts/comic-neue-bold.woff2") format("woff2");
+}
+
+[data-half="role-playing"] {
+  --nb-h1-weight: 400;
+  --nb-h1-tracking: 0.02em;
+  --nb-h1-leading: 1;
+  --nb-h2-weight: 400;
+  --nb-h2-tracking: 0.02em;
+}
+[data-half="role-playing"]
+  :is([data-slot="page-header"] h1, .docs-content h2, .hero-title, .section-title) {
+  font-family: "Comic Heading", var(--jfa-font-sans);
+}
+
+.comic-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1.1rem;
+  overflow: hidden;
+  padding: 1.25rem;
+  border: 3px solid var(--jfa-heading);
+  background: radial-gradient(#8d6ad055 1.5px, transparent 1.6px) 0 0 / 9px 9px #4a2a78;
+}
+.comic-panel.evening {
+  background-color: #f4d4a9;
+  background-image: radial-gradient(#d99b5c55 1.5px, transparent 1.6px);
+}
+.comic-panel.dream {
+  background-color: #1d5560;
+  background-image: radial-gradient(#4fa3a855 1.5px, transparent 1.6px);
+}
+/* In the docs, where a page can hold half a dozen: the balloons on a plain card. */
+.comic-panel.quiet {
+  border: 1px solid var(--nb-border);
+  border-radius: 0.5rem;
+  background: var(--jfa-card);
+}
+.comic-balloon,
+.comic-caption {
+  --comic-line: #361448;
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  border: 2.5px solid var(--comic-line);
+  color: #251030;
+  font:
+    700 1rem / 1.35 "Comic Speech",
+    var(--jfa-font-sans);
+  overflow-wrap: break-word;
+}
+.comic-balloon {
+  max-width: 88%;
+  padding: 0.65rem 1rem;
+  border-radius: 1.5rem;
+  background: #fff;
+  white-space: pre-line;
+}
+.comic-balloon::after {
+  content: "";
+  position: absolute;
+  bottom: -0.72rem;
+  left: 2rem;
+  width: 1rem;
+  height: 1rem;
+  border: solid var(--comic-line);
+  border-width: 0 2.5px 2.5px 0;
+  background: inherit;
+  transform: skewX(28deg) rotate(45deg) scale(0.8);
+}
+.comic-balloon.you {
+  align-self: flex-end;
+  background: #ffdfb5;
+}
+.comic-balloon.you::after {
+  right: 2rem;
+  left: auto;
+  transform: skewX(-28deg) rotate(45deg) scale(0.8);
+}
+.comic-caption {
+  padding: 0.3rem 0.7rem;
+  background: #ffe08a;
+  font-size: 0.9375rem;
+}

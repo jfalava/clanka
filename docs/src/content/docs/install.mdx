@@ -1,0 +1,36 @@
+---
+title: Install
+description: Install clanka on Linux or macOS from a release, or build it yourself.
+---
+
+Each [release](https://github.com/jfalava/clanka/releases) has builds for
+Linux on x86_64 and arm64 and for macOS 15 or newer on Apple Silicon. The
+installer downloads the one for your machine, checks it against the release's
+`SHA256SUMS`, and puts `clanka` in `~/.local/bin`, along with the
+[Hermes plugin](/plugins/hermes/). The Linux builds need glibc 2.39 and
+libstdc++ from GCC 14 or newer, as on Ubuntu 24.04 or Debian 13. The Mac app,
+[Clanka Desktop](/app/#install), is built from source.
+
+```sh
+curl -fsSL https://clanka.jfa.dev/install.sh | sh
+```
+
+Later, [`clanka upgrade`](/cli/upgrade/) installs a newer release.
+
+## Build it
+
+On any other machine, or to run your own changes, install what
+[Building from source](/building/) lists for your system, then:
+
+```sh
+git clone https://github.com/jfalava/clanka.git
+cd clanka
+cli/blood.sh build --release -o ../target/release/clanka
+```
+
+Put `target/release/clanka` in a directory on your `PATH`.
+
+## Next steps
+
+- [Make an assistant](/assistant/), one memory for the AI apps you use.
+- [Create a companion](/getting-started/), a character who remembers you.
