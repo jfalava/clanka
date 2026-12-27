@@ -110,7 +110,7 @@ pub fn short(text: str) -> str {
     "$about\n\n${text[from..to]}Options:\n  -h, --help$pad  Print help (see more with '--help')$version"
 }
 
-const ROOT: str = r##"Long-term memory for AI: for assistants and for role playing.
+const ROOT: str = r##"Long-term memory for AI.
 
 An assistant is one memory that every AI app you talk to shares. Make it with `clanka init --assistant` and serve it to your apps with `clanka mcp`.
 
