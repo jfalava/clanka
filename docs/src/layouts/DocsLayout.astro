@@ -19,8 +19,9 @@ import { TOC, MobileTOC } from "@jfalava/ui-astro/ui/toc";
 import DocsSwitcher from "@/components/DocsSwitcher.astro";
 import Header from "@/components/Header.astro";
 import comicHeading from "@/fonts/bangers.woff2?url";
-import { halves } from "@/lib/halves";
+import { halves, sectionLinks } from "@/lib/halves";
 import type { Half } from "@/lib/halves";
+import { withBase } from "@/lib/urls";
 
 import "../styles/comic.css";
 import BaseLayout from "./BaseLayout.astro";
@@ -59,7 +60,7 @@ const isCustom = mode === "custom";
 
 // `sidebar: false` / `tableOfContents: false` in frontmatter come through
 // from the route as literal `false` (not coerced to `[]`). They drive
-// per-column suppression — chrome, mobile dialog, header menu button.
+// per-column suppression; without a sidebar the mobile menu holds the section links.
 const showSidebar = sidebar !== false;
 
 // The half this page is in: its top-level sidebar group, which the breadcrumbs name after Home.
@@ -334,46 +335,59 @@ const hasPagination = Astro.slots.has("pagination");
     )}
   </div>
 
-  {showSidebar && (
-    /* Mobile sidebar — native <dialog> for free focus trap, escape, backdrop. */
-    <dialog
-      data-mobile-sidebar
-      data-state="closed"
-      class="group fixed inset-0 m-0 h-full max-h-full w-full max-w-full border-0 bg-transparent p-0 backdrop:bg-transparent"
-      aria-label="Site navigation"
+  {/* Mobile menu: the sidebar, or the section links on a page without one. Native <dialog> for
+      free focus trap, escape, backdrop. */}
+  <dialog
+    data-mobile-sidebar
+    data-state="closed"
+    class="group fixed inset-0 m-0 h-full max-h-full w-full max-w-full border-0 bg-transparent p-0 backdrop:bg-transparent"
+    aria-label="Site navigation"
+  >
+    <div
+      data-mobile-sidebar-panel
+      class="border-border bg-card h-full w-(--nb-sidebar-width) max-w-[85vw] -translate-x-full overflow-y-auto overscroll-contain border-r transition-transform duration-250 ease-out group-data-[state=open]:translate-x-0 motion-reduce:transition-none"
     >
-      <div
-        data-mobile-sidebar-panel
-        class="border-border bg-card h-full w-(--nb-sidebar-width) max-w-[85vw] -translate-x-full overflow-y-auto overscroll-contain border-r transition-transform duration-250 ease-out group-data-[state=open]:translate-x-0 motion-reduce:transition-none"
-      >
-        <div class="border-border bg-card sticky top-0 z-1 flex items-center justify-between border-b px-4 py-3">
-          <span class="text-foreground text-sm font-semibold">Navigation</span>
-          <button
-            data-close-sidebar
-            class="text-muted-foreground hover:bg-accent hover:text-foreground flex h-8 w-8 items-center justify-center rounded-md transition-colors"
-            aria-label="Close sidebar"
-          >
-            <Icon name="ph:x" class="h-5 w-5" />
-          </button>
-        </div>
-        <nav class="px-4 pt-5 pb-8">
-          {hasSidebar ? (
-            <slot name="sidebar" />
-          ) : (
-            <Fragment>
-              {half && (
-                <div class="mb-3">
-                  <DocsSwitcher current={half} />
-                </div>
-              )}
-              <SidebarFilter />
-              <Sidebar items={sidebar} />
-            </Fragment>
-          )}
-        </nav>
+      <div class="border-border bg-card sticky top-0 z-1 flex items-center justify-between border-b px-4 py-3">
+        <span class="text-foreground text-sm font-semibold">Navigation</span>
+        <button
+          data-close-sidebar
+          class="text-muted-foreground hover:bg-accent hover:text-foreground flex h-8 w-8 items-center justify-center rounded-md transition-colors"
+          aria-label="Close sidebar"
+        >
+          <Icon name="ph:x" class="h-5 w-5" />
+        </button>
       </div>
-    </dialog>
-  )}
+      <nav class="px-4 pt-5 pb-8">
+        {hasSidebar ? (
+          <slot name="sidebar" />
+        ) : !showSidebar ? (
+          <ul class="m-0 list-none p-0">
+            {sectionLinks(Astro.url.pathname, half).map((link) => (
+              <li class="m-0">
+                <a
+                  href={withBase(link.href)}
+                  aria-current={link.isActive ? "true" : undefined}
+                  class="text-foreground hover:bg-muted focus-visible:outline-ring aria-[current]:bg-accent block rounded-md px-3 py-2.5 text-sm font-medium no-underline focus-visible:outline-2"
+                >
+                  {link.label}
+                </a>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <Fragment>
+            {half && (
+              <div class="mb-3">
+                <DocsSwitcher current={half} />
+              </div>
+            )}
+            <SidebarFilter />
+            <Sidebar items={sidebar} />
+          </Fragment>
+        )}
+      </nav>
+    </div>
+  </dialog>
 
   <script>
     import { mount, lockScroll, unlockScroll } from "@cloudflare/nimbus-docs/client";
