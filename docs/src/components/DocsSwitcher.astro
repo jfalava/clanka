@@ -1,0 +1,78 @@
+---
+/** The dropdown above the sidebar that swaps between the docs' halves. */
+import Icon from "@cloudflare/nimbus-docs/components/Icon.astro";
+
+import { halves } from "../lib/halves";
+import type { Half } from "../lib/halves";
+import { withBase } from "../lib/urls";
+
+interface Props {
+  current: Half;
+}
+
+const { current } = Astro.props;
+---
+
+<details data-docs-switcher class="relative">
+  <summary
+    aria-label={`Docs: ${current.label}. Switch`}
+    class="border-border bg-card hover:bg-accent focus-visible:outline-ring flex cursor-pointer list-none items-center justify-between gap-3 rounded-md border px-3 py-2 focus-visible:outline-2 focus-visible:outline-offset-2 [&::-webkit-details-marker]:hidden"
+  >
+    <span>
+      <span class="text-foreground block text-sm leading-snug font-semibold">{current.label}</span>
+      <span class="text-muted-foreground block text-xs leading-snug">{current.tagline}</span>
+    </span>
+    <Icon name="ph:caret-up-down" class="text-muted-foreground size-4 shrink-0" />
+  </summary>
+  <ul class="border-border bg-card absolute inset-x-0 top-full z-10 m-0 mt-1 list-none rounded-md border p-1 shadow-lg">
+    {halves.map((half) => (
+      <li class="m-0">
+        <a
+          href={withBase(half.docs)}
+          aria-current={half.id === current.id ? "true" : undefined}
+          class="hover:bg-muted focus-visible:outline-ring aria-[current]:bg-accent block rounded px-2 py-1.5 no-underline focus-visible:outline-2"
+        >
+          <span class="text-foreground block text-sm leading-snug font-semibold">{half.label}</span>
+          <span class="text-muted-foreground block text-xs leading-snug">{half.tagline}</span>
+        </a>
+      </li>
+    ))}
+  </ul>
+</details>
+
+<script>
+  import { mount } from "@cloudflare/nimbus-docs/client";
+
+  // <details> opens and closes on its own; a menu also closes on Escape and on a click elsewhere.
+  mount("[data-docs-switcher]", (root) => {
+    if (!(root instanceof HTMLDetailsElement)) {
+      return () => undefined;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    document.addEventListener(
+      "click",
+      (event) => {
+        if (event.target instanceof Node && !root.contains(event.target)) {
+          root.open = false;
+        }
+      },
+      { signal },
+    );
+    root.addEventListener(
+      "keydown",
+      (event) => {
+        if (event.key === "Escape" && root.open) {
+          // Not the dialog around it on a phone.
+          event.preventDefault();
+          root.open = false;
+          root.querySelector("summary")?.focus();
+        }
+      },
+      { signal },
+    );
+    return () => {
+      controller.abort();
+    };
+  });
+</script>

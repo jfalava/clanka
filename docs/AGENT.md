@@ -56,11 +56,19 @@ Rules:
 - **Icons use `astro-icon` + Phosphor.** `<Icon name="ph:<glyph>" class="w-4 h-4" />` from `astro-icon/components`. Glyphs: [phosphoricons.com](https://phosphoricons.com).
 - **Don't remove `<AgentDirective />` from `BaseLayout.astro`.** It points agents at `/llms.txt`.
 
+## The two halves
+
+The sidebar's top-level groups in `astro.config.ts` are Assistants, Role playing and Reference (what
+both share). It shows one at a time, and `DocsSwitcher.astro` swaps them; `src/lib/halves.ts` holds
+their labels, which must match the config's. A page belongs to exactly one. The landing pages are
+`src/pages/for/`, not `/assistants`, which the router sends to the hub. The role-playing half's comic
+lettering, balloons and panels are all in `src/styles/comic.css`; full panels are for its landing page only.
+
 ## Adding things
 
 | Goal                         | Action                                                                                                                                            |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| New doc page                 | Create `src/content/docs/<slug>.mdx`. Sidebar picks it up.                                                                                        |
+| New doc page                 | Create `src/content/docs/<slug>.mdx` and list it in `astro.config.ts`.                                                                                       |
 | UI from registry             | Import from `@jfalava/ui-astro/ui/<slug>`. Register in `src/components.ts` if used in MDX. A component ui-astro lacks is added in jfalava/ui. |
 | Feature recipe               | `bunx nimbus-docs add <feature-slug>`. Pipe the printed brief to your agent.                                                                 |
 | Check it builds              | `bunx nimbus-docs check` — build-free preflight (env + structure + authoring + types). `--json` for an agent loop, `--fix` to repair what's safe. |

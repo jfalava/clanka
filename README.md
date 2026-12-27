@@ -1,6 +1,11 @@
 # clanka
 
-Long-term memory for chat companions.
+Long-term memory for AI, in two halves:
+
+- **For assistants**: one memory that Claude, Hermes, opencode and any other app
+  that speaks MCP share.
+- **For role playing**: a companion, a character you write, who remembers your
+  story as its own.
 
 [![skills.sh](https://skills.sh/b/jfalava/clanka)](https://skills.sh/jfalava/clanka)
 
@@ -45,6 +50,16 @@ cli/blood.sh build --release -o ../target/release/clanka
 ```
 
 ## Try it
+
+An assistant, which your apps run as an MCP server
+([Connect an app](https://clanka.jfa.dev/assistant/connect/)):
+
+```sh
+clanka init Memory --assistant      # prints the path of a new soul.md
+clanka mcp ~/.config/clanka/souls/<id>.md
+```
+
+A companion:
 
 ```sh
 clanka init Nova                    # prints the path of a new soul.md

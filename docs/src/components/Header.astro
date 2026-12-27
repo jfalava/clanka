@@ -1,5 +1,4 @@
 ---
-import { getSidebarSections } from "@cloudflare/nimbus-docs";
 /**
  * Site header aligned to jfa.dev SiteHeader:
  * full-bleed, the brand's header fill, min-h-11, brand mark `/TITLE by JFA`.
@@ -11,13 +10,13 @@ import { SearchTrigger } from "@jfalava/ui-astro/ui/search";
 import { ThemeToggle } from "@jfalava/ui-astro/ui/theme-toggle";
 import { config } from "virtual:nimbus/config";
 
+import { halves } from "../lib/halves";
+import type { Half } from "../lib/halves";
 import { withBase } from "../lib/urls";
 
 interface Props {
-  /** Astro collection id for the current page, forwarded from DocsLayout. */
-  collection?: string;
-  /** Astro entry id for the current page, forwarded from DocsLayout. */
-  entryId?: string;
+  /** The half of the docs this page is in; none outside the docs. */
+  half?: Half;
   /**
    * Whether the page has a sidebar to open. When `false`, the mobile
    * menu button is hidden — pages that opted out via `sidebar: false`
@@ -26,21 +25,23 @@ interface Props {
   showSidebar?: boolean;
 }
 
-// `entryId` is part of Props as a forward-compat hook (the version-switcher
-// recipe reads it) but the base Header doesn't use it — leave it off the
-// destructure to avoid an unused-var warning.
-const { collection, showSidebar = true } = Astro.props;
+const { half, showSidebar = true } = Astro.props;
 const homeHref = import.meta.env.BASE_URL;
 const brandTitle = config.title;
-const brandSubtitle = "Long-term memory for chat companions";
+const brandSubtitle = "Long-term memory for AI";
 
-// Normalize trailing slash so isActive matches sidebar hrefs.
-const currentSlug = Astro.url.pathname.replace(/\/$/, "") || "/";
-const sections = (await getSidebarSections(currentSlug, { collection })).map((section) => ({
-  ...section,
-  href: withBase(section.href),
-}));
-const showSections = sections.length >= 2;
+const path = Astro.url.pathname;
+const onLanding = halves.find((h) => h.landing !== undefined && path === withBase(h.landing));
+// Docs opens on the half the reader is in, else on the page both start from.
+const docsHref = (half ?? onLanding)?.docs ?? "/install/";
+const links = [
+  ...halves.flatMap((h) =>
+    h.landing === undefined
+      ? []
+      : [{ label: h.label, href: h.landing, isActive: h.id === onLanding?.id }],
+  ),
+  { label: "Docs", href: docsHref, isActive: half !== undefined },
+];
 ---
 
 <header class="site-header sticky top-0 z-30 shrink-0 bg-(image:--jfa-header-fill)">
@@ -58,27 +59,25 @@ const showSections = sections.length >= 2;
         </span>
       </a>
 
-      {showSections && (
-        <nav
-          aria-label="Sections"
-          class="border-border ml-2 hidden h-6 items-center gap-1 border-l pl-3 md:flex"
-        >
-          {sections.map((section) => (
-            <a
-              href={section.href}
-              aria-current={section.isActive ? "page" : undefined}
-              class:list={[
-                "rounded-md px-2 py-1 text-[0.8125rem] font-medium no-underline transition-colors",
-                section.isActive
-                  ? "text-foreground bg-accent"
-                  : "text-muted-foreground hover:text-foreground hover:bg-accent/60",
-              ]}
-            >
-              {section.label}
-            </a>
-          ))}
-        </nav>
-      )}
+      <nav
+        aria-label="Sections"
+        class="border-border ml-2 hidden h-6 items-center gap-1 border-l pl-3 md:flex"
+      >
+        {links.map((link) => (
+          <a
+            href={withBase(link.href)}
+            aria-current={link.isActive ? "true" : undefined}
+            class:list={[
+              "rounded-md px-2 py-1 text-[0.8125rem] font-medium no-underline transition-colors",
+              link.isActive
+                ? "text-foreground bg-accent"
+                : "text-muted-foreground hover:text-foreground hover:bg-accent/60",
+            ]}
+          >
+            {link.label}
+          </a>
+        ))}
+      </nav>
     </div>
 
     <nav class="flex shrink-0 items-center gap-1" aria-label="Docs navigation">
