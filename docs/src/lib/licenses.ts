@@ -180,7 +180,7 @@ export const packages = [
   },
   {
     "name": "@jfalava/ui-look",
-    "version": "0.8.1",
+    "version": "0.8.2",
     "license": "MIT",
     "licenseUrl": "https://github.com/jfalava/ui/blob/main/look/LICENSE",
     "excerpt": "MIT License\nCopyright (c) 2026 Jorge Fernando Álava\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights"
