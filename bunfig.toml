@@ -6,6 +6,8 @@ minimumReleaseAgeExcludes = [
   "@jfalava/ts-standard",
   # The router Worker, from jfalava/router.
   "@jfalava/router",
+  # Draws the share cards for @jfalava/ui-og, from jfalava/og.blood.
+  "@jfalava/og",
   "@jfalava/ui-astro",
   "@jfalava/ui-brand",
   "@jfalava/ui-effect-ui",

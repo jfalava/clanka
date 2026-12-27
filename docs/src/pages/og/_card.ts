@@ -5,7 +5,7 @@
 import { createShareCards } from "@jfalava/ui-og";
 import { config } from "virtual:nimbus/config";
 
-export const drawCard = await createShareCards({
+export const drawCard = createShareCards({
   url: config.site,
   name: "CLANKA",
 });
