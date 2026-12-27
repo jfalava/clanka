@@ -19,12 +19,12 @@ interface Props {
   half?: Half;
   /**
    * Whether the page has a sidebar. The menu button opens it below `lg`; without one it opens
-   * the section links, below `md`, where the header hides them. Default `true`.
+   * the section links, below `md`, where the header hides them.
    */
-  showSidebar?: boolean;
+  showSidebar: boolean;
 }
 
-const { half, showSidebar = true } = Astro.props;
+const { half, showSidebar } = Astro.props;
 const homeHref = import.meta.env.BASE_URL;
 const brandTitle = config.title;
 const brandSubtitle = "Long-term memory for AI";
