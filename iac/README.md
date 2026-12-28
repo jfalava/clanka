@@ -73,6 +73,9 @@ Workers Builds trigger sets as a build variable, and without it the gitignored
 `iac/clanka.production.deploy.json`; with neither they stop. Run Alchemy directly for any other
 deployment.
 
+`ci:deploy` runs `ci:history` first. Workers Builds clones one commit, and the docs take each page's
+"Updated" date from the Git history of its source, so `ci:history` fetches the rest.
+
 ## Deploying your own
 
 1. `bun install` at the repository root, then connect your Cloudflare account with
