@@ -37,7 +37,7 @@
         "vitest": "5.1.2"
       },
       "backend": {
-        "@jfalava/router": "0.1.0"
+        "@jfalava/router": "0.1.2"
       },
       "ui": {
         "@hugeicons/core-free-icons": "4.5.2",
