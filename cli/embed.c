@@ -2,7 +2,16 @@
    of their vectors out. */
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#ifdef __APPLE__
+#include <fcntl.h>
+#include <limits.h>
+#include <removefile.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #include "onnxruntime_c_api.h"
 
@@ -21,6 +30,47 @@ static int failed(OrtStatus *status, char *err, size_t cap) {
   ort()->ReleaseStatus(status);
   return 1;
 }
+
+#ifdef __APPLE__
+/* CoreML gets the model in dozens of parts, compiled on disk. Left to itself,
+   ONNX Runtime writes them anew into the temporary folder for every process and
+   takes them away only with the session, which here is never. macOS also
+   compiles them for the Neural Engine once per path and keeps the result. So
+   they have one place, beside the model itself, in `parts`.
+
+   ONNX Runtime takes a half-written part for a whole one, and files them under
+   the model's path. So who writes them is alone, and signs the lock with that
+   path once they are whole; without it they are written again. Answers with the
+   lock, or -1 when the folder can't be written, and with the path in `real`. */
+static int parts_signed(int fd, const char *real) {
+  char by[PATH_MAX];
+  size_t n = strlen(real);
+  return pread(fd, by, sizeof by, 0) == n && !memcmp(by, real, n);
+}
+
+static int parts_lock(const char *path, char *real, char *parts, size_t cap) {
+  char dir[PATH_MAX], lock[PATH_MAX];
+  if (!realpath(path, real)) return -1;
+  if (snprintf(dir, sizeof dir, "%.*s/coreml-%s", (int)(strrchr(real, '/') - real), real, OrtGetApiBase()->GetVersionString()) >= sizeof dir
+      || snprintf(lock, sizeof lock, "%s/lock", dir) >= sizeof lock
+      || snprintf(parts, cap, "%s/parts", dir) >= cap) return -1;
+  mkdir(dir, 0700);
+  int fd = open(lock, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+  if (fd < 0) return -1;
+  if (!flock(fd, LOCK_SH) && parts_signed(fd, real)) return fd;
+  if (flock(fd, LOCK_EX)) { close(fd); return -1; }
+  if (!parts_signed(fd, real)) {
+    ftruncate(fd, 0);
+    removefile(parts, NULL, REMOVEFILE_RECURSIVE);
+  }
+  return fd;
+}
+
+static void parts_done(int fd, const char *real) {
+  if (!parts_signed(fd, real)) pwrite(fd, real, strlen(real), 0);
+  close(fd);
+}
+#endif
 
 /* The model at `path`, or 0 with the reason in `err`. It lasts as long as the
    process, and several threads may run it at once. */
@@ -43,8 +93,18 @@ uint64_t clanka_embed_open(const char *path, char *err, size_t cap) {
          no longer lies where the memories stored so far do. */
       || failed(o->SessionOptionsSetEpSelectionPolicy(options, OrtExecutionProviderDevicePolicy_MAX_EFFICIENCY), err, cap)
       /* One short text on a small model: more threads only burn time in step. */
-      || failed(o->SetIntraOpNumThreads(options, 1), err, cap)
-      || failed(o->CreateSession(env, path, options, &m->session), err, cap)
+      || failed(o->SetIntraOpNumThreads(options, 1), err, cap);
+#ifdef __APPLE__
+  char real[PATH_MAX], parts[PATH_MAX];
+  int lock = bad ? -1 : parts_lock(path, real, parts, sizeof parts);
+  if (lock >= 0) bad = failed(o->AddSessionConfigEntry(options, "ep.coremlexecutionprovider.ModelCacheDirectory", parts), err, cap), path = real;
+#endif
+  bad = bad || failed(o->CreateSession(env, path, options, &m->session), err, cap);
+#ifdef __APPLE__
+  if (lock >= 0 && !bad) parts_done(lock, real);
+  else if (lock >= 0) close(lock);
+#endif
+  bad = bad
       || failed(o->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &m->memory), err, cap)
       || failed(o->GetAllocatorWithDefaultOptions(&names), err, cap)
       || failed(o->SessionGetInputCount(m->session, &inputs), err, cap);
