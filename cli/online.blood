@@ -77,7 +77,7 @@ priv fn asked(method: http.Method, url: str, headers: Vec<(str, str)>, body: str
         r
     } catch { _ => fail .Failed("a request to $url holds something it can't carry") }
     let timeout = http.ClientTimeout { connect_ms: REQUEST_MS, headers_ms: REQUEST_MS, total_ms: REQUEST_MS, idle_ms: REQUEST_MS }
-    provide { http.DnsLookup, tls.Unaudited, http.tls.Live } {
+    provide { http.DnsLookup, http.tls.Live } {
         try {
             let s = http.HttpStream.open(request.with_timeout(timeout), http.StreamConfig { allow_http: true, allow_private_ips: true, max_body_bytes: .Some(MOST) })?
             defer http.HttpStream.close(move s)

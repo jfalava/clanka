@@ -1,6 +1,6 @@
 namespace clanka.upgrade
 
-priv bundle Machine = { std.os.Libc, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Dns.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.TlsRoots.Live, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.Tty.Live, jfa_cli.Cleanup.None, std.tasks.PoolTasks }
+priv bundle Machine = { std.os.Libc, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Dns.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.TlsRoots.Live, tls.Disabled, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.Tty.Live, jfa_cli.Cleanup.None, std.tasks.PoolTasks }
 
 priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?

@@ -506,8 +506,8 @@ priv fn closed(live: std.sync.Mutex<jfa_cli.Term>, outcome: jfa_cli.Outcome) nee
 }
 
 /// `converse` with the model at the other end of the wire.
-priv fn online(client: clanka.llm.Client, place: clanka.Place) -> Ended needs { Screen, clanka.Memory, std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { clanka.core.Error } {
-    provide { clanka.core.Seeds.Live, http.DnsLookup, tls.Unaudited, http.tls.Live, Retries.Behind } {
+priv fn online(client: clanka.llm.Client, place: clanka.Place) -> Ended needs { Screen, clanka.Memory, std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, clanka.llm.Online } fails { clanka.core.Error } {
+    provide { clanka.core.Seeds.Live, http.DnsLookup, http.tls.Live, Retries.Behind } {
         provide { clanka.core.Llm.Endpoint(client) } {
             provide { Retries.Told } { provide { Voice.Endpoint(client) } { converse(place)? } }
         }

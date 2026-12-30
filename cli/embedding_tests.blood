@@ -1,6 +1,6 @@
 namespace clanka.embedding
 
-priv bundle Machine = { std.os.Libc, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.Dns.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.TlsRoots.Live, std.sys.Random.Live, std.tasks.PoolTasks }
+priv bundle Machine = { std.os.Libc, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.Dns.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.TlsRoots.Live, tls.Disabled, std.sys.Random.Live, std.tasks.PoolTasks }
 
 const NEAR: http.StreamConfig = http.StreamConfig { allow_http: true, allow_private_ips: true }
 

@@ -54,7 +54,7 @@ test "every chore has its words" {
 
 const NOVA: str = "01a2a373-c7cc-777e-9839-af5727d68623"
 
-priv bundle Machine = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Dns.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, clanka.core.Now.Ticks, clanka.core.Seeds.Live, Quiet, clanka.keys.Keys.Same }
+priv bundle Machine = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Dns.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, tls.Disabled, clanka.core.Now.Ticks, clanka.core.Seeds.Live, Quiet, clanka.keys.Keys.Same }
 
 layer Quiet: clanka.llm.Retries { fn waiting(why: Option<str>) {} }
 

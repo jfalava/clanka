@@ -38,6 +38,10 @@ Install:
 - glibc 2.39 and libstdc++ from GCC 14 or newer, as on Ubuntu 24.04 or
   Debian 13.
 
+It doesn't build on NixOS: Blood takes the headers in `/nix/store` for files
+outside the system and refuses to compile its AWS-LC package with them. The
+released `clanka` doesn't need that step.
+
 ## The checks
 
 As CI runs them, on Linux and macOS:

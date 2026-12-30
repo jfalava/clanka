@@ -158,7 +158,7 @@ fn send(file: str, to: Upload, within_ms: Option<u64>) -> u64 needs { clanka.llm
                     if spent >= within { return sent }
                     most = std.num.min(most, within - spent)
                 }
-                provide { http.DnsLookup, tls.Unaudited, http.tls.Live } { post(to, batch, most)? }
+                provide { http.DnsLookup, http.tls.Live } { post(to, batch, most)? }
                 sent += events
             }
             keep(beside(file, "sent"), "$at ${p.head}\n")?
