@@ -1,0 +1,28 @@
+namespace app.titlebar
+
+// Keeps a press on a control in a window's title bar from dragging the window: titlebar.m says how.
+
+pub extern service Bar {
+    /// Holds the window still while the pointer is on one of them in the title bar.
+    /// `rects` is x, y, width and height of each control, in points from the window's top left.
+    fn controls(host: u64, rects: [f32]) = "clanka_titlebar_controls"
+}
+
+/// Where the window takes presses, at `scale`. What only scrolls, or lies behind a dialog to keep
+/// presses from the page, is no control: the title bar still drags there.
+pub fn controls<Msg>(scene: ui.Scene<Msg>, scale: f32) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for h in scene.slab.out.hits {
+        if h.blocks || h.kind is .Scroll | .List { continue }
+        for side in [h.at.x, h.at.y, h.at.w, h.at.h] { out.push(side * scale) }
+    }
+    out
+}
+
+/// Call after each `Runner.next`.
+pub fn sync<WinId: std.Eq, Msg>(mut r: ui.app.Runner<WinId, Msg>, id: WinId) needs { ui.WindowHost, Bar } {
+    let .Some(ix) = r.find_slot(id) else { return }
+    let .Some(slot) = r.take_slot(ix) else { return }
+    Bar.controls(slot.sh.host_handle(), controls(slot.session.scene, slot.sh.ui_scale()))
+    r.restore_slot(ix, move slot)
+}

@@ -12,4 +12,8 @@ Package {
         Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
         Dep { name: "ui.tokens", source: .Blood }
     ]
+    ffi: Ffi {
+        symbols: ["clanka_titlebar_controls"]
+        macos: Link { c_sources: ["titlebar.m"], c_flags: ["-O2", "-Wall", "-fobjc-arc"], frameworks: ["AppKit"] }
+    }
 }

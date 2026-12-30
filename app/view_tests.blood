@@ -182,3 +182,25 @@ test "the Log keeps its rows when a dialog opens over the pointer" {
     r.send(.Key { key: .Escape })
     assert r.a.open[0].asking.is_empty() && r.w.rect_of(rows.index(9)) is .Some(_)
 }
+
+/// Whether a press at (`x`, `y`) of a window at `scale` is kept from dragging it.
+priv fn holds(r: Rig, x: f32, y: f32, scale: f32) -> bool {
+    let c = app.titlebar.controls(r.w, scale)
+    for i in 0..c.len() / 4 {
+        let at = ui.Rect.new(c[i * 4], c[i * 4 + 1], c[i * 4 + 2], c[i * 4 + 3])
+        if x >= at.x && x < at.x + at.w && y >= at.y && y < at.y + at.h { return true }
+    }
+    false
+}
+
+test "the title bar holds still under its controls and drags the window everywhere else" {
+    let r = Rig.open("overview")
+    let bar = split().child("frame").child("main").child("page").child("toolbar")
+    for key in ["export", "refresh"] {
+        let .Some(at) = r.w.rect_of(bar.child(key)) else { assert false; return }
+        let x = at.x + at.w / 2.0
+        let y = at.y + at.h / 2.0
+        assert holds(r, x, y, 1.0) && holds(r, x * 1.5, y * 1.5, 1.5)
+    }
+    assert !holds(r, 600.0, 24.0, 1.0) && !holds(r, 150.0, 20.0, 1.0)
+}

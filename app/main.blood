@@ -106,7 +106,7 @@ priv fn after(flag: str) -> Option<str> needs { std.sys.Env } {
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.Host, ui.desktop.Host.Live } {
+    provide { ui.WindowHost, std.sys.Host, ui.desktop.Host.Live, app.titlebar.Bar } {
         // `--scene NAME` draws made-up data and starts nothing: with `--headless-render OUT.png
         // --frames 3`, a picture of it.
         let a = app.App {}
@@ -127,6 +127,7 @@ pub fn main() -> u8 {
             if !r.is_open(.Main) { r.request_quit() }
             scale(mut r, a.prefs.zoom)
             areas(mut r, mut a)
+            for w in [Win.Main, Win.Settings] { app.titlebar.sync(mut r, w) }
             if scene is .Some(_) { continue }
             // `ui` does not say when macOS turns dark or light, or reduces motion: asked each time the app comes to the front.
             let now = [w for w in [Win.Main, Win.Settings] if match r.window(w) { .Some(i) => i.focused, .None => false }].len() > 0
