@@ -237,7 +237,7 @@ fn attend_writing(mut c: clanka.core.Companion, place: clanka.Place) needs { Tal
 
 /// `attend_writing` with the model at the other end of the wire.
 priv fn online(mut c: clanka.core.Companion, client: clanka.llm.Client, place: clanka.Place) needs { Talking, clanka.chat.Online, clanka.chat.Screen, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { clanka.core.Error } {
-    provide { http.DnsLookup, http.tls.Live, clanka.chat.Retries.Told } {
+    provide { http.DnsLookup, tls.Unaudited, http.tls.Live, clanka.chat.Retries.Told } {
         provide { clanka.core.Llm.Endpoint(client) } { attend_writing(mut c, place)? }
     }
 }
