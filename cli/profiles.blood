@@ -361,14 +361,14 @@ priv fn Work.again(w: Work) -> Came needs { clanka.chat.Screen, std.os.Libc, std
     }
 }
 
+priv fn worked(live: std.sync.Mutex<jfa_cli.Term>, w: Work, soul: Option<str>, runs: Runs) -> Came needs { clanka.term.Machine, std.os.Libc } {
+    provide { clanka.chat.Screen.Terminal(live) } { if soul is .Some(path) { w.becomes(path, runs) } else { w.again() } }
+}
+
 /// Sets the profile up with the live row on: with the soul.md at `soul`, or
 /// again with the one it has. Says what came of it, but for why it failed.
-priv fn shown(mut t: clanka.term.Term, w: Work, soul: Option<str>, runs: Runs) -> Came needs { clanka.term.Machine, std.os.Libc, std.sys.ProcSys, std.tasks.Tasks } fails { clanka.Failed } {
-    if t.err.marks { let _ = t.set() }
-    let came: Came = provide { clanka.chat.Screen.Terminal(t) } {
-        clanka.chat.watched({ => Result.Ok(if soul is .Some(path) { w.becomes(path, runs) } else { w.again() }) })?
-    }
-    t.quiet()
+priv fn shown(mut t: jfa_cli.Term, w: Work, soul: Option<str>, runs: Runs) -> Came needs { clanka.term.Machine, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
+    let came = t.watch { live => worked(live, w, soul, runs) }
     let said: Vec<str> = match came {
         .Is { warnings, .. } => warnings.clone()
         .Failed { warnings, .. } => warnings.clone()
@@ -381,13 +381,12 @@ priv fn shown(mut t: clanka.term.Term, w: Work, soul: Option<str>, runs: Runs) -
 
 /// `clanka hermes profile`. Safe to run again, and the way to refresh SOUL.md
 /// after editing the persona.
-pub fn make(mut t: clanka.term.Term, name: str, soul: str, runs: Runs) needs { clanka.term.Machine, std.os.Libc, std.sys.ProcSys, std.tasks.Tasks } fails { clanka.Failed } {
+pub fn make(mut t: jfa_cli.Term, name: str, soul: str, runs: Runs) needs { clanka.term.Machine, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
     if !is_name(name) { fail clanka.refused("\"$name\" can't be a profile's name: Hermes takes lower case letters, digits, - and _, up to 64, and a letter or a digit first") }
-    // Named here as well, so the last report says how the command went.
-    t.working("Setting up the $name profile", 0, 0, false)
+    t.phase("Setting up the $name profile")
     match shown(mut t, Work { hermes: clanka.hermes.here(), name: name.clone() }, .Some(soul.clone()), runs)? {
         .Failed { why, .. } => fail clanka.failed(why)
-        .Is { who, .. } => t.summary = "Profile $name is $who"
+        .Is { who, .. } => t.summary("Profile $name is $who")
         .Other { .. } => {}
     }
 }
@@ -397,25 +396,24 @@ pub fn make(mut t: clanka.term.Term, name: str, soul: str, runs: Runs) needs { c
 /// profile that fails is named and the rest are still done. With `restart`,
 /// whatever has the plugin loaded is then restarted, since it runs the build it
 /// loaded until it is.
-pub fn refresh(mut t: clanka.term.Term, restart: bool) needs { clanka.term.Machine, std.os.Libc, std.sys.ProcSys, std.tasks.Tasks } fails { clanka.Failed } {
+pub fn refresh(mut t: jfa_cli.Term, restart: bool) needs { clanka.term.Machine, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
     let hermes = clanka.hermes.here()
     let profiles = std.path.join(hermes.home, "profiles")
     let names = [entry.name.clone() for entry in std.sys.Fs.list(profiles) ?? [] if std.sys.Fs.exists(std.path.join(profiles, "${entry.name}/config.yaml")) ?? false]
     names.sort()
     let refreshed: u64 = 0
     let failed: Vec<str> = []
-    t.working("Refreshing the Hermes profiles", 0, 0, false)
+    t.phase("Refreshing the Hermes profiles")
     for i in 0..names.len() {
         match shown(mut t, Work { hermes: hermes.clone(), name: names[i].clone(), done: i, total: names.len() }, .None, Runs {})? {
             .Is { .. } => refreshed += 1
             .Failed { why, .. } => {
-                t.failure("profile ${names[i]}: $why")
+                t.error("profile ${names[i]}: $why")
                 failed.push(names[i].clone())
             }
             .Other { .. } => {}
         }
     }
-    t.quiet()
     if refreshed == 0 && failed.is_empty() {
         t.print("No profile under $profiles was set up by clanka; `clanka hermes profile <profile> <soul.md>` makes one.")
     } else if refreshed > 0 && restart {
@@ -424,5 +422,5 @@ pub fn refresh(mut t: clanka.term.Term, restart: bool) needs { clanka.term.Machi
         t.print("A gateway that already loaded clanka runs the old build until it restarts.")
     }
     if !failed.is_empty() { fail clanka.failed("could not refresh ${std.text.join(failed, ", ")}") }
-    t.summary = "$refreshed ${if refreshed == 1 { "profile" } else { "profiles" }} refreshed"
+    t.summary("$refreshed ${if refreshed == 1 { "profile" } else { "profiles" }} refreshed")
 }

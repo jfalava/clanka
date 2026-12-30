@@ -63,17 +63,12 @@ priv fn wakes(text: str, because: str) -> clanka.core.Response {
     clanka.core.Response { text: text.clone(), calls: [clanka.core.Call { id: "w", name: "wake_up", arguments: "{\"because\":${std.json.encode(because)}}" }] }
 }
 
-priv bundle Bench = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, std.tasks.PoolTasks, clanka.core.Embedder.Keywords, clanka.core.Now.Ticks, clanka.core.Seeds.Live, clanka.keys.Keys.Same }
+priv bundle Bench = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.Tty.Live, jfa_cli.Cleanup.None, std.tasks.PoolTasks, clanka.core.Embedder.Keywords, clanka.core.Now.Ticks, clanka.core.Seeds.Live, clanka.keys.Keys.Same }
 
 priv fn nova(dir: str) -> clanka.Place needs { std.sys.Fs } fails { std.sys.IoError } {
     let soul = std.path.join(dir, "soul.md")
     std.sys.Fs.write(soul, std.bytes.of_str("+++\nid = \"01a2a373-c7cc-777e-9839-af5727d68623\"\nname = \"Nova\"\ncontrariness = 0.6\npersistence = 0.7\ntime_sense = false\nrecall_window = 2\ndrift = 0.4\ntired_at = 0.7\nsleep_at = 0.9\npushback_window = 20\ndoctor_token = \"$TOKEN\"\n+++\nHonest.\n"))?
     clanka.Place { data: dir.clone(), soul, name: "Nova", duplicate_similarity: 0.92, ranking: clanka.core.Ranking {}, session_tokens: 64_000, memory_tokens: 16_000, lore: clanka.core.lore.Lore { dir: std.path.join(dir, "lore"), tokens: clanka.core.lore.TOKENS }, snapshots_kept: 3 }
-}
-
-priv fn plain() -> clanka.term.Term {
-    let paint = clanka.term.Paint { marks: false, color: false }
-    clanka.term.Term { out: paint, err: paint, setting: "ascii", reports: false }
 }
 
 priv fn conversation(place: clanka.Place) -> Vec<str> needs { clanka.core.Embedder, clanka.core.Now, std.sys.Fs, std.sys.Clock, clanka.keys.Keys } fails { clanka.core.Error } {
@@ -87,32 +82,40 @@ priv fn lines(request: clanka.core.Request) -> Vec<str> {
     [match m.role { .User => "user: ${m.content}", .Assistant => "nova: ${m.content}", .Tool => "tool: ${m.content}" } for m in request.messages]
 }
 
+/// `converse`, with nobody watching.
+priv fn chats(place: clanka.Place) -> Ended needs { Bench, Stage } fails { clanka.core.Error } {
+    let t = clanka.term.piped()
+    t.watch { live => said(live, place)? }
+}
+
+priv fn said(live: std.sync.Mutex<jfa_cli.Term>, place: clanka.Place) -> Ended needs { Bench, Stage } fails { clanka.core.Error } {
+    provide { Voice.Scripted, Llm.Scripted, Screen.Terminal(live) } { converse(place)? }
+}
+
 test "a message whose reply failed goes out with the next, and only replies reach stdout" {
     provide { Bench } {
         std.test.with_temp_dir("clanka") { dir =>
             let place = nova(dir)?
             place.log = clanka.core.Log { file: .Some("$dir/log.jsonl"), by: "chat" }
             provide { Stage.Set([says("!503"), clanka.core.Response { cut: true, ..says("I'm so") }, says("\n\n I'm here \u{2014} sit down."), says("Always."), says("")], []) } {
-                provide { Voice.Scripted, Llm.Scripted, Screen.Terminal(plain()) } {
-                    std.sys.Stdio.Capture.feed_text("my dad died\n\nhello?\nare you there?\nthanks\nbye")
-                    assert converse(place)? is .Left
-                    let asked = Stage.asked()
-                    assert lines(asked[0]) == ["user: my dad died"]
-                    // Half a reply was shown, and is not what she said.
-                    assert lines(asked[2]) == ["user: my dad died\n\nhello?\n\nare you there?"]
-                    assert lines(asked[3]) == ["user: my dad died\n\nhello?\n\nare you there?", "nova: I'm here, sit down.", "user: thanks"]
-                    // One that may call no tool is offered none, so it streams.
-                    assert asked.all({ r => r.tools.is_empty() })
-                    assert std.sys.Stdio.Capture.stdout_text()? == "Nova> I'm so\nNova> I'm here, sit down.\nNova> Always.\n"
-                    let notes = std.sys.Stdio.Capture.stderr_text()?
-                    assert notes.contains("clanka: no reply: 503\nclanka: Your message was kept") && notes.contains("clanka: no reply: the model's reply was cut off at its token limit\nclanka: Your message was kept")
-                    // Leaving waits for the reflections on both replies.
-                    assert Stage.reflected().len() == 2 && Stage.reflected()[1].messages[0].content.contains("thanks")
-                    let log = std.sys.Fs.read_text("$dir/log.jsonl")?.lines()
-                    assert log[0].contains("\"event\":\"open\"") && log[0].ends_with("\"created\":true}")
-                    assert log.filter({ line => line.contains("\"event\":\"reply\"") }).len() == 5
-                    for why in ["llm", "cut_off", "empty"] { assert log.filter({ line => line.contains("\"reply\"") && line.ends_with("\"error\":\"$why\"}") }).len() == 1 }
-                }
+                std.sys.Stdio.Capture.feed_text("my dad died\n\nhello?\nare you there?\nthanks\nbye")
+                assert chats(place)? is .Left
+                let asked = Stage.asked()
+                assert lines(asked[0]) == ["user: my dad died"]
+                // Half a reply was shown, and is not what she said.
+                assert lines(asked[2]) == ["user: my dad died\n\nhello?\n\nare you there?"]
+                assert lines(asked[3]) == ["user: my dad died\n\nhello?\n\nare you there?", "nova: I'm here, sit down.", "user: thanks"]
+                // One that may call no tool is offered none, so it streams.
+                assert asked.all({ r => r.tools.is_empty() })
+                assert std.sys.Stdio.Capture.stdout_text()? == "Nova> I'm so\nNova> I'm here, sit down.\nNova> Always.\n"
+                let notes = std.sys.Stdio.Capture.stderr_text()?
+                assert notes.contains("clanka: no reply: 503\nclanka: Your message was kept") && notes.contains("clanka: no reply: the model's reply was cut off at its token limit\nclanka: Your message was kept")
+                // Leaving waits for the reflections on both replies.
+                assert Stage.reflected().len() == 2 && Stage.reflected()[1].messages[0].content.contains("thanks")
+                let log = std.sys.Fs.read_text("$dir/log.jsonl")?.lines()
+                assert log[0].contains("\"event\":\"open\"") && log[0].ends_with("\"created\":true}")
+                assert log.filter({ line => line.contains("\"event\":\"reply\"") }).len() == 5
+                for why in ["llm", "cut_off", "empty"] { assert log.filter({ line => line.contains("\"reply\"") && line.ends_with("\"error\":\"$why\"}") }).len() == 1 }
             }
         }?
     }
@@ -123,20 +126,18 @@ test "the doctor token ends the chat, and frozen memory or a changed persona ref
         std.test.with_temp_dir("clanka") { dir =>
             let place = nova(dir)?
             provide { Stage.Set([says("Hello.")], []) } {
-                provide { Voice.Scripted, Llm.Scripted, Screen.Terminal(plain()) } {
-                    std.sys.Stdio.Capture.feed_text("/triage\n/lore\nhi\n$TOKEN\nstill there?\n")
-                    assert converse(place)? is .Left
-                    assert Stage.asked().len() == 1
-                    let notes = std.sys.Stdio.Capture.stderr_text()?
-                    assert notes.contains("triage for Nova\nNow: no conversation open.\nDiagnostics are off ([diagnostics] enabled = false), so there are no events.\n") && notes.contains("Nova knows of no lore") && notes.contains("Memory frozen for the doctor")
-                    // Before anything is asked.
-                    std.sys.Stdio.Capture.clear_stderr()
-                    assert converse(place)? is .Refused(why) && why.contains("frozen") && std.sys.Stdio.Capture.stderr_text()?.is_empty()
-                    let soul = std.sys.Fs.read_text(place.soul)?
-                    std.sys.Fs.write(place.soul, std.bytes.of_str(soul.replace("Honest.", "Kind.")))?
-                    let refused = try converse(place)
-                    assert refused is .Err(.PersonaUnresolved)
-                }
+                std.sys.Stdio.Capture.feed_text("/triage\n/lore\nhi\n$TOKEN\nstill there?\n")
+                assert chats(place)? is .Left
+                assert Stage.asked().len() == 1
+                let notes = std.sys.Stdio.Capture.stderr_text()?
+                assert notes.contains("triage for Nova\nNow: no conversation open.\nDiagnostics are off ([diagnostics] enabled = false), so there are no events.\n") && notes.contains("Nova knows of no lore") && notes.contains("Memory frozen for the doctor")
+                // Before anything is asked.
+                std.sys.Stdio.Capture.clear_stderr()
+                assert chats(place)? is .Refused(why) && why.contains("frozen") && std.sys.Stdio.Capture.stderr_text()?.is_empty()
+                let soul = std.sys.Fs.read_text(place.soul)?
+                std.sys.Fs.write(place.soul, std.bytes.of_str(soul.replace("Honest.", "Kind.")))?
+                let refused = try chats(place)
+                assert refused is .Err(.PersonaUnresolved)
             }
         }?
     }
@@ -149,18 +150,16 @@ test "a dream wakes by the companion's choice, and the chat goes on awake" {
             let kept: Vec<clanka.core.Response> = [clanka.core.Response { calls: [clanka.core.Call { id: "m", name: "settle_mood", arguments: r#"{"valence":-0.5,"energy":0.1,"warmth":0.3,"cause":"a kitchen I can't place"}"# }] }]
             let replies: Vec<clanka.core.Response> = [says("Her ring is gone from the sill."), wakes("I search the drawers.", "her ring is gone"), says("Steam fills the room."), wakes("", "\u{201c}The ring went with her.\u{201d}"), says("I wake, shaking."), says("Hello.")]
             provide { Stage.Set(replies, kept) } {
-                provide { Voice.Scripted, Llm.Scripted, Screen.Terminal(plain()) } {
-                    std.sys.Stdio.Capture.feed_text("~~ You're in your mother's kitchen.\nThe kettle screams.\nHer voice, from nowhere: the ring went with her to the grave.\nhi\n")
-                    assert converse(place)? is .Left
-                    assert std.sys.Stdio.Capture.stdout_text()? == "Nova> Her ring is gone from the sill.\nNova> I search the drawers.\nNova> Steam fills the room.\nNova> I wake, shaking.\nNova> Hello.\n"
-                    let asked = Stage.asked()
-                    // wake_up is answered once a reply, and offered only asleep.
-                    assert [r.tools.len() for r in asked] == [1, 1, 0, 1, 0, 0]
-                    assert lines(asked[2])[4] == "tool: ${clanka.core.dream.STAY}" && lines(asked[4])[6] == "tool: ${clanka.core.dream.WAKING}"
-                    assert Stage.reflected()[0].messages[0].content.contains("(you) I search the drawers.\n\nSteam fills the room.")
-                    let notes = std.sys.Stdio.Capture.stderr_text()?
-                    assert notes.contains("Nova wakes: 0 fragments linger") && !notes.contains("nothing of it was kept")
-                }
+                std.sys.Stdio.Capture.feed_text("~~ You're in your mother's kitchen.\nThe kettle screams.\nHer voice, from nowhere: the ring went with her to the grave.\nhi\n")
+                assert chats(place)? is .Left
+                assert std.sys.Stdio.Capture.stdout_text()? == "Nova> Her ring is gone from the sill.\nNova> I search the drawers.\nNova> Steam fills the room.\nNova> I wake, shaking.\nNova> Hello.\n"
+                let asked = Stage.asked()
+                // wake_up is answered once a reply, and offered only asleep.
+                assert [r.tools.len() for r in asked] == [1, 1, 0, 1, 0, 0]
+                assert lines(asked[2])[4] == "tool: ${clanka.core.dream.STAY}" && lines(asked[4])[6] == "tool: ${clanka.core.dream.WAKING}"
+                assert Stage.reflected()[0].messages[0].content.contains("(you) I search the drawers.\n\nSteam fills the room.")
+                let notes = std.sys.Stdio.Capture.stderr_text()?
+                assert notes.contains("Nova wakes: 0 fragments linger") && !notes.contains("nothing of it was kept")
             }
             // "hi" is a waking conversation of its own.
             assert conversation(place)? == ["hi", "Hello."]
@@ -173,11 +172,9 @@ test "leaving mid-dream keeps nothing of it" {
         std.test.with_temp_dir("clanka") { dir =>
             let place = nova(dir)?
             provide { Stage.Set([says("Where am I?")], []) } {
-                provide { Voice.Scripted, Llm.Scripted, Screen.Terminal(plain()) } {
-                    std.sys.Stdio.Capture.feed_text("~~ You're on a pier.\n")
-                    assert converse(place)? is .Left
-                    assert std.sys.Stdio.Capture.stderr_text()?.contains("nothing of it was kept") && !std.sys.Stdio.Capture.stderr_text()?.contains("reflection")
-                }
+                std.sys.Stdio.Capture.feed_text("~~ You're on a pier.\n")
+                assert chats(place)? is .Left
+                assert std.sys.Stdio.Capture.stderr_text()?.contains("nothing of it was kept") && !std.sys.Stdio.Capture.stderr_text()?.contains("reflection")
             }
             assert conversation(place)?.is_empty()
         }?
@@ -190,21 +187,17 @@ test "sleep comes after every reflection, and says how it went" {
             let place = nova(dir)?
             let night = clanka.core.Response { calls: [clanka.core.Call { id: "e", name: "write_episode", arguments: r#"{"interpretation":"A quiet night"}"# }] }
             provide { Stage.Set([says("Hey."), says("Night."), says("You again.")], [says(""), night]) } {
-                provide { Voice.Scripted, Llm.Scripted, Screen.Terminal(plain()) } {
-                    std.sys.Stdio.Capture.feed_text("hi\nzz\nnever read\n")
-                    assert converse(place)? is .Slept(said) && said == "Nova is asleep: 0 memories shifted, 0 unresolved things weigh more."
-                    assert Stage.asked()[1].system.ends_with(clanka.core.turn.GOODNIGHT_HINT)
-                    // The goodnight is slept on, not reflected on.
-                    let reflected = Stage.reflected()
-                    assert reflected[0].messages[0].content.contains("hi") && reflected.any({ r => r.system.contains("falling asleep") }) && Stage.asked().len() == 2
-                    // A night the model leaves without an episode waits.
-                    std.sys.Stdio.Capture.clear_stderr()
-                    assert converse(place)? is .Left
-                }
-                provide { Voice.Scripted, Llm.Scripted, Screen.Terminal(plain()) } {
-                    std.sys.Stdio.Capture.feed_text("back\n/sleep\n")
-                    assert converse(place)? is .Unsettled(why) && why.contains("tried again next time")
-                }
+                std.sys.Stdio.Capture.feed_text("hi\nzz\nnever read\n")
+                assert chats(place)? is .Slept(said) && said == "Nova is asleep: 0 memories shifted, 0 unresolved things weigh more."
+                assert Stage.asked()[1].system.ends_with(clanka.core.turn.GOODNIGHT_HINT)
+                // The goodnight is slept on, not reflected on.
+                let reflected = Stage.reflected()
+                assert reflected[0].messages[0].content.contains("hi") && reflected.any({ r => r.system.contains("falling asleep") }) && Stage.asked().len() == 2
+                // A night the model leaves without an episode waits.
+                std.sys.Stdio.Capture.clear_stderr()
+                assert chats(place)? is .Left
+                std.sys.Stdio.Capture.feed_text("back\n/sleep\n")
+                assert chats(place)? is .Unsettled(why) && why.contains("tried again next time")
             }
         }?
     }
@@ -212,25 +205,35 @@ test "sleep comes after every reflection, and says how it went" {
 
 test "the live row leaves for the reply, and a note goes above the prompt" {
     provide { Bench } {
-        let marks = clanka.term.Paint { marks: true, color: false }
-        provide { Screen.Terminal(clanka.term.Term { err: marks, glyphs: .Some(.Ascii), ..plain() }) } {
-            Screen.phase("Nova is replying", 0, 0)
-            Screen.tick()
-            assert std.sys.Stdio.Capture.stderr_text()?.contains("Nova is replying")
-            Screen.speaker("Nova")
-            Screen.write("Mm")
-            std.sys.Stdio.Capture.clear_stderr()
-            Screen.tick()
-            assert std.sys.Stdio.Capture.stderr_text()?.is_empty() && std.sys.Stdio.Capture.stdout_text()? == "Nova> Mm"
-            assert Screen.ask()
-            Screen.say("clanka: a note")
-            assert std.sys.Stdio.Capture.stderr_text()? == "you> \r\x1b[2Kclanka: a note\nyou> "
-            // An answer to what was typed has no prompt to go back to.
-            std.sys.Stdio.Capture.clear_stderr()
-            Screen.heard()
-            Screen.say("moonrot: The moonrot")
-            assert std.sys.Stdio.Capture.stderr_text()? == "moonrot: The moonrot\n"
+        let t = clanka.term.piped()
+        t.err.marks = true
+        t.watch { live => talks_over_the_row(live)? }
+    }
+}
+
+priv fn talks_over_the_row(live: std.sync.Mutex<jfa_cli.Term>) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl } fails { std.Malformed } {
+    provide { Screen.Terminal(live) } {
+        Screen.phase("Nova is replying", 0, 0)
+        // Another thread draws it.
+        for _ in 0..500 {
+            if std.sys.Stdio.Capture.stderr_text()?.contains("Nova is replying") { break }
+            std.time.sleep(std.time.millis(10))
         }
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("Nova is replying")
+        Screen.speaker("Nova")
+        Screen.write("Mm")
+        std.sys.Stdio.Capture.clear_stderr()
+        // Three times what the row takes to be drawn again.
+        std.time.sleep(std.time.millis(300))
+        assert std.sys.Stdio.Capture.stderr_text()?.is_empty() && std.sys.Stdio.Capture.stdout_text()? == "Nova> Mm"
+        assert Screen.ask()
+        Screen.say("clanka: a note")
+        assert std.sys.Stdio.Capture.stderr_text()? == "you> \r\x1b[2Kclanka: a note\nyou> "
+        // An answer to what was typed has no prompt to go back to.
+        std.sys.Stdio.Capture.clear_stderr()
+        Screen.heard()
+        Screen.say("moonrot: The moonrot")
+        assert std.sys.Stdio.Capture.stderr_text()? == "moonrot: The moonrot\n"
     }
 }
 
@@ -239,11 +242,11 @@ test "the terminal hears what the chat and the writing behind it are at" {
         std.test.with_temp_dir("clanka") { dir =>
             let place = nova(dir)?
             provide { Stage.Set([says("!503"), says("Hello.")], []) } {
-                provide { Voice.Scripted, Llm.Scripted, Screen.Terminal(clanka.term.Term { reports: true, ..plain() }) } {
-                    std.sys.Stdio.Capture.feed_text("hi\nhi?\n")
-                    assert converse(place)? is .Left
-                    Screen.close("idle", "")
-                }
+                let t = clanka.term.piped()
+                t.reports = true
+                std.sys.Stdio.Capture.feed_text("hi\nhi?\n")
+                assert t.watch { live => said(live, place)? } is .Left
+                t.close(.Idle)
             }
             let (chat, behind): (Vec<str>, Vec<str>) = ([], [])
             for part in std.text.split(std.sys.Stdio.Capture.stderr_text()?, "\x1b]7501;state=") {
@@ -278,33 +281,31 @@ test "a companion reads its lore as it talks, and /lore shows and strikes what i
             let note = clanka.core.Response { calls: [clanka.core.Call { id: "n", name: "lore_note", arguments: r#"{"entry":"moonrot","text":"Silver slows it.","release":true}"# }] }
             let replies: Vec<clanka.core.Response> = [reads("Wait.", "The mill"), reads("", "Atlantis"), reads("", "moonrot"), says("It stands still."), says("Yes.")]
             provide { Stage.Set(replies, [note]) } {
-                provide { Voice.Scripted, Llm.Scripted, Screen.Terminal(plain()) } {
-                    std.sys.Stdio.Capture.feed_text("The moonrot, and the mill?\n")
-                    assert converse(place)? is .Left
-                    let asked = Stage.asked()
-                    // Named, so open before the reply; the last round has no tools.
-                    assert asked[0].system.contains("### The moonrot (moonrot)\nThought incurable.") && [r.tools.len() for r in asked] == [1, 1, 1, 0]
-                    let told = lines(asked[3])
-                    assert told[2] == "tool: ### The mill (mill)\nIt stands still." && told[4].starts_with("tool: error: lore: there is no entry \"Atlantis\"")
-                    assert std.sys.Stdio.Capture.stdout_text()? == "Nova> Wait.\nNova> It stands still.\n"
+                std.sys.Stdio.Capture.feed_text("The moonrot, and the mill?\n")
+                assert chats(place)? is .Left
+                let asked = Stage.asked()
+                // Named, so open before the reply; the last round has no tools.
+                assert asked[0].system.contains("### The moonrot (moonrot)\nThought incurable.") && [r.tools.len() for r in asked] == [1, 1, 1, 0]
+                let told = lines(asked[3])
+                assert told[2] == "tool: ### The mill (mill)\nIt stands still." && told[4].starts_with("tool: error: lore: there is no entry \"Atlantis\"")
+                assert std.sys.Stdio.Capture.stdout_text()? == "Nova> Wait.\nNova> It stands still.\n"
 
-                    // What it wrote behind the chat is there, until it is struck.
-                    let entry = place.lore.entry("moonrot")? ?? fail clanka.core.Error.Lore("written above")
-                    let line = entry.lines[0].short()
-                    std.sys.Stdio.Capture.clear_stderr()
-                    std.sys.Stdio.Capture.feed_text("/lore\n/lore strike moonrot\n/lore strike moonrot $line\n/lore moonrot\n/lore Atlantis\n/lored\n")
-                    assert converse(place)? is .Left
-                    let notes = std.sys.Stdio.Capture.stderr_text()?
-                    assert notes.contains("mill: The mill\nmoonrot: The moonrot\n") && notes.contains("Usage: /lore strike <id> <line>") && notes.contains("Struck [$line] from moonrot: Silver slows it.")
-                    assert notes.contains("Thought incurable.\n") && !notes.contains("]: Silver slows it.") && notes.contains("there is no entry \"Atlantis\"")
-                    // Only the last was a message.
-                    assert Stage.asked().len() == 5
+                // What it wrote behind the chat is there, until it is struck.
+                let entry = place.lore.entry("moonrot")? ?? fail clanka.core.Error.Lore("written above")
+                let line = entry.lines[0].short()
+                std.sys.Stdio.Capture.clear_stderr()
+                std.sys.Stdio.Capture.feed_text("/lore\n/lore strike moonrot\n/lore strike moonrot $line\n/lore moonrot\n/lore Atlantis\n/lored\n")
+                assert chats(place)? is .Left
+                let notes = std.sys.Stdio.Capture.stderr_text()?
+                assert notes.contains("mill: The mill\nmoonrot: The moonrot\n") && notes.contains("Usage: /lore strike <id> <line>") && notes.contains("Struck [$line] from moonrot: Silver slows it.")
+                assert notes.contains("Thought incurable.\n") && !notes.contains("]: Silver slows it.") && notes.contains("there is no entry \"Atlantis\"")
+                // Only the last was a message.
+                assert Stage.asked().len() == 5
 
-                    // One broken entry it would read refuses the chat.
-                    std.sys.Fs.write(place.lore.entry_path("mill"), std.bytes.of_str("It stands still."))?
-                    let refused = try converse(place)
-                    assert refused is .Err(.LoreInvalid(_))
-                }
+                // One broken entry it would read refuses the chat.
+                std.sys.Fs.write(place.lore.entry_path("mill"), std.bytes.of_str("It stands still."))?
+                let refused = try chats(place)
+                assert refused is .Err(.LoreInvalid(_))
             }
         }?
     }

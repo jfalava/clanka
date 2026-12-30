@@ -52,7 +52,7 @@ priv fn assistant(soul: str) -> clanka.core.soul.Traits needs { std.sys.Fs } fai
     traits
 }
 
-pub fn add(mut t: clanka.term.Term, soul: str, app: str) needs { clanka.term.Machine, clanka.core.Now, std.sys.Random } fails { clanka.Failed } {
+pub fn add(mut t: jfa_cli.Term, soul: str, app: str) needs { clanka.term.Machine, clanka.core.Now, std.sys.Random } fails { clanka.Failed } {
     let who = assistant(soul)?
     if !valid(app) { fail clanka.failed("${clanka.quoted(app)} can't be an app's name: use lowercase letters, digits and hyphens, $NAME_MOST at most") }
     let all = apps(who.id)?
@@ -65,14 +65,14 @@ pub fn add(mut t: clanka.term.Term, soul: str, app: str) needs { clanka.term.Mac
     t.print(token)
 }
 
-pub fn list(mut t: clanka.term.Term, soul: str) needs { clanka.term.Machine } fails { clanka.Failed } {
+pub fn list(mut t: jfa_cli.Term, soul: str) needs { clanka.term.Machine } fails { clanka.Failed } {
     let who = assistant(soul)?
     let all = apps(who.id)?
     if all.is_empty() { t.print("No app is let in to ${who.name}. `clanka access add` lets one in.") }
     for a in all { t.print("${a.name}  since ${clanka.when.date(a.created_at)}") }
 }
 
-pub fn revoke(mut t: clanka.term.Term, soul: str, app: str) needs { clanka.term.Machine } fails { clanka.Failed } {
+pub fn revoke(mut t: jfa_cli.Term, soul: str, app: str) needs { clanka.term.Machine } fails { clanka.Failed } {
     let who = assistant(soul)?
     let all = apps(who.id)?
     let left = all.filter({ a => a.name != app })

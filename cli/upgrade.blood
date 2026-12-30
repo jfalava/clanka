@@ -207,7 +207,7 @@ priv fn replace_app(new: str, app: str, version: str) -> bool needs { std.sys.Fs
 /// Puts the unpacked release in `files` in place: the clanka at `own`, then
 /// what is installed of the app, the plugin and the skill. Says whether the
 /// plugin was.
-fn place(mut t: clanka.term.Term, files: str, own: str, at: Places, version: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { clanka.Failed } {
+fn place(mut t: jfa_cli.Term, files: str, own: str, at: Places, version: str) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { clanka.Failed } {
     let (clanka_file, app_dir) = (std.path.join(files, "clanka"), std.path.join(files, "Clanka.app"))
     let app = bundle_of(own) ?? ""
     if !app.is_empty() {
@@ -250,21 +250,59 @@ fn place(mut t: clanka.term.Term, files: str, own: str, at: Places, version: str
     has_plugin
 }
 
-priv fn new_app(mut t: clanka.term.Term, app: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { t.success("The clanka app in $app is new; reopen it if it is running") }
+priv fn new_app(mut t: jfa_cli.Term, app: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } { t.success("The clanka app in $app is new; reopen it if it is running") }
+
+/// 128 and SIGINT, what a shell reports for a command Ctrl-C ended.
+const INTERRUPTED: i32 = 130
+/// Between two looks for Ctrl-C, in nanoseconds.
+const TICK: u64 = 100_000_000
+
+/// Ends clanka on a Ctrl-C that `signals` hears before the work is `over`, once `staging` is gone.
+priv fn heed(signals: std.sys.SignalWatcher, live: std.sync.Mutex<jfa_cli.Term>, over: std.sync.WaitFlag, staging: str) needs { jfa_cli.Cleanup, std.sys.Clock, std.sys.Fs, std.sys.ProcSys, std.sys.Signals, std.sys.Stdio } {
+    loop {
+        // Looked at once more when the work is over: a command it ran may have died of the same Ctrl-C.
+        let ended = over.wait_timeout(TICK)
+        let stop = try { std.sys.Signals.try_recv(signals)? } catch { _ => .None }
+        if stop is .Some(_) {
+            live.with { mut t => t.close(.Idle) }
+            dropped(staging)
+            std.sys.ProcSys._exit(INTERRUPTED)
+        }
+        if ended { break }
+    }
+}
+
+/// `get`, for whoever watches a command. Ctrl-C deletes what was downloaded.
+priv fn fetched(signals: std.sys.SignalWatcher, live: std.sync.Mutex<jfa_cli.Term>, target: str, staging: str) -> Got needs { clanka.term.Machine, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
+    provide { clanka.chat.Screen.Terminal(live) } {
+        clanka.chat.Screen.phase(LOOKING, 0, 0)
+        let over = std.sync.WaitFlag.new()
+        defer over.close()
+        let got: Result<Got, clanka.Failed> = scope {
+            let getting = fork {
+                let got = try get(github(), target, clanka.VERSION, staging)
+                over.notify_all()
+                got
+            }
+            heed(signals, live, over, staging)
+            std.tasks.Task.join_ok(move getting)
+        }
+        got?
+    }
+}
 
 /// Downloads the latest release to `staging` and puts it in place of the clanka
 /// at `own`. Whether the plugin was replaced too; none when this is the latest.
 /// `staging` is gone afterwards.
-priv fn install(mut t: clanka.term.Term, target: str, own: str, staging: str) -> Option<bool> needs { clanka.term.Machine, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
+priv fn install(mut t: jfa_cli.Term, target: str, own: str, staging: str) -> Option<bool> needs { clanka.term.Machine, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
     defer { let _ = try std.sys.Fs.remove_tree(staging) }
-    if t.err.marks { let _ = t.set() }
-    // Named here as well, so the last report says how the command went.
-    t.working(LOOKING, 0, 0, false)
-    let got: Result<Got, clanka.Failed> = provide { clanka.chat.Screen.Terminal(t) } {
-        clanka.chat.watched_or({ => Result.Ok(try get(github(), target, clanka.VERSION, staging)) }, { => dropped(staging) })?
+    let got = {
+        // Before any thread starts: on Linux one already running would take the Ctrl-C and end clanka, download and all.
+        let signals = try { std.sys.Signals.open([.Int])? } catch { e => fail clanka.failed("watching for Ctrl-C: ${e.kind.message()}") }
+        defer std.sys.Signals.close(move signals) ?? ()
+        t.watch { live => fetched(signals, live, target, staging)? }
     }
-    t.quiet()
-    let latest = match got? {
+    let latest = match got {
         .Same => {
             t.print("clanka ${clanka.VERSION} is the latest release.")
             return .None
@@ -276,9 +314,10 @@ priv fn install(mut t: clanka.term.Term, target: str, own: str, staging: str) ->
         .New(latest) => latest.clone()
     }
     let has_plugin = place(mut t, std.path.join(staging, "release"), own, places(), latest)?
-    // The app's update badge reads this line (crates/app/src/update.rs).
-    t.success("clanka ${clanka.VERSION} is now $latest: $own")
-    t.summary = "Upgraded to $latest"
+    let news = "clanka ${clanka.VERSION} is now $latest: $own"
+    // Unmarked in a pipe: the app's update badge reads this line (crates/app/src/update.rs).
+    if t.out.marks { t.success(news) } else { t.print(news) }
+    t.summary("Upgraded to $latest")
     .Some(has_plugin)
 }
 
@@ -291,7 +330,7 @@ priv fn dropped(staging: str) needs { std.sys.Fs } {
 }
 
 /// `clanka upgrade`.
-pub fn run(mut t: clanka.term.Term, restart: bool) needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
+pub fn run(mut t: jfa_cli.Term, restart: bool) needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
     let target = target() ?? fail clanka.refused("clanka is released for Linux on x86_64 or arm64 and macOS on Apple Silicon only; build it from source here")
     let own = try { std.path.resolve(std.sys.Process.self_path()?)? } catch { e => fail clanka.failed("finding clanka's own path: ${e.kind.message()}") }
     let staging = try { std.os.temp_dir(std.sys.temp_dir(), "clanka-upgrade")? } catch { std.os.Errno { code } => fail clanka.failed("making a directory to download to: ${std.sys.io_of(code, "").kind.message()}") }

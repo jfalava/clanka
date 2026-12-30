@@ -41,62 +41,68 @@ pub shareable service Screen {
     /// Who the text after this is by.
     fn speaker(name: str)
     fn write(text: str)
+    /// A line of a command's report, on stdout, which leaves the row up.
+    fn print(line: str)
     /// The step the chat is on, shown until something is written, and how far
     /// it is, of `total` when there is one.
     fn phase(label: str, done: u64, total: u64)
     /// `phase`, of a download.
     fn bytes(label: str, done: u64, total: u64)
-    fn rest(state: str, label: str, why: str)
+    /// What the run is at between its steps, with a line on why if there is one.
+    fn rest(state: jfa_cli.State, label: str, why: str)
     /// What is remembered behind the chat; with no state, nothing is.
-    fn behind(state: str, what: str)
-    fn tick()
-    fn close(state: str, message: str)
+    fn behind(state: Option<jfa_cli.State>, what: str)
+    /// Whoever was at the prompt left it: with Ctrl-D or Ctrl-C, its line is open.
+    fn left()
 }
-
-priv struct Shown { term: clanka.term.Term, asking: bool }
-
-priv fn shown_by(term: clanka.term.Term) -> std.sync.Mutex<Shown> { std.sync.Mutex.new(Shown { term: term.clone(), asking: false }) }
 
 const PROMPT: str = "you> "
 
-pub layer Screen.Terminal(term: clanka.term.Term): Screen needs { std.sys.Clock, std.sys.Stdio } {
-    let shown: std.sync.Mutex<Shown> = shown_by(term)
+/// On the `Term` a command holds, which `jfa_cli.Term.watch` lends while it draws the row.
+pub layer Screen.Terminal(live: std.sync.Mutex<jfa_cli.Term>): Screen needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    /// Somebody is at the prompt. Read and changed only while `live` is held.
+    let asking: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
     fn ask() -> bool {
-        shown.with({ mut s =>
-            s.asking = true
-            s.term.prompt(PROMPT)
-        })
+        live.with { mut t =>
+            asking.store(true, .SeqCst)
+            t.quiet()
+            (try std.sys.Stdio.write_err_bytes_no_sigpipe(t.err.with(jfa_cli.BOLD, PROMPT))) is .Ok(_)
+        }
     }
-    fn heard() { shown.with({ mut s => s.asking = false }) }
+    fn heard() { live.with { _ => asking.store(false, .SeqCst) } }
     fn say(text: str) {
-        shown.with({ mut s =>
+        live.with { mut t =>
             // A note from behind the chat goes above the prompt, not into it.
-            let over = s.asking && s.term.err.marks
-            if over { let _ = s.term.prompt("\r\x1b[2K") }
-            if text.starts_with("clanka:") { s.term.note(text) } else { s.term.log(text) }
-            if over { let _ = s.term.prompt(PROMPT) }
-        })
+            let over = asking.load(.SeqCst) && t.err.marks
+            if over { t.prompt("\r\x1b[2K") }
+            if text.starts_with("clanka:") { clanka.term.aside(mut t, text) } else { t.log(text) }
+            if over { t.prompt(PROMPT) }
+        }
     }
-    fn speaker(name: str) {
-        shown.with({ mut s =>
-            // The row would be drawn over the reply as it comes.
-            s.term.quiet()
-            s.term.put("${s.term.out.with("1;36", "$name>")} ")
-        })
+    fn speaker(name: str) { live.with { mut t => t.put("${t.out.with("1;36", "$name>")} ") } }
+    fn write(text: str) { live.with { mut t => t.put(text) } }
+    fn print(line: str) { live.with { mut t => t.print(line) } }
+    fn phase(label: str, done: u64, total: u64) {
+        live.with { mut t =>
+            t.phase(label)
+            if total > 0 { t.progress(done, total) }
+        }
     }
-    fn write(text: str) { shown.with({ mut s => s.term.put(text) }) }
-    fn phase(label: str, done: u64, total: u64) { shown.with({ mut s => s.term.working(label, done, total, false) }) }
-    fn bytes(label: str, done: u64, total: u64) { shown.with({ mut s => s.term.working(label, done, total, true) }) }
-    fn rest(state: str, label: str, why: str) { shown.with({ mut s => s.term.rest(state, label, why) }) }
-    fn behind(state: str, what: str) { shown.with({ mut s => s.term.beside("reflect", state, "Reflection", what) }) }
-    fn tick() { shown.with({ mut s => s.term.draw(s.term.glyphs ?? .Unicode) }) }
-    fn close(state: str, message: str) {
-        shown.with({ mut s =>
-            // Whoever left with Ctrl-D or Ctrl-C left the prompt's line open.
-            if s.asking && s.term.err.marks { let _ = s.term.prompt("\n") }
-            s.asking = false
-            s.term.close(state, message)
-        })
+    fn bytes(label: str, done: u64, total: u64) {
+        live.with { mut t =>
+            t.phase(label)
+            if total > 0 { t.bytes(done, total) }
+        }
+    }
+    fn rest(state: jfa_cli.State, label: str, why: str) { live.with { mut t => t.report(state, label, why) } }
+    fn behind(state: Option<jfa_cli.State>, what: str) {
+        live.with { mut t => if state is .Some(s) { t.child("reflect", s, "Reflection", what) } else { t.clear("reflect") } }
+    }
+    fn left() {
+        live.with { mut t =>
+            if asking.load(.SeqCst) && t.err.marks { t.prompt("\n") }
+            asking.store(false, .SeqCst)
+        }
     }
 }
 
@@ -106,7 +112,7 @@ pub layer Retries.Told: clanka.llm.Retries needs { Screen } {
 }
 /// The same for a wait nobody sits through.
 layer Retries.Behind: clanka.llm.Retries needs { Screen } {
-    fn waiting(why: Option<str>) { Screen.behind("working", why ?? "Trying again") }
+    fn waiting(why: Option<str>) { Screen.behind(.Some(.Working), why ?? "Trying again") }
 }
 
 /// How a chat ended.
@@ -137,7 +143,7 @@ pub fn converse(place: clanka.Place) -> Ended needs { Voice, Screen, clanka.core
     defer clanka.core.Companion.close(move c)
     c.talkable()?
     if c.is_frozen()? { return .Refused(FROZEN) }
-    Screen.rest("idle", "Chatting with ${place.name}", "")
+    Screen.rest(.Idle, "Chatting with ${place.name}", "")
     let jobs = std.sync.Channel.unbounded<Job>()
     defer std.sync.Channel.release(move jobs)
     scope {
@@ -202,19 +208,19 @@ priv fn talk(mut c: clanka.core.Companion, jobs: std.sync.Channel<Job>, name: st
                     .Err(e) => {
                         let why = match e { .Llm(why) => why.clone(), .Unfinished { why, .. } => why.clone(), _ => fail e }
                         Screen.say("clanka: no reply: $why\nclanka: $KEPT")
-                        Screen.rest("error", "No reply from $name", why)
+                        Screen.rest(.Error, "No reply from $name", why)
                         continue
                     }
                 }
                 if reply.is_empty() {
                     let why = "the model sent an empty reply"
                     Screen.say("clanka: $why. $KEPT")
-                    Screen.rest("error", "No reply from $name", why)
+                    Screen.rest(.Error, "No reply from $name", why)
                     continue
                 }
                 let user = t.user_turn
                 let companion = c.end_turn(t, reply)?
-                Screen.rest("done", "$name replied", "")
+                Screen.rest(.Done, "$name replied", "")
                 // Sleep reads the whole conversation, this exchange included.
                 if t.sleep { return .Slept("") }
                 if t.consolidates() { let _ = jobs.send(.Settle) }
@@ -344,19 +350,19 @@ fn write(jobs: std.sync.Channel<Job>, place: clanka.Place) -> Ended needs { Scre
                 match job {
                     .Reflect { user, companion } => {
                         let turns = "turns $user\u{2013}$companion"
-                        Screen.behind("working", "${place.name} is reflecting on $turns")
+                        Screen.behind(.Some(.Working), "${place.name} is reflecting on $turns")
                         let kept = try c.reflect(user, companion)
                         if kept is .Err(e) {
                             let why = "reflection on $turns failed: ${e.message()}"
                             Screen.say("clanka: $why")
-                            Screen.behind("error", why)
+                            Screen.behind(.Some(.Error), why)
                         } else {
                             rest(jobs)
                         }
                     }
                     .Settle => {
-                        Screen.behind("working", "${place.name} is settling the night")
-                        if settle(mut c, place.name) is .Unsettled(why) { Screen.behind("error", why) } else { rest(jobs) }
+                        Screen.behind(.Some(.Working), "${place.name} is settling the night")
+                        if settle(mut c, place.name) is .Unsettled(why) { Screen.behind(.Some(.Error), why) } else { rest(jobs) }
                     }
                     .Sleep => ended = settle(mut c, place.name)
                 }
@@ -370,7 +376,7 @@ fn write(jobs: std.sync.Channel<Job>, place: clanka.Place) -> Ended needs { Scre
 }
 
 /// Says that nothing goes on behind the chat, unless more waits.
-priv fn rest(jobs: std.sync.Channel<Job>) needs { Screen } { if jobs.len() == 0 { Screen.behind("", "") } }
+priv fn rest(jobs: std.sync.Channel<Job>) needs { Screen } { if jobs.len() == 0 { Screen.behind(.None, "") } }
 
 /// Sleeps on every night and wakes from every dream that ended, and says what
 /// each left.
@@ -447,75 +453,56 @@ pub fn model_of(config: clanka.config.Config, who: clanka.core.soul.Soul) -> cla
     client
 }
 
-/// Does `work` for a command that is not a chat, with the live row moving
-/// meanwhile. The command's own `Term` named the step before `Screen` took it
-/// up, so its last report still says how the command went.
-pub fn watched<T: std.Clone>(work: () -> Result<T, clanka.core.Error>) -> T needs { Screen, std.sys.ProcSys, std.sys.Signals, std.tasks.Tasks } fails { clanka.Failed } { watched_or(work, { => })? }
-
-/// `watched`, with `stopped` run when Ctrl-C ends clanka: no `defer` is.
-pub fn watched_or<T: std.Clone>(work: () -> Result<T, clanka.core.Error>, stopped: () -> ()) -> T needs { Screen, std.sys.ProcSys, std.sys.Signals, std.tasks.Tasks } fails { clanka.Failed } {
-    let over = std.sync.WaitFlag.new()
-    defer over.close()
-    let done: Result<T, clanka.core.Error> = scope {
-        let row = fork { tick(over, stopped) }
-        let done = work()
-        over.notify_all()
-        std.tasks.Task.join_ok(move row)
-        done
-    }
-    // Nothing but the row leaving the screen.
-    Screen.write("")
-    clanka.done(done)?
-}
-
 /// `clanka chat <soul>`. False when the companion couldn't sleep at the end.
 /// `budget` and `session_tokens` win over config.toml's.
-pub fn run(mut t: clanka.term.Term, soul: str, budget: Option<u64>, session_tokens: Option<u64>) -> bool needs { clanka.term.Machine, clanka.Memory, Online, std.tasks.Tasks } fails { clanka.Failed } {
+pub fn run(mut t: jfa_cli.Term, soul: str, budget: Option<u64>, session_tokens: Option<u64>) -> bool needs { clanka.term.Machine, clanka.Memory, Online, std.tasks.Tasks } fails { clanka.Failed } {
     let config = try { clanka.config.load()? } catch { e => fail clanka.failed(e.message) }
     let who = clanka.done(try clanka.core.soul.load(soul))?
     clanka.done(try who.ensure_companion())?
     let client = model_of(config, who)?
     let place = clanka.place(config, soul, who.traits.name, budget, session_tokens)?
     place.log.by = "chat"
-    // Asked for now, since the live row is drawn where nothing can look.
-    if t.err.marks { let _ = t.set() }
-    let went = try in_terminal(t, client, place)
-    if clanka.diagnostics.send_after("chat") is .Some(why) { t.note(why) }
+    let went = try in_terminal(mut t, client, place)
+    if clanka.diagnostics.send_after("chat") is .Some(why) { clanka.term.aside(mut t, why) }
     went?
 }
 
 /// The chat itself. False when the companion couldn't sleep at the end.
-priv fn in_terminal(t: clanka.term.Term, client: clanka.llm.Client, place: clanka.Place) -> bool needs { clanka.term.Machine, clanka.Memory, Online, std.tasks.Tasks } fails { clanka.Failed } {
-    provide { Screen.Terminal(t) } {
-        let over = std.sync.WaitFlag.new()
-        defer over.close()
-        let ended: Result<Ended, clanka.core.Error> = scope {
-            let chat = fork {
-                let ended = try online(client, place)
-                over.notify_all()
-                ended
+priv fn in_terminal(mut t: jfa_cli.Term, client: clanka.llm.Client, place: clanka.Place) -> bool needs { clanka.term.Machine, clanka.Memory, Online, std.tasks.Tasks } fails { clanka.Failed } {
+    t.watch { live => talked(live, client, place)? }
+}
+
+priv fn talked(live: std.sync.Mutex<jfa_cli.Term>, client: clanka.llm.Client, place: clanka.Place) -> bool needs { clanka.term.Machine, clanka.Memory, Online, std.tasks.Tasks } fails { clanka.Failed } {
+    provide { Screen.Terminal(live) } {
+        // Ctrl-C ends clanka here as anywhere: SQLite undoes a write that was cut short, as on any crash,
+        // and a dream left open is dropped by whoever opens the companion next.
+        match try online(client, place) {
+            .Ok(.Left) => closed(live, .Idle)
+            .Ok(.Slept(said)) => {
+                live.with { mut t => t.summary(said) }
+                closed(live, .Done)
             }
-            tick(over, { => })
-            std.tasks.Task.join_ok(move chat)
-        }
-        match ended {
-            .Ok(.Left) => Screen.close("idle", "")
-            .Ok(.Slept(said)) => Screen.close("done", said)
             .Ok(.Unsettled(why)) => {
-                Screen.close("error", why)
+                closed(live, .Error(why))
                 return false
             }
             .Ok(.Refused(why)) => {
-                Screen.close("error", why)
+                closed(live, .Error(why.clone()))
                 fail clanka.failed(why)
             }
             .Err(e) => {
-                Screen.close("error", e.message())
+                closed(live, .Error(e.message()))
                 fail clanka.failed_by(e)
             }
         }
+        true
     }
-    true
+}
+
+/// The run's last word.
+priv fn closed(live: std.sync.Mutex<jfa_cli.Term>, outcome: jfa_cli.Outcome) needs { Screen, jfa_cli.Cleanup, std.sys.Clock, std.sys.Stdio } {
+    Screen.left()
+    live.with { mut t => t.close(outcome) }
 }
 
 /// `converse` with the model at the other end of the wire.
@@ -524,38 +511,6 @@ priv fn online(client: clanka.llm.Client, place: clanka.Place) -> Ended needs { 
         provide { clanka.core.Llm.Endpoint(client) } {
             provide { Retries.Told } { provide { Voice.Endpoint(client) } { converse(place)? } }
         }
-    }
-}
-
-/// 128 and SIGINT, what a shell reports for a command Ctrl-C ended.
-const INTERRUPTED: i32 = 130
-/// Between two looks of the live row, in nanoseconds.
-const TICK: u64 = 100_000_000
-
-/// Keeps the live row moving until the chat is `over`, and ends clanka on
-/// Ctrl-C: SQLite undoes a write that was cut short, as on any crash, and a
-/// dream left open is dropped by whoever opens the companion next.
-priv fn tick(over: std.sync.WaitFlag, stopped: () -> ()) needs { Screen, std.sys.ProcSys, std.sys.Signals } {
-    let opened = try std.sys.Signals.open([.Int])
-    match move opened {
-        .Ok(signals) => {
-            defer std.sys.Signals.close(move signals) ?? ()
-            loop {
-                // Looked at once more when the work is over: a command it ran
-                // may have died of the same Ctrl-C.
-                let ended = over.wait_timeout(TICK)
-                let stop = try { std.sys.Signals.try_recv(signals)? } catch { _ => .None }
-                if stop is .Some(_) {
-                    Screen.close("idle", "")
-                    stopped()
-                    std.sys.ProcSys._exit(INTERRUPTED)
-                }
-                if ended { break }
-                Screen.tick()
-            }
-        }
-        // Ctrl-C ends clanka anyway, only without a last word to the terminal.
-        .Err(_) => while !over.wait_timeout(TICK) { Screen.tick() }
     }
 }
 

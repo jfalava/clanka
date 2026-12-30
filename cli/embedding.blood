@@ -76,34 +76,33 @@ fn gather(from: Source, dir: str, config: http.StreamConfig, told: |clanka.downl
     names
 }
 
-pub fn run(mut t: clanka.term.Term) needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
-    let got = shown(mut t, clanka.done(try wanted())?)?
+pub fn run(mut t: jfa_cli.Term) needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
+    let w = clanka.done(try wanted())?
+    let got = t.watch { live => shown(live, w)? }
     t.print("The embedding model is ${got.model} in ${got.dir}.")
 }
 
 /// `fetch`, for whoever watches a command.
-priv fn shown(mut t: clanka.term.Term, w: Wanted) -> clanka.wire.ModelFetched needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
-    if t.err.marks { let _ = t.set() }
-    // Named here as well, so the last report says how the command went.
-    t.working("Looking at the embedding model", 0, 0, false)
+priv fn shown(live: std.sync.Mutex<jfa_cli.Term>, w: Wanted) -> clanka.wire.ModelFetched needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc } fails { clanka.Failed } {
     let said = ""
-    provide { clanka.chat.Screen.Terminal(t) } {
-        clanka.chat.watched({ => try w.fetch({ step =>
+    provide { clanka.chat.Screen.Terminal(live) } {
+        clanka.chat.Screen.phase("Looking at the embedding model", 0, 0)
+        clanka.done(try w.fetch({ step =>
             if step.said != said {
                 said = step.said.clone()
                 clanka.chat.Screen.say(said)
             }
             clanka.chat.Screen.bytes(said, step.done, step.total)
             true
-        }) })?
+        }))?
     }
 }
 
 /// Makes sure of the model for a command that makes a companion, which can't do
 /// without.
-pub fn sure(mut t: clanka.term.Term) needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
+pub fn sure(mut t: jfa_cli.Term) needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
     let w = clanka.done(try wanted())?
-    if !clanka.config.embedded(w.choice) { let _ = shown(mut t, w)? }
+    if !clanka.config.embedded(w.choice) { let _ = t.watch { live => shown(live, w)? } }
 }
 
 priv fn source(c: clanka.core.embed.Choice) -> Source {

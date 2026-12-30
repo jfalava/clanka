@@ -1,6 +1,6 @@
 namespace clanka.debug
 
-priv bundle Machine = { std.sys.ProcSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture, std.sys.Signals.Live, std.tasks.PoolTasks }
+priv bundle Machine = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture, std.sys.Signals.Live, std.sys.Tty.Live, jfa_cli.Cleanup.None, std.tasks.PoolTasks }
 
 /// What a report says: its state, whom it is about when not the run, its
 /// message and its percentage.
@@ -23,17 +23,16 @@ priv fn said(sent: str) -> Vec<str> {
 priv struct Played { why: str, reports: Vec<str>, printed: str }
 
 /// Plays a sample without waiting, then ends it as `main` ends a command.
-priv fn play(sample: Sample, end: End, delay: u64, reports: bool) -> Played needs { std.sys.ProcSys, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.sys.Signals, std.tasks.Tasks } {
-    let paint = clanka.term.Paint { marks: false, color: false }
-    let t = clanka.term.Term { out: paint, err: paint, setting: "ascii", reports }
+priv fn play(sample: Sample, end: End, delay: u64, reports: bool) -> Played needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.sys.Signals, std.sys.Tty, jfa_cli.Cleanup, std.tasks.Tasks } {
+    let t = clanka.term.piped()
+    t.reports = reports
     let why = try {
         status(mut t, sample, end, delay)?
-        let did = t.summary.clone()
-        t.close("done", did)
+        t.close(.Done)
         ""
     } catch {
         e => {
-            t.close("error", e.message)
+            t.close(.Error(e.message.clone()))
             e.message.clone()
         }
     }
@@ -43,7 +42,9 @@ priv fn play(sample: Sample, end: End, delay: u64, reports: bool) -> Played need
 test "a percentage counts up and ends on what was done" {
     provide { Machine } {
         let got = play(.Progress, .Done, 0, true)
-        let want = ["working Downloading model.onnx ${tenth * 10}" for tenth in 0..11u64]
+        // The step is named, then says how far it is.
+        let want = ["working Downloading model.onnx"].to_vec()
+        for tenth in 0..11u64 { want.push("working Downloading model.onnx ${tenth * 10}") }
         want.push("done Sample download finished")
         assert got.reports == want
         assert got.printed.starts_with("working  Downloading model.onnx, 0%\n") && got.printed.ends_with(", 100%\ndone     Sample download finished\n")
@@ -54,7 +55,7 @@ test "a call that waits is said, and a run can end in an error" {
     provide { Machine } {
         let got = play(.Calls, .Error, 0, true)
         assert got.why == "sample failure; nothing was run"
-        assert got.reports == ["working Re-reading memories 0", "working Re-reading memories 33", "working Re-reading memories 66", "working Re-reading memories 100", "error sample failure; nothing was run"]
+        assert got.reports == ["working Re-reading memories", "working Re-reading memories 0", "working Re-reading memories 33", "working Re-reading memories 66", "working Re-reading memories 100", "error sample failure; nothing was run"]
     }
 }
 

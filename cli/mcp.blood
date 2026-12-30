@@ -236,15 +236,17 @@ fn attend_writing(mut c: clanka.core.Companion, place: clanka.Place) needs { Tal
 }
 
 /// `attend_writing` with the model at the other end of the wire.
-priv fn online(mut c: clanka.core.Companion, client: clanka.llm.Client, place: clanka.Place) needs { Talking, clanka.chat.Online, clanka.chat.Screen, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { clanka.core.Error } {
-    provide { http.DnsLookup, tls.Unaudited, http.tls.Live, clanka.chat.Retries.Told } {
-        provide { clanka.core.Llm.Endpoint(client) } { attend_writing(mut c, place)? }
+priv fn online(live: std.sync.Mutex<jfa_cli.Term>, mut c: clanka.core.Companion, client: clanka.llm.Client, place: clanka.Place) needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
+    provide { clanka.chat.Screen.Terminal(live) } {
+        provide { http.DnsLookup, tls.Unaudited, http.tls.Live, clanka.chat.Retries.Told } {
+            provide { clanka.core.Llm.Endpoint(client) } { clanka.done(try attend_writing(mut c, place))? }
+        }
     }
 }
 
 /// `clanka mcp <soul>`. `budget` and `session_tokens` win over config.toml's.
 /// `http` is the port to serve an assistant on, in place of stdio.
-pub fn run(mut t: clanka.term.Term, soul: str, budget: Option<u64>, session_tokens: Option<u64>, http: Option<u64>) needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
+pub fn run(mut t: jfa_cli.Term, soul: str, budget: Option<u64>, session_tokens: Option<u64>, http: Option<u64>) needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
     let config = try { clanka.config.load()? } catch { e => fail clanka.failed(e.message) }
     let who = clanka.done(try clanka.core.soul.load(soul))?
     let place = clanka.place(config, soul, who.traits.name, budget, session_tokens)?
@@ -262,22 +264,26 @@ pub fn run(mut t: clanka.term.Term, soul: str, budget: Option<u64>, session_toke
     // The model's files are read now: a host shows a server that doesn't start.
     clanka.done(try clanka.ready(c))?
     let went = try serve(mut t, mut c, move client, place)
-    if clanka.diagnostics.send_after("mcp") is .Some(why) { t.note(why) }
+    if clanka.diagnostics.send_after("mcp") is .Some(why) { clanka.term.aside(mut t, why) }
     went?
 }
 
 /// The server itself, until the host is gone.
-priv fn serve(mut t: clanka.term.Term, mut c: clanka.core.Companion, move client: Option<clanka.llm.Client>, place: clanka.Place) needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
+priv fn serve(mut t: jfa_cli.Term, mut c: clanka.core.Companion, move client: Option<clanka.llm.Client>, place: clanka.Place) needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
     match move client {
         .None => {
-            t.note("clanka: no [model] in ${clanka.config.file()}, so turns are recorded but never reflected on and sleep is unavailable.")
+            clanka.term.aside(mut t, "clanka: no [model] in ${clanka.config.file()}, so turns are recorded but never reflected on and sleep is unavailable.")
             let jobs = std.sync.Channel.unbounded<clanka.chat.Job>()
             defer std.sync.Channel.release(move jobs)
             clanka.done(try attend(mut c, jobs, false))?
         }
         .Some(one) => {
-            t.note("clanka: memory is written by ${one.model.model} at ${one.model.base_url}. Set your MCP host to chat with the same model; clanka can't see which one it uses.")
-            provide { clanka.chat.Screen.Terminal(clanka.term.Term { reports: false, ..t.clone() }) } { clanka.done(try online(mut c, one, place))? }
+            clanka.term.aside(mut t, "clanka: memory is written by ${one.model.model} at ${one.model.base_url}. Set your MCP host to chat with the same model; clanka can't see which one it uses.")
+            // A server has neither a row nor a status.
+            let silent = t.clone()
+            silent.reports = false
+            silent.err.marks = false
+            silent.watch { live => online(live, mut c, one, place)? }
         }
     }
 }
