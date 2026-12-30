@@ -14,6 +14,9 @@ version=$("$bin/clanka" --version | cut -d ' ' -f 2)
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin/clanka-app" "$bin/clanka" "$app/Contents/MacOS/"
+# macOS registers these for the app alone (ATSApplicationFontsPath below). The Blood app asks for
+# them by family; the Rust one has its own inside.
+cp -R "$(dirname "$0")/../../app/fonts" "$app/Contents/Resources/Fonts"
 cat >"$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -35,6 +38,8 @@ cat >"$app/Contents/Info.plist" <<EOF
 	<string>$version</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
+	<key>ATSApplicationFontsPath</key>
+	<string>Fonts</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

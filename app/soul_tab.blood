@@ -1,0 +1,137 @@
+namespace app.view.soul
+
+// The Soul tab: the persona choices when the persona changed, editing the soul.md in the user's
+// own editor, what the lint says, and the persona the chat model gets. It reads the soul.md, not
+// the database, so it shows a companion that was never opened; the choices, which open the
+// database, are left out there.
+
+pub fn tab(a: app.App, o: app.Open, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    v.scroll("soul", ui.Box { h: .Fill, gap: 24.0, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 20.0 } }) { mut v =>
+        let opened = a.ever_opened(o.key)
+        let busy = o.repair.busy()
+        let settled = false
+        if opened && o.overview.value is .Some(w) {
+            choices(o, w, mut v, t)
+            settled = !w.archived && !w.persona_changed
+        }
+        editing(a, o, mut v, t)
+        app.view.parts.section(mut v, "lint", "Lint", t) { mut v => lint(o, mut v, t) }
+        app.view.parts.section(mut v, "persona", "Persona", t) { mut v => persona(o, mut v, t) }
+        if settled {
+            jfa_ui.settings_group(mut v, "over", "Start over", t) { mut v =>
+                fork(mut v, "Fork", "Archive this memory, read-only for good, and start a new companion from this soul.md with no memories.", "Fork…", busy, t)
+            }
+        }
+    }
+}
+
+priv fn fork(mut v: ui.View<app.view.Msg>, title: str, description: str, button: str, busy: bool, t: jfa_ui.Theme) {
+    jfa_ui.settings_row(mut v, "fork", jfa_ui.SettingsRow { title: title.clone(), description: description.clone() }, t) { mut v =>
+        jfa_ui.button(mut v, "ask", button, jfa_ui.ButtonStyle { disabled: busy }, t, .Ask(.Fork))
+    }
+}
+
+priv fn choices(o: app.Open, w: app.wire.Overview, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let busy = o.repair.busy()
+    if w.archived {
+        jfa_ui.settings_group(mut v, "archived", "A fork that did not finish", t) { mut v =>
+            fork(mut v, "Finish the fork", "This memory is archived, but the soul.md still names it: a fork stopped partway. Forking again gives the soul.md its new ID.", "Finish the fork…", busy, t)
+        }
+        return
+    }
+    if !w.persona_changed && !o.update_stopped() { return }
+    jfa_ui.settings_group(mut v, "choices", if w.persona_changed { "The persona changed" } else { "The update stopped partway" }, t) { mut v =>
+        if w.persona_changed {
+            jfa_ui.settings_row(mut v, "continue", jfa_ui.SettingsRow { title: "Continue", description: "Keep every memory as it was felt, and write new ones under the new persona. Instant." }, t) { mut v =>
+                jfa_ui.button(mut v, "ask", "Continue…", jfa_ui.ButtonStyle { kind: .Contrast, disabled: busy }, t, .Ask(.Continue))
+            }
+        }
+        let how = match w.model {
+            .Some(m) => if w.persona_changed { "Have $m re-read every memory under the new persona, a batch at a time. The memory is frozen meanwhile." } else { "The persona is accepted, and the memory stays frozen until $m has re-read the rest. Run it again, or unfreeze in the Doctor tab to keep the memories as they are." }
+            .None => "Needs a [model] in config.toml for this companion."
+        }
+        jfa_ui.settings_row(mut v, "update", jfa_ui.SettingsRow { title: "Update", description: how }, t) { mut v =>
+            jfa_ui.button(mut v, "ask", "Update…", jfa_ui.ButtonStyle { disabled: busy || w.model is .None }, t, .Ask(.Update))
+        }
+        if w.persona_changed { fork(mut v, "Fork", "Archive this memory and start a new companion from the soul.md, with no memories.", "Fork…", busy, t) }
+    }
+}
+
+/// Edit soul.md… and Guide, or the edit at work.
+priv fn editing(a: app.App, o: app.Open, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let at_work = !a.editing.is_empty()
+    if at_work && a.editing[0].machine == o.key.machine && a.editing[0].target == .Soul(o.key.companion.clone()) {
+        session(a.editing[0], false, mut v, t)
+        return
+    }
+    v.col("edit", ui.Box { gap: 8.0 }) { mut v =>
+        v.row("buttons", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            jfa_ui.button(mut v, "edit", "Edit soul.md…", jfa_ui.ButtonStyle { kind: .Contrast, disabled: at_work }, t, .EditSoul)
+            jfa_ui.button(mut v, "guide", "Guide", jfa_ui.ButtonStyle { kind: .Ghost }, t, .Guide)
+        }
+        if at_work { jfa_ui.text(mut v, "first", "Finish editing ${a.editing[0].name} first.", .Meta, t) }
+    }
+}
+
+/// An edit in the user's editor, of a soul.md or a lore entry: where it is, a refusal with the
+/// copy to fix, or the copy kept when it ended. `narrow` puts the buttons under the text.
+pub fn session(e: app.Edit, narrow: bool, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let word = e.target.file_word()
+    let (tone, title, body): (jfa_ui.Tone, str, str) = match e.state {
+        .Reading => (.Neutral, "Reading the $word…", "")
+        .Open => (.Neutral, if e.how.is_empty() { "Editing" } else { "Editing in ${e.how}" }, if e.saves == 0 { "Save in the editor to write it back." } else { "${app.text.plural(e.saves, "save", "saves")} written back." })
+        .Refused(why) => (.Danger, "That save was not written", "${if why.ends_with(".") { why[..why.len() - 1].clone() } else { why.clone() }}. Fix the edit and save again.${if e.file.is_empty() { "" } else { " Your edit is in ${e.file}." }}")
+        .Kept { stale } => if stale {
+            (.Warning, "The edit is kept, not written", "The $word changed on ${e.machine} since this edit started, so no save of it can be written. Your edit is in ${e.file}: edit the $word again to start from it as it is now, and bring your changes over.")
+        } else { (.Warning, "The refused edit is kept", "The $word is as it was. Your edit is in ${e.file}.") }
+        .Failed(why) => (.Danger, "The edit could not start", why.clone())
+    }
+    jfa_ui.callout(mut v, "session", tone, t) { mut v =>
+        if narrow { session_words(e, title, body, tone, mut v, t); session_buttons(e, mut v, t) } else {
+            v.row("both", ui.Box { gap: 12.0 }) { mut v => session_words(e, title, body, tone, mut v, t); session_buttons(e, mut v, t) }
+        }
+    }
+}
+
+priv fn session_words(e: app.Edit, title: str, body: str, tone: jfa_ui.Tone, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    v.col("words", ui.Box { gap: 4.0 }) { mut v =>
+        v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            if e.saving is .Some(_) || e.state is .Reading { ui.kit.spinner(mut v, "work", 12.0, t.muted) }
+            v.col("title", ui.Box {}) { mut v => jfa_ui.text_in(mut v, "title", title, .Strong, tone.ink(t), t) }
+        }
+        if !body.is_empty() { jfa_ui.text(mut v, "body", body, .Body, t) }
+    }
+}
+
+priv fn session_buttons(e: app.Edit, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let small = jfa_ui.ButtonStyle { size: .Small }
+    v.row("buttons", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+        if e.state is .Refused(_) && !e.file.is_empty() { jfa_ui.button(mut v, "again", "Open Again", small, t, .ReopenEdit) }
+        jfa_ui.button(mut v, "done", if e.state is .Open | .Refused(_) { "Done" } else { "Dismiss" }, small, t, .FinishEdit)
+    }
+}
+
+priv fn lint(o: app.Open, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let l = o.lint.value ?? {
+        jfa_ui.text(mut v, "none", match o.lint.error { .Some(e) => "The soul.md could not be linted: $e", .None => "Reading…" }, .Meta, t)
+        return
+    }
+    let summary = "${if l.valid { "ok" } else { "invalid" }} (${app.text.plural(l.core_values, "core value", "core values")}, ${app.text.plural(l.warnings.len(), "warning", "warnings")})"
+    jfa_ui.text_in(mut v, "summary", summary, .Strong, if l.valid { t.text } else { t.danger }, t)
+    for i in 0..l.warnings.len() { jfa_ui.notice(mut v, "w$i", .Warning, l.warnings[i], t) }
+    for i in 0..l.notes.len() { jfa_ui.text(mut v, "n$i", "Note: ${l.notes[i]}", .Meta, t) }
+    if l.valid { jfa_ui.text(mut v, "tokens", "The persona is about ${l.chat_tokens} tokens on every chat turn; writing memory after a turn sends about ${l.memory_tokens} (persona, instructions and actions).", .Meta, t) }
+}
+
+priv fn persona(o: app.Open, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let p = o.persona.value ?? {
+        jfa_ui.text(mut v, "none", match o.persona.error { .Some(e) => "The persona could not be read: $e", .None => "Reading…" }, .Meta, t)
+        return
+    }
+    app.view.parts.docs(mut v, "/app/companions/#soul", t)
+    let st = v.style(ui.Style { border_w: 1.0, border: .Some(t.border), radius: t.radius, pad: ui.Insets.all(16.0) })
+    v.col("text", ui.Box { gap: 10.0, style: st }) { mut v =>
+        let parts = p.split("\n\n")
+        for i in 0..parts.len() { if !parts[i].trim().is_empty() { jfa_ui.text(mut v, "p$i", parts[i].trim(), .Body, t) } }
+    }
+}

@@ -1,0 +1,116 @@
+namespace app.view.home
+
+// Home: what the app is, how each machine stands and what to do about it, and, with Settings' Look
+// for chores at launch on, the chores tidy found on each.
+
+pub fn page(a: app.App, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    v.scroll("home", ui.Box { h: .Fill, gap: 24.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 20.0 } }) { mut v =>
+        v.col("head", ui.Box { gap: 6.0 }) { mut v =>
+            app.view.parts.title(mut v, "Clanka", t)
+            v.row("under", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                v.text("version", "${app.VERSION} ·", v.style(jfa_ui.Text.Meta.style(t)))
+                app.view.parts.docs(mut v, "/app/", t)
+            }
+        }
+        let mac = a.machines[0]
+        let none = match mac.companions.value { .Some(all) => all.is_empty(), .None => false }
+        if mac.connected() && none {
+            jfa_ui.settings_group(mut v, "start", "Start here", t) { mut v =>
+                jfa_ui.settings_row(mut v, "none", jfa_ui.SettingsRow { title: "${mac.name} has no companion yet." }, t) { mut v =>
+                    let quiet = jfa_ui.ButtonStyle {}
+                    jfa_ui.button(mut v, "new", "New companion…", quiet, t, .New(mac.name.clone()))
+                    jfa_ui.button(mut v, "draft", "Draft with the model…", quiet, t, .Draft(mac.name.clone()))
+                    jfa_ui.button(mut v, "import", "Import…", quiet, t, .Import(mac.name.clone()))
+                }
+            }
+        }
+        jfa_ui.settings_group(mut v, "machines", "Machines", t) { mut v =>
+            for m in a.machines { machine(a, m, mut v, t) }
+        }
+        v.row("add", ui.Box { justify: .End }) { mut v => jfa_ui.button(mut v, "add", "Add Machine…", jfa_ui.ButtonStyle {}, t, .AddMachine) }
+    }
+}
+
+/// A machine's row: its dot, name and state with the button for it, and under the name what it needs.
+priv fn machine(a: app.App, m: app.Machine, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let word = app.link_word(m)
+    let small = jfa_ui.ButtonStyle { kind: .Outline, size: .Small }
+    let wide = app.view.parts.room(a, mut v) - 28.0 - INDENT
+    v.col(m.name, ui.Box {}) { mut v =>
+        if m.remote { v.col("rule", ui.Box { pad: ui.Insets.xy(14.0, 0.0) }) { mut v => jfa_ui.rule(mut v, "rule", t) } }
+        v.col("row", ui.Box { gap: 6.0, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+            v.row("head", ui.Box { h: .Fixed(24.0), gap: 10.0, align: .Center }) { mut v =>
+                jfa_ui.dot(mut v, "dot", app.view.link_ink(m, t))
+                v.text("name", m.name, v.style(jfa_ui.Text.Strong.style(t)))
+                jfa_ui.line(mut v, "state", match m.companions.value { .Some(all) if m.connected() => "$word · ${app.text.plural(all.len(), "companion", "companions")}", _ => word }, .Meta, t.muted, t)
+                match m.link {
+                    .Connected(_) => jfa_ui.button(mut v, "tidy", "Open Tidy", small, t, .Tidy(m.name.clone()))
+                    .Connecting => jfa_ui.spinner(mut v, "work", 12.0, t.muted)
+                    _ => {
+                        jfa_ui.button(mut v, "retry", "Try Again", small, t, .Reconnect(m.name.clone()))
+                        jfa_ui.button(mut v, "more", "More Info", jfa_ui.ButtonStyle { kind: .Ghost, size: .Small }, t, .MoreInfo(m.name.clone()))
+                    }
+                }
+            }
+            v.col("needs", ui.Box { gap: 4.0, pad: ui.Insets { left: INDENT, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                if !m.connected() {
+                    if app.advice(m) is .Some(advice) { jfa_ui.prose(mut v, "advice", advice, .Meta, wide, t.muted, t) }
+                    return
+                }
+                if m.model_missing() { jfa_ui.text_in(mut v, "model", "Its embedding model is not here, so no companion opens. Open Tidy to download it.", .Meta, t.warning, t) }
+                if a.prefs.chores_at_launch {
+                    // A look is out, or the `list` the first look waits for.
+                    if m.chores.loading is .Some(_) || m.chores.value is .None && m.companions.loading is .Some(_) { app.view.parts.working(mut v, "looking", "Looking for chores…", t); return }
+                    if m.chores.error is .Some(e) { jfa_ui.prose(mut v, "error", "Tidy could not look: $e", .Body, wide, t.danger, t); return }
+                }
+                let lines = chores(a, m)
+                for i in 0..lines.len() { jfa_ui.prose(mut v, "l$i", lines[i], .Meta, wide, t.muted, t) }
+            }
+        }
+    }
+}
+
+/// Under the name, past the dot.
+const INDENT: f32 = 18.0
+
+/// How many chores a machine's row names; the rest are counted.
+const NAMED: u64 = 3
+
+/// The chores of a connected machine with Settings' switch on, else what its list already said.
+pub fn chores(a: app.App, m: app.Machine) -> Vec<str> {
+    let on = a.prefs.chores_at_launch
+    let r = match m.chores.value {
+        .Some(r) if on => r.clone()
+        _ => {
+            // Only souls that do not load: the row's Open Tidy says the rest.
+            let n: u64 = 0
+            if m.companions.value is .Some(all) { for l in all { if l.id is .None { n += 1 } } }
+            if n == 0 || m.model_missing() { return [] }
+            return [if n == 1 { "1 soul.md does not load." } else { "$n soul.md files do not load." }]
+        }
+    }
+    if r.left == 0 { return ["Nothing to do."] }
+    // One from each companion before a second from any, so Home says which need something.
+    let named: Vec<str> = []
+    let round: u64 = 0
+    let found = true
+    while found && named.len() < NAMED {
+        found = false
+        for s in r.sections {
+            let nth: u64 = 0
+            for c in s.chores {
+                if !(app.chore_state(c) is .Left) { continue }
+                if nth == round {
+                    found = true
+                    if named.len() < NAMED { named.push("${app.whose(s.head)}: ${app.view.tidy.worded(c, m.model_missing()).title}") }
+                }
+                nth += 1
+            }
+        }
+        round += 1
+    }
+    let lines: Vec<str> = ["${app.text.plural(r.left, "chore", "chores")} left:"]
+    for n in named { lines.push(n.clone()) }
+    if r.left > named.len() { lines.push("and ${r.left - named.len()} more.") }
+    lines
+}

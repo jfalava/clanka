@@ -1,0 +1,113 @@
+namespace app.view.toolbox
+
+// The Toolbox: the app's own tools. Find tics reads a reply on This Mac; Check recall runs a cases
+// file against a companion, as `clanka eval` does.
+
+/// What a cases file looks like, as `clanka help eval` shows it.
+const EXAMPLE: str = "[[case]]\nquery = \"how was the concert\"\nexpect = [\"Laura\", \"concert\"]\nreject = [\"dentist\"]"
+
+pub fn page(a: app.App, b: app.Toolbox, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    v.col("toolbox", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+        app.view.parts.title(mut v, "Toolbox", t)
+        jfa_ui.tabs(mut v, "tabs", ["Find tics", "Check recall"], if b.tab is .Tics { 0 } else { 1 }, t, { i => .Tool(if i == 0 { .Tics } else { .Recall }) })
+        v.scroll("tool", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 20.0 } }) { mut v =>
+            let wide = app.view.parts.room(a, mut v)
+            match b.tab { .Tics => tics(b, wide, mut v, t), .Recall => recall(a, b, wide, mut v, t) }
+        }
+    }
+}
+
+// FIND TICS
+
+/// A tic's kind in words and what to write instead, as `clanka tics` says them.
+priv fn tic(kind: str) -> (str, str) {
+    match kind {
+        "negation" => ("Negation-first reveal", "Say what it is without first saying what it is not.")
+        "label" => ("Significance label", "Say the thing without calling it the real, whole or only one.")
+        "fragments" => ("Clipped fragments", "Write whole sentences.")
+        "maxim" => ("Closing maxim", "End on something said to the person, not a general truth.")
+        _ => (kind.clone(), "")
+    }
+}
+
+priv fn tics(b: app.Toolbox, wide: f32, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    jfa_ui.text_area(mut v, "reply", jfa_ui.InputSpec { label: "A reply", placeholder: "Paste one reply a model wrote." }, b.reply, wide, 140.0, t, { move e => .Area { of: .Reply, event: move e } })
+    let busy = b.tics.loading is .Some(_)
+    jfa_ui.dialog_buttons(mut v, "buttons") { mut v =>
+        jfa_ui.button(mut v, "find", "Find tics", jfa_ui.ButtonStyle { kind: .Contrast, disabled: busy || b.reply.text().trim().is_empty() }, t, .Do(.FindTics))
+    }
+    if busy { app.view.parts.working(mut v, "found", "Reading…", t); return }
+    if b.tics.error is .Some(why) { app.view.parts.said(mut v, "found", .Danger, "It could not be read: $why", wide, t); return }
+    let replies = b.tics.value ?? {
+        jfa_ui.text(mut v, "found", "The shapes of sentence a model repeats: a reveal that first says what something is not, a significance label, clipped fragments, a closing maxim. One reply at a time, read on this Mac.", .Meta, t)
+        return
+    }
+    let all: Vec<app.wire.Tic> = []
+    for r in replies { for one in r.tics { all.push(one.clone()) } }
+    if all.is_empty() { jfa_ui.notice(mut v, "found", .Success, "No tics in this reply.", t); return }
+    jfa_ui.callout(mut v, "found", .Neutral, t) { mut v =>
+        jfa_ui.text(mut v, "count", "${app.text.plural(all.len(), "tic", "tics")}:", .Body, t)
+        for i in 0..all.len() {
+            let (name, instead) = tic(all[i].kind)
+            v.col("t$i", ui.Box { gap: 2.0 }) { mut v =>
+                jfa_ui.text(mut v, "quote", "$name: “${all[i].quote}”", .Body, t)
+                jfa_ui.text(mut v, "instead", instead, .Meta, t)
+            }
+        }
+    }
+}
+
+// CHECK RECALL
+
+priv fn recall(a: app.App, b: app.Toolbox, wide: f32, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let running = b.report.loading is .Some(_)
+    let companions = a.recallable(b.machine)
+    v.row("on", ui.Box { gap: 12.0 }) { mut v =>
+        let machines = [m.name.clone() for m in a.machines if m.connected()]
+        let machine: Option<u64> = .None
+        for i in 0..machines.len() { if machines[i] == b.machine { machine = .Some(i) } }
+        app.view.parts.choose(a, mut v, "machine", "Machine", 220.0, machines, machine, .EvalMachine, false, t)
+        let companion: Option<u64> = .None
+        for i in 0..companions.len() { if b.companion == .Some(companions[i].0.clone()) { companion = .Some(i) } }
+        app.view.parts.choose(a, mut v, "companion", "Companion", 220.0, [c.1.clone() for c in companions], companion, .EvalCompanion, false, t)
+    }
+    if companions.is_empty() { jfa_ui.text(mut v, "none", "No companion on ${b.machine} has a memory yet: one is made the first time it opens.", .Meta, t) }
+    jfa_ui.text_area(mut v, "cases", jfa_ui.InputSpec { label: "Cases", placeholder: EXAMPLE }, b.cases, wide, 158.0, t, { move e => .Area { of: .Cases, event: move e } })
+    jfa_ui.dialog_buttons(mut v, "buttons") { mut v =>
+        jfa_ui.button(mut v, "choose", "Choose…", jfa_ui.ButtonStyle { kind: .Outline, disabled: running }, t, .Do(.ChooseCases))
+        if running { jfa_ui.button(mut v, "stop", "Stop", jfa_ui.ButtonStyle { kind: .Ghost }, t, .Do(.StopCheck)) }
+        jfa_ui.button(mut v, "check", "Check recall", jfa_ui.ButtonStyle { kind: .Contrast, disabled: running || b.companion is .None || b.cases.text().trim().is_empty() }, t, .Do(.CheckRecall))
+    }
+    if b.error is .Some(why) { app.view.parts.said(mut v, "error", .Danger, why, wide, t) }
+    if b.report.loading is .Some(id) { app.view.make.at_work(a, b.machine, id, "Recalling…", mut v, t); return }
+    if b.report.error is .Some(why) { app.view.parts.said(mut v, "found", .Danger, "It was not checked: $why", wide, t); return }
+    let r = b.report.value ?? {
+        jfa_ui.prose(mut v, "found", "Each case is a query the user might say, the texts that should come up and those that should not, matched against the memories it recalls. It only reads, on the companion's machine, so `[recall]` in config.toml can be tuned against a real memory.", .Meta, wide, t.muted, t)
+        return
+    }
+    let passed = r.found == r.expected && r.unwanted == 0
+    let tone: jfa_ui.Tone = if passed { .Success } else { .Warning }
+    jfa_ui.callout(mut v, "totals", tone, t) { mut v =>
+        jfa_ui.text_in(mut v, "title", if passed { "Everything expected came up, and nothing rejected." } else { "Some of it did not come up as the cases say." }, .Body, tone.ink(t), t)
+        jfa_ui.text(mut v, "totals", "${r.found} of ${r.expected} expected memories came up (mean reciprocal rank ${app.text.hundredth(r.mean_rank)}); ${r.unwanted} unwanted.", .Meta, t)
+    }
+    for i in 0..r.cases.len() {
+        let c = r.cases[i]
+        v.col("case$i", ui.Box { gap: 4.0 }) { mut v =>
+            jfa_ui.text(mut v, "query", "“${c.query}”", .Body, t)
+            jfa_ui.text(mut v, "recalled", app.text.plural(c.recalled, "memory recalled", "memories recalled"), .Meta, t)
+            for n in 0..c.expected.len() {
+                let e = c.expected[n]
+                if e.rank is .Some(rank) { hit(mut v, "e$n", "came up", .Success, "“${e.text}” at $rank", t) } else { hit(mut v, "e$n", "missed", .Danger, "“${e.text}”", t) }
+            }
+            for n in 0..c.unwanted.len() { hit(mut v, "u$n", "unwanted", .Warning, "“${c.unwanted[n].text}” at ${c.unwanted[n].rank ?? 0}", t) }
+        }
+    }
+}
+
+priv fn hit(mut v: ui.View<app.view.Msg>, key: str, word: str, tone: jfa_ui.Tone, text: str, t: jfa_ui.Theme) {
+    v.row(key, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        jfa_ui.mark(mut v, "mark", word, tone, t)
+        v.col("text", ui.Box {}) { mut v => jfa_ui.text(mut v, "text", text, .Body, t) }
+    }
+}

@@ -1,0 +1,207 @@
+namespace app.view.settings
+
+// The Settings window (⌘,): how the app looks, the editor and what it does at launch in General,
+// the machines and their connections in Machines, the version and the links in About, and what the
+// app is built with in Licenses.
+
+const SOURCE: str = "https://github.com/jfalava/clanka"
+pub const TITLE: str = "Clanka Settings"
+/// The strip the window's own buttons lie on.
+const TOP: f32 = 34.0
+/// The window's sides.
+const PAD: f32 = 20.0
+
+pub fn page(a: app.App, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let back = v.style(ui.Style { bg: .Some(t.page), pad: ui.Insets.xy(PAD, 0.0) })
+    v.stack("window", ui.Box { h: .Fill }) { mut v =>
+        v.col("settings", ui.Box { h: .Fill, gap: 16.0, style: back }) { mut v =>
+            v.row("top", ui.Box { h: .Fixed(TOP), align: .Center }) { mut v => jfa_ui.line_aligned(mut v, "title", TITLE, .Strong, t.text, .Center, t) }
+            let labels = [tab.label() for tab in app.SETTINGS_TABS]
+            let at: u64 = 0
+            for i in 0..app.SETTINGS_TABS.len() { if app.SETTINGS_TABS[i] == a.settings_tab { at = i } }
+            jfa_ui.tabs(mut v, "tabs", labels, at, t, { i => .Settings(app.SETTINGS_TABS[i]) })
+            v.scroll(a.settings_tab.label(), ui.Box { h: .Fill, gap: 24.0, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 20.0 } }) { mut v =>
+                match a.settings_tab {
+                    .General => general(a, mut v, t)
+                    .Machines => machines(a, mut v, t)
+                    .About => about(a, mut v, t)
+                    .Licenses => licenses(a, mut v, t)
+                }
+            }
+        }
+        app.view.ask.add_machine(a, mut v, t)
+        app.view.over(a, a.menu is .Palette, mut v, t)
+    }
+}
+
+/// The room between the window's sides.
+priv fn room(mut v: ui.View<app.view.Msg>) -> f32 { v.width() - 2.0 * PAD }
+
+// GENERAL
+
+priv fn general(a: app.App, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    jfa_ui.settings_group(mut v, "look", "Appearance", t) { mut v =>
+        jfa_ui.settings_row(mut v, "mode", jfa_ui.SettingsRow { title: "Mode" }, t) { mut v =>
+            let at: u64 = 0
+            for i in 0..app.prefs.APPEARANCES.len() { if app.prefs.APPEARANCES[i] == a.prefs.appearance { at = i } }
+            jfa_ui.segments(mut v, "mode", "Mode", [m.label() for m in app.prefs.APPEARANCES], at, t, { i => .Appearance(app.prefs.APPEARANCES[i]) })
+        }
+        jfa_ui.settings_row(mut v, "theme", jfa_ui.SettingsRow { title: "Theme" }, t) { mut v =>
+            let at: u64 = 0
+            for i in 0..app.prefs.PALETTES.len() { if app.prefs.PALETTES[i] == a.prefs.palette { at = i } }
+            v.col("theme", ui.Box { w: .Fixed(150.0) }) { mut v =>
+                jfa_ui.select(mut v, "select", "Theme", [p.label() for p in app.prefs.PALETTES], .Some(at), a.popup_of(.Palette), false, t, { move e => .Popup { menu: .Palette, event: move e } }, [app.brand.swatch(p, t) for p in app.prefs.PALETTES])
+            }
+        }
+        jfa_ui.settings_row(mut v, "size", jfa_ui.SettingsRow { title: "Size" }, t) { mut v =>
+            let step = app.prefs.zoom_step(a.prefs.zoom)
+            app.view.parts.icon(a, mut v, "out", "Smaller", "minus", jfa_ui.ButtonStyle { kind: .Neutral, size: .Small, disabled: step == 0 }, t, .Zoom(-1))
+            v.col("value", ui.Box { w: .Fixed(44.0) }) { mut v => jfa_ui.line_aligned(mut v, "value", "${(app.prefs.ZOOMS[step] * 100.0 + 0.5).to_u64()}%", .Mono, t.text, .Center, t) }
+            app.view.parts.icon(a, mut v, "in", "Larger", "plus", jfa_ui.ButtonStyle { kind: .Neutral, size: .Small, disabled: step + 1 >= app.prefs.ZOOMS.len() }, t, .Zoom(1))
+        }
+    }
+    jfa_ui.settings_group(mut v, "editing", "Editing", t) { mut v =>
+        jfa_ui.settings_row(mut v, "editor", jfa_ui.SettingsRow { title: "Editor", description: "For soul.md files and lore entries, such as zed --wait." }, t) { mut v =>
+            v.col("field", ui.Box { w: .Fixed(200.0) }) { mut v => jfa_ui.text_input(mut v, "editor", jfa_ui.InputSpec { label: "Editor", placeholder: "$$VISUAL" }, a.editor_field, t, { move text => .Typed { what: .Editor, text } }) }
+        }
+    }
+    jfa_ui.settings_group(mut v, "keyboard", "Keyboard", t) { mut v =>
+        jfa_ui.settings_row(mut v, "settings", jfa_ui.SettingsRow { title: "Settings" }, t) { mut v => jfa_ui.kbd(mut v, "keys", ["⌘", ","], t) }
+        jfa_ui.settings_row(mut v, "sidebar", jfa_ui.SettingsRow { title: "Toggle sidebar" }, t) { mut v => jfa_ui.kbd(mut v, "keys", ["⌘", "B"], t) }
+        jfa_ui.settings_row(mut v, "zoom", jfa_ui.SettingsRow { title: "Zoom" }, t) { mut v =>
+            jfa_ui.kbd(mut v, "in", ["⌘", "+"], t)
+            jfa_ui.kbd(mut v, "out", ["⌘", "−"], t)
+            jfa_ui.kbd(mut v, "reset", ["⌘", "0"], t)
+        }
+    }
+    jfa_ui.placeholder(mut v, "menus", "menu bar items for these keys, and for Check for Updates…, which is in About.", t)
+    jfa_ui.placeholder(mut v, "drag", "moving the window by the sidebar or a page's heading.", t)
+    jfa_ui.settings_group(mut v, "launch", "At launch", t) { mut v =>
+        jfa_ui.settings_row(mut v, "updates", jfa_ui.SettingsRow { title: "Check for updates at launch" }, t) { mut v =>
+            jfa_ui.switch(mut v, "on", "Check for updates at launch", jfa_ui.Toggle { on: a.prefs.check_at_launch }, t, .CheckAtLaunch(!a.prefs.check_at_launch))
+        }
+        jfa_ui.settings_row(mut v, "chores", jfa_ui.SettingsRow { title: "Look for chores at launch", description: "Makes opening slower on machines with many companions." }, t) { mut v =>
+            jfa_ui.switch(mut v, "on", "Look for chores at launch", jfa_ui.Toggle { on: a.prefs.chores_at_launch }, t, .ChoresAtLaunch(!a.prefs.chores_at_launch))
+        }
+    }
+}
+
+// MACHINES
+
+/// A row for each machine; what to do when it does not answer is under it, one open at a time.
+priv fn machines(a: app.App, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let small = jfa_ui.ButtonStyle { kind: .Ghost, size: .Small }
+    let wide = room(mut v) - 28.0
+    jfa_ui.settings_group(mut v, "machines", "Machines", t) { mut v =>
+        for m in a.machines {
+            let open = a.machine_open == m.name
+            v.col(m.name, ui.Box {}) { mut v =>
+                jfa_ui.settings_row(mut v, "row", jfa_ui.SettingsRow { title: m.name.clone(), detail: app.link_word(m), dot: .Some(app.view.link_ink(m, t)) }, t) { mut v =>
+                    jfa_ui.button(mut v, "more", if open { "Less Info" } else { "More Info" }, small, t, .OpenMachine(if open { "" } else { m.name.clone() }))
+                }
+                if open { v.col("details", ui.Box { gap: 10.0, pad: ui.Insets { left: 14.0, top: 0.0, right: 14.0, bottom: 14.0 } }) { mut v => details(a, m, wide, mut v, t) } }
+            }
+        }
+    }
+    v.row("foot", ui.Box { align: .Center }) { mut v =>
+        app.view.parts.docs(mut v, "/app/settings/#machines", t)
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        jfa_ui.button(mut v, "add", "Add Machine…", jfa_ui.ButtonStyle {}, t, .AddMachine)
+    }
+}
+
+priv fn details(a: app.App, m: app.Machine, wide: f32, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    match m.link {
+        .Failed(why) | .Mismatch(why) => {
+            jfa_ui.prose(mut v, "advice", app.advice(m) ?? "", .Meta, wide, t.muted, t)
+            let parts = why.split("\n\n")
+            if m.link is .Failed(_) && parts.len() > 1 {
+                jfa_ui.text(mut v, "said", "Output:", .Meta, t)
+                jfa_ui.code(mut v, "output", std.text.join(parts.slice(1, parts.len()), "\n\n"), t)
+            }
+        }
+        _ => jfa_ui.text(mut v, "status", app.status_line(m), .Meta, t)
+    }
+    let small = jfa_ui.ButtonStyle { kind: .Outline, size: .Small }
+    let retry = a.live && !(m.link is .Connected(_) | .Connecting)
+    if !retry && !m.remote { return }
+    v.row("buttons", ui.Box { gap: 6.0 }) { mut v =>
+        if retry { jfa_ui.button(mut v, "retry", "Try Again", small, t, .Reconnect(m.name.clone())) }
+        if m.remote { jfa_ui.button(mut v, "remove", "Remove", small, t, .RemoveMachine(m.name.clone())) }
+    }
+}
+
+// ABOUT
+
+priv fn about(a: app.App, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let small = jfa_ui.ButtonStyle { kind: .Ghost, size: .Small }
+    let wide = room(mut v)
+    v.col("head", ui.Box { gap: 4.0 }) { mut v =>
+        app.view.parts.title(mut v, "Clanka", t)
+        jfa_ui.text(mut v, "version", "Version ${app.VERSION}", .Body, t)
+        jfa_ui.text(mut v, "blood", "Built with Blood ${app.BLOOD}", .Meta, t)
+        jfa_ui.prose(mut v, "what", "Companions that remember, on this Mac and over SSH. The app reads and repairs them through `clanka rpc`.", .Meta, wide, t.muted, t)
+    }
+    v.col("update", ui.Box { gap: 8.0 }) { mut v =>
+        let (title, msg): (str, Option<app.view.Msg>) = match a.update {
+            .Available(latest) => ("Update to $latest", .Some(.Badge(.Update)))
+            .Updating { latest, .. } => ("Updating to $latest…", .None)
+            .Done { latest, .. } => ("Relaunch to $latest", .Some(.Badge(.Relaunch)))
+            .Failed { latest, .. } => ("Try updating to $latest again", .Some(.Badge(.Update)))
+            .None => if a.checking { ("Checking for Updates…", .None) } else if a.bundled { ("Check for Updates…", .Some(.Do(.CheckNow))) } else { ("Check for Updates…", .None) }
+        }
+        v.row("button", ui.Box {}) { mut v => jfa_ui.button(mut v, "check", title, jfa_ui.ButtonStyle { kind: .Outline, disabled: msg is .None }, t, msg ?? .Nop) }
+        match a.checked {
+            .Nothing => {}
+            .Latest => jfa_ui.text(mut v, "found", "clanka is up to date: ${app.VERSION} is the latest release.", .Meta, t)
+            .Failed(why) => jfa_ui.text_in(mut v, "found", "Could not check for updates: $why", .Meta, t.danger, t)
+        }
+    }
+    jfa_ui.settings_group(mut v, "links", "", t) { mut v =>
+        jfa_ui.settings_row(mut v, "docs", jfa_ui.SettingsRow { title: "Documentation", description: "clanka.jfa.dev" }, t) { mut v => jfa_ui.button(mut v, "open", "Open", small, t, .OpenUrl("https://clanka.jfa.dev")) }
+        jfa_ui.settings_row(mut v, "source", jfa_ui.SettingsRow { title: "Source", description: "github.com/jfalava/clanka" }, t) { mut v => jfa_ui.button(mut v, "open", "Open", small, t, .OpenUrl(SOURCE)) }
+        jfa_ui.settings_row(mut v, "license", jfa_ui.SettingsRow { title: "License", description: "AGPL-3.0-only" }, t) { _ => }
+    }
+}
+
+// LICENSES
+
+struct Package { name: str, license: str, url: str, excerpt: str }
+
+const MIT: str = "Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the \"Software\"), to deal in the Software without restriction."
+const OFL: str = "This Font Software is licensed under the SIL Open Font License, Version 1.1."
+
+/// What is in the app besides its own code: it links nothing else but macOS's frameworks.
+priv fn packages() -> Vec<Package> {
+    [
+        Package { name: "Blood", license: "MIT", url: "https://github.com/anomalyco/blood/blob/HEAD/LICENSE", excerpt: "Copyright (c) 2026 Anomaly. $MIT" }
+        Package { name: "jfa_ui", license: "MIT", url: "https://github.com/jfalava/ui/blob/HEAD/LICENSE", excerpt: "Copyright (c) 2026 Jorge Fernando Álava. $MIT" }
+        Package { name: "Unicode character data, in Blood's std", license: "Unicode-3.0", url: "https://www.unicode.org/license.txt", excerpt: "Copyright © 1991-2026 Unicode, Inc." }
+        Package { name: "IBM Plex Sans", license: "OFL-1.1", url: "https://github.com/IBM/plex/blob/HEAD/LICENSE.txt", excerpt: "Copyright 2019 IBM Corp. All rights reserved. $OFL" }
+        Package { name: "Google Sans Code", license: "OFL-1.1", url: "https://github.com/googlefonts/googlesans-code/blob/HEAD/OFL.txt", excerpt: "Copyright 2025 The Google Sans Code Project Authors (github.com/googlefonts/googlesans-code). $OFL" }
+        Package { name: "Zilla Slab", license: "OFL-1.1", url: "https://github.com/mozilla/zilla-slab/blob/HEAD/LICENSE", excerpt: "Copyright 2017, The Mozilla Foundation. $OFL" }
+    ]
+}
+
+priv fn licenses(a: app.App, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    jfa_ui.text(mut v, "what", "Clanka is released under the GNU Affero General Public License, version 3 only. It is built with the help of these open-source projects, and I am grateful to everyone who works on them.", .Meta, t)
+    jfa_ui.settings_group(mut v, "packages", "", t) { mut v =>
+        for p in packages() {
+            let open = a.license_open == p.name
+            v.col(p.name, ui.Box {}) { mut v =>
+                jfa_ui.settings_row(mut v, "row", jfa_ui.SettingsRow { title: p.name.clone() }, t) { mut v =>
+                    jfa_ui.mark(mut v, "license", p.license, .Neutral, t)
+                    app.view.parts.icon(a, mut v, "open", if open { "Hide the license of ${p.name}" } else { "Show the license of ${p.name}" }, if open { "chevron.up" } else { "chevron.down" }, jfa_ui.ButtonStyle { kind: .Ghost, size: .Small }, t, .OpenLicense(if open { "" } else { p.name.clone() }))
+                }
+                if open {
+                    v.col("text", ui.Box { gap: 12.0, pad: ui.Insets { left: 14.0, top: 0.0, right: 14.0, bottom: 14.0 } }) { mut v =>
+                        jfa_ui.text(mut v, "excerpt", p.excerpt, .Meta, t)
+                        v.row("full", ui.Box {}) { mut v => jfa_ui.button(mut v, "full", "View full license ↗", jfa_ui.ButtonStyle { kind: .Outline, size: .Small }, t, .OpenUrl(p.url.clone())) }
+                    }
+                }
+            }
+        }
+    }
+    jfa_ui.text(mut v, "cli", "The clanka it runs lists its own packages in the official docs.", .Meta, t)
+    app.view.parts.docs(mut v, "/licenses/", t)
+}

@@ -1,0 +1,184 @@
+namespace app.view_tests
+
+// Presses and typing in the drawn window, as `ui` routes them, on the scenes' made-up data.
+
+struct Rig { w: ui.Scene<app.view.Msg>, sh: ui.FakeShell, a: app.App }
+
+priv fn draw(a: app.App, mut v: ui.View<app.view.Msg>) { app.view.draw(.Main, a, mut v) }
+priv fn on(mut a: app.App, move msg: app.view.Msg, move cmds: ui.Cmds<app.view.Msg>) -> ui.Cmds<app.view.Msg> { app.view.update(mut a, move msg, mut cmds); cmds }
+
+priv fn Rig.open(scene: str) -> Rig {
+    let a = app.scenes.scene(scene) ?? app.App {}
+    let w = ui.Scene.open<app.view.Msg>(8192, 1100.0, 720.0)
+    w.prefer(.Instant)
+    let r = Rig { w, sh: ui.FakeShell {}, a }
+    r.step()
+    r
+}
+priv fn Rig.step(mut r: Rig) { let _ = r.w.step_with(r.a, mut r.sh, ui.OutlineText {}, draw) }
+priv fn Rig.send(mut r: Rig, ev: ui.Input) { r.w.input_with(mut r.a, ev, draw, on); r.step() }
+priv fn Rig.press(mut r: Rig, id: ui.Id) {
+    let .Some(at) = r.w.rect_of(id) else { assert false; return }
+    let x = at.x + at.w / 2.0
+    let y = at.y + at.h / 2.0
+    r.send(.Move { x, y })
+    r.send(.Down { x, y })
+    r.send(.Up { x, y })
+}
+priv fn Rig.type_in(mut r: Rig, text: str) { r.send(.Commit { text: text.clone(), composed: false }) }
+
+priv fn split() -> ui.Id { ui.key("window").child("split") }
+priv fn machine(name: str) -> ui.Id { split().child("sidebar").child("side").child("machines").child(name) }
+priv fn body() -> ui.Id { split().child("frame").child("main").child("page").child("body") }
+priv fn dialog(key: str) -> ui.Id { ui.key("window").child(key).child("middle").child("panel").child("scroll") }
+
+test "every scene draws" {
+    for name in app.scenes.NAMES {
+        let r = Rig.open(name)
+        assert r.w.rect_of(if r.a.settings_alone { ui.key("window").child("settings") } else { split() }) is .Some(_)
+    }
+}
+
+test "the sidebar goes to a companion, folds a machine and opens Settings" {
+    let r = Rig.open("home")
+    r.press(machine("This Mac").child("tidy"))
+    assert r.a.selected == .Tidy("This Mac")
+    r.press(machine("This Mac").child(app.scenes.KESTREL))
+    assert r.a.selected is .Companion(_) && r.a.open[0].name == "Kestrel"
+    r.press(machine("This Mac").child("head").child("name"))
+    assert r.a.prefs.collapsed.contains("This Mac") && r.w.rect_of(machine("This Mac").child("tidy")) is .None
+    r.press(split().child("sidebar").child("side").child("tools").child("foot").child("settings"))
+    assert r.a.settings
+}
+
+test "closing Settings puts away what a check for updates found" {
+    let r = Rig.open("settings-checked")
+    r.a.check_asked = true
+    let _ = on(mut r.a, .CloseSettings, ui.Cmds.new<app.view.Msg>())
+    assert !r.a.settings && r.a.checked is .Nothing && !r.a.check_asked
+}
+
+test "each dialog that opens on a field takes typing at once" {
+    let r = Rig.open("home")
+    r.press(machine("This Mac").child("head").child("add").child("trigger"))
+    r.send(.Key { key: .Enter })
+    assert r.a.creating.len() == 1
+    r.type_in("Mara")
+    assert r.a.creating[0].name == "Mara"
+    r.send(.Key { key: .Escape })
+    assert r.a.creating.is_empty()
+
+    r.press(machine("This Mac").child("head").child("add").child("trigger"))
+    r.send(.Key { key: .Down })
+    r.send(.Key { key: .Enter })
+    r.type_in("Ada")
+    assert r.a.drafting[0].name == "Ada"
+    r.send(.Key { key: .Escape })
+
+    r.press(machine("This Mac").child("head").child("add").child("trigger"))
+    r.send(.Key { key: .End })
+    r.send(.Key { key: .Enter })
+    r.type_in("~/out")
+    assert r.a.importing[0].dir == "~/out"
+    r.send(.Key { key: .Escape })
+
+    let o = Rig.open("overview")
+    o.press(split().child("frame").child("main").child("page").child("toolbar").child("export"))
+    o.type_in("-2")
+    assert o.a.exporting[0].dir.ends_with("-export-2")
+}
+
+test "a rollback goes ahead only with the companion's name typed" {
+    let r = Rig.open("rollback")
+    let go = dialog("ask").child("buttons").child("confirm")
+    r.press(go)
+    assert r.a.open[0].asking.len() == 1 && !r.a.open[0].repair.busy()
+    r.press(dialog("ask").child("typed").child("field"))
+    r.type_in("Kestre")
+    r.send(.Key { key: .Enter })
+    assert !r.a.open[0].repair.busy()
+    r.type_in("l")
+    r.send(.Key { key: .Enter })
+    assert r.a.open[0].repair.busy() && r.a.open[0].asking.is_empty()
+}
+
+test "a dialog with work running stays open on Escape" {
+    let r = Rig.open("draft-running")
+    r.send(.Key { key: .Escape })
+    assert r.a.drafting.len() == 1
+}
+
+test "the Memories filters narrow the table and a row opens beside it" {
+    let r = Rig.open("memories")
+    let all = r.a.open[0].shown.len()
+    let kind = body().child("companion").child("memories").child("filters").index(0).child("kind").child("select").child("trigger")
+    r.press(kind)
+    r.send(.Key { key: .Down })
+    r.send(.Key { key: .Down })
+    r.send(.Key { key: .Down })
+    r.send(.Key { key: .Enter })
+    assert r.a.open[0].filters.kind == "episode" && r.a.open[0].shown.len() > 0 && r.a.open[0].shown.len() < all
+}
+
+test "the + menu runs out over the page, and a press there picks" {
+    let r = Rig.open("home")
+    r.press(machine("This Mac").child("head").child("add").child("trigger"))
+    let .Some(at) = r.w.rect_of(ui.key("window").child("popup").child("at").child("panel")) else { assert false; return }
+    assert at.x + at.w > r.a.pane.width
+    let x = at.x + at.w - 20.0
+    // The second of three entries.
+    let y = at.y + at.h / 2.0
+    r.send(.Move { x, y })
+    r.send(.Down { x, y })
+    r.send(.Up { x, y })
+    assert r.a.drafting.len() == 1 && !r.a.popup.open
+}
+
+test "a button says its name, and a machine its state, while the pointer is on it" {
+    let r = Rig.open("home")
+    let tip = ui.key("window").child("tip")
+    for (id, words) in [(split().child("frame").child("main").child("page").child("toolbar").child("refresh"), "Refresh"), (machine("This Mac").child("head").child("name"), "4 companions")] {
+        let .Some(at) = r.w.rect_of(id) else { assert false; return }
+        r.send(.Move { x: at.x + 5.0, y: at.y + 5.0 })
+        assert r.a.tip.words.contains(words) && r.w.rect_of(tip) is .Some(_)
+    }
+    r.send(.Move { x: 600.0, y: 600.0 })
+    assert r.w.rect_of(tip) is .None
+}
+
+test "Return in Recall's field searches" {
+    let r = Rig.open("recall")
+    r.a.open[0].query = "his father"
+    r.step()
+    r.press(body().child("companion").child("recall").child("ask").child("query").child("query").child("field"))
+    r.send(.Key { key: .Enter })
+    assert r.a.open[0].asked == "his father"
+}
+
+test "Return on a dialog's Cancel cancels, whatever is typed" {
+    let r = Rig.open("rollback")
+    r.press(dialog("ask").child("typed").child("field"))
+    r.type_in("Kestrel")
+    let cancel = dialog("ask").child("buttons").child("dismiss")
+    for _ in 0..8u64 { if r.w.focused() != cancel { r.send(.Key { key: .Tab }) } }
+    assert r.w.focused() == cancel
+    r.send(.Key { key: .Enter })
+    assert r.a.open[0].asking.is_empty() && !r.a.open[0].repair.busy()
+}
+
+test "the Log keeps its rows when a dialog opens over the pointer" {
+    let r = Rig.open("rollback")
+    r.a.tab = .Log
+    let all = r.a.open[0].log.value.clone() ?? []
+    let many: Vec<app.wire.WriteEntry> = []
+    for _ in 0..8u64 { for e in all { many.push(e.clone()) } }
+    r.a.open[0].log.value = .Some(move many)
+    r.send(.Key { key: .Escape })
+    let rows = body().child("companion").child("log").child("frame").child("table").child("body").child("rows")
+    assert r.w.rect_of(rows.index(9)) is .Some(_)
+    r.press(rows.index(1).index(4).child("roll"))
+    assert r.a.open[0].asking.len() == 1
+    r.send(.Cancel)
+    r.send(.Key { key: .Escape })
+    assert r.a.open[0].asking.is_empty() && r.w.rect_of(rows.index(9)) is .Some(_)
+}

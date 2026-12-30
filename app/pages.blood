@@ -1,0 +1,372 @@
+namespace app
+
+// The Lore page, the Tidy page and the Toolbox.
+
+const CHANGE_FAILED: str = "The change did not go through"
+const TIDY_FAILED: str = "Tidying did not go through"
+const DOWNLOAD_FAILED: str = "The download did not go through"
+
+// LORE
+
+/// Shows a machine's lore, read again unless it is the one shown.
+pub fn App.select_lore(mut a: App, machine: str) {
+    a.close_menu()
+    a.leave_home()
+    a.selected = .Lore(machine.clone())
+    if !a.lore.is_empty() && a.lore[0].machine == machine { return }
+    a.lore = [LorePage { machine: machine.clone() }]
+    a.load_lore()
+}
+
+/// Reads the page again: the entries, the lint, and the entry open.
+pub fn App.load_lore(mut a: App) {
+    if a.lore.is_empty() { return }
+    let m = a.lore[0].machine.clone()
+    let sent = a.again(m, a.lore[0].index.loading, "lore.list", app.wire.Empty {}, .LoreList)
+    a.lore[0].index.asked(sent)
+    sent = a.again(m, a.lore[0].lint.loading, "lore.lint", app.wire.Empty {}, .LoreLint)
+    a.lore[0].lint.asked(sent)
+    if a.lore[0].opened is .Some(entry) {
+        let e = entry.clone()
+        sent = a.again(m, a.lore[0].entry.loading, "lore.show", app.wire.OfEntry { entry: e.clone() }, .LoreEntry(e))
+        a.lore[0].entry.asked(sent)
+    }
+}
+
+/// Opens an entry beside the table.
+pub fn App.open_entry(mut a: App, entry: str) {
+    if a.lore.is_empty() || a.lore[0].opened == .Some(entry.clone()) { return }
+    a.close_entry()
+    a.lore[0].opened = .Some(entry.clone())
+    let sent = a.send(a.lore[0].machine.clone(), "lore.show", app.wire.OfEntry { entry: entry.clone() }, .LoreEntry(entry.clone()))
+    a.lore[0].entry.asked(sent)
+}
+
+pub fn App.close_entry(mut a: App) {
+    if a.lore.is_empty() { return }
+    a.abandon(a.lore[0].machine.clone(), a.lore[0].entry.loading)
+    a.lore[0].opened = .None
+    a.lore[0].entry = Data.empty<app.wire.LoreEntry>()
+}
+
+/// An entry on `machine` was written from the app: the page reads it again.
+pub fn App.lore_written(mut a: App, machine: str) { if !a.lore.is_empty() && a.lore[0].machine == machine { a.load_lore() } }
+
+/// Asks before a change to the lore. Not while one is at work.
+pub fn App.ask_lore(mut a: App, move q: LoreAsking) { if !a.lore.is_empty() && !a.lore[0].status.busy() { a.lore[0].asking = [move q] } }
+
+/// The yes to the Lore page's question: the change it was about.
+pub fn App.confirm_lore(mut a: App) {
+    if a.lore.is_empty() || !a.lore[0].confirmable() { return }
+    let m = a.lore[0].machine.clone()
+    let entry = a.lore[0].asking[0].entry.trim()
+    let title = a.lore[0].asking[0].title.trim()
+    let (sent, label) = match a.lore[0].asking[0].what {
+        .Strike => {
+            let line = match a.lore[0].asking[0].line { .Some(l) => l.id.clone(), .None => return }
+            (a.send(m, "lore.strike", app.wire.OfLine { entry: entry.clone(), line }, .LoreChange(.Strike)), "Striking a line from $entry")
+        }
+        .New => (a.send(m, "lore.new", app.wire.NewEntry { entry: entry.clone(), title: if title.is_empty() { .None } else { .Some(title) } }, .LoreChange(.New(entry.clone()))), "Creating $entry")
+        .Redigest => {
+            let companion = match a.lore[0].asking[0].companion { .Some(c) => c.clone(), .None => return }
+            (a.send(m, "lore.redigest", app.wire.OfDigest { companion, entry: entry.clone() }, .LoreChange(.Redigest)), "Writing a new digest of $entry")
+        }
+    }
+    a.lore[0].asking = []
+    a.lore[0].status = Repair.sent(sent, label, false, CHANGE_FAILED)
+}
+
+pub fn App.lore_answer(mut a: App, machine: str, id: u64, purpose: Purpose, outcome: Result<str, app.wire.RpcError>) {
+    if a.lore.is_empty() || a.lore[0].machine != machine { return }
+    match purpose {
+        .LoreList => a.lore[0].index.take(id, outcome)
+        .LoreLint => a.lore[0].lint.take(id, outcome)
+        .LoreEntry(_) => a.lore[0].entry.take(id, outcome)
+        .LoreChange(change) => {
+            if a.lore[0].status.running() != .Some(id) { return }
+            a.lore[0].status = changed(change, outcome)
+            if change is .New(entry) {
+                if a.lore[0].status.is_done() {
+                    a.close_entry()
+                    a.lore[0].opened = .Some(entry.clone())
+                }
+            }
+            a.load_lore()
+        }
+        _ => {}
+    }
+}
+
+/// How a change went, in the words its `clanka lore` command prints.
+priv fn changed(change: LoreChange, outcome: Result<str, app.wire.RpcError>) -> Repair {
+    match change {
+        .Strike => {
+            let read: Result<app.wire.Struck, str> = parse(outcome)
+            match read { .Ok(s) => Repair.done("Struck [${s.line.short}]: ${s.line.text} It stays in the ledger with your strike after it.", []), .Err(why) => .Failed { title: CHANGE_FAILED, why: why.clone() } }
+        }
+        .New(entry) => {
+            let read: Result<app.wire.LoreCreated, str> = parse(outcome)
+            match read {
+                .Ok(c) => {
+                    let notes: Vec<str> = if c.git { [] } else { ["The lore is not a git repository, or git is not installed: changes to it are not kept on record."] }
+                    Repair.done("Created $entry at ${c.path}.", notes)
+                }
+                .Err(why) => .Failed { title: CHANGE_FAILED, why: why.clone() }
+            }
+        }
+        .Redigest => {
+            let read: Result<app.wire.Redigested, str> = parse(outcome)
+            match read { .Ok(r) => Repair.done(if r.digest { "The entry has a new digest." } else { "No digest: the entry has no lines to fold, is sealed, or the digest was refused." }, []), .Err(why) => .Failed { title: CHANGE_FAILED, why: why.clone() } }
+        }
+    }
+}
+
+// TIDY
+
+/// Whether a chore still needs the owner, was done, or only says something.
+@derive(Copy, Eq)
+pub enum ChoreState { Left, Done, Note }
+
+pub fn chore_state(c: app.wire.Chore) -> ChoreState {
+    match c {
+        .MissingGrant { .. } | .NeverOpened | .Snapshot { .. } | .Size { .. } | .Strangers { .. } => .Note
+        .Rebuilt { .. } | .Slept { .. } | .Flushed { .. } | .Compacted { .. } | .StruckRepeats { .. } => .Done
+        _ => .Left
+    }
+}
+
+/// Whose a section of the report is, as its heading says it.
+pub fn whose(head: app.wire.TidyHead) -> str {
+    match head {
+        .Companion { name, .. } => name.clone()
+        .Unloaded { soul } => { let parts = soul.split("/"); parts[parts.len() - 1].clone() }
+        .Lore { .. } => "The lore"
+    }
+}
+
+/// What a button would do about a chore, as a line of its question; none when the chore is not
+/// this button's. A chore that failed in a run is tried again.
+priv fn Chores.line(b: Chores, who: str, c: app.wire.Chore) -> Option<str> {
+    match b {
+        .Apply => match c {
+            .StaleVectors => .Some("Rebuild $who's vectors")
+            .QueuedLore { lines } => .Some("Write ${app.text.plural(lines, "line", "lines")} of $who's to the lore")
+            .FlushFailed { lines, .. } => .Some("Try again to write ${app.text.plural(lines, "line", "lines")} of $who's to the lore")
+            .FreeSpace { bytes } => .Some("Compact $who's database, giving back ${app.text.megabytes(bytes)}")
+            .Skipped { step, .. } => match step { "rebuilding" => .Some("Try again to rebuild $who's vectors"), "compacting" => .Some("Try again to compact $who's database"), _ => .None }
+            _ => .None
+        }
+        .Sleep => match c {
+            .Unslept { nights } => .Some("$who sleeps on ${app.text.plural(nights, "night", "nights")}")
+            .SleepFailed { .. } => .Some("Try again to sleep on $who's nights")
+            _ => .None
+        }
+        .Strike => match c {
+            .Repeated { entry, name, line, earlier } => .Some("$entry: $name's [$line], a repeat of [$earlier]")
+            _ => .None
+        }
+    }
+}
+
+/// What a button would do about the chores in a report, a line each.
+pub fn Chores.in_report(b: Chores, r: app.wire.TidyReport) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in r.sections { for c in s.chores { if b.line(whose(s.head), c) is .Some(l) { out.push(l) } } }
+    out
+}
+
+/// Whether a button may ask: the report shown is in, not being read again, and has something for it.
+pub fn TidyPage.offers(p: TidyPage, c: Chores) -> bool {
+    if p.status.busy() || p.report.loading is .Some(_) { return false }
+    match p.report.value { .Some(r) => !c.in_report(r).is_empty(), .None => false }
+}
+
+/// Shows a machine's Tidy page. What was settled elsewhere shows when it is come back to, unless a
+/// run or a download is at work on it.
+pub fn App.select_tidy(mut a: App, machine: str) {
+    a.close_menu()
+    a.leave_home()
+    let back = a.selected != .Tidy(machine.clone())
+    a.selected = .Tidy(machine.clone())
+    let same = !a.tidy.is_empty() && a.tidy[0].machine == machine
+    if !same { a.tidy = [TidyPage { machine: machine.clone() }] }
+    if !same || back && !a.tidy[0].status.busy() { a.load_tidy() }
+}
+
+/// Reads the page again: the model and the report, which only looks.
+pub fn App.load_tidy(mut a: App) {
+    if a.tidy.is_empty() { return }
+    let m = a.tidy[0].machine.clone()
+    a.load_model(m)
+    // A run answers with its own report: a look beside it would race it.
+    if a.tidy[0].chores_run && a.tidy[0].status.busy() { return }
+    let order = app.wire.TidyOrder { companion: a.tidy[0].companion.clone(), apply: false, sleep: false, strike_repeats: false }
+    let sent = a.again(m, a.tidy[0].report.loading, "tidy", order, .TidyReport)
+    a.tidy[0].report.asked(sent)
+}
+
+/// The picker: one companion, or every one and the lore.
+pub fn App.set_tidy_companion(mut a: App, companion: Option<str>) {
+    a.close_menu()
+    if a.tidy.is_empty() || a.tidy[0].companion == companion { return }
+    a.abandon(a.tidy[0].machine.clone(), a.tidy[0].report.loading)
+    a.tidy[0].companion = companion.clone()
+    a.tidy[0].report = Data.empty<app.wire.TidyReport>()
+    a.load_tidy()
+}
+
+/// Download or Check: fetches the model's files that are missing or damaged.
+pub fn App.tidy_download(mut a: App) {
+    if a.tidy.is_empty() || a.tidy[0].status.busy() { return }
+    let sent = a.send(a.tidy[0].machine.clone(), "embedding.download", app.wire.Empty {}, .Download)
+    a.tidy[0].chores_run = false
+    a.tidy[0].status = Repair.sent(sent, "Downloading the embedding model", true, DOWNLOAD_FAILED)
+}
+
+pub fn App.ask_chores(mut a: App, c: Chores) { if !a.tidy.is_empty() && a.tidy[0].offers(c) { a.tidy[0].asking = .Some(c) } }
+
+/// The yes: tidy with only the button's flag.
+pub fn App.confirm_chores(mut a: App) {
+    if a.tidy.is_empty() { return }
+    let c = a.tidy[0].asking ?? return
+    if !a.tidy[0].offers(c) { return }
+    let order = app.wire.TidyOrder { companion: a.tidy[0].companion.clone(), apply: c is .Apply, sleep: c is .Sleep, strike_repeats: c is .Strike }
+    let label = match c { .Apply => "Doing the chores", .Sleep => "Sleeping on the nights left", .Strike => "Striking the repeats" }
+    let sent = a.send(a.tidy[0].machine.clone(), "tidy", order, .TidyRun(c))
+    a.tidy[0].asking = .None
+    a.tidy[0].chores_run = true
+    a.tidy[0].status = Repair.sent(sent, label, true, TIDY_FAILED)
+}
+
+pub fn App.cancel_tidy(mut a: App) { if !a.tidy.is_empty() { a.cancel(a.tidy[0].machine.clone(), a.tidy[0].status.running()) } }
+
+pub fn App.tidy_answer(mut a: App, machine: str, id: u64, purpose: Purpose, outcome: Result<str, app.wire.RpcError>) {
+    if a.tidy.is_empty() || a.tidy[0].machine != machine || a.tidy[0].status.running() != .Some(id) { return }
+    let i = a.at(machine) ?? return
+    if purpose is .Download {
+        let read: Result<app.wire.ModelFetched, str> = parse(outcome)
+        a.tidy[0].status = match read { .Ok(m) => Repair.done(app.text.fetched(m), []), .Err(why) => .Failed { title: DOWNLOAD_FAILED, why: why.clone() } }
+        // The model's state, and the report the missing model shaped.
+        if a.selected == .Tidy(machine.clone()) { a.load_tidy() } else { a.load_model(machine) }
+    } else {
+        let read: Result<app.wire.TidyReport, str> = parse(outcome)
+        match read {
+            .Ok(report) => {
+                // A rebuild always moved the vectors to another model.
+                a.tidy[0].status = ran(report, a.machines[i].hermes())
+                a.tidy[0].report = Data.ready(report.clone())
+            }
+            .Err(why) => a.tidy[0].status = .Failed { title: TIDY_FAILED, why: why.clone() }
+        }
+        // A compaction changes the sizes the sidebar shows.
+        a.list(machine)
+    }
+    // What kept the open companion from opening may be gone.
+    if !a.open.is_empty() && a.open[0].key.machine == machine { a.load_companion() }
+}
+
+/// How a run went: what it did, what is left, and whether it stopped.
+pub fn ran(report: app.wire.TidyReport, hermes: bool) -> Repair {
+    let n: u64 = 0
+    let rebuilt = false
+    for s in report.sections { for c in s.chores { if chore_state(c) is .Done { n += 1 }; if c is .Rebuilt { .. } { rebuilt = true } } }
+    let summary = if n == 0 { "Nothing was done." } else { "Done: ${app.text.plural(n, "chore", "chores")}." }
+    let notes: Vec<str> = []
+    if report.stopped {
+        // It did not look at everything, so what is left is not known.
+        notes.push("Stopped partway: the chores done before it stopped stay done. Refresh looks at everything again.")
+    } else {
+        summary = "$summary ${if report.left == 0 { "Nothing is left." } else { "${app.text.plural(report.left, "chore", "chores")} left." }}"
+    }
+    .Done { summary, notes, gateway: rebuilt && hermes }
+}
+
+/// A chore's Go button: the companion's tab that settles it, with the facts never said shown alone
+/// when those are the chore.
+pub fn App.go_to_companion(mut a: App, key: Key, name: str, tab: Tab, unsaid: bool) {
+    a.select_companion(key, name)
+    if unsaid { a.open[0].filters.unsaid = true; a.open[0].refilter() }
+    a.show_tab(tab)
+}
+
+/// A chore's Lore page button: that machine's lore, with the entry open when it is about one.
+pub fn App.go_to_lore(mut a: App, machine: str, entry: Option<str>) {
+    a.select_lore(machine)
+    if entry is .Some(e) { a.open_entry(e) }
+}
+
+// TOOLBOX
+
+/// The Toolbox page, as it was left. Check recall starts on the companion being looked at, when
+/// it has a memory, else on This Mac's first that does.
+pub fn App.open_toolbox(mut a: App) {
+    a.close_menu()
+    a.leave_home()
+    a.selected = .Toolbox
+    if !a.toolbox.is_empty() { return }
+    let machine: str = app.machines.THIS_MAC
+    let companion = a.first_recallable(machine)
+    if !a.open.is_empty() && a.ever_opened(a.open[0].key) {
+        machine = a.open[0].key.machine.clone()
+        companion = .Some(a.open[0].key.companion.clone())
+    }
+    a.toolbox = [Toolbox { machine, companion }]
+}
+
+/// The companions on `machine` that have a memory to recall from: their IDs and names.
+pub fn App.recallable(a: App, machine: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let i = a.at(machine) ?? return out
+    if a.machines[i].companions.value is .Some(all) {
+        for l in all { if l.db_bytes is .Some(_) { if l.id is .Some(id) { out.push((id.clone(), (l.name ?? id).clone())) } } }
+    }
+    out
+}
+
+priv fn App.first_recallable(a: App, machine: str) -> Option<str> {
+    let all = a.recallable(machine)
+    if all.is_empty() { .None } else { .Some(all[0].0.clone()) }
+}
+
+/// Find tics in the reply pasted. A reading still out is replaced.
+pub fn App.find_tics(mut a: App) {
+    if a.toolbox.is_empty() { return }
+    let reply = a.toolbox[0].reply.text().trim()
+    if reply.is_empty() { return }
+    let sent = a.again(app.machines.THIS_MAC, a.toolbox[0].tics.loading, "tics", app.wire.Replies { replies: [reply] }, .Tics)
+    a.toolbox[0].tics.asked(sent)
+}
+
+/// The machine picker: its first companion with a memory, and no report.
+pub fn App.check_on(mut a: App, machine: str) {
+    a.close_menu()
+    a.stop_check()
+    let first = a.first_recallable(machine)
+    a.toolbox[0].machine = machine.clone()
+    a.toolbox[0].companion = first
+    a.toolbox[0].report = Data.empty<app.wire.EvalReport>()
+}
+
+pub fn App.check_companion(mut a: App, companion: str) {
+    a.close_menu()
+    a.stop_check()
+    a.toolbox[0].companion = .Some(companion.clone())
+    a.toolbox[0].report = Data.empty<app.wire.EvalReport>()
+}
+
+/// Check recall: the cases in the field, against the companion picked.
+pub fn App.check_recall(mut a: App) {
+    if a.toolbox.is_empty() { return }
+    let cases = a.toolbox[0].cases.text().trim()
+    let companion = match a.toolbox[0].companion { .Some(c) => c.clone(), .None => return }
+    if cases.is_empty() { return }
+    let sent = a.again(a.toolbox[0].machine.clone(), a.toolbox[0].report.loading, "eval", app.wire.EvalOrder { companion, cases }, .Eval)
+    a.toolbox[0].report.asked(sent)
+}
+
+/// Stop: the cases run so far are not kept.
+pub fn App.stop_check(mut a: App) {
+    if a.toolbox.is_empty() { return }
+    a.abandon(a.toolbox[0].machine.clone(), a.toolbox[0].report.loading)
+    a.toolbox[0].report.loading = .None
+}

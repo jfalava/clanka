@@ -1,0 +1,145 @@
+namespace app.main
+
+// The window's loop: the app's state is drawn, a message changes it, and between turns the host
+// does what the app wants of the outside and hears the machines.
+
+@derive(Copy, Eq)
+pub enum Win { Main, Settings }
+
+/// How long the loop rests before it looks at the machines again. A turn with nothing new draws nothing.
+const REST_MS: u64 = 40
+
+priv fn shell(a: app.App, mut sh: ui.app.Shell<Win, app.view.Msg>) {
+    let theme: ui.tokens.Theme = if a.prefs.appearance.dark(a.system_dark) { .Dark } else { .Light }
+    sh.window_with(.Main, "clanka", ui.app.WindowSpec {
+        kind: .Standard { initial_size: ui.Size { w: 1100.0, h: 720.0 }, min: .Some(ui.Size { w: 820.0, h: 560.0 }), toolbar: .Unified { sidebar_w: 0.0 } }
+        theme
+    })
+    if a.settings {
+        sh.window_with(.Settings, app.view.settings.TITLE, ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 640.0, h: 600.0 }, min: .Some(ui.Size { w: 560.0, h: 420.0 }) }, theme })
+        sh.on_close(.CloseSettings)
+    }
+}
+
+/// What only the window can do. The rest of `todo` is the host's.
+priv fn window_work(mut r: ui.app.Runner<Win, app.view.Msg>, mut a: app.App) needs { ui.WindowHost, ui.desktop.Host, std.sys.Host } {
+    let rest: Vec<app.Todo> = []
+    for t in std.mem.take(mut a.todo) {
+        match t {
+            .CopyText(text) => { let _ = r.with_window(.Main, |mut w| { let _ = w.clipboard_write(text) }) }
+            .OpenUrl(url) => { try { ui.desktop.open_url(url)? } catch { _ => std.sys.Stdio.eprintln("clanka-app: could not open $url") } }
+            .Choose(what) => choose(mut a, what)
+            // Showing a window that is open puts it in front.
+            .RaiseSettings => { let _ = r.with_window(.Settings, |mut w| w.set_visible(true)) }
+            .Relaunch => {
+                let bundle = app.host.bundle()
+                let cmd = std.sys.Command { args: ["-n", bundle.clone()], ..std.sys.command("/usr/bin/open") }
+                let ok = try { std.sys.Process.run_status(cmd)?.status == (.Code { code: 0 }) } catch { std.sys.IoError { .. } => false }
+                if ok { r.request_quit() } else { a.not_relaunched(bundle) }
+            }
+            _ => rest.push(t.clone())
+        }
+    }
+    a.todo = rest
+}
+
+/// Settings' Size, on every window that is not drawn at it yet, one just opened too.
+priv fn scale(mut r: ui.app.Runner<Win, app.view.Msg>, zoom: f64) needs { ui.WindowHost } {
+    let changed = false
+    for w in [Win.Main, Win.Settings] {
+        let _ = r.with_window(w, |mut win| {
+            let off = win.ui_scale().to_f64() - zoom
+            if off > 0.001 || off < -0.001 { changed = win.set_ui_scale((zoom * 1000.0 + 0.5).to_u64()) || changed }
+        })
+    }
+    if changed { r.invalidate_all() }
+}
+
+/// What a field of several lines needs of the window, the clipboard and the system's input methods,
+/// and an open menu, where its control is.
+priv fn areas(mut r: ui.app.Runner<Win, app.view.Msg>, mut a: app.App) needs { ui.WindowHost } {
+    for i in 0..a.left.len() {
+        a.left[i].leave()
+        let _ = a.left[i].sync(mut r, .Main)
+    }
+    a.left = []
+    let _ = a.popup.sync(mut r, if a.menu is .Palette && !a.settings_alone { .Settings } else { .Main })
+    let changed = false
+    if !a.drafting.is_empty() { changed = a.drafting[0].brief.sync(mut r, .Main) || changed }
+    if !a.creating.is_empty() { changed = a.creating[0].body.sync(mut r, .Main) || changed }
+    if !a.toolbox.is_empty() {
+        if !(a.selected is .Toolbox && a.toolbox[0].tab is .Tics) { a.toolbox[0].reply.leave() }
+        if !(a.selected is .Toolbox && a.toolbox[0].tab is .Recall) { a.toolbox[0].cases.leave() }
+        changed = a.toolbox[0].reply.sync(mut r, .Main) || changed
+        changed = a.toolbox[0].cases.sync(mut r, .Main) || changed
+    }
+    if changed { r.invalidate_all() }
+}
+
+/// Asks for a file or directory on this Mac. A cancelled dialog changes nothing.
+priv fn choose(mut a: app.App, what: app.Choice) needs { ui.desktop.Host, std.sys.Fs, std.sys.Stdio } {
+    let dirs = what is .ExportInto | .ImportFrom
+    let picked = try { ui.desktop.open_files(ui.desktop.OpenFileOptions { can_choose_files: !dirs, can_choose_directories: dirs })? } catch { _ => { std.sys.Stdio.eprintln("clanka-app: macOS's open dialog did not work"); return } }
+    let path = match picked { .Some(all) => if all.is_empty() { return } else { all[0].clone() }, .None => return }
+    match what {
+        .ExportInto => a.export_into(path)
+        .ImportFrom => a.import_from(path)
+        .Persona => a.persona_read(read(path))
+        .Cases => if !a.toolbox.is_empty() {
+            match read(path) { .Ok(text) => { a.toolbox[0].cases = jfa_ui.TextArea.new(text); a.toolbox[0].error = .None }, .Err(why) => a.toolbox[0].error = .Some(why) }
+        }
+    }
+}
+
+priv fn read(path: str) -> Result<str, str> needs { std.sys.Fs } {
+    try { .Ok(std.sys.Fs.read_text(path)?) } catch {
+        std.sys.IoError { kind, .. } => .Err("$path could not be read: ${kind.message()}")
+        std.Malformed { .. } => .Err("$path could not be read: it is not UTF-8 text")
+    }
+}
+
+/// The word after `flag` on the command line.
+priv fn after(flag: str) -> Option<str> needs { std.sys.Env } {
+    let args = std.os.args()
+    for i in 1..args.len() { if args[i - 1] == flag { return .Some(args[i].clone()) } }
+    .None
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.Host, ui.desktop.Host.Live } {
+        // `--scene NAME` draws made-up data and starts nothing: with `--headless-render OUT.png
+        // --frames 3`, a picture of it.
+        let a = app.App {}
+        let scene = after("--scene")
+        if scene is .Some(name) {
+            match app.scenes.scene(name) { .Some(s) => a = s, .None => { std.sys.Stdio.eprintln("No scene $name. There are: ${std.text.join([n.clone() for n in app.scenes.NAMES], ", ")}"); return 1 } }
+            if after("--theme") == .Some("light") { a.prefs.appearance = .Light }
+        }
+        let h = app.host.Host.new(if scene is .Some(_) { "" } else { app.machines.directory() ?? "" })
+        if scene is .None { a.home = app.machines.home() ?? ""; h.start(mut a) }
+        let r = ui.app.Runner.open<Win, app.view.Msg>()
+        r.set_idle_wait_ms(REST_MS)
+        app.brand.fonts(mut r)
+        let started = std.sys.Clock.now()
+        let front = false
+        while r.next(mut a, shell, app.view.draw, app.view.update) {
+            // The app is its main window: closing that one quits, whatever else is open.
+            if !r.is_open(.Main) { r.request_quit() }
+            scale(mut r, a.prefs.zoom)
+            areas(mut r, mut a)
+            if scene is .Some(_) { continue }
+            // `ui` does not say when macOS turns dark or light, or reduces motion: asked each time the app comes to the front.
+            let now = [w for w in [Win.Main, Win.Settings] if match r.window(w) { .Some(i) => i.focused, .None => false }].len() > 0
+            if now && !front { a.todo.push(.LookSystem) }
+            front = now
+            let step = app.brand.step_at((std.sys.Clock.now() - started) / 1_000_000)
+            if step != a.accent { a.accent = step; r.invalidate_all() }
+            window_work(mut r, mut a)
+            if h.work(mut a) { r.invalidate_all() }
+        }
+        let failed = r.has_open_error(.Main)
+        r.close()
+        h.close()
+        if failed { 2 } else { 0 }
+    }
+}

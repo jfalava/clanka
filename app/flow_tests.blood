@@ -1,0 +1,476 @@
+namespace app.flow_tests
+
+// The app against a `clanka rpc` played by the test: what it asks, in order, and what it holds
+// after each answer.
+
+const MAC: str = app.machines.THIS_MAC
+const BOX: str = "oci-box"
+const KESTREL: str = "0199-kestrel"
+const LINT: str = "{\"valid\":true,\"core_values\":3,\"chat_tokens\":10,\"memory_tokens\":10,\"warnings\":[],\"notes\":[]}"
+
+@derive(std.Json)
+priv struct Line {
+    id: u64 = 0
+    method: str
+    @std.Json(raw: true)
+    params: str
+}
+
+priv struct Ask { machine: str, id: u64, method: str, params: str }
+
+/// What went out since the last look, on every machine.
+priv fn asked(mut a: app.App) -> Vec<Ask> fails { std.json.Bad } {
+    let out: Vec<Ask> = []
+    for i in 0..a.machines.len() {
+        for line in a.machines[i].client.outbox {
+            let l = std.json.decode<Line>(line)?
+            out.push(Ask { machine: a.machines[i].name.clone(), id: l.id, method: l.method.clone(), params: l.params.clone() })
+        }
+        a.machines[i].client.outbox = []
+    }
+    out
+}
+
+/// Answers one, as the line its machine would write.
+priv fn say(mut a: app.App, ask: Ask, body: str) {
+    let i = a.at(ask.machine) ?? return
+    let events: Vec<app.rpc.Event<app.Purpose>> = []
+    a.machines[i].client.take_line("{\"jsonrpc\":\"2.0\",\"id\":${ask.id},$body}", mut events)
+    a.hear(ask.machine, move events)
+}
+
+priv fn ok(json: str) -> str { "\"result\":$json" }
+priv fn no(code: i64, why: str) -> str { "\"error\":{\"code\":$code,\"message\":\"$why\"}" }
+
+priv fn overview(frozen: bool, changed: bool) -> str {
+    "{\"id\":\"$KESTREL\",\"name\":\"Kestrel\",\"soul\":\"/k.md\",\"frozen\":$frozen,\"ooc\":false,\"archived\":false,\"persona_changed\":$changed,\"session\":\"none\",\"nights_waiting\":0,\"mood\":null,\"note\":null,\"sections\":[],\"model\":null}"
+}
+
+/// Both machines connected, Kestrel open on this Mac and its overview read.
+priv fn kestrel(frozen: bool) -> app.App {
+    let a = app.App {}
+    a.machines.push(app.Machine { name: BOX, remote: true })
+    for i in 0..2u64 {
+        a.machines[i].link = .Connected(app.wire.Greeting { protocol: app.wire.PROTOCOL, clanka: "0.19.4", os: "macos", arch: "aarch64" })
+        a.machines[i].model = app.Data.ready(app.wire.ModelState { setting: "m", model: "m", dir: "/m", missing: [] })
+    }
+    a.machines[0].companions = app.Data.ready([app.wire.Listed { soul: "/k.md", id: .Some(KESTREL), name: .Some("Kestrel"), db_bytes: .Some(4096) }])
+    a.machines[1].companions = app.Data.ready<Vec<app.wire.Listed>>([])
+    a.selected = .Companion(key())
+    a.open = [app.Open { key: key(), name: "Kestrel" }]
+    a.open[0].overview.loading = .Some(1)
+    a.open[0].overview.take(1, .Ok(overview(frozen, false)))
+    assert a.open[0].overview.value is .Some(_)
+    a
+}
+
+priv fn key() -> app.Key { app.Key { machine: MAC, companion: KESTREL } }
+
+// MOVE
+
+/// How the machine moved to behaves.
+priv struct There { check: str = "{\"state\":\"opened\"}", refuse_import: bool = false, missing: bool = false, drops: bool = false }
+
+/// Plays both machines and `scp` until nothing is asked any more, and gives the steps in order.
+priv fn play(mut a: app.App, there: There) -> Vec<str> fails { std.json.Bad } {
+    let log: Vec<str> = []
+    loop (turn: u64 = 0) {
+        assert turn < 50
+        let asks = asked(mut a)?
+        let todo = std.mem.take(mut a.todo)
+        if asks.is_empty() && todo.is_empty() { break }
+        for t in todo {
+            match t {
+                .Copy(args) => {
+                    log.push("scp ${std.text.join(args, " ")}")
+                    a.copied(if a.moving[0].cancelled { .Err("Cancelled during the copy.") } else { .Ok(()) })
+                }
+                _ => {}
+            }
+        }
+        for ask in asks {
+            let dir = (std.json.decode<app.wire.Directory>(ask.params) ?? app.wire.Directory { dir: "" }).dir
+            let step = ask.method is "doctor.freeze" | "doctor.unfreeze" | "export" | "import" | "export.remove" | "embedding.download"
+            if step { log.push("${ask.machine} ${ask.method} $dir".trim()) }
+            let body = match ask.method {
+                "embedding.download" => ok("{\"model\":\"m\",\"dir\":\"/m\",\"fetched\":[\"model.onnx\"]}")
+                "embedding.state" => ok("{\"setting\":\"m\",\"model\":\"m\",\"dir\":\"/m\",\"missing\":${if there.missing && ask.machine == BOX && a.moving.is_empty() { "[\"model.onnx\"]" } else { "[]" }}}")
+                "doctor.freeze" => ok("{\"frozen\":true}")
+                "doctor.unfreeze" => ok("{\"frozen\":false}")
+                "export" => ok("{\"dir\":\"${dir.replace("~/", "/Users/jfa/")}\",\"name\":\"Kestrel\",\"id\":\"$KESTREL\",\"lore\":[],\"lore_dir\":\"/lore\"}")
+                "import" => if there.refuse_import { no(-32001, "the copy does not open") } else { ok("{\"soul\":\"/there/k.md\",\"name\":\"Kestrel\",\"id\":\"$KESTREL\",\"check\":${there.check},\"missing_lore\":[],\"lore_dir\":\"/lore\"}") }
+                "export.remove" => ok("{\"left\":[],\"kept\":null}")
+                "list" => if ask.machine == BOX { ok("[]") } else { ok("[{\"soul\":\"/k.md\",\"id\":\"$KESTREL\",\"name\":\"Kestrel\",\"db_bytes\":4096}]") }
+                _ => no(-32603, "not played")
+            }
+            // Its connection ends once the import is in: what comes next cannot be sent.
+            if there.drops && ask.method == "import" { a.machines[1].link = .Failed("The connection closed.") }
+            say(mut a, ask, body)
+        }
+        continue(turn + 1)
+    }
+    log
+}
+
+/// Export… with oci-box picked, and what it reads there answered.
+priv fn picked(frozen: bool, there: There) -> app.App fails { std.json.Bad } {
+    let a = kestrel(frozen)
+    a.now = 1_796_169_600_000
+    a.begin_export()
+    a.export_to(.Some(BOX))
+    let before = play(mut a, there)?
+    assert before.is_empty()
+    a
+}
+
+test "a move runs its steps in order and deletes both exports once it opened" {
+    let there = There { missing: true }
+    let a = picked(false, there)?
+    a.start_move()
+    let log = play(mut a, there)?
+    let base = "kestrel-move-20261202000000"
+    assert log == [
+        "oci-box embedding.download"
+        "This Mac doctor.freeze"
+        "This Mac export ~/$base"
+        "scp -r /Users/jfa/$base oci-box:"
+        "oci-box import ~/$base"
+        "oci-box doctor.unfreeze"
+        "oci-box export.remove ~/$base"
+        "This Mac export.remove /Users/jfa/$base"
+    ]
+    assert a.moving[0].over() && a.moving[0].failed is .None && a.moving[0].froze
+    assert a.moving[0].left().is_empty() && !a.moving[0].offers_cleanup()
+    a.open_moved()
+    assert a.moving.is_empty() && a.open[0].key.machine == BOX
+}
+
+test "a refused import unfreezes the source and deletes nothing until asked" {
+    let there = There { refuse_import: true }
+    let a = picked(false, there)?
+    a.start_move()
+    let log = play(mut a, there)?
+    assert log.len() == 5 && log[4] == "This Mac doctor.unfreeze"
+    assert a.moving[0].unfroze == .Some("")
+    assert a.moving[0].failed == .Some("It was not imported: the copy does not open")
+    assert a.moving[0].left().len() == 2
+    // Nothing goes without the question.
+    a.delete_leftovers()
+    assert play(mut a, there)?.is_empty()
+    a.ask_leftovers(true)
+    a.delete_leftovers()
+    assert !a.moving[0].offers_cleanup()
+    assert play(mut a, there)?.len() == 2
+    assert a.moving[0].left().is_empty() && a.moving[0].deleting.is_empty()
+}
+
+test "a machine dropped after the import leaves the source frozen" {
+    let there = There { drops: true }
+    let a = picked(false, there)?
+    a.start_move()
+    let log = play(mut a, there)?
+    // Unfreezing the source beside a copy that opened would let the two drift.
+    assert !log.contains("This Mac doctor.unfreeze")
+    assert log[log.len() - 1].starts_with("This Mac export.remove")
+    assert a.moving[0].failed is .None && a.moving[0].unfroze is .None
+    assert a.moving[0].thawed == .Some("oci-box is not connected.")
+    let left = a.moving[0].left()
+    assert left.len() == 1 && left[0].0 == BOX && a.moving[0].offers_cleanup()
+}
+
+test "an unchecked import keeps the copy frozen and both exports" {
+    let there = There { check: "{\"state\":\"unchecked\",\"why\":\"no model\"}" }
+    let a = picked(false, there)?
+    a.start_move()
+    let log = play(mut a, there)?
+    assert log.len() == 4 && log[3].starts_with("oci-box import")
+    assert a.moving[0].over() && a.moving[0].failed is .None && a.moving[0].left().len() == 2
+}
+
+test "vectors of another model skip the unfreeze and still delete the exports" {
+    let there = There { check: "{\"state\":\"reembed\",\"stored\":\"old\"}" }
+    let a = picked(false, there)?
+    a.start_move()
+    let log = play(mut a, there)?
+    assert !log.contains("oci-box doctor.unfreeze") && a.moving[0].removed.len() == 2 && a.moving[0].thawed is .None
+}
+
+test "a companion frozen before the move is neither frozen nor unfrozen by it" {
+    let a = picked(true, There {})?
+    a.start_move()
+    for step in play(mut a, There {})? { assert !step.contains("freeze") }
+    assert a.moving[0].over() && a.moving[0].frozen_before && !a.moving[0].froze
+}
+
+test "a move stopped during the copy imports nothing and unfreezes" {
+    let a = picked(false, There {})?
+    a.start_move()
+    // Freeze, then export: the copy is next.
+    for _ in 0..2u64 { for ask in asked(mut a)? { say(mut a, ask, if ask.method == "export" { ok("{\"dir\":\"/Users/jfa/k-move\",\"name\":\"Kestrel\",\"id\":\"x\",\"lore\":[],\"lore_dir\":\"\"}") } else { ok("{\"frozen\":true}") }) } }
+    assert a.moving[0].copying
+    a.cancel_move()
+    assert a.todo.contains(.StopCopy)
+    let log = play(mut a, There {})?
+    assert log.len() == 2 && log[1] == "This Mac doctor.unfreeze"
+    assert a.moving[0].failed == .Some("Cancelled during the copy.") && a.moving[0].over()
+}
+
+test "a step answered after Stop is recorded, so it is undone or named" {
+    let a = picked(false, There {})?
+    a.start_move()
+    a.cancel_move()
+    assert play(mut a, There {})? == ["This Mac doctor.freeze", "This Mac doctor.unfreeze"]
+    assert a.moving[0].unfroze == .Some("")
+    let b = picked(true, There {})?
+    b.start_move()
+    b.cancel_move()
+    assert play(mut b, There {})?.len() == 1
+    assert b.moving[0].left().len() == 1 && b.moving[0].left()[0].0 == MAC
+}
+
+test "a move to a machine that has the companion sends nothing" {
+    let a = kestrel(false)
+    a.begin_export()
+    a.export_to(.Some(BOX))
+    let _ = asked(mut a)?
+    a.machines[1].companions = app.Data.ready([app.wire.Listed { soul: "/k.md", id: .Some(KESTREL) }])
+    match a.move_plan() { .Some(.Refused(why)) => assert why.starts_with("oci-box already has Kestrel"), _ => assert false }
+    a.start_move()
+    assert a.moving.is_empty() && asked(mut a)?.is_empty()
+}
+
+// EDIT
+
+/// Kestrel's soul.md open in an editor, from a copy at /copy.md.
+priv fn editing(text: str) -> app.App fails { std.json.Bad } {
+    let a = kestrel(false)
+    a.edit_soul()
+    let read = asked(mut a)?
+    assert read.len() == 1 && read[0].method == "soul.read"
+    say(mut a, read[0], ok("{\"path\":\"/k.md\",\"text\":\"$text\",\"hash\":\"h0\"}"))
+    assert a.todo == [app.Todo.EditCopy { stem: "This-Mac-$KESTREL", text: text.clone() }]
+    a.todo = []
+    a.edit_copied(.Ok("/copy.md"))
+    assert a.todo == [app.Todo.EditOpen("/copy.md")]
+    a.todo = []
+    a
+}
+
+test "a changed save goes back with the hash it started from, and a refusal keeps the edit" {
+    let a = editing("a")?
+    a.edit_seen("a")
+    assert asked(mut a)?.is_empty()
+    a.edit_seen("broken")
+    // Not sent twice while the first is out.
+    a.edit_seen("broken more")
+    let first = asked(mut a)?
+    assert first.len() == 1 && first[0].params == "{\"companion\":\"$KESTREL\",\"text\":\"broken\",\"base\":\"h0\"}"
+    say(mut a, first[0], no(-32001, "not a valid soul.md: bad"))
+    assert a.editing[0].state == .Refused("not a valid soul.md: bad")
+    a.edit_seen("fixed")
+    let second = asked(mut a)?
+    assert second[0].params.contains("\"text\":\"fixed\",\"base\":\"h0\"")
+    say(mut a, second[0], ok("{\"hash\":\"h1\",\"lint\":$LINT}"))
+    assert a.editing[0].state is .Open && a.editing[0].base == "h1" && a.open[0].lint.value is .Some(_)
+    a.finish_edit()
+    a.edit_seen("fixed")
+    assert a.editing.is_empty() && a.todo == [app.Todo.EditDrop { file: "/copy.md", only: .Some("fixed") }]
+}
+
+test "Done sends the last save before the session ends" {
+    let a = editing("a")?
+    a.finish_edit()
+    a.edit_seen("b")
+    assert !a.editing.is_empty()
+    let out = asked(mut a)?
+    say(mut a, out[0], ok("{\"hash\":\"h1\",\"lint\":$LINT}"))
+    a.edit_seen("b")
+    assert a.editing.is_empty()
+}
+
+test "a refused edit is kept when the session ends, and a stale one ends it" {
+    let a = editing("a")?
+    a.edit_seen("b")
+    say(mut a, asked(mut a)?[0], no(-32001, "bad"))
+    a.finish_edit()
+    a.edit_seen("b")
+    assert a.editing[0].state == .Kept { stale: false } && a.todo == [app.Todo.EditLeave("/copy.md")]
+    let s = editing("a")?
+    s.edit_seen("b")
+    say(mut s, asked(mut s)?[0], no(app.wire.STALE, "changed since"))
+    assert s.editing[0].state == .Kept { stale: true } && s.todo == [app.Todo.EditLeave("/copy.md")]
+    s.edit_seen("c")
+    assert asked(mut s)?.is_empty()
+}
+
+test "a fork opens the new ID and ends an edit of the old one" {
+    let a = editing("a")?
+    a.doctor = [key()]
+    a.ask(app.Asking { what: .Fork })
+    a.confirm()
+    assert asked(mut a)?.is_empty()
+    a.open[0].asking[0].typed = "Kestrel"
+    a.confirm()
+    let fork = asked(mut a)?
+    assert fork[0].method == "soul.fork"
+    say(mut a, fork[0], ok("{\"archived\":\"$KESTREL\",\"id\":\"new\"}"))
+    assert a.open[0].key.companion == "new" && a.tab is .Soul && a.doctor.is_empty() && a.editing.is_empty()
+    assert a.open[0].repair.is_done()
+}
+
+// DOCTOR
+
+test "a rollback asks for its plan, and runs only with the name typed exactly" {
+    let a = kestrel(false)
+    let entry = app.wire.WriteEntry { id: 9, actor: "chat", action: "add", target: "memory", payload: "{}", created_at: 1000 }
+    a.ask(app.Asking { what: .Rollback, entry: .Some(entry.clone()) })
+    assert a.open[0].asking.is_empty() && asked(mut a)?.is_empty()
+    a.toggle_doctor()
+    a.ask(app.Asking { what: .Rollback, entry: .Some(entry) })
+    let plan = asked(mut a)?
+    assert plan.len() == 1 && plan[0].method == "doctor.rollback_plan"
+    a.open[0].asking[0].typed = "Kestrel"
+    a.confirm()
+    assert asked(mut a)?.is_empty()
+    say(mut a, plan[0], ok("{\"plan\":{\"removed\":[3]},\"seen\":12}"))
+    a.open[0].asking[0].typed = "kestrel"
+    a.confirm()
+    assert asked(mut a)?.is_empty()
+    a.open[0].asking[0].typed = "Kestrel"
+    a.confirm()
+    let run = asked(mut a)?
+    assert run.len() == 1 && run[0].params == "{\"companion\":\"$KESTREL\",\"to\":1000,\"seen\":12}"
+}
+
+test "a rebuild waiting on the model does not start once the doctor is off" {
+    for stays in [true, false] {
+        let a = kestrel(false)
+        a.machines[0].model = app.Data.ready(app.wire.ModelState { setting: "m", model: "m", dir: "/m", missing: ["x"] })
+        a.toggle_doctor()
+        a.ask(app.Asking { what: .Reembed })
+        // Whether the model is there is read again for the question, and waited for.
+        let state = asked(mut a)?
+        assert !a.confirmable()
+        say(mut a, state[0], ok("{\"setting\":\"m\",\"model\":\"m\",\"dir\":\"/m\",\"missing\":[\"x\"]}"))
+        a.confirm()
+        let down = asked(mut a)?
+        assert down[0].method == "embedding.download"
+        if !stays { a.toggle_doctor() }
+        say(mut a, down[0], ok("{\"model\":\"m\",\"dir\":\"/m\",\"fetched\":[\"x\"]}"))
+        let after = [x.method.clone() for x in asked(mut a)?]
+        assert after.contains("doctor.reembed") == stays
+    }
+}
+
+// CONNECTIONS
+
+test "a protocol mismatch is said, and nothing else is asked" {
+    let a = app.App {}
+    a.attached(MAC)
+    let hello = asked(mut a)?
+    assert hello.len() == 1 && hello[0].method == "hello"
+    say(mut a, hello[0], ok("{\"protocol\":4,\"clanka\":\"0.18.0\",\"os\":\"macos\",\"arch\":\"arm64\"}"))
+    match a.machines[0].link { .Mismatch(why) => assert why.contains("older than this app"), _ => assert false }
+    assert asked(mut a)?.is_empty() && a.todo == [app.Todo.Disconnect(MAC)]
+}
+
+test "a recall replaced by a newer one is cancelled, and its answer dropped" {
+    let a = kestrel(false)
+    a.open[0].query = "first"
+    a.recall()
+    a.open[0].query = "second"
+    a.recall()
+    let out = asked(mut a)?
+    assert [x.method.clone() for x in out] == ["recall", "$$/cancelRequest", "recall"]
+    say(mut a, out[0], ok("{\"found\":[],\"limit\":1,\"min_relevance\":0.1,\"min_score\":0.1}"))
+    assert a.open[0].found.value is .None && a.open[0].found.loading is .Some(_)
+    say(mut a, out[2], ok("{\"found\":[],\"limit\":2,\"min_relevance\":0.1,\"min_score\":0.1}"))
+    assert (a.open[0].found.value ?? app.wire.Found { found: [], limit: 0, min_relevance: 0.0, min_score: 0.0 }).limit == 2
+}
+
+test "a draft keeps its brief when it fails, and opens the companion when done" {
+    let a = kestrel(false)
+    a.begin_draft(BOX)
+    a.drafting[0].name = " Wren "
+    a.drafting[0].brief = jfa_ui.TextArea.new("A quiet one")
+    a.draft()
+    a.draft()
+    let out = asked(mut a)?
+    assert out.len() == 1 && out[0].params == "{\"name\":\"Wren\",\"brief\":\"A quiet one\",\"rounds\":2}"
+    say(mut a, out[0], no(-32603, "no model"))
+    assert a.drafting[0].error == .Some("no model") && a.drafting[0].brief.text() == "A quiet one"
+    a.draft()
+    let again = asked(mut a)?
+    say(mut a, again[0], ok("{\"soul\":\"/w.md\",\"id\":\"wren\",\"rounds\":2,\"lint\":$LINT}"))
+    assert a.drafting.is_empty() && a.open[0].key == app.Key { machine: BOX, companion: "wren" } && a.tab is .Soul
+}
+
+test "an export refuses a relative directory before sending" {
+    let a = kestrel(false)
+    a.begin_export()
+    assert a.exporting[0].dir == "~/kestrel-export"
+    a.exporting[0].dir = "exports/k"
+    a.export()
+    assert a.exporting[0].error is .Some(_) && asked(mut a)?.is_empty()
+}
+
+test "directory names are lowercase words" {
+    assert app.slug("  Ada  O'Neil!") == "ada-o-neil"
+    assert app.slug("Ñandú") == "ñandú"
+    assert app.slug("!!") == "companion"
+}
+
+// UPDATE
+
+test "the app has the workspace's version and speaks its protocol" {
+    provide { std.sys.Host } {
+        assert std.sys.Fs.read_text("../Cargo.toml")?.contains("\nversion = \"${app.VERSION}\"\n")
+        assert std.sys.Fs.read_text("../crates/protocol/src/lib.rs")?.contains("\npub const PROTOCOL: u32 = ${app.wire.PROTOCOL};\n")
+    }
+}
+
+test "an update is offered only to a bundle and only when newer" {
+    assert app.newer("0.20.0", "0.19.4") && app.newer("0.19.10", "0.19.4") && app.newer("1.0", "0.99.99")
+    assert !app.newer("0.19.4", "0.19.4") && !app.newer("0.9.9", "0.19.4") && !app.newer("0.20.0-rc1", "0.19.4")
+    let a = app.App {}
+    a.check_now()
+    assert a.todo.is_empty()
+    a.bundled = true
+    a.check_now()
+    assert a.todo == [app.Todo.CheckLatest]
+    a.latest(.Ok(app.VERSION))
+    assert a.checked is .Latest && a.update is .None
+    a.check_now()
+    a.latest(app.release("{\"tag_name\":\"v99.0.0\",\"name\":\"x\"}"))
+    assert a.update == .Available("99.0.0")
+    a.start_update()
+    a.upgrade_said("clanka 0.19.4 is now 99.0.0: /x")
+    assert a.update == .Updating { latest: "99.0.0", step: .Refreshing }
+    a.upgraded(false, true, "one\n\nthe gateway refused\n")
+    assert a.update == .Done { latest: "99.0.0", note: .Some("one\nthe gateway refused") }
+}
+
+test "the accent drifts out and back a step at a time" {
+    let last = app.brand.step_at(100)
+    assert last == 0
+    let far: u64 = 0
+    for i in 1..=44u64 {
+        let now = app.brand.step_at(i * 2500 + 100)
+        // Never two steps at once, nor the same one twice, even where it turns.
+        assert now == last + 1 || now + 1 == last
+        if now > far { far = now }
+        if i == 22 { assert now == 0 }
+        last = now
+    }
+    assert far == 11
+}
+
+test "a chore that failed in a run is offered again" {
+    let r = app.scenes.tidy_failed()
+    let apply: app.Chores = .Apply
+    let sleep: app.Chores = .Sleep
+    let strike: app.Chores = .Strike
+    assert apply.in_report(r) == ["Try again to rebuild Wren's vectors", "Try again to write 4 lines of Wren's to the lore"]
+    assert sleep.in_report(r) == ["Try again to sleep on Kestrel's nights"]
+    assert strike.in_report(r).is_empty()
+}

@@ -1,0 +1,319 @@
+namespace app
+
+// Move…: a companion copied to another machine in one action. The steps run in order: the
+// embedding model downloaded there when it is missing, the companion frozen where it is, exported,
+// copied with `scp` from this Mac, imported there, and both export directories deleted once it
+// opened. The companion stays where it was, frozen: unfreezing it undoes the move. A failure
+// before the import opened it unfreezes it again if Move froze it, and names what is left where.
+
+/// The `scp` arguments that copy `dir` on `from` into the home directory on `to`, through this Mac
+/// between two other machines. `~/` stands for this Mac's home, which `app.host` puts in its place.
+pub fn scp_args(from: str, dir: str, to: str) -> Vec<str> {
+    let here = app.machines.THIS_MAC
+    if from == here { return ["-r", dir.clone(), "$to:"] }
+    if to == here { return ["-r", "$from:$dir", "~/"] }
+    ["-3", "-r", "$from:$dir", "$to:"]
+}
+
+/// Whether Cancel can still stop it: until the import copies the database, which the import's own
+/// cancel rule covers.
+pub fn Moving.cancellable(m: Moving) -> bool {
+    if m.over() || m.failed is .Some(_) || m.cancelled { return false }
+    match m.step() { .Some(s) => !(s is .Unfreeze | .Remove), .None => false }
+}
+
+/// The export directories still in place, each with its machine: the one written on `key.machine`,
+/// and its copy on `to` once the copy began. One deleted since is not left.
+pub fn Moving.left(m: Moving) -> Vec<(str, str)> {
+    let copied = false
+    for i in 0..m.steps.len() { if m.steps[i] is .Copy && m.at >= i { copied = true } }
+    let left: Vec<(str, str)> = []
+    if m.from_dir is .Some(dir) { if !m.deleted(m.key.machine) { left.push((m.key.machine.clone(), dir.clone())) } }
+    if m.to_dir is .Some(dir) { if copied && !m.deleted(m.to) { left.push((m.to.clone(), dir.clone())) } }
+    left
+}
+
+priv fn Moving.deleted(m: Moving, machine: str) -> bool {
+    for r in m.removed { if r.machine == machine && r.error is .None { return true } }
+    false
+}
+
+/// Whether Delete what it left… is offered: once the move is over, however it ended, while an
+/// export directory is left.
+pub fn Moving.offers_cleanup(m: Moving) -> bool { m.over() && m.deleting.is_empty() && !m.left().is_empty() }
+
+/// Whether Move can start, from what the app knows of both machines.
+@derive(Eq)
+pub enum MovePlan {
+    /// Something it needs is still being read.
+    Waiting(str)
+    /// It cannot, and nothing is sent.
+    Refused(str)
+    Ready(Vec<MoveStep>)
+}
+
+/// The other connected machines a companion on `from` could move to.
+pub fn App.move_targets(a: App, from: str) -> Vec<str> { [m.name.clone() for m in a.machines if m.name != from && m.connected()] }
+
+/// The steps Move would take, or why it cannot, while Export… has a machine picked.
+pub fn App.move_plan(a: App) -> Option<MovePlan> {
+    if a.exporting.is_empty() { return .None }
+    let to = match a.exporting[0].to { .Some(t) => t.clone(), .None => return .None }
+    let key = a.exporting[0].key.clone()
+    let name = a.exporting[0].name.clone()
+    let i = a.at(to) ?? return .Some(.Refused("$to is not connected."))
+    if !a.machines[i].connected() { return .Some(.Refused("$to is not connected.")) }
+    match a.machines[i].companions.value {
+        .None => return .Some(match a.machines[i].companions.error { .Some(why) => .Refused("What $to has could not be read: $why"), .None => .Waiting("Reading what $to has…") })
+        .Some(all) => for l in all { if l.id == .Some(key.companion.clone()) { return .Some(.Refused("$to already has $name: an import never writes over a companion. Nothing was sent.")) } }
+    }
+    let read = !a.open.is_empty() && a.open[0].key == key && a.open[0].overview.value is .Some(_)
+    if a.ever_opened(key) && !read {
+        return .Some(.Refused("$name does not open on ${key.machine}: settle what its page says first, or export it to a directory and import it by hand."))
+    }
+    let downloads = a.machines[i].rebuild_downloads() ?? return .Some(.Waiting("Reading whether $to has the embedding model…"))
+    let steps: Vec<MoveStep> = []
+    if downloads { steps.push(.Download) }
+    let freeze = read && !a.open[0].frozen()
+    if freeze { steps.push(.Freeze) }
+    steps.push(.Export)
+    steps.push(.Copy)
+    steps.push(.Import)
+    // The freeze is in the database, so the copy arrives frozen.
+    if freeze { steps.push(.Unfreeze) }
+    steps.push(.Remove)
+    .Some(.Ready(steps))
+}
+
+/// The Export dialog's picker: a directory on its own machine, or another machine to move to, whose
+/// list and model are read again.
+pub fn App.export_to(mut a: App, to: Option<str>) {
+    a.close_menu()
+    if a.exporting.is_empty() || a.exporting[0].running is .Some(_) { return }
+    a.exporting[0].to = to.clone()
+    a.exporting[0].error = .None
+    if to is .Some(name) { a.list(name); a.load_model(name) }
+}
+
+/// Move: refused unless the plan is ready; else the dialog becomes Move's.
+pub fn App.start_move(mut a: App) {
+    let steps: Vec<MoveStep> = match a.move_plan() { .Some(.Ready(s)) => s.clone(), _ => return }
+    let to = match a.exporting[0].to { .Some(t) => t.clone(), .None => return }
+    let key = a.exporting[0].key.clone()
+    let frozen_before = !a.open.is_empty() && a.open[0].key == key && a.open[0].frozen()
+    a.moving = [Moving { key, name: a.exporting[0].name.clone(), to, steps, frozen_before }]
+    a.exporting = []
+    a.run_step()
+}
+
+/// Starts the step at `at`, or ends the move when every one ran.
+priv fn App.run_step(mut a: App) {
+    if a.moving.is_empty() { return }
+    let from = a.moving[0].key.machine.clone()
+    let to = a.moving[0].to.clone()
+    let companion = a.moving[0].key.companion.clone()
+    let step = a.moving[0].step() ?? { a.move_finished(); return }
+    let sent: Result<u64, str> = match step {
+        .Download => a.send(to, "embedding.download", app.wire.Empty {}, .Move)
+        .Freeze => a.send(from, "doctor.freeze", app.wire.Of { companion }, .Move)
+        .Export => {
+            let stamp = app.text.utc(a.now).replace("-", "").replace(":", "").replace("T", "")
+            a.send(from, "export", app.wire.ExportTo { companion, dir: "~/${slug(a.moving[0].name)}-move-$stamp" }, .Move)
+        }
+        .Copy => {
+            a.moving[0].copying = true
+            a.todo.push(.Copy(scp_args(from, a.moving[0].from_dir ?? "", to)))
+            return
+        }
+        .Import => a.send(to, "import", app.wire.Directory { dir: (a.moving[0].to_dir ?? "").clone() }, .Move)
+        .Unfreeze => {
+            // A copy with vectors from another model cannot be unfrozen until it is rebuilt there:
+            // the outcome says so instead.
+            let opened = match a.moving[0].imported { .Some(i) => i.check is .Opened, .None => false }
+            if !opened { a.next_step(); return }
+            a.send(to, "doctor.unfreeze", app.wire.Of { companion }, .Move)
+        }
+        // Not kept as a snapshot: the companion it moved stays whole, and a kept copy would push
+        // out an older snapshot.
+        .Remove => if a.moving[0].removed.is_empty() {
+            a.send(to, "export.remove", app.wire.RemoveExport { dir: (a.moving[0].to_dir ?? "").clone(), keep: false }, .Move)
+        } else {
+            a.send(from, "export.remove", app.wire.RemoveExport { dir: (a.moving[0].from_dir ?? "").clone(), keep: false }, .Move)
+        }
+    }
+    match sent { .Ok(id) => a.moving[0].running = .Some(id), .Err(why) => a.step_unsent(why) }
+}
+
+/// A step that could not be sent. Before the import it stops the move. Once the import went
+/// through, it is that step's result, as a refusal would be, and the move goes on to its end:
+/// unfreezing the source beside a copy that opened would let the two drift.
+priv fn App.step_unsent(mut a: App, why: str) {
+    let step = a.moving[0].step()
+    if a.moving[0].imported is .Some(_) {
+        if step is .Some(.Unfreeze) { a.moving[0].thawed = .Some(why.clone()); a.next_step(); return }
+        if step is .Some(.Remove) { a.step_removed(Removed { machine: a.moving[0].step_machine(), error: .Some(why.clone()) }); return }
+    }
+    a.move_failed(why)
+}
+
+/// Records one export's removal, then removes the other or ends the move.
+priv fn App.step_removed(mut a: App, move r: Removed) {
+    a.moving[0].removed.push(move r)
+    if a.moving[0].removed.len() < 2 { a.run_step() } else { a.next_step() }
+}
+
+priv fn App.next_step(mut a: App) {
+    a.moving[0].at += 1
+    a.run_step()
+}
+
+/// Every step ran, or the import did not open it and the exports stay: both machines are read
+/// again, and the companion moved from, frozen now.
+priv fn App.move_finished(mut a: App) {
+    a.moving[0].at = a.moving[0].steps.len()
+    a.moving[0].running = .None
+    let key = a.moving[0].key.clone()
+    a.list(a.moving[0].to.clone())
+    a.list(key.machine)
+    if !a.open.is_empty() && a.open[0].key == key { a.load_companion() }
+}
+
+/// Stops at the step at work: unfreezes what Move froze while nothing was imported, and says what is left.
+priv fn App.move_failed(mut a: App, why: str) {
+    a.moving[0].running = .None
+    a.moving[0].copying = false
+    a.moving[0].failed = .Some(why.clone())
+    if !a.moving[0].froze || a.moving[0].imported is .Some(_) { return }
+    let key = a.moving[0].key.clone()
+    let sent = a.send(key.machine, "doctor.unfreeze", app.wire.Of { companion: key.companion.clone() }, .Move)
+    match sent { .Ok(id) => a.moving[0].unfreezing = .Some(id), .Err(e) => a.moving[0].unfroze = .Some(e.clone()) }
+}
+
+/// Cancel: a request at work is asked to stop and the copy is killed; the move stops once the step answers.
+pub fn App.cancel_move(mut a: App) {
+    if a.moving.is_empty() || !a.moving[0].cancellable() { return }
+    a.moving[0].cancelled = true
+    if a.moving[0].copying { a.todo.push(.StopCopy) }
+    a.cancel(a.moving[0].step_machine(), a.moving[0].running)
+}
+
+/// Closes the dialog once the move is over.
+pub fn App.close_move(mut a: App) { if !a.moving.is_empty() && a.moving[0].over() { a.moving = [] } }
+
+/// Open: the companion on the machine it moved to.
+pub fn App.open_moved(mut a: App) {
+    if a.moving.is_empty() || !a.moving[0].over() { return }
+    let made = match a.moving[0].imported { .Some(i) => i.clone(), .None => return }
+    let machine = a.moving[0].to.clone()
+    a.moving = []
+    a.select_companion(Key { machine, companion: made.id.clone() }, made.name)
+}
+
+/// Delete what it left…: asks first, once the move is over and an export directory is left.
+pub fn App.ask_leftovers(mut a: App, asking: bool) { if !a.moving.is_empty() && a.moving[0].offers_cleanup() { a.moving[0].asking_leftovers = asking } }
+
+/// The yes: `export.remove` on each directory left, without keeping its database, since the
+/// companion it was copied from is whole.
+pub fn App.delete_leftovers(mut a: App) {
+    if a.moving.is_empty() || !a.moving[0].asking_leftovers || !a.moving[0].offers_cleanup() { return }
+    a.moving[0].asking_leftovers = false
+    let left = a.moving[0].left()
+    for l in left {
+        let sent = a.send(l.0, "export.remove", app.wire.RemoveExport { dir: l.1.clone(), keep: false }, .Move)
+        match sent {
+            .Ok(id) => a.moving[0].deleting.push((l.0.clone(), id))
+            .Err(why) => a.moving[0].removed.push(Removed { machine: l.0.clone(), error: .Some(why.clone()) })
+        }
+    }
+}
+
+/// `scp` ended, or could not start.
+pub fn App.copied(mut a: App, went: Result<(), str>) {
+    if a.moving.is_empty() || !a.moving[0].copying { return }
+    a.moving[0].copying = false
+    match went {
+        .Ok(_) => if a.moving[0].cancelled { a.move_failed("Cancelled.") } else { a.next_step() }
+        .Err(why) => a.move_failed(why)
+    }
+}
+
+/// A step that went through is recorded before a Stop is heeded, so the failure unfreezes what it
+/// froze and names what it wrote.
+priv fn App.go_on(mut a: App) { if a.moving[0].cancelled { a.move_failed("Cancelled.") } else { a.next_step() } }
+
+priv fn removal(machine: str, outcome: Result<str, app.wire.RpcError>) -> Removed {
+    let read: Result<app.wire.ExportRemoved, str> = parse(outcome)
+    match read {
+        .Ok(r) => Removed { machine: machine.clone(), left: r.left.clone(), kept: r.kept.clone() }
+        .Err(why) => Removed { machine: machine.clone(), error: .Some(why.clone()) }
+    }
+}
+
+/// How an unfreeze went: an empty word when it did, else why not.
+priv fn thaw(outcome: Result<str, app.wire.RpcError>) -> str {
+    let read: Result<app.wire.Frozen, str> = parse(outcome)
+    match read { .Ok(_) => "", .Err(why) => why.clone() }
+}
+
+/// An answer to a step of Move, to the unfreeze after a failure, or to a deletion of what it left.
+pub fn App.move_answer(mut a: App, machine: str, id: u64, outcome: Result<str, app.wire.RpcError>) {
+    if a.moving.is_empty() { return }
+    let key = a.moving[0].key.clone()
+    if a.moving[0].unfreezing == .Some(id) && machine == key.machine {
+        a.moving[0].unfreezing = .None
+        a.moving[0].unfroze = .Some(thaw(outcome))
+        if !a.open.is_empty() && a.open[0].key == key { a.load_companion() }
+        return
+    }
+    let mine = false
+    for d in a.moving[0].deleting { if d.0 == machine && d.1 == id { mine = true } }
+    if mine {
+        a.moving[0].deleting.retain({ d => d.0 != machine || d.1 != id })
+        a.moving[0].removed.push(removal(machine, outcome))
+        return
+    }
+    if a.moving[0].running != .Some(id) || a.moving[0].step_machine() != machine { return }
+    a.moving[0].running = .None
+    let step = a.moving[0].step() ?? return
+    match step {
+        .Download => {
+            let read: Result<app.wire.ModelFetched, str> = parse(outcome)
+            match read {
+                .Ok(_) => { a.load_model(machine); a.go_on() }
+                .Err(why) => a.move_failed("The embedding model was not downloaded: $why")
+            }
+        }
+        .Freeze => {
+            let why = thaw(outcome)
+            if why.is_empty() { a.moving[0].froze = true; a.go_on() } else { a.move_failed("It was not frozen: $why") }
+        }
+        .Export => {
+            let read: Result<app.wire.Exported, str> = parse(outcome)
+            match read {
+                .Ok(done) => {
+                    let parts = done.dir.split("/")
+                    a.moving[0].to_dir = .Some("~/${parts[parts.len() - 1]}")
+                    a.moving[0].from_dir = .Some(done.dir.clone())
+                    a.go_on()
+                }
+                .Err(why) => a.move_failed("It was not exported: $why")
+            }
+        }
+        .Copy => {}
+        .Import => {
+            let read: Result<app.wire.Imported, str> = parse(outcome)
+            match read {
+                .Ok(done) => {
+                    // One that went through cannot be taken back: it goes on, stopped or not.
+                    a.moving[0].imported = .Some(done.clone())
+                    if done.check is .Unchecked { .. } { a.move_finished() } else { a.next_step() }
+                }
+                .Err(why) => a.move_failed("It was not imported: $why")
+            }
+        }
+        // Whether or not it went, the exports are deleted: the copy is whole, and the outcome says
+        // it is still frozen there.
+        .Unfreeze => { a.moving[0].thawed = .Some(thaw(outcome)); a.next_step() }
+        .Remove => a.step_removed(removal(machine, outcome))
+    }
+}

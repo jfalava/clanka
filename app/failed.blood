@@ -1,0 +1,7 @@
+namespace app
+
+/// Why something did not go through, as a person reads it.
+@derive(Eq)
+pub struct Failed { pub message: str }
+
+pub fn failed(message: str) -> Failed { Failed { message: message.clone() } }

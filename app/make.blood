@@ -1,0 +1,338 @@
+namespace app.view.make
+
+// Making and moving companions: New companion, Export… with Move, and Import… with Delete the
+// export….
+
+const FORM: f32 = app.view.ask.FORM
+const FORM_IN: f32 = app.view.ask.FORM_IN
+
+pub fn draw(a: app.App, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    if !a.creating.is_empty() { new(a, a.creating[0], mut v, t) }
+    if !a.exporting.is_empty() { export(a, a.exporting[0], mut v, t) }
+    if !a.moving.is_empty() { moving(a, a.moving[0], mut v, t) }
+    if !a.importing.is_empty() { import(a, a.importing[0], mut v, t) }
+}
+
+/// What a request at work last said.
+fn progress(a: app.App, machine: str, id: u64) -> Option<app.wire.Progress> {
+    let i = a.at(machine) ?? return .None
+    a.machines[i].client.progress(id)
+}
+
+/// How far a request says it is, from 0 to 1, or none when it does not say.
+pub fn part(p: app.wire.Progress) -> Option<f32> {
+    let done = p.done ?? return .None
+    let total = p.total ?? return .None
+    if total == 0 { return .None }
+    .Some(ui.clamp01(done.to_f32() / total.to_f32()))
+}
+
+/// What a request at work last said, with a bar when it says how far.
+pub fn at_work(a: app.App, machine: str, id: u64, otherwise: str, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let p = progress(a, machine, id)
+    jfa_ui.callout(mut v, "working", .Neutral, t) { mut v =>
+        let words = match p { .Some(p) => p.message.clone(), .None => otherwise.clone() }
+        let far: Option<f32> = match p { .Some(p) => part(p), .None => .None }
+        if far is .Some(f) { jfa_ui.progress(mut v, "bar", words, f, t) } else { app.view.parts.working(mut v, "words", words, t) }
+    }
+}
+
+priv fn failed(mut v: ui.View<app.view.Msg>, words: str, t: jfa_ui.Theme) { app.view.parts.said(mut v, "error", .Danger, words, FORM_IN, t) }
+
+/// A directory to type, with Choose… when it is on this Mac.
+priv fn place(a: app.App, machine: str, label: str, value: str, running: bool, what: app.view.Field, choose: app.view.Act, enter: Option<app.view.Act>, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    v.row("place", ui.Box { gap: 8.0, align: .End }) { mut v =>
+        v.col("field", ui.Box {}) { mut v => app.view.ask.field(mut v, "dir", label, "~/kestrel-export", value, running, what, enter, t) }
+        if machine == app.machines.THIS_MAC { jfa_ui.button(mut v, "choose", "Choose…", jfa_ui.ButtonStyle { kind: .Outline, disabled: running }, t, .Do(choose)) }
+    }
+}
+
+// NEW COMPANION
+
+priv fn new(a: app.App, c: app.Creating, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let running = c.running is .Some(_)
+    jfa_ui.dialog(mut v, "new", jfa_ui.DialogSpec {
+        title: "New companion on ${c.machine}"
+        description: "A soul.md for you to edit. The embedding model is downloaded first when it is not on the machine, and nothing is made until it is."
+        width: FORM
+    }, t, .Do(.CloseCreate)) { mut v =>
+        app.view.ask.field(mut v, "name", "Name", "Mara", c.name, running, .NewName, .None, t)
+        v.col("persona", ui.Box { gap: 6.0 }) { mut v =>
+            jfa_ui.text(mut v, "label", "Persona", .Strong, t)
+            v.row("which", ui.Box { gap: 6.0 }) { mut v =>
+                jfa_ui.button(mut v, "template", "The template", jfa_ui.ButtonStyle { kind: if c.own { .Outline } else { .Contrast }, disabled: running }, t, .Own(false))
+                jfa_ui.button(mut v, "own", "My own", jfa_ui.ButtonStyle { kind: if c.own { .Contrast } else { .Outline }, disabled: running }, t, .Own(true))
+            }
+            if c.own {
+                jfa_ui.text_area(mut v, "body", jfa_ui.InputSpec { label: "Persona", disabled: running, placeholder: "# Mara\n\nWho she is, how she talks, what she values…" }, c.body, FORM_IN, 158.0, t, { move e => .Area { of: .Persona, event: move e } })
+                v.row("file", ui.Box {}) { mut v => jfa_ui.button(mut v, "read", "Read from a file…", jfa_ui.ButtonStyle { kind: .Ghost, size: .Small, disabled: running }, t, .Do(.ChoosePersona)) }
+                jfa_ui.prose(mut v, "how", "From the `# Name` heading on, as a soul.md's persona is written. A file is read on this Mac and sent as text.", .Meta, FORM_IN, t.muted, t)
+            } else { jfa_ui.text(mut v, "how", "A plain persona to fill in on its Soul tab, as every new companion starts.", .Meta, t) }
+        }
+        if c.running is .Some(id) { at_work(a, c.machine, id, "Making it…", mut v, t) }
+        if c.error is .Some(why) { failed(mut v, "No companion was made: $why", t) }
+        jfa_ui.dialog_buttons(mut v, "buttons") { mut v =>
+            jfa_ui.button(mut v, "cancel", if running { "Stop" } else { "Cancel" }, jfa_ui.ButtonStyle { kind: .Ghost }, t, .Do(.CancelCreate))
+            jfa_ui.button(mut v, "create", "Create", jfa_ui.ButtonStyle { kind: .Contrast, disabled: !c.ready() }, t, .Do(.Create))
+        }
+    }
+}
+
+// EXPORT
+
+priv fn export(a: app.App, e: app.Exporting, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let from = e.key.machine
+    let spec = match e.to {
+        .Some(to) => jfa_ui.DialogSpec { title: "Move ${e.name}", description: "Copies it to $to in one go, and leaves it on $from, frozen.", width: FORM }
+        .None => jfa_ui.DialogSpec { title: "Export ${e.name}", description: "Its soul.md and a copy of its memory, in a new directory, to import on another machine. The lore is not in it.", width: FORM }
+    }
+    jfa_ui.dialog(mut v, "export", spec, t, .Do(.CloseExport)) { mut v =>
+        let targets = a.move_targets(from)
+        if !targets.is_empty() {
+            let labels: Vec<str> = ["A directory on $from"]
+            let chosen: u64 = 0
+            for i in 0..targets.len() {
+                labels.push("Move to ${targets[i]}")
+                if e.to == .Some(targets[i].clone()) { chosen = i + 1 }
+            }
+            v.row("to", ui.Box { w: .Fixed(320.0) }) { mut v =>
+                jfa_ui.select(mut v, "to", "Export to", labels, .Some(chosen), a.popup_of(.ExportTo), e.running is .Some(_), t, { move e => .Popup { menu: .ExportTo, event: move e } })
+            }
+        }
+        if e.to is .Some(to) { move_ask(a, e, to, mut v, t) } else { export_ask(a, e, mut v, t) }
+    }
+}
+
+priv fn export_ask(a: app.App, e: app.Exporting, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let running = e.running is .Some(_)
+    let ready = !running && !e.dir.trim().is_empty()
+    let from = e.key.machine
+    place(a, from, "Directory", e.dir, running, .ExportDir, .ChooseExport, if ready { .Some(.Export) } else { .None }, mut v, t)
+    jfa_ui.text(mut v, "where", "A new directory on $from: a whole path, starting with / or with ~/.${if from == app.machines.THIS_MAC { " Choose… puts it in a folder you pick." } else { "" }}", .Meta, t)
+    app.view.parts.said(mut v, "warning", .Warning, "The database in it is not encrypted. Anyone who can read the directory can read every memory: keep it where only you can, and delete it once it is imported.", FORM_IN, t)
+    if e.running is .Some(id) { at_work(a, from, id, "Writing the export…", mut v, t) }
+    if e.error is .Some(why) { failed(mut v, "Nothing was exported: $why", t) }
+    jfa_ui.dialog_buttons(mut v, "buttons") { mut v =>
+        jfa_ui.button(mut v, "cancel", "Cancel", jfa_ui.ButtonStyle { kind: .Ghost, disabled: running }, t, .Do(.CloseExport))
+        jfa_ui.button(mut v, "export", "Export", jfa_ui.ButtonStyle { kind: .Contrast, disabled: !ready }, t, .Do(.Export))
+    }
+}
+
+// MOVE
+
+/// What a step of Move does, in the words of its question and its progress.
+priv fn step_says(name: str, from: str, to: str, step: app.MoveStep) -> str {
+    let mac = app.machines.THIS_MAC
+    match step {
+        .Download => "Download the embedding model on $to."
+        .Freeze => "Freeze $name on $from, so nothing it learns there after the export is lost."
+        .Export => "Export it to a new directory in your home on $from."
+        .Copy => if from == mac || to == mac { "Copy that directory to $to with `scp`." } else { "Copy that directory to $to with `scp`, through this Mac." }
+        .Import => "Import it on $to, and open it there to check it."
+        .Unfreeze => "Unfreeze it on $to: the copy arrives frozen, as it was exported."
+        .Remove => "Delete both export directories. If it did not open, they stay, and are named here."
+    }
+}
+
+@derive(Copy, Eq)
+enum Mark { None, Work, Done, Failed }
+
+/// A numbered step, and how far it got when it runs.
+priv fn step_row(n: u64, mark: Mark, says: str, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    v.row("s$n", ui.Box { gap: 8.0 }) { mut v =>
+        v.row("mark", ui.Box { w: .Fixed(14.0), h: .Fixed(20.0), align: .Center }) { mut v =>
+            match mark {
+                .None => {}
+                .Work => jfa_ui.spinner(mut v, "work", 14.0, t.muted)
+                .Done => v.system_symbol("done", "checkmark", 14.0, 12.0, 2, .Color(t.success))
+                .Failed => v.system_symbol("failed", "xmark", 14.0, 12.0, 2, .Color(t.danger))
+            }
+        }
+        v.col("says", ui.Box {}) { mut v => jfa_ui.prose(mut v, "says", "$n. $says", .Body, FORM_IN - 22.0, t.text, t) }
+    }
+}
+
+priv fn move_ask(a: app.App, e: app.Exporting, to: str, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let from = e.key.machine
+    let name = e.name
+    let ready = false
+    match a.move_plan() {
+        .Some(.Ready(steps)) => {
+            ready = true
+            v.col("steps", ui.Box { gap: 6.0 }) { mut v => for i in 0..steps.len() { step_row(i + 1, .None, step_says(name, from, to, steps[i]), mut v, t) } }
+            if !steps.contains(.Freeze) {
+                jfa_ui.text(mut v, "frozen", if a.ever_opened(e.key) { "$name is frozen on $from already, and stays so. The copy arrives frozen on $to too: unfreeze it there from its Doctor tab." } else { "$name has never been opened, so it has no memory to freeze: the one on $from starts its own if it is ever opened there." }, .Meta, t)
+            }
+            app.view.parts.said(mut v, "note", .Neutral, "$name stays on $from, frozen, as the copy to go back to: unfreezing it there undoes the move. If a step fails before the import opens it, Move unfreezes it again and says what it left where. Until the import, Cancel stops it.", FORM_IN, t)
+        }
+        .Some(.Waiting(what)) => app.view.parts.working(mut v, "waiting", what, t)
+        .Some(.Refused(why)) => failed(mut v, why, t)
+        .None => {}
+    }
+    jfa_ui.dialog_buttons(mut v, "buttons") { mut v =>
+        jfa_ui.button(mut v, "cancel", "Cancel", jfa_ui.ButtonStyle { kind: .Ghost }, t, .Do(.CloseExport))
+        jfa_ui.button(mut v, "move", "Move", jfa_ui.ButtonStyle { kind: .Contrast, disabled: !ready }, t, .Do(.StartMove))
+    }
+}
+
+/// Move at work, and once it is over, how it went.
+priv fn moving(a: app.App, m: app.Moving, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let from = m.key.machine
+    let over = m.over()
+    jfa_ui.dialog(mut v, "moving", jfa_ui.DialogSpec { title: "Move ${m.name} to ${m.to}", description: "From $from, one step after another.", width: FORM }, t, .Do(.CloseMove)) { mut v =>
+        v.col("steps", ui.Box { gap: 6.0 }) { mut v =>
+            for i in 0..m.steps.len() {
+                let mark: Mark = if m.failed is .Some(_) && i == m.at { .Failed } else if i < m.at { .Done } else if i == m.at && !over { .Work } else { .None }
+                step_row(i + 1, mark, step_says(m.name, from, m.to, m.steps[i]), mut v, t)
+            }
+        }
+        if over {
+            outcome(m, mut v, t)
+            if m.asking_leftovers { leftovers(m, mut v, t) } else if !m.deleting.is_empty() { app.view.parts.working(mut v, "deleting", "Deleting what it left…", t) }
+        } else if m.failed is .None { bar(a, m, mut v, t) }
+        else if m.unfreezing is .Some(_) { app.view.parts.working(mut v, "unfreezing", "Unfreezing ${m.name} on $from…", t) }
+        jfa_ui.dialog_buttons(mut v, "buttons") { mut v =>
+            if !over { jfa_ui.button(mut v, "stop", if m.cancelled { "Stopping…" } else { "Stop" }, jfa_ui.ButtonStyle { kind: .Ghost, disabled: !m.cancellable() }, t, .Do(.CancelMove)); return }
+            if m.offers_cleanup() && !m.asking_leftovers { jfa_ui.button(mut v, "ask", "Delete what it left…", jfa_ui.ButtonStyle { kind: .Outline }, t, .Do(.AskLeftovers)) }
+            jfa_ui.button(mut v, "close", "Close", jfa_ui.ButtonStyle { kind: .Ghost, disabled: !m.deleting.is_empty() }, t, .Do(.CloseMove))
+            if m.failed is .None && m.imported is .Some(_) { jfa_ui.button(mut v, "open", "Open ${m.name} on ${m.to}", jfa_ui.ButtonStyle { kind: .Contrast }, t, .Do(.OpenMoved)) }
+        }
+    }
+}
+
+/// The steps done, and the step at work as far as it says.
+priv fn bar(a: app.App, m: app.Moving, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let p: Option<app.wire.Progress> = match m.running { .Some(id) => progress(a, m.step_machine(), id), .None => .None }
+    let inner: f32 = match p { .Some(p) => part(p) ?? 0.0, .None => 0.0 }
+    let line = match p {
+        .Some(p) => p.message.clone()
+        .None => match m.step() {
+            .Some(.Copy) => "Copying: `scp ${std.text.join(app.scp_args(m.key.machine, m.from_dir ?? "", m.to), " ")}`"
+            .Some(s) => step_says(m.name, m.key.machine, m.to, s)
+            .None => ""
+        }
+    }
+    // The bar's own line sets no code.
+    let code = line.contains("`")
+    jfa_ui.progress(mut v, "bar", if code { "" } else { line.clone() }, (m.at.to_f32() + inner) / std.num.max<u64>(m.steps.len(), 1).to_f32(), t)
+    if code { jfa_ui.prose(mut v, "line", line, .Meta, FORM_IN, t.muted, t) }
+}
+
+/// "~/x on This Mac and ~/x on oci-box": the export directories left in place.
+priv fn left_where(m: app.Moving) -> str { std.text.join(["${l.1} on ${l.0}" for l in m.left()], " and ") }
+
+/// Delete what it left…'s question: each directory and its machine.
+priv fn leftovers(m: app.Moving, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    jfa_ui.callout(mut v, "leftovers", .Warning, t) { mut v =>
+        jfa_ui.text_in(mut v, "words", "Delete ${left_where(m)}? In each, the soul.md and companion.db go, then the directory if nothing else is in it. The databases are not kept as snapshots: ${m.name} on ${m.key.machine} is whole without them.", .Body, t.warning, t)
+        jfa_ui.dialog_buttons(mut v, "yes") { mut v =>
+            jfa_ui.button(mut v, "keep", "Keep them", jfa_ui.ButtonStyle { kind: .Ghost, size: .Small }, t, .Do(.KeepLeftovers))
+            jfa_ui.button(mut v, "delete", "Delete", jfa_ui.ButtonStyle { kind: .Danger, size: .Small }, t, .Do(.DeleteLeftovers))
+        }
+    }
+}
+
+/// How the move ended: moved, imported unchecked, or stopped and what it left.
+priv fn outcome(m: app.Moving, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let from = m.key.machine
+    let to = m.to
+    let name = m.name
+    let notes: Vec<str> = []
+    let tone: jfa_ui.Tone = .Danger
+    let says = ""
+    if m.failed is .Some(why) {
+        says = "Stopped: $why"
+        if m.imported is .None { notes.push("Nothing was imported on $to.") }
+        match m.unfroze {
+            .Some("") => notes.push("$name is unfrozen on $from again.")
+            .Some(why) => notes.push("$name is still frozen on $from: the unfreeze failed ($why). Unfreeze it from its Doctor tab.")
+            .None => if !m.froze { notes.push("$name on $from is as it was.") }
+        }
+    } else if m.imported is .Some(done) {
+        match done.check {
+            .Opened => { tone = .Success; says = "Moved $name to $to and opened it there." }
+            .Reembed { stored } => { tone = .Warning; says = "Moved $name to $to. Its vectors were made by $stored, another embedding model than $to's: its page there offers to rebuild them with Doctor on." }
+            .Unchecked { why } => { tone = .Warning; says = "Imported $name on $to, but it was not opened to check it: $why. The exports stay until it opens there." }
+        }
+        notes.push("$name stays on $from, frozen: unfreezing it there undoes the move.")
+        if m.thawed is .Some(why) { if !why.is_empty() { notes.push("The copy is still frozen on $to: the unfreeze failed ($why). Unfreeze it from its Doctor tab there.") } }
+        else if m.froze && done.check is .Reembed { .. } { notes.push("The copy arrived frozen: unfreeze it on $to from its Doctor tab once its vectors are rebuilt.") }
+        else if m.froze && done.check is .Unchecked { .. } { notes.push("The copy arrived frozen: once it opens on $to, unfreeze it there from its Doctor tab.") }
+        else if m.frozen_before { notes.push("It was frozen on $from before the move, so the copy arrived frozen on $to and stays so until you unfreeze it there.") }
+    } else { return }
+    for r in m.removed {
+        if r.error is .Some(why) { notes.push("The export on ${r.machine} was not deleted: $why") }
+        else if r.left.is_empty() { notes.push("Deleted the export on ${r.machine}.") }
+        else { notes.push("Deleted the export's files on ${r.machine}; ${std.text.join(r.left, ", ")} stayed, so its directory did too.") }
+    }
+    if !m.left().is_empty() { notes.push("Left in place: ${left_where(m)}. Whoever can read one can read every memory: delete it once you no longer need it.") }
+    if m.failed is .None { if m.imported is .Some(done) { if !done.missing_lore.is_empty() { notes.push("${std.text.join(done.missing_lore, " ")} Copy the missing entries into ${done.lore_dir} on $to.") } } }
+    jfa_ui.callout(mut v, "outcome", tone, t) { mut v =>
+        jfa_ui.text(mut v, "says", says, .Body, t)
+        for i in 0..notes.len() { jfa_ui.text(mut v, "n$i", notes[i], .Meta, t) }
+    }
+}
+
+// IMPORT
+
+priv fn import(a: app.App, i: app.Importing, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    jfa_ui.dialog(mut v, "import", jfa_ui.DialogSpec {
+        title: "Import on ${i.machine}"
+        description: "A companion from an export directory on the machine, set up beside the others. It never writes over one that is here."
+        width: FORM
+    }, t, .Do(.CloseImport)) { mut v =>
+        if i.imported is .Some(done) { imported(a, i, done, mut v, t); return }
+        let running = i.running is .Some(_)
+        let ready = !running && !i.dir.trim().is_empty()
+        place(a, i.machine, "Export directory", i.dir, running, .ImportDir, .ChooseImport, if ready { .Some(.Import) } else { .None }, mut v, t)
+        jfa_ui.text(mut v, "where", "On ${i.machine}: a whole path, starting with / or with ~/. Copy the export there first.", .Meta, t)
+        if i.running is .Some(id) { at_work(a, i.machine, id, "Importing…", mut v, t) }
+        if i.error is .Some(why) { failed(mut v, "Nothing was imported: $why", t) }
+        jfa_ui.dialog_buttons(mut v, "buttons") { mut v =>
+            jfa_ui.button(mut v, "cancel", if running { "Stop" } else { "Cancel" }, jfa_ui.ButtonStyle { kind: .Ghost }, t, .Do(.CancelImport))
+            jfa_ui.button(mut v, "import", "Import", jfa_ui.ButtonStyle { kind: .Contrast, disabled: !ready }, t, .Do(.Import))
+        }
+    }
+}
+
+/// How the import went, and Delete the export… once it opened.
+priv fn imported(a: app.App, i: app.Importing, done: app.wire.Imported, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let name = done.name
+    let (tone, says): (jfa_ui.Tone, str) = match done.check {
+        .Opened => (.Success, "Imported $name and opened it: the copy is whole.")
+        .Unchecked { why } => (.Warning, "Imported $name, but it was not opened to check it: $why. It is checked the first time it opens.")
+        .Reembed { stored } => (.Warning, "Imported $name. Its vectors were made by $stored, another embedding model than this machine's: its page offers to rebuild them before it opens.")
+    }
+    jfa_ui.callout(mut v, "imported", tone, t) { mut v =>
+        jfa_ui.text(mut v, "says", says, .Body, t)
+        jfa_ui.text(mut v, "soul", "Its soul.md is ${done.soul}.", .Meta, t)
+    }
+    if !done.missing_lore.is_empty() {
+        jfa_ui.callout(mut v, "lore", .Neutral, t) { mut v =>
+            for n in 0..done.missing_lore.len() { jfa_ui.text(mut v, "l$n", done.missing_lore[n], .Body, t) }
+            jfa_ui.text(mut v, "copy", "Copy the missing entries into ${done.lore_dir}.", .Meta, t)
+        }
+    }
+    match i.removal {
+        .None => {}
+        .Asking => jfa_ui.callout(mut v, "ask", .Warning, t) { mut v =>
+            jfa_ui.text(mut v, "words", "Delete ${i.from}? Its soul.md and companion.db go, then the directory if nothing else is in it. The imported companion stays, and the export's database is kept as one of its snapshots on ${i.machine}, to go back to from its Doctor tab, unless config.toml's [snapshots] keep is 0.", .Body, t)
+            jfa_ui.dialog_buttons(mut v, "yes") { mut v =>
+                jfa_ui.button(mut v, "keep", "Keep it", jfa_ui.ButtonStyle { kind: .Ghost, size: .Small }, t, .Do(.KeepExport))
+                jfa_ui.button(mut v, "delete", "Delete", jfa_ui.ButtonStyle { kind: .Danger, size: .Small }, t, .Do(.RemoveExport))
+            }
+        }
+        .Running(id) => at_work(a, i.machine, id, "Deleting…", mut v, t)
+        .Done(r) => jfa_ui.callout(mut v, "removed", .Neutral, t) { mut v =>
+            jfa_ui.text(mut v, "says", if r.left.is_empty() { "Deleted the export at ${i.from}." } else { "Deleted its files. ${std.text.join(r.left, ", ")} ${if r.left.len() == 1 { "is" } else { "are" }} still in ${i.from}, so the directory stays." }, .Body, t)
+            jfa_ui.text(mut v, "kept", match r.kept { .Some(s) => "Its database is kept as $name's snapshot of ${app.text.utc(s.taken_at)} UTC, on its Doctor tab.", .None => "Its database was not kept: nothing here can bring it back." }, .Meta, t)
+        }
+        .Failed(why) => failed(mut v, "The export was not deleted: $why", t)
+    }
+    let busy = i.removal is .Running(_)
+    jfa_ui.dialog_buttons(mut v, "buttons") { mut v =>
+        if i.removal is .None && done.check is .Opened { jfa_ui.button(mut v, "remove", "Delete the export…", jfa_ui.ButtonStyle { kind: .Outline }, t, .Do(.AskRemove)) }
+        jfa_ui.button(mut v, "close", "Close", jfa_ui.ButtonStyle { kind: .Ghost, disabled: busy }, t, .Do(.CloseImport))
+        jfa_ui.button(mut v, "open", "Open $name", jfa_ui.ButtonStyle { kind: .Contrast, disabled: busy }, t, .Do(.OpenImported))
+    }
+}

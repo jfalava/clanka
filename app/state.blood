@@ -1,0 +1,662 @@
+namespace app
+
+// What the app holds: the machines and their connections, the companion being looked at and what
+// has been read of it, and the repair at work. Nothing here starts a process or touches a file:
+// what the app wants done waits in `App.todo` for `app.host`, so a scene and a test do neither.
+//
+// A page or dialog that may not be there is a list of none or one: Blood changes what is in a
+// list where it is, and not what is in an Option.
+
+/// The most memories one `doctor.reinterpret` takes (the core's own limit).
+pub const REREAD_BATCH: u64 = 20
+/// The most rewrites the Draft dialog offers; `clanka soul draft` defaults to 2.
+pub const MAX_ROUNDS: u64 = 5
+
+/// A companion on a machine: the doctor switch and every answer are keyed by both.
+@derive(Eq)
+pub struct Key { pub machine: str, pub companion: str }
+
+/// What an edit is of: a companion's soul.md, or a lore entry by its ID.
+@derive(Eq)
+pub enum Target { Soul(str), Lore(str) }
+
+/// The Tidy page's three buttons.
+@derive(Copy, Eq)
+pub enum Chores { Apply, Sleep, Strike }
+
+@derive(Eq)
+pub enum LoreChange { Strike, New(str), Redigest }
+
+@derive(Eq)
+pub enum RepairKind {
+    Freeze, Unfreeze, EndSession, Delete(Vec<i64>), Reread(u64), Rollback(i64)
+    /// The persona choices: `soul.continue`, `soul.update`, `soul.fork`.
+    Continue, Update, Fork
+    /// The Lore tab's: a note forgotten, and a strike of what the companion added.
+    Forget, StrikeBy
+    /// The embedding model fetched, then the vectors rebuilt when `rebuild`.
+    Download(bool), Reembed
+    Snapshot, Restore, RemoveSnapshot
+}
+
+/// The words for one that did not go through.
+pub fn RepairKind.failed(k: RepairKind) -> str {
+    match k {
+        .Update => "The update did not go through"
+        .Continue | .Fork => "The choice did not go through"
+        .Forget | .StrikeBy => "That did not go through"
+        .Download(_) => "The download did not go through"
+        .Reembed => "The rebuild did not go through"
+        .Snapshot => "The snapshot was not taken"
+        .Restore => "The restore did not go through"
+        .RemoveSnapshot => "The snapshot was not deleted"
+        _ => "The repair did not go through"
+    }
+}
+
+/// What a request's answer is for. One about a companion carries its ID.
+@derive(Eq)
+pub enum Purpose {
+    Hello, List, Overview(str), Memories(str), Facts(str), Detail(str, i64), Recall(str), Log(str)
+    DeletePlan(str), RollbackPlan(str), Snapshots(str), RestorePlan(str), StrikePlan(str)
+    Repair(str, RepairKind)
+    Lint(str), Persona(str), Notes(str), Guide
+    EditRead(Target), EditWrite(Target)
+    LoreList, LoreLint, LoreEntry(str), LoreChange(LoreChange)
+    Draft, Init, Export, Import, ExportRemove, Move
+    ModelState, TidyReport, TidyRun(Chores), Download, HomeChores
+    Tics, Eval, GatewayRestart
+}
+
+/// Where a machine's connection stands.
+@derive(Eq)
+pub enum Link { Idle, Connecting, Connected(app.wire.Greeting), Failed(str), Mismatch(str) }
+
+/// Something read from a machine: what came last, whether a request for it is out (its number),
+/// and why the last one failed. What came last stays shown while it is read again.
+pub struct Data<T> { pub value: Option<T>, pub loading: Option<u64>, pub error: Option<str> }
+
+pub fn Data.empty<T>() -> Data<T> { Data<T> { value: .None, loading: .None, error: .None } }
+pub fn Data.ready<T>(move value: T) -> Data<T> { Data<T> { value: .Some(move value), loading: .None, error: .None } }
+
+/// A request for it went out, or could not.
+pub fn Data.asked<T>(mut d: Data<T>, sent: Result<u64, str>) {
+    match sent {
+        .Ok(id) => { d.loading = .Some(id); d.error = .None }
+        .Err(why) => { d.loading = .None; d.error = .Some(why.clone()) }
+    }
+}
+
+/// Takes an answer in when it is the one it waits for.
+pub fn Data.take<T: std.Json>(mut d: Data<T>, id: u64, outcome: Result<str, app.wire.RpcError>) {
+    if d.loading != .Some(id) { return }
+    d.loading = .None
+    let read: Result<T, str> = parse(outcome)
+    match move read {
+        .Ok(value) => { d.value = .Some(move value); d.error = .None }
+        .Err(why) => d.error = .Some(why)
+    }
+}
+
+/// An answer's value, or why there is none in words.
+pub fn parse<T: std.Json>(outcome: Result<str, app.wire.RpcError>) -> Result<T, str> {
+    match outcome {
+        .Ok(json) => {
+            let read = try std.json.decode<T>(json)
+            match move read {
+                .Ok(value) => .Ok(move value)
+                .Err(bad) => .Err("clanka rpc answered something this app does not read: ${bad.format()}")
+            }
+        }
+        .Err(e) => .Err(if e.code == app.wire.CANCELLED { "Cancelled before anything changed." } else { e.message.clone() })
+    }
+}
+
+pub struct Machine {
+    /// "This Mac", or the SSH target.
+    pub name: str
+    pub remote: bool
+    pub link: Link = .Idle
+    pub client: app.rpc.Client<Purpose> = app.rpc.Client.new<Purpose>()
+    pub companions: Data<Vec<app.wire.Listed>> = Data.empty<Vec<app.wire.Listed>>()
+    /// The embedding model its config.toml names, and the files of it not there.
+    pub model: Data<app.wire.ModelState> = Data.empty<app.wire.ModelState>()
+    /// What Home lists, while Settings' Look for chores at launch is on.
+    pub chores: Data<app.wire.TidyReport> = Data.empty<app.wire.TidyReport>()
+}
+
+pub fn Machine.connected(m: Machine) -> bool { m.link is .Connected(_) }
+
+/// Whether the clanka plugin for Hermes is installed there, so a gateway may have its companions open.
+pub fn Machine.hermes(m: Machine) -> bool { match m.link { .Connected(g) => g.hermes, _ => false } }
+
+pub fn Machine.model_missing(m: Machine) -> bool { match m.model.value { .Some(s) => !s.missing.is_empty(), .None => false } }
+
+/// Whether a rebuild must download the model first; none while that is being read. A read that
+/// failed says no, and the rebuild is tried as it is.
+pub fn Machine.rebuild_downloads(m: Machine) -> Option<bool> {
+    if m.model.loading is .Some(_) { return .None }
+    .Some(m.model.error is .None && m.model_missing())
+}
+
+@derive(Copy, Eq)
+pub enum Tab { Overview, Memories, Recall, Log, Soul, Lore, Doctor }
+pub const TABS: [Tab; 7] = [.Overview, .Memories, .Recall, .Log, .Soul, .Lore, .Doctor]
+pub fn Tab.label(t: Tab) -> str {
+    match t { .Overview => "Overview", .Memories => "Memories", .Recall => "Recall", .Log => "Log", .Soul => "Soul", .Lore => "Lore", .Doctor => "Doctor" }
+}
+
+@derive(Copy, Eq)
+pub enum ToolboxTab { Tics, Recall }
+
+@derive(Copy, Eq)
+pub enum SettingsTab { General, Machines, About, Licenses }
+pub const SETTINGS_TABS: [SettingsTab; 4] = [.General, .Machines, .About, .Licenses]
+pub fn SettingsTab.label(t: SettingsTab) -> str { match t { .General => "General", .Machines => "Machines", .About => "About", .Licenses => "Licenses" } }
+
+/// How far back the Log and a strike go.
+@derive(Copy, Eq)
+pub enum Period { Day, Week, Month, Everything }
+pub const PERIODS: [Period; 4] = [.Day, .Week, .Month, .Everything]
+pub fn Period.label(p: Period) -> str { match p { .Day => "Last 24 hours", .Week => "Last 7 days", .Month => "Last 30 days", .Everything => "Everything" } }
+pub fn Period.since(p: Period, now: i64) -> Option<i64> {
+    let days: i64 = match p { .Day => 1, .Week => 7, .Month => 30, .Everything => return .None }
+    .Some(now - days * 86_400_000)
+}
+
+/// Which memories the Memories tab shows; an empty word shows every one.
+@derive(Eq)
+pub struct Filters { pub kind: str = "", pub level: str = "", pub status: str = "active", pub unsaid: bool = false }
+
+@derive(Copy, Eq)
+pub enum Question { EndSession, Delete, Reread, Rollback, Continue, Update, Fork, Forget, StrikeBy, Reembed, Restore, RemoveSnapshot }
+
+/// A question asked before a repair, with what that repair takes and what it would do.
+pub struct Asking {
+    pub what: Question
+    pub ids: Vec<i64> = []
+    pub entry: Option<app.wire.WriteEntry> = .None
+    pub snapshot: Option<app.wire.Snapshot> = .None
+    pub note: Option<app.wire.LoreNote> = .None
+    pub since: i64 = 0
+    pub period: Period = .Everything
+    /// The companion's name, typed out before what can't be taken back.
+    pub typed: str = ""
+    pub deletion: Data<app.wire.Deletion> = Data.empty<app.wire.Deletion>()
+    pub rollback: Data<app.wire.RollbackPlan> = Data.empty<app.wire.RollbackPlan>()
+    pub restore: Data<app.wire.RestorePlan> = Data.empty<app.wire.RestorePlan>()
+    pub strike: Data<app.wire.StruckBy> = Data.empty<app.wire.StruckBy>()
+}
+
+/// The request its plan waits for.
+pub fn Asking.pending(q: Asking) -> Option<u64> {
+    match q.what { .Delete => q.deletion.loading, .Rollback => q.rollback.loading, .Restore => q.restore.loading, .StrikeBy => q.strike.loading, _ => .None }
+}
+
+/// The repair at work, or how the last one went.
+@derive(Eq)
+pub enum Repair {
+    Idle
+    Running { label: str, id: u64, cancellable: bool, progress: Option<app.wire.Progress> }
+    /// `gateway` offers Restart Hermes' gateway….
+    Done { summary: str, notes: Vec<str>, gateway: bool }
+    Failed { title: str, why: str }
+}
+
+pub fn Repair.done(summary: str, notes: Vec<str>) -> Repair { .Done { summary: summary.clone(), notes: notes.clone(), gateway: false } }
+/// One just sent, or why it could not be.
+pub fn Repair.sent(sent: Result<u64, str>, label: str, cancellable: bool, failed: str) -> Repair {
+    match sent {
+        .Ok(id) => .Running { label: label.clone(), id, cancellable, progress: .None }
+        .Err(why) => .Failed { title: failed.clone(), why: why.clone() }
+    }
+}
+pub fn Repair.running(r: Repair) -> Option<u64> { match r { .Running { id, .. } => .Some(id), _ => .None } }
+pub fn Repair.busy(r: Repair) -> bool { r is .Running { .. } }
+pub fn Repair.is_done(r: Repair) -> bool { r is .Done { .. } }
+pub fn Repair.with_progress(r: Repair, progress: Option<app.wire.Progress>) -> Repair {
+    match r { .Running { label, id, cancellable, .. } => .Running { label: label.clone(), id, cancellable, progress: progress.clone() }, _ => r.clone() }
+}
+
+/// The companion being looked at and what has been read of it.
+pub struct Open {
+    pub key: Key
+    pub name: str
+    pub overview: Data<app.wire.Overview> = Data.empty<app.wire.Overview>()
+    pub memories: Data<Vec<app.wire.Memory>> = Data.empty<Vec<app.wire.Memory>>()
+    pub issues: Data<Vec<app.wire.FactIssue>> = Data.empty<Vec<app.wire.FactIssue>>()
+    pub log: Data<Vec<app.wire.WriteEntry>> = Data.empty<Vec<app.wire.WriteEntry>>()
+    pub period: Period = .Week
+    pub log_table: jfa_ui.TableState = jfa_ui.TableState.new()
+    pub log_at: Option<u64> = .None
+    pub find: str = ""
+    pub filters: Filters = Filters {}
+    /// The memories the table shows, as indices into `memories`, newest first.
+    pub shown: Vec<u64> = []
+    pub memories_table: jfa_ui.TableState = jfa_ui.TableState.new()
+    /// The memory shown beside the table, and its history.
+    pub opened: Option<i64> = .None
+    pub detail: Data<app.wire.Detail> = Data.empty<app.wire.Detail>()
+    pub ticked: Vec<i64> = []
+    pub query: str = ""
+    /// The query the results are for.
+    pub asked: str = ""
+    pub found: Data<app.wire.Found> = Data.empty<app.wire.Found>()
+    pub found_table: jfa_ui.TableState = jfa_ui.TableState.new()
+    pub found_at: Option<u64> = .None
+    /// The soul sections whose earlier versions are unfolded.
+    pub earlier: Vec<str> = []
+    pub asking: Vec<Asking> = []
+    pub repair: Repair = .Idle
+    pub lint: Data<app.wire.Lint> = Data.empty<app.wire.Lint>()
+    pub persona: Data<str> = Data.empty<str>()
+    /// The app's own Update failed. With the persona accepted and the memory still frozen, it
+    /// stopped partway, and Update is offered as the retry.
+    pub update_failed: bool = false
+    pub notes: Data<Vec<app.wire.LoreNote>> = Data.empty<Vec<app.wire.LoreNote>>()
+    pub strike_period: Period = .Day
+    /// Refused because the vectors are another embedding model's: it opens once they are rebuilt.
+    pub stale_vectors: bool = false
+    pub snapshots: Data<Vec<app.wire.Snapshot>> = Data.empty<Vec<app.wire.Snapshot>>()
+}
+
+pub fn Open.frozen(o: Open) -> bool { match o.overview.value { .Some(v) => v.frozen, .None => false } }
+
+pub fn Open.update_stopped(o: Open) -> bool {
+    match o.overview.value { .Some(v) => o.update_failed && v.frozen && !v.persona_changed, .None => false }
+}
+
+pub fn Open.memory(o: Open, id: i64) -> Option<app.wire.Memory> {
+    if o.memories.value is .Some(all) { for m in all { if m.id == id { return .Some(m.clone()) } } }
+    .None
+}
+
+/// Whether a memory has a fact never said, from `doctor.check_facts`.
+pub fn Open.unsaid(o: Open, id: i64) -> bool {
+    if o.issues.value is .Some(all) { for i in all { if i.memory == id { return true } } }
+    false
+}
+
+/// Works out again which memories the table shows: after the memories, the facts never said or a
+/// filter changed.
+pub fn Open.refilter(mut o: Open) {
+    let text = std.text.lower(o.find.trim())
+    let number: Option<i64> = if text.starts_with("#") { (try std.num.parse_i64(text[1..])).ok() } else { .None }
+    let shown: Vec<u64> = []
+    if o.memories.value is .Some(all) {
+        for i in 0..all.len() {
+            let m = all[i]
+            if !o.filters.kind.is_empty() && m.kind != o.filters.kind { continue }
+            if !o.filters.level.is_empty() && m.level != o.filters.level { continue }
+            if !o.filters.status.is_empty() && m.status != o.filters.status { continue }
+            if o.filters.unsaid && !o.unsaid(m.id) { continue }
+            let found = match number { .Some(n) => m.id == n, .None => text.is_empty() || has_text(m, text) }
+            if found { shown.push(i) }
+        }
+        shown.sort_by({ a, b => all[b].id.cmp(all[a].id) })
+    }
+    o.shown = move shown
+}
+
+priv fn has_text(m: app.wire.Memory, text: str) -> bool {
+    if std.text.lower(m.interpretation).contains(text) { return true }
+    for (name, value) in app.text.facts(m.facts) { if std.text.lower(name).contains(text) || std.text.lower(value).contains(text) { return true } }
+    false
+}
+
+/// The ticked memories `doctor.reinterpret` can take, and the ones left out: seared ones never
+/// change, and one citing no turns has nothing to re-read.
+pub struct Rereadable { pub ids: Vec<i64> = [], pub seared: Vec<i64> = [], pub uncited: Vec<i64> = [] }
+
+pub fn Open.rereadable(o: Open) -> Rereadable {
+    let out = Rereadable {}
+    for id in o.ticked {
+        let m = o.memory(id) ?? continue
+        if m.level == "seared" { out.seared.push(id) } else if m.source_turns.is_empty() { out.uncited.push(id) } else { out.ids.push(id) }
+    }
+    out
+}
+
+/// Why the ticked memories cannot be re-read now, or none when they can.
+pub fn Open.reread_block(o: Open) -> Option<str> {
+    let v = o.overview.value ?? return .None
+    let n = o.rereadable().ids.len()
+    if v.model is .None { return .Some("Re-reading needs a [model] in config.toml.") }
+    if !v.frozen { return .Some("Freeze first: memories are re-read only while nothing else writes.") }
+    if n == 0 { return .Some("None of these can be re-read: seared memories never change, and the rest cite no turns.") }
+    if n > REREAD_BATCH { return .Some("At most $REREAD_BATCH memories are re-read at a time.") }
+    .None
+}
+
+/// Whether the question asked can be answered yes: one with a plan once that is in, since it is
+/// what is agreed to, and one that can't be taken back only with the companion's name typed out.
+pub fn Open.confirmable(o: Open) -> bool {
+    if o.repair.busy() || o.asking.is_empty() { return false }
+    let q = o.asking[0]
+    let named = q.typed.trim() == o.name
+    if q.pending() is .Some(_) { return false }
+    match q.what {
+        .Delete => q.deletion.value is .Some(_)
+        .Reread => !q.ids.is_empty()
+        .Rollback => q.rollback.value is .Some(_) && named
+        .Restore => q.restore.value is .Some(_) && o.frozen() && named
+        .Fork => named
+        .StrikeBy => match q.strike.value { .Some(p) => p.struck > 0, .None => false }
+        _ => true
+    }
+}
+
+/// The Draft dialog: a new companion on `machine`, its soul.md written by the machine's model.
+pub struct Drafting { pub machine: str, pub name: str = "", pub brief: jfa_ui.TextArea = jfa_ui.TextArea.new(""), pub rounds: u64 = 2, pub running: Option<u64> = .None, pub error: Option<str> = .None }
+pub fn Drafting.ready(d: Drafting) -> bool { d.running is .None && !d.name.trim().is_empty() && !d.brief.text().trim().is_empty() }
+
+/// New companion: `init` on `machine`, with the template's persona or, when `own`, `body`.
+pub struct Creating { pub machine: str, pub name: str = "", pub own: bool = false, pub body: jfa_ui.TextArea = jfa_ui.TextArea.new(""), pub running: Option<u64> = .None, pub error: Option<str> = .None }
+pub fn Creating.ready(c: Creating) -> bool { c.running is .None && !c.name.trim().is_empty() && (!c.own || !c.body.text().trim().is_empty()) }
+
+/// Export…: the companion written to a new directory on its machine or, with `to`, moved there.
+pub struct Exporting { pub key: Key, pub name: str, pub dir: str, pub running: Option<u64> = .None, pub error: Option<str> = .None, pub to: Option<str> = .None }
+
+/// Why a directory cannot be sent to a machine: `clanka rpc` takes an absolute one, or one under
+/// `~/`. Anything else would mean the server's working directory.
+pub fn bad_directory(typed: str) -> Option<str> {
+    let dir = typed.trim()
+    if dir.starts_with("/") || dir.starts_with("~/") { .None } else { .Some("Give the whole path: one starting with / or with ~/.") }
+}
+
+/// A step of Move, in the order they run. Unfreeze is of the copy, which arrives frozen when Move
+/// froze the companion; Remove is of both export directories, once the import opened it.
+@derive(Copy, Eq)
+pub enum MoveStep { Download, Freeze, Export, Copy, Import, Unfreeze, Remove }
+
+pub struct Removed { pub machine: str, pub left: Vec<str> = [], pub kept: Option<app.wire.Snapshot> = .None, pub error: Option<str> = .None }
+
+/// Move…: the companion on `key.machine` copied to `to` step by step.
+pub struct Moving {
+    pub key: Key
+    pub name: str
+    pub to: str
+    pub steps: Vec<MoveStep>
+    /// The step at work, an index into `steps`; their count once all ran.
+    pub at: u64 = 0
+    pub running: Option<u64> = .None
+    /// `scp` is at work, on this Mac.
+    pub copying: bool = false
+    pub cancelled: bool = false
+    /// Move froze it, so a failure unfreezes it.
+    pub froze: bool = false
+    /// It was frozen before the move, so it arrives frozen and stays so.
+    pub frozen_before: bool = false
+    pub from_dir: Option<str> = .None
+    pub to_dir: Option<str> = .None
+    pub imported: Option<app.wire.Imported> = .None
+    pub removed: Vec<Removed> = []
+    pub failed: Option<str> = .None
+    /// The unfreeze after a failure: at work, then how it went; an empty word when it did.
+    pub unfreezing: Option<u64> = .None
+    pub unfroze: Option<str> = .None
+    /// How the unfreeze of the copy went, likewise.
+    pub thawed: Option<str> = .None
+    /// Delete what it left…: asked, then each deletion at work, by machine.
+    pub asking_leftovers: bool = false
+    pub deleting: Vec<(str, u64)> = []
+}
+
+pub fn Moving.step(m: Moving) -> Option<MoveStep> { if m.at < m.steps.len() { .Some(m.steps[m.at]) } else { .None } }
+
+/// The machine the step at work runs on.
+pub fn Moving.step_machine(m: Moving) -> str {
+    let there = match m.step() { .Some(s) => s is .Download | .Import | .Unfreeze || s is .Remove && m.removed.is_empty(), .None => false }
+    if there { m.to.clone() } else { m.key.machine.clone() }
+}
+
+pub fn Moving.over(m: Moving) -> bool { m.unfreezing is .None && (m.failed is .Some(_) || m.at >= m.steps.len()) }
+
+@derive(Eq)
+pub enum Removal { None, Asking, Running(u64), Done(app.wire.ExportRemoved), Failed(str) }
+
+/// Import…: a companion set up on `machine` from an export directory there.
+pub struct Importing {
+    pub machine: str
+    pub dir: str
+    pub running: Option<u64> = .None
+    pub error: Option<str> = .None
+    pub imported: Option<app.wire.Imported> = .None
+    /// The directory it was imported from, which Delete the export… deletes.
+    pub from: str = ""
+    pub removal: Removal = .None
+}
+
+/// The Toolbox: Find tics' reply, and Check recall's cases against one companion with a memory.
+pub struct Toolbox {
+    pub tab: ToolboxTab = .Tics
+    pub reply: jfa_ui.TextArea = jfa_ui.TextArea.new("")
+    pub tics: Data<Vec<app.wire.ReplyTics>> = Data.empty<Vec<app.wire.ReplyTics>>()
+    pub machine: str = app.machines.THIS_MAC
+    pub companion: Option<str> = .None
+    pub cases: jfa_ui.TextArea = jfa_ui.TextArea.new("")
+    pub report: Data<app.wire.EvalReport> = Data.empty<app.wire.EvalReport>()
+    /// Why a file chosen on this Mac could not be read.
+    pub error: Option<str> = .None
+}
+
+/// Restart Hermes' gateway… on `machine`: asked while `done` has nothing, then how it went.
+pub struct Restarting { pub machine: str, pub done: Data<app.wire.GatewayRestarted> = Data.empty<app.wire.GatewayRestarted>() }
+
+/// The add-machine dialog, with the `Host` names of `~/.ssh/config`.
+pub struct Adding { pub target: str = "", pub suggestions: Vec<str> = [], pub error: Option<str> = .None }
+
+@derive(Eq)
+pub enum Selected { Home, Companion(Key), Lore(str), Tidy(str), Toolbox }
+
+/// What needs looking after on a machine: tidy's report, and the chores done from it.
+pub struct TidyPage {
+    pub machine: str
+    pub report: Data<app.wire.TidyReport> = Data.empty<app.wire.TidyReport>()
+    /// The one companion the report is about; every one and the lore when none.
+    pub companion: Option<str> = .None
+    pub asking: Option<Chores> = .None
+    pub status: Repair = .Idle
+    /// The status is one of the three buttons' at work, not a download.
+    pub chores_run: bool = false
+}
+
+/// A question the Lore page asks before a change.
+pub struct LoreAsking {
+    pub what: LoreQuestion
+    pub entry: str = ""
+    pub line: Option<app.wire.LoreLine> = .None
+    pub title: str = ""
+    /// On whose model a digest is written.
+    pub companion: Option<str> = .None
+}
+@derive(Copy, Eq)
+pub enum LoreQuestion { Strike, New, Redigest }
+
+/// A machine's lore: its entries, what the lint says, and the entry open.
+pub struct LorePage {
+    pub machine: str
+    pub index: Data<app.wire.LoreIndex> = Data.empty<app.wire.LoreIndex>()
+    pub lint: Data<app.wire.LoreLint> = Data.empty<app.wire.LoreLint>()
+    pub table: jfa_ui.TableState = jfa_ui.TableState.new()
+    pub opened: Option<str> = .None
+    pub entry: Data<app.wire.LoreEntry> = Data.empty<app.wire.LoreEntry>()
+    pub asking: Vec<LoreAsking> = []
+    pub status: Repair = .Idle
+}
+
+pub fn LorePage.confirmable(p: LorePage) -> bool {
+    if p.status.busy() || p.asking.is_empty() { return false }
+    let q = p.asking[0]
+    match q.what { .Strike => true, .New => !q.entry.trim().is_empty(), .Redigest => q.companion is .Some(_) }
+}
+
+/// Something only the outside can do. `app.host` does each in order and says how it went.
+@derive(Eq)
+pub enum Todo {
+    /// Starts `clanka rpc` for a machine, ending any it had; and only ends it.
+    Connect(str), Disconnect(str)
+    SavePrefs, SaveMachines
+    /// `scp` with these arguments, and a stop to it.
+    Copy(Vec<str>), StopCopy
+    /// Reads `~/.ssh/config` for the add-machine dialog.
+    SshHosts
+    /// Asks for a file or directory on this Mac.
+    Choose(Choice)
+    /// Opens a link, and puts text on the clipboard.
+    OpenUrl(str), CopyText(str)
+    /// Puts the Settings window, open already, in front.
+    RaiseSettings
+    /// The edit's private copy: written under a free name, and opened in the editor.
+    EditCopy { stem: str, text: str }, EditOpen(str)
+    /// The session is over. The copy is deleted, `only` while it still holds this text; or left.
+    EditDrop { file: str, only: Option<str> }, EditLeave(str)
+    /// The app's own update.
+    CheckLatest, Upgrade, Relaunch
+    /// Asks whether macOS is dark, and whether it reduces motion.
+    LookSystem
+}
+
+@derive(Copy, Eq)
+pub enum Choice { Persona, Cases, ExportInto, ImportFrom }
+
+/// The menus and selects, of which one is open at a time.
+@derive(Eq)
+pub enum Menu {
+    None
+    /// The + on a machine.
+    Add(str)
+    Kind, Level, Status, Facts, LogPeriod, StrikePeriod, TidyCompanion, ExportTo, EvalMachine, EvalCompanion, Palette
+}
+
+pub struct App {
+    /// The window is up and the outside is there. Never in a scene or a test.
+    pub live: bool = false
+    /// A scene of Settings, drawn in the main window: the only one a headless run shows.
+    pub settings_alone: bool = false
+    pub todo: Vec<Todo> = []
+    /// Milliseconds since the epoch, as of this turn of the loop.
+    pub now: i64 = 0
+    /// This Mac's home, which the pages write `~`.
+    pub home: str = ""
+    pub machines: Vec<Machine> = [Machine { name: app.machines.THIS_MAC, remote: false }]
+    pub pane: jfa_ui.Pane = jfa_ui.Pane.new(250.0, 200.0, 400.0)
+    pub selected: Selected = .Home
+    pub open: Vec<Open> = []
+    pub lore: Vec<LorePage> = []
+    pub tidy: Vec<TidyPage> = []
+    pub tab: Tab = .Overview
+    /// The companions the doctor switch is on for. Off at launch, never saved.
+    pub doctor: Vec<Key> = []
+    pub adding: Vec<Adding> = []
+    pub drafting: Vec<Drafting> = []
+    pub creating: Vec<Creating> = []
+    pub exporting: Vec<Exporting> = []
+    pub moving: Vec<Moving> = []
+    pub importing: Vec<Importing> = []
+    pub toolbox: Vec<Toolbox> = []
+    /// The fields of several lines whose dialog closed.
+    pub left: Vec<jfa_ui.TextArea> = []
+    pub gateway: Vec<Restarting> = []
+    pub editing: Vec<Edit> = []
+    pub guide: Vec<Data<str>> = []
+    /// Which menu or select is open, and where its keyboard is.
+    pub menu: Menu = .None
+    pub popup: jfa_ui.Popup = jfa_ui.Popup {}
+    /// What the pointer is on says.
+    pub tip: jfa_ui.Tip = jfa_ui.Tip {}
+    pub prefs: app.prefs.Prefs = app.prefs.Prefs {}
+    /// Whether macOS is dark, as it last said.
+    pub system_dark: bool = true
+    /// Whether macOS is set to reduce motion.
+    pub still: bool = false
+    /// The accent's step in its drift (`app.brand.step_at`), 0 the brand's own.
+    pub accent: u64 = 0
+    /// The Settings window is open, on this tab.
+    pub settings: bool = false
+    pub settings_tab: SettingsTab = .General
+    pub editor_field: str = ""
+    /// It runs from its bundle: a development build has no update to ask for.
+    pub bundled: bool = false
+    /// Hermes on this Mac has clanka's plugin, so an update restarts its gateway.
+    pub hermes: bool = false
+    pub update: Update = .None
+    pub update_details: bool = false
+    /// A check is out, and whether it was asked for by hand.
+    pub checking: bool = false
+    pub check_asked: bool = false
+    pub checked: Checked = .Nothing
+    /// The package open in Settings › Licenses, and the machine in Settings › Machines.
+    pub license_open: str = ""
+    pub machine_open: str = ""
+}
+
+/// Closes Draft, and New companion. The window may still be typing in the dialog's text, so that is
+/// kept until `app.main` has ended it.
+pub fn App.end_drafting(mut a: App) { for d in std.mem.take(mut a.drafting) { a.left.push(d.brief.clone()) } }
+pub fn App.end_creating(mut a: App) { for c in std.mem.take(mut a.creating) { a.left.push(c.body.clone()) } }
+
+pub fn App.close_menu(mut a: App) { a.menu = .None; a.popup = jfa_ui.Popup {} }
+
+/// How a menu or select is to be drawn: closed unless it is the one open.
+pub fn App.popup_of(a: App, menu: Menu) -> jfa_ui.Popup { if a.menu == menu { a.popup.clone() } else { jfa_ui.Popup {} } }
+
+pub fn App.at(a: App, name: str) -> Option<u64> {
+    for i in 0..a.machines.len() { if a.machines[i].name == name { return .Some(i) } }
+    .None
+}
+
+/// The sidebar's entry for a companion, from its machine's list.
+pub fn App.listed(a: App, key: Key) -> Option<app.wire.Listed> {
+    let i = a.at(key.machine) ?? return .None
+    if a.machines[i].companions.value is .Some(all) { for l in all { if l.id == .Some(key.companion.clone()) { return .Some(l.clone()) } } }
+    .None
+}
+
+/// Whether a companion has a database: one never opened has none, and the persona choices, which
+/// open it, would answer that it is not there.
+pub fn App.ever_opened(a: App, key: Key) -> bool { match a.listed(key) { .Some(l) => l.db_bytes is .Some(_), .None => false } }
+
+/// Whether repairs are on for the companion being looked at.
+pub fn App.doctor_on(a: App) -> bool { !a.open.is_empty() && a.doctor.contains(a.open[0].key) }
+
+/// Whether the open companion's question can be answered yes: a rebuild only with the doctor on
+/// and once the model's state is in, since that decides whether it downloads the model first.
+pub fn App.confirmable(a: App) -> bool {
+    if a.open.is_empty() || !a.open[0].confirmable() { return false }
+    if !(a.open[0].asking[0].what is .Reembed) { return true }
+    let i = a.at(a.open[0].key.machine) ?? return false
+    a.doctor_on() && a.machines[i].rebuild_downloads() is .Some(_)
+}
+
+/// A machine's state in a word or two.
+pub fn link_word(m: Machine) -> str {
+    match m.link {
+        .Idle => "not connected"
+        .Connecting => "connecting…"
+        .Connected(g) => "clanka ${g.clanka}"
+        .Failed(why) => if why.contains("too old for the app") { "clanka too old" } else if why.starts_with("The connection to clanka rpc closed") { "connection closed" } else { "can't reach" }
+        .Mismatch(why) => if why.contains("newer than this app") { "app too old" } else { "clanka too old" }
+    }
+}
+
+/// What a machine's connection is, in one line.
+pub fn status_line(m: Machine) -> str {
+    match m.link {
+        .Connected(g) => {
+            let n: u64 = match m.companions.value { .Some(all) => all.len(), .None => 0 }
+            "clanka ${g.clanka} on ${g.os} ${g.arch} · ${app.text.plural(n, "companion", "companions")}"
+        }
+        .Failed(_) | .Mismatch(_) => (advice(m) ?? "").replace("`", "")
+        .Idle => "Not connected"
+        .Connecting => "Connecting…"
+    }
+}
+
+/// What to do about a connection that failed or speaks another protocol, without what the process
+/// said, with its commands between backticks.
+pub fn advice(m: Machine) -> Option<str> {
+    let why = match m.link { .Failed(w) | .Mismatch(w) => w.clone(), _ => return .None }
+    let parts = why.split(if why.contains("\n\n") { "\n\n" } else { "\n" })
+    .Some(parts[0].clone())
+}

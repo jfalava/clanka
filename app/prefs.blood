@@ -1,0 +1,60 @@
+namespace app.prefs
+
+// What Settings keeps, as JSON in `settings.json` beside `machines.json`: the file the Rust app
+// wrote, read as it is. One that is not there or does not read keeps the defaults.
+
+/// Settings' Appearance.
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "lowercase")
+pub enum Appearance { System, Light, Dark }
+
+pub const APPEARANCES: [Appearance; 3] = [.System, .Light, .Dark]
+
+pub fn Appearance.label(a: Appearance) -> str { match a { .System => "System", .Light => "Light", .Dark => "Dark" } }
+
+/// Whether the windows draw dark, given whether macOS is.
+pub fn Appearance.dark(a: Appearance, system: bool) -> bool { match a { .System => system, .Light => false, .Dark => true } }
+
+/// Settings' Theme: the colours and fonts, in either appearance.
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "lowercase")
+pub enum Palette { Clanka, Plain }
+
+pub const PALETTES: [Palette; 2] = [.Clanka, .Plain]
+
+pub fn Palette.label(p: Palette) -> str { match p { .Clanka => "Clanka", .Plain => "Plain" } }
+
+@derive(std.Json, Eq)
+pub struct Prefs {
+    /// Kept under `theme`, the key it had before there was a `Palette`.
+    @std.Json(rename: "theme")
+    pub appearance: Appearance = .System
+    pub palette: Palette = .Clanka
+    /// How large the windows draw everything, 1 as designed: one of `ZOOMS`.
+    pub zoom: f64 = 1.0
+    pub check_at_launch: bool = true
+    /// Whether Home asks each connected machine for a tidy report, which opens every companion there.
+    pub chores_at_launch: bool = false
+    /// The command a soul.md or lore entry opens in; unset, the login shell's VISUAL, then EDITOR in Terminal.
+    pub editor: Option<str> = .None
+    /// The machines whose companions are folded away in the sidebar, by name.
+    pub collapsed: Vec<str> = []
+}
+
+/// The zooms Settings' Size and View's Zoom In and Zoom Out step through.
+pub const ZOOMS: [f64; 6] = [0.9, 1.0, 1.1, 1.25, 1.4, 1.5]
+
+/// The step of `ZOOMS` nearest `zoom`, so a value edited by hand still has a place.
+pub fn zoom_step(zoom: f64) -> u64 {
+    let best: u64 = 0
+    for i in 0..6u64 { if away(ZOOMS[i], zoom) < away(ZOOMS[best], zoom) { best = i } }
+    best
+}
+
+priv fn away(a: f64, b: f64) -> f64 { if a > b { a - b } else { b - a } }
+
+pub fn load(path: str) -> Prefs needs { std.sys.Fs } {
+    std.json.decode<Prefs>(std.sys.Fs.read_text(path) ?? return Prefs {}) ?? Prefs {}
+}
+
+pub fn save(path: str, prefs: Prefs) needs { std.sys.Fs } fails { app.Failed } { app.machines.write(path, std.json.encode_pretty(prefs))? }

@@ -1,0 +1,236 @@
+namespace app.view.companion
+
+// The companion looked at: its name, what keeps it from being talked to, the repair at work, and
+// its tabs. The Overview tab is here; the others are files of their own.
+
+pub fn page(a: app.App, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let o = a.open[0]
+    v.col("companion", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+        head(a, o, mut v, t)
+        notices(a, o, mut v, t)
+        app.view.parts.status(a, o.repair, .DismissRepair, .CancelRepair, mut v, t)
+        let at: u64 = 0
+        for i in 0..app.TABS.len() { if app.TABS[i] == a.tab { at = i } }
+        jfa_ui.tabs(mut v, "tabs", [tab.label() for tab in app.TABS], at, t, { i => .Tab(app.TABS[i]) })
+        // The Soul tab reads the soul.md, not the database: it shows a companion that was never
+        // opened, or whose memory does not open.
+        if !(a.tab is .Soul) && o.overview.error is .Some(e) { unopened(a, o, e, mut v, t); return }
+        match a.tab {
+            .Lore => app.view.lore.tab(a, o, mut v, t)
+            .Overview => overview(o, mut v, t)
+            .Memories => app.view.lists.memories(a, o, mut v, t)
+            .Recall => app.view.lists.recall(o, mut v, t)
+            .Log => app.view.lists.log(a, o, mut v, t)
+            .Soul => app.view.soul.tab(a, o, mut v, t)
+            .Doctor => app.view.doctor.tab(a, o, mut v, t)
+        }
+    }
+}
+
+priv fn head(a: app.App, o: app.Open, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    v.col("head", ui.Box { gap: 2.0 }) { mut v =>
+        app.view.parts.machine(mut v, o.key.machine, t)
+        jfa_ui.text(mut v, "name", o.name, .Display, t)
+        if o.overview.value is .Some(w) {
+            let session = match w.session { "dream" => "in a dream", "conversation" => "in a conversation", _ => "no conversation open" }
+            let nights = match w.nights_waiting { 0 => "", 1 => " · 1 night waits to be slept on", n => " · $n nights wait to be slept on" }
+            jfa_ui.text(mut v, "session", "$session$nights", .Meta, t)
+            jfa_ui.line(mut v, "soul", if !a.home.is_empty() && w.soul.starts_with("${a.home}/") { "~${w.soul[a.home.len()..]}" } else { w.soul.clone() }, .Mono, t.muted, t)
+        }
+        if progress(a, o) is .Some(said) { app.view.parts.working(mut v, "progress", said, t) }
+    }
+}
+
+priv fn notices(a: app.App, o: app.Open, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let w = o.overview.value ?? return
+    let on = a.doctor_on()
+    if w.frozen {
+        let words = if w.ooc { "Out of character in a Hermes chat (/ooc): nothing writes to this memory but what you apply there, until `/ooc resume`, `sleep` or `discard`. Unfreezing ends it too." } else if on { "Frozen by the doctor: nothing writes to this memory until you unfreeze." } else { "Frozen by the doctor: nothing writes to this memory until `clanka doctor unfreeze`." }
+        if on { app.view.parts.notice_with(mut v, "frozen", .Warning, words, "Unfreeze", o.repair.busy(), t, .Freeze(false)) } else { app.view.parts.said(mut v, "frozen", .Warning, words, app.view.parts.room(a, mut v), t) }
+    }
+    if w.persona_changed {
+        let words = "The persona in its soul.md changed since these memories were written. Nothing talks to it until you choose what its memories do: continue, update or fork."
+        if a.tab is .Soul { jfa_ui.notice(mut v, "changed", .Warning, words, t) } else { app.view.parts.notice_with(mut v, "changed", .Warning, words, "Choose…", false, t, .Tab(.Soul)) }
+    }
+    if w.archived { jfa_ui.notice(mut v, "archived", .Neutral, "Archived by a fork: this memory is kept as it was and nothing writes to it.", t) }
+}
+
+/// Why the companion did not open, and the way to open it when the app has one: rebuilding its
+/// vectors, or downloading the embedding model.
+priv fn unopened(a: app.App, o: app.Open, error: str, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let busy = o.repair.busy()
+    if o.stale_vectors {
+        let on = a.doctor_on()
+        let how = if on { "" } else { " It is a repair: turn on Doctor in the toolbar to rebuild them." }
+        app.view.parts.notice_with(mut v, "stale", .Warning, "${o.name}'s vectors were made by another embedding model than the one config.toml names, so it does not open. Rebuilding embeds every memory again with the model named now.$how", "Rebuild vectors…", busy || !on, t, .Ask(.Reembed))
+        return
+    }
+    if a.at(o.key.machine) is .Some(i) {
+        if a.machines[i].model.value is .Some(m) && !m.missing.is_empty() {
+            let n = m.missing.len()
+            app.view.parts.notice_with(mut v, "model", .Warning, "${o.name} does not open without the embedding model, and $n of its files ${if n == 1 { "is" } else { "are" }} not on ${o.key.machine}. Download fetches them.", "Download", busy, t, .DownloadModel)
+            return
+        }
+    }
+    app.view.parts.said(mut v, "unopened", .Danger, "This companion could not be opened: $error", app.view.parts.room(a, mut v), t)
+}
+
+/// The progress `clanka rpc` sent about a request for this companion still running, but for the
+/// repair's, which its status box shows.
+priv fn progress(a: app.App, o: app.Open) -> Option<str> {
+    let i = a.at(o.key.machine) ?? return .None
+    let said: Option<str> = .None
+    for p in a.machines[i].client.pending { if o.repair.running() != .Some(p.id) { if p.progress is .Some(at) { said = .Some(at.message.clone()) } } }
+    said
+}
+
+// THE OVERVIEW TAB
+
+priv fn overview(o: app.Open, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    v.scroll("overview", ui.Box { h: .Fill, gap: 20.0, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 20.0 } }) { mut v =>
+        if o.memories.value is .Some(all) {
+            stats(o, all, mut v, t)
+            jfa_ui.rule(mut v, "r1", t)
+            app.view.parts.section(mut v, "mood", "Mood", t) { mut v => mood(o, mut v, t) }
+            jfa_ui.rule(mut v, "r2", t)
+            app.view.parts.section(mut v, "threads", "Open threads", t) { mut v => threads(all, mut v, t) }
+            jfa_ui.rule(mut v, "r3", t)
+            v.row("sections", ui.Box { gap: 16.0 }) { mut v =>
+                soul_section(o, "about_user", "About you", mut v, t)
+                soul_section(o, "relationship", "The relationship", mut v, t)
+            }
+            jfa_ui.rule(mut v, "r4", t)
+            app.view.parts.section(mut v, "kinds", "By type and level", t) { mut v => by_kind(all, mut v, t) }
+        } else {
+            jfa_ui.text(mut v, "none", match o.memories.error { .Some(e) => "The memories could not be read: $e", .None => "Reading…" }, .Meta, t)
+        }
+    }
+}
+
+priv fn open_thread(m: app.wire.Memory) -> bool { m.status == "active" && m.kind == "open_thread" && m.resolved_at is .None }
+
+priv fn stats(o: app.Open, all: Vec<app.wire.Memory>, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let current: u64 = 0
+    let waiting: u64 = 0
+    let seared: u64 = 0
+    let unsaid: u64 = 0
+    for m in all {
+        if m.status == "active" { current += 1; if m.level == "seared" { seared += 1 } }
+        if open_thread(m) { waiting += 1 }
+        if o.unsaid(m.id) { unsaid += 1 }
+    }
+    v.row("stats", ui.Box { gap: 20.0 }) { mut v =>
+        stat(mut v, "memories", current, t.text, t)
+        stat(mut v, "replaced", all.len() - current, t.text, t)
+        stat(mut v, "open threads", waiting, t.text, t)
+        stat(mut v, "seared", seared, t.text, t)
+        stat(mut v, "facts never said", unsaid, if unsaid > 0 { t.danger } else { t.text }, t)
+    }
+}
+
+priv fn stat(mut v: ui.View<app.view.Msg>, what: str, n: u64, ink: ui.Color, t: jfa_ui.Theme) {
+    v.row(what, ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+        if ink == t.danger { jfa_ui.dot(mut v, "dot", ink) }
+        v.text("n", "$n", v.style(jfa_ui.Text.Mono.style(t).with_color(ink)))
+        v.text("what", what, v.style(jfa_ui.Text.Body.style(t).with_color(t.muted)))
+    }
+}
+
+priv fn mood(o: app.Open, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let w = o.overview.value ?? { jfa_ui.text(mut v, "none", "Reading…", .Meta, t); return }
+    if w.mood is .Some(m) {
+        v.row("dials", ui.Box { gap: 28.0 }) { mut v =>
+            dial(mut v, "Valence", m.valence, t)
+            dial(mut v, "Energy", m.energy, t)
+            dial(mut v, "Warmth", m.warmth, t)
+        }
+        jfa_ui.text(mut v, "cause", m.cause, .Body, t)
+        if w.note is .Some(note) { jfa_ui.text(mut v, "note", "Note for the next reply: $note", .Meta, t) }
+    } else { jfa_ui.text(mut v, "none", "Not set yet.", .Meta, t) }
+}
+
+/// A mood value, −1 to +1, as a short track filled from its middle.
+priv fn dial(mut v: ui.View<app.view.Msg>, name: str, value: f64, t: jfa_ui.Theme) {
+    let x = std.num.clamp<f64>(value, -1.0, 1.0).to_f32()
+    let fill = std.num.max<f32>(36.0 * (if x < 0.0 { -x } else { x }), 1.0)
+    let track = v.style(ui.Style { bg: .Some(t.fill), corners: .Capsule })
+    let bar = v.style(ui.Style { bg: .Some(t.muted), corners: .Capsule })
+    v.row(name, ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
+        v.text("name", name, v.style(jfa_ui.Text.Body.style(t).with_color(t.muted)))
+        v.row("track", ui.Box { w: .Fixed(72.0), h: .Fixed(4.0), style: track }) { mut v =>
+            v.decorative()
+            v.spacer("before", .Fixed(if x < 0.0 { 36.0 - fill } else { 36.0 }), .Fixed(4.0))
+            v.rect("bar", ui.Box { w: .Fixed(fill), h: .Fixed(4.0), style: bar })
+        }
+        v.text("value", app.text.signed(value), v.style(jfa_ui.Text.Mono.style(t)))
+    }
+}
+
+priv fn threads(all: Vec<app.wire.Memory>, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let waiting = [m.clone() for m in all if open_thread(m)]
+    waiting.sort_by({ a, b => b.id.cmp(a.id) })
+    if waiting.is_empty() { jfa_ui.text(mut v, "none", "Nothing it is waiting to hear about.", .Meta, t); return }
+    for m in waiting {
+        v.row("t${m.id}", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            jfa_ui.button(mut v, "open", "#${m.id}", jfa_ui.ButtonStyle { kind: .Ghost, size: .Small }, t, .Memory(m.id))
+            jfa_ui.mark(mut v, "urgency", m.urgency ?? "open", if m.urgency == .Some("hot") { .Danger } else { .Neutral }, t)
+            v.col("words", ui.Box {}) { mut v => jfa_ui.text(mut v, "text", m.interpretation, .Body, t) }
+        }
+    }
+}
+
+priv fn soul_section(o: app.Open, name: str, title: str, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let versions: Vec<app.wire.SectionVersion> = []
+    if o.overview.value is .Some(w) { for s in w.sections { if s.name == name { versions = s.versions.clone() } } }
+    app.view.parts.section(mut v, name, title, t) { mut v =>
+        let n = versions.len()
+        if n == 0 || versions[n - 1].content.trim().is_empty() { jfa_ui.text(mut v, "none", "Empty.", .Meta, t); return }
+        jfa_ui.text(mut v, "now", versions[n - 1].content, .Body, t)
+        jfa_ui.text(mut v, "at", "Written ${app.text.when(versions[n - 1].created_at)}", .Meta, t)
+        if n == 1 { return }
+        let shown = o.earlier.contains(name)
+        jfa_ui.button(mut v, "earlier", "${if shown { "Hide" } else { "Show" }} ${app.text.plural(n - 1, "earlier version", "earlier versions")}", jfa_ui.ButtonStyle { kind: .Ghost, size: .Small }, t, .Earlier(name.clone()))
+        if !shown { return }
+        for i in 0..n - 1 {
+            let old = versions[n - 2 - i]
+            v.col("v${old.id}", ui.Box { gap: 2.0, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                jfa_ui.text(mut v, "at", app.text.when(old.created_at), .Meta, t)
+                jfa_ui.text_in(mut v, "text", old.content, .Body, t.muted, t)
+            }
+        }
+    }
+}
+
+const LEVELS: [str; 4] = ["faint", "normal", "vivid", "seared"]
+
+priv fn by_kind(all: Vec<app.wire.Memory>, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let kinds: Vec<str> = []
+    for m in all { if m.status == "active" && !kinds.contains(m.kind) { kinds.push(m.kind.clone()) } }
+    if kinds.is_empty() { jfa_ui.text(mut v, "none", "No memories yet.", .Meta, t); return }
+    let box = v.style(ui.Style { border_w: 1.0, border: .Some(t.border), radius: t.radius })
+    v.col("table", ui.Box { style: box }) { mut v =>
+        v.row("head", ui.Box { gap: 8.0, pad: ui.Insets.xy(10.0, 6.0) }) { mut v =>
+            jfa_ui.line(mut v, "type", "type", .Meta, t.muted, t)
+            for l in LEVELS { cell(mut v, l, l, .Meta, t.muted, t) }
+            cell(mut v, "all", "all", .Meta, t.muted, t)
+        }
+        for k in kinds {
+            jfa_ui.rule(mut v, "rule-$k", t)
+            v.row(k, ui.Box { gap: 8.0, pad: ui.Insets.xy(10.0, 6.0) }) { mut v =>
+                jfa_ui.line(mut v, "type", app.text.words(k), .Meta, t.text, t)
+                let total: u64 = 0
+                for l in LEVELS {
+                    let n: u64 = 0
+                    for m in all { if m.status == "active" && m.kind == k && m.level == l { n += 1 } }
+                    total += n
+                    cell(mut v, l, "$n", .Mono, if n == 0 { t.muted } else { t.text }, t)
+                }
+                cell(mut v, "all", "$total", .Mono, t.text, t)
+            }
+        }
+    }
+}
+
+priv fn cell(mut v: ui.View<app.view.Msg>, key: str, words: str, role: jfa_ui.Text, ink: ui.Color, t: jfa_ui.Theme) {
+    v.col("c-$key", ui.Box { w: .Fixed(64.0) }) { mut v => jfa_ui.line(mut v, "line", words, role, ink, t) }
+}

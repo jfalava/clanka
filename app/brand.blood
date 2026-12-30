@@ -1,0 +1,110 @@
+namespace app.brand
+
+// jfa.dev's look: the colors of jfalava/ui's `brand/tokens.json` by the names it gives them, its
+// fonts, and the accent's drift. The Plain theme keeps the colors, with the text's own as the
+// accent, and sets everything but code in macOS's own fonts.
+
+const SANS: u8 = ui.FACE_USER
+const SANS_MEDIUM: u8 = ui.FACE_USER + 1
+const SANS_SEMIBOLD: u8 = ui.FACE_USER + 2
+const MONO: u8 = ui.FACE_USER + 3
+pub const MONO_MEDIUM: u8 = ui.FACE_USER + 4
+const SERIF: u8 = ui.FACE_USER + 5
+const SERIF_SEMIBOLD: u8 = ui.FACE_USER + 6
+const NEW_YORK: u8 = ui.FACE_USER + 7
+const NEW_YORK_SEMIBOLD: u8 = ui.FACE_USER + 8
+
+/// Names every face for the windows. The families come with the bundle, whose Info.plist has macOS
+/// register them (`ATSApplicationFontsPath`); New York is macOS's. A family that is not there
+/// leaves its slot in the system's face.
+pub fn fonts<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) needs { ui.WindowHost } {
+    r.font(SANS, "IBM Plex Sans", 0)
+    r.font(SANS_MEDIUM, "IBM Plex Sans", 1)
+    r.font(SANS_SEMIBOLD, "IBM Plex Sans", 2)
+    r.font(MONO, "Google Sans Code", 0)
+    r.font(MONO_MEDIUM, "Google Sans Code", 1)
+    r.font(SERIF, "Zilla Slab", 0)
+    r.font(SERIF_SEMIBOLD, "Zilla Slab", 2)
+    r.font(NEW_YORK, ".New York", 0)
+    r.font(NEW_YORK_SEMIBOLD, ".New York", 2)
+}
+
+priv fn faces(palette: app.prefs.Palette) -> jfa_ui.Faces {
+    match palette {
+        .Clanka => jfa_ui.Faces { regular: SANS, medium: SANS_MEDIUM, semibold: SANS_SEMIBOLD, mono: MONO, display: SERIF_SEMIBOLD, input: SERIF, label: SANS_MEDIUM }
+        .Plain => jfa_ui.Faces { mono: MONO, display: NEW_YORK_SEMIBOLD, input: NEW_YORK }
+    }
+}
+
+priv fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+/// How long each step of the drift is shown.
+const STEP_MS: u64 = 2500
+
+/// The accent's drift, from the brand's own indigo toward a bluer shade: OKLCH at the indigo's
+/// lightness, its hue turned from 277 to 258 and its chroma eased to what sRGB holds there.
+const LIGHT: [u32; 12] = [0x4f39f6, 0x4a3ff3, 0x4543f0, 0x3f48ed, 0x394cea, 0x334fe6, 0x2d53e3, 0x2756df, 0x2059db, 0x185bd7, 0x0e5ed3, 0x0260cf]
+const DARK: [u32; 12] = [0x7c86ff, 0x7a89ff, 0x768aff, 0x728bff, 0x6e8dfe, 0x6a8efe, 0x668fff, 0x6190fe, 0x5c91ff, 0x5792fe, 0x5293ff, 0x4b94ff]
+
+/// The step shown `ms` after the start: out to the bluest and back, in about a minute.
+pub fn step_at(ms: u64) -> u64 {
+    let n = ms / STEP_MS % 22
+    if n < 12 { n } else { 22 - n }
+}
+
+pub fn accent(palette: app.prefs.Palette, dark: bool, step: u64) -> ui.Color {
+    match palette {
+        .Clanka => rgb(if dark { DARK[step] } else { LIGHT[step] })
+        .Plain => rgb(if dark { 0xfafafa } else { 0x171717 })
+    }
+}
+
+pub fn theme(palette: app.prefs.Palette, dark: bool, step: u64) -> jfa_ui.Theme {
+    let ink = accent(palette, dark, step)
+    let faces = faces(palette)
+    if dark {
+        jfa_ui.Theme {
+            dark
+            page: rgb(0x0b0b0b)
+            sidebar: rgb(0x121212)
+            surface: rgb(0x121212)
+            fill: rgb(0x222222)
+            selected: rgb(0x292929)
+            // The token is white at 12%, which `jfa_ui` needs opaque: as it looks on a card.
+            border: rgb(0x2f2f2f)
+            text: rgb(0xfafafa)
+            muted: rgb(0x9e9e9e)
+            accent: ink
+            on_accent: rgb(0x0b0b0b)
+            link: ink
+            success: rgb(0x00bc7d)
+            warning: rgb(0xfe9a00)
+            danger: rgb(0xff6467)
+            radius: 6.4
+            faces
+        }
+    } else {
+        jfa_ui.Theme {
+            dark
+            page: rgb(0xffffff)
+            sidebar: rgb(0xfafafa)
+            surface: rgb(0xffffff)
+            fill: rgb(0xf5f5f5)
+            selected: rgb(0xe8e8e8)
+            border: rgb(0xe6e6e6)
+            text: rgb(0x171717)
+            muted: rgb(0x555555)
+            accent: ink
+            on_accent: rgb(0xfafafa)
+            link: ink
+            success: rgb(0x007e4d)
+            warning: rgb(0xbb4d00)
+            danger: rgb(0xb3000b)
+            radius: 6.4
+            faces
+        }
+    }
+}
+
+/// `palette`'s colors in little, on a window that draws in `t`: its accent as it is before it drifts.
+pub fn swatch(palette: app.prefs.Palette, t: jfa_ui.Theme) -> jfa_ui.Swatch { jfa_ui.Swatch { page: t.page, accent: accent(palette, t.dark, 0), border: t.border } }

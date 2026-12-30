@@ -1,0 +1,15 @@
+/// The clanka app: companions on this Mac and on other machines over SSH, on Blood's `ui`.
+/// It opens no database: it talks to `clanka rpc`. Its Blood is newer than cli/'s, which
+/// cli/blood.sh pins: `toolchain` below is this package's own.
+Package {
+    name: "app"
+    entry: "app.main"
+    toolchain: "0.0.26"
+    deps: [
+        Dep { name: "jfa_ui", source: .Git { url: "https://github.com/jfalava/ui", rev: "57a9d6b03b1023bb5792e9a5cc0269561b0d180f", path: "blood" }, allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+}

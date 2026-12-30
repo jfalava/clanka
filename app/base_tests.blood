@@ -1,0 +1,67 @@
+namespace app.base_tests
+
+test "utc reads as the log prints it" {
+    assert app.text.utc(0) == "1970-01-01T00:00:00"
+    // 2024-02-29T23:59:58.999Z, a leap day.
+    assert app.text.utc(1_709_251_198_999) == "2024-02-29T23:59:58"
+    assert app.text.utc(1_796_169_600_000) == "2026-12-02T00:00:00"
+    assert app.text.utc(-1) == "1969-12-31T23:59:59"
+}
+
+test "sizes, feelings and payloads read as words" {
+    assert app.text.megabytes(1) == "1 KB"
+    assert app.text.megabytes(1_048_575) == "1024 KB"
+    assert app.text.megabytes(1_572_864) == "1.5 MB"
+    assert app.text.signed(-0.25) == "−0.3"
+    assert app.text.signed(0.0) == "0.0"
+    assert app.text.details("{\"kind\":\"open_thread\",\"ids\":[3,7],\"by\":null}") == "kind open thread · ids 3, 7 · by none"
+}
+
+test "ssh hosts are the names and not the patterns" {
+    let config = "# Host commented\nHost oci-box pi\n  HostName 10.0.0.2\nhost=nas   # the NAS\nHost *.internal !bad gate?\nHost pi\nMatch host foo\n"
+    assert std.text.join(app.machines.ssh_hosts(config), " ") == "oci-box pi nas"
+}
+
+test "a path with a space is quoted and a quote survives" {
+    assert app.machines.shell_quote("/a/b-c_d.md") == "/a/b-c_d.md"
+    assert app.machines.shell_quote("/Application Support/ñ.md") == "'/Application Support/ñ.md'"
+    assert app.machines.shell_quote("it's") == "'it'\\''s'"
+}
+
+test "the Rust app's settings are read, and kept under the same keys" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("clanka-app") { dir =>
+            let file = std.path.join(dir, "app/settings.json")
+            assert app.prefs.load(file) == app.prefs.Prefs {}
+            app.machines.write(file, "{\"theme\":\"dark\",\"palette\":\"plain\",\"zoom\":1.25,\"check_at_launch\":false,\"chores_at_launch\":true,\"editor\":null,\"collapsed\":[\"pi\"]}")?
+            let p = app.prefs.load(file)
+            assert p.appearance is .Dark && p.palette is .Plain && !p.check_at_launch && p.collapsed.contains("pi")
+            app.prefs.save(file, p)?
+            assert app.prefs.load(file) == p
+            assert std.sys.Fs.read_text(file)?.contains("\"theme\"")
+        }?
+    }
+}
+
+test "answers find their request, progress stays with it, and noise is kept aside" {
+    let c = app.rpc.Client.new<str>()
+    let first = c.send("list", app.wire.Empty {}, "a")
+    let second = c.send("list", app.wire.Empty {}, "b")
+    let events: Vec<app.rpc.Event<str>> = []
+    c.take_line("Welcome to pi!", mut events)
+    c.take_line("{\"jsonrpc\":\"2.0\",\"method\":\"$$/progress\",\"params\":{\"id\":2,\"message\":\"Opening\",\"done\":1,\"total\":3}}", mut events)
+    assert events.is_empty()
+    assert c.progress(first) is .None
+    assert (c.progress(second) ?? app.wire.Progress { id: 0, message: "" }).total == .Some(3)
+    c.abandon(first)
+    c.take_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":[]}", mut events)
+    assert events.is_empty()
+    c.take_line("{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":-32002,\"message\":\"not frozen\"}}", mut events)
+    match events[0] {
+        .Answer { id, purpose, outcome } => {
+            assert id == 2 && purpose == "b"
+            match outcome { .Err(e) => assert e.message == "not frozen", .Ok(_) => assert false }
+        }
+        .Closed { .. } => assert false
+    }
+}
