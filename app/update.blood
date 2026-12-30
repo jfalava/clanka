@@ -7,8 +7,8 @@ namespace app
 
 /// This app's version, compared with the latest release's.
 pub const VERSION: str = "0.19.5"
-/// The Blood it is built with: package.blood's `toolchain`.
-pub const BLOOD: str = "0.0.27"
+/// The Blood it is built with: workspace.blood's `toolchain`.
+pub const BLOOD: str = "0.0.28"
 
 /// How many of the last lines `clanka upgrade` wrote explain a failure.
 const SAID_LINES: u64 = 12

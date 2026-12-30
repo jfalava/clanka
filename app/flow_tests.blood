@@ -559,9 +559,10 @@ test "a new assistant opens where apps are let in, and a name refused stays to b
 
 // UPDATE
 
-test "the app has the version of `clanka`" {
+test "the app has the version of `clanka`, and of the Blood it is built with" {
     provide { std.sys.Host } {
         assert std.sys.Fs.read_text("../cli/main.blood")?.contains("\npub const VERSION: str = \"${app.VERSION}\"\n")
+        assert std.sys.Fs.read_text("../workspace.blood")?.contains("toolchain: \"${app.BLOOD}\"")
     }
 }
 

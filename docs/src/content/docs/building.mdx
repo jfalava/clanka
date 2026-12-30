@@ -3,11 +3,12 @@ title: Building from source
 description: What building and testing clanka needs on macOS and Linux, and the commands CI runs.
 ---
 
-The `clanka` command and its memory engine are written in
-[Blood](https://github.com/anomalyco/blood), in `cli/`. `cli/blood.sh` runs the
-Blood version clanka is built with, and installs it under `~/.blood` the
-first time. The macOS app is written in Blood too, in `app/`, on a version of
-its own that `app/blood.sh` runs the same way. clanka does not run on Windows.
+The `clanka` command, its memory engine and what the app shares with it are
+written in [Blood](https://github.com/anomalyco/blood), in `cli/` and `core/`.
+The macOS app is written in Blood too, in `app/`. `workspace.blood` pins the
+one Blood version all three are built with; `cli/blood.sh` and `app/blood.sh`
+run it and install it under `~/.blood` the first time. clanka does not run on
+Windows.
 
 ## macOS
 
