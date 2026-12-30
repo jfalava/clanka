@@ -209,7 +209,10 @@ priv fn named_in(message: str, readable: Vec<clanka.core.lore.Entry>) -> Vec<cla
             for (from, to) in clanka.core.lore.named_at(said, std.text.lower(clanka.core.text.trim(name))) { found.push((from, to, i)) }
         }
     }
-    let alone = found.filter({ f => !found.any({ o => o.2 != f.2 && o.0 <= f.0 && f.1 <= o.1 && o.1 - o.0 > f.1 - f.0 }) })
+    // A copy, since Blood 0.0.26 to 0.0.28 wrongly refuse reading `found` inside its own
+    // filter (anomalyco/blood#10644). Use `found` again once that is fixed.
+    let whole = found.clone()
+    let alone = found.filter({ f => !whole.any({ o => o.2 != f.2 && o.0 <= f.0 && f.1 <= o.1 && o.1 - o.0 > f.1 - f.0 }) })
     // Stable: two entries by the same name stay in ID order.
     alone.sort_by({ a, b => a.0.cmp(b.0) })
     let out: Vec<clanka.core.lore.Entry> = []

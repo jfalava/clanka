@@ -1,0 +1,385 @@
+namespace app.view.ask
+
+// The questions asked before something is done, each with the core's own plan where it has one, and
+// the smaller dialogs: the gateway's restart, the guide, Draft, a machine to add, a failed update.
+
+/// How wide a question is, and the room in it.
+const ASK: f32 = 520.0
+pub const ASK_IN: f32 = 480.0
+/// How wide the dialogs with fields are, and the room in them.
+pub const FORM: f32 = 560.0
+pub const FORM_IN: f32 = 520.0
+
+/// How many of the memories a question names it also quotes.
+const QUOTED: u64 = 4
+/// How many of a button's chores its question lists.
+const LISTED: u64 = 12
+
+/// The words of a question; what is under them is `body`'s.
+struct Words { title: str, description: str, action: str, danger: bool = false }
+
+/// Every dialog that is open, over the main window.
+pub fn draw(a: app.App, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    if a.selected is .Companion(_) && !a.open.is_empty() && !a.open[0].asking.is_empty() { repair(a, a.open[0], a.open[0].asking[0], mut v, t) }
+    if a.selected is .Lore(_) && !a.lore.is_empty() && !a.lore[0].asking.is_empty() { lore(a, a.lore[0], a.lore[0].asking[0], mut v, t) }
+    if a.selected is .Tidy(_) && !a.tidy.is_empty() { chores(a.tidy[0], mut v, t) }
+    if !a.gateway.is_empty() { gateway(a.gateway[0], mut v, t) }
+    if !a.drafting.is_empty() { draft(a, a.drafting[0], mut v, t) }
+    app.view.make.draw(a, mut v, t)
+    if !a.guide.is_empty() { guide(a.guide[0], mut v, t) }
+    if a.update_details { if a.update is .Failed { latest, why } { update_failed(latest, why, mut v, t) } }
+}
+
+/// A dialog of `words` over `body`, with Cancel and the button that goes ahead.
+priv fn question(words: Words, ready: bool, close: app.view.Act, yes: app.view.Act, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme, body: |mut ui.View<app.view.Msg>| -> ()) {
+    jfa_ui.dialog(mut v, "ask", jfa_ui.DialogSpec { title: words.title.clone(), description: words.description.clone(), width: ASK }, t, .Do(close)) { mut v =>
+        body(mut v)
+        jfa_ui.dialog_buttons(mut v, "buttons") { mut v =>
+            jfa_ui.button(mut v, "dismiss", "Cancel", jfa_ui.ButtonStyle { kind: .Ghost }, t, .Do(close))
+            jfa_ui.button(mut v, "confirm", words.action, jfa_ui.ButtonStyle { kind: if words.danger { .Danger } else { .Contrast }, disabled: !ready }, app.brand.action(t), .Do(yes))
+        }
+    }
+}
+
+/// A line to type in, under its label. Return in it does `enter`, and nowhere else: on Cancel it cancels.
+pub fn field(mut v: ui.View<app.view.Msg>, key: str, label: str, placeholder: str, value: str, disabled: bool, what: app.view.Field, enter: Option<app.view.Act>, t: jfa_ui.Theme) {
+    jfa_ui.text_input(mut v, key, jfa_ui.InputSpec { label: label.clone(), show_label: true, placeholder: placeholder.clone(), disabled }, value, t, { move text => .Typed { what, text } }, match enter { .Some(act) => .Some(.Do(act)), .None => .None })
+}
+
+// A COMPANION'S REPAIRS
+
+priv fn memories(n: u64) -> str { app.text.plural(n, "memory", "memories") }
+
+priv fn at_of(q: app.Asking) -> str {
+    match q.entry { .Some(e) => app.text.utc(e.created_at), .None => match q.snapshot { .Some(s) => app.text.utc(s.taken_at), .None => "" } }
+}
+
+/// The time a strike goes back over, as its question says it.
+priv fn over(q: app.Asking) -> str { if q.period is .Everything { "ever" } else { "in the ${std.text.lower(q.period.label())}" } }
+
+priv fn words_of(a: app.App, o: app.Open, q: app.Asking) -> Words {
+    let name = o.name
+    let model = match o.overview.value { .Some(w) => (w.model ?? "The model").clone(), .None => "The model" }
+    let n = q.ids.len()
+    let at = at_of(q)
+    match q.what {
+        .EndSession => {
+            let dream = match o.overview.value { .Some(w) => w.session == "dream", .None => false }
+            if dream { Words { title: "Drop the open dream?", description: "The dream ends here and nothing of it is kept.", action: "Drop it", danger: true } }
+            else { Words { title: "End the open conversation?", description: "It ends without a night: no episode is written and nothing drifts. Memories already written from it stay, and the next message starts a new conversation.", action: "End it" } }
+        }
+        .Delete => Words { title: "Delete ${memories(n)} for good?", description: "There is no undo. Each goes with its history and with the turns only it cites, so what was said there leaves the transcript too.", action: "Delete ${memories(n)}", danger: true }
+        .Reread => Words { title: "Have ${memories(n)} re-read by $model?", description: "$model reads the turns each was written from and writes how $name sees it now. The old text stays in each memory's history. Cancel stops it only before the model is asked.", action: "Re-read" }
+        .Rollback => Words { title: "Roll back to before this write?", description: "Every write to the memory from $at UTC on is undone. There is no undo. What was said and the write log are kept.", action: "Roll back", danger: true }
+        .Continue => Words { title: "Continue $name under its new persona?", description: "Every memory stays as it was felt under the old persona; what it writes from now on is written under the new one. Instant, and no model is asked.", action: "Continue" }
+        .Update => Words { title: "Have $model re-read $name's memories?", description: "The new persona is accepted and the memory frozen while $model re-reads every memory that cites what was said, a batch at a time, from the transcript. Seared memories never change, and the old text stays in each memory's history. It unfreezes when done, unless it was frozen before. If it stops partway, it stays frozen and Update can run again. Cancel stops it only before the first batch.", action: "Update" }
+        .Fork => Words { title: "Start over from $name's soul.md?", description: "$name's memory is archived: kept, and read-only for good. The soul.md gets a new ID, so the next conversation starts a companion with no memories, under the soul.md as it is now. There is no undo.", action: "Fork", danger: true }
+        .Forget => {
+            let (id, entry) = match q.note { .Some(n) => (n.id, n.entry.clone()), .None => (0i64, "") }
+            Words { title: "Forget note $id on $entry?", description: "$name no longer knows it. There is no undo: a note goes only this way.", action: "Forget", danger: true }
+        }
+        .StrikeBy => {
+            let struck: u64 = match q.strike.value { .Some(p) => p.struck, .None => 0 }
+            Words { title: "Strike what $name added to the lore?", description: "Every line $name added ${over(q)}, in every entry, is hidden from every reader. Each stays in its ledger with your strike after it.", action: if struck > 0 { "Strike ${app.text.plural(struck, "line", "lines")}" } else { "Strike" }, danger: true }
+        }
+        .Reembed => Words { title: "Rebuild $name's vectors?", description: "Every memory is embedded again, and the vectors are replaced all at once, or not at all if it stops.", action: if downloads(a, o) == .Some(true) { "Download the model and rebuild" } else { "Rebuild" } }
+        .Restore => Words { title: "Restore $name to $at UTC?", description: "Everything written since goes: memories, the transcript, the mood and every repair. A snapshot of now is taken first, so a restore can be undone. The soul.md is not part of a snapshot, and stays as it is. It stays frozen afterwards.", action: "Restore", danger: true }
+        .RemoveSnapshot => Words { title: "Delete the snapshot of $at UTC?", description: "It is gone for good. The memory as it is now is not touched.", action: "Delete", danger: true }
+    }
+}
+
+priv fn downloads(a: app.App, o: app.Open) -> Option<bool> {
+    let i = a.at(o.key.machine) ?? return .Some(false)
+    a.machines[i].rebuild_downloads()
+}
+
+priv fn repair(a: app.App, o: app.Open, q: app.Asking, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    // Only a rebuild is asked of a companion that does not open.
+    if o.overview.value is .None && !(q.what is .Reembed) { return }
+    let gateway = match a.at(o.key.machine) { .Some(i) => if a.machines[i].hermes() { " Restart Hermes' gateway… is offered once it is done." } else { "" }, .None => "" }
+    let yes: Option<app.view.Act> = if a.confirmable() { .Some(.Confirm) } else { .None }
+    question(words_of(a, o, q), a.confirmable(), .CloseAsk, .Confirm, mut v, t) { mut v =>
+        match q.what {
+            .Delete => {
+                quoted(o, q.ids, mut v, t)
+                let seared: u64 = 0
+                for id in q.ids { if o.memory(id) is .Some(m) { if m.level == "seared" { seared += 1 } } }
+                if seared > 0 { jfa_ui.text_in(mut v, "seared", "$seared of them ${if seared == 1 { "is" } else { "are" }} seared, the level that never fades or changes.", .Body, t.danger, t) }
+                plan(q.deletion.loading, q.deletion.error, mut v, t) { mut v =>
+                    let d = q.deletion.value ?? return
+                    let turns = if d.turns.is_empty() { "No turn leaves the transcript with them." } else { "${app.text.plural(d.turns.len(), "turn leaves", "turns leave")} the transcript with them: ${app.text.numbers(d.turns)}." }
+                    jfa_ui.text(mut v, "turns", turns, .Body, t)
+                    ids(mut v, "Current again, once what replaced them is gone", d.restored, t)
+                    if app.text.still_held(d.snapshots) is .Some(held) { jfa_ui.text(mut v, "held", held, .Body, t) }
+                }
+            }
+            .Reread => {
+                quoted(o, q.ids, mut v, t)
+                let left = o.rereadable()
+                if !left.seared.is_empty() || !left.uncited.is_empty() {
+                    jfa_ui.callout(mut v, "left", .Neutral, t) { mut v =>
+                        ids(mut v, "Skipped, seared and never changed", left.seared, t)
+                        ids(mut v, "Skipped, they cite no turns to re-read", left.uncited, t)
+                    }
+                }
+            }
+            .Rollback => {
+                if q.entry is .Some(e) {
+                    let target = match e.target_id { .Some(id) => "${e.target} #$id", .None => e.target.clone() }
+                    jfa_ui.text_in(mut v, "write", "${at_of(q)}  ${e.actor}  ${e.action}  $target", .Mono, t.muted, t)
+                }
+                plan(q.rollback.loading, q.rollback.error, mut v, t) { mut v =>
+                    let r = match q.rollback.value { .Some(p) => p.plan.clone(), .None => return }
+                    jfa_ui.text(mut v, "summary", "${app.text.rollback_summary(r)}.", .Body, t)
+                    ids(mut v, "Removed", r.removed, t)
+                    ids(mut v, "Restored", r.restored, t)
+                    ids(mut v, "Reopened or hot again", r.reopened, t)
+                    ids(mut v, "Seared, so left as they are", r.kept_seared, t)
+                }
+                field(mut v, "typed", "Type ${o.name} to roll back", o.name, q.typed, false, .Name, yes, t)
+            }
+            .Fork => field(mut v, "typed", "Type ${o.name} to fork", o.name, q.typed, false, .Name, yes, t)
+            .Forget => if q.note is .Some(n) {
+                jfa_ui.notice(mut v, "note", .Neutral, n.text, t)
+                if n.released is .Some(line) { app.view.parts.said(mut v, "released", .Warning, "It was released into ${n.entry}'s ledger as line [${app.text.short_id(line)}], and that line stays. Strike it on the machine's Lore page too.", ASK_IN, t) }
+            }
+            .StrikeBy => plan(q.strike.loading, q.strike.error, mut v, t) { mut v =>
+                let struck = match q.strike.value { .Some(p) => p.struck, .None => return }
+                jfa_ui.text(mut v, "struck", if struck == 0 { "${o.name} added no lines ${over(q)}: nothing to strike." } else { "${app.text.plural(struck, "line", "lines")} would be struck." }, .Body, t)
+            }
+            .Reembed => {
+                rebuild(a, o, mut v, t)
+                app.view.parts.said(mut v, "others", .Warning, "When the model changes, a Hermes gateway, `clanka chat` and an MCP server that have ${o.name} open fail their turns until they are started again.$gateway", ASK_IN, t)
+            }
+            .Restore => {
+                plan(q.restore.loading, q.restore.error, mut v, t) { mut v =>
+                    let r = q.restore.value ?? return
+                    jfa_ui.text(mut v, "goes", "${count(r.memories, "memory", "memories")}, ${count(r.turns, "turn", "turns")} and ${count(r.writes, "write", "writes")} since then go.", .Body, t)
+                }
+                app.view.parts.said(mut v, "others", .Warning, "A Hermes gateway, `clanka chat` and an MCP server that have ${o.name} open answer nothing from it until they are started again.$gateway", ASK_IN, t)
+                if !o.frozen() { app.view.parts.said(mut v, "unfrozen", .Danger, "Freeze it first: a restore works only while nothing writes.", ASK_IN, t) }
+                field(mut v, "typed", "Type ${o.name} to restore", o.name, q.typed, false, .Name, yes, t)
+            }
+            _ => {}
+        }
+    }
+}
+
+priv fn count(n: i64, one: str, many: str) -> str { "$n ${if n == 1 { one } else { many }}" }
+
+/// The first of the memories a question is about.
+priv fn quoted(o: app.Open, all: Vec<i64>, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    v.col("quoted", ui.Box { gap: 4.0 }) { mut v =>
+        for i in 0..all.len() {
+            if i >= QUOTED { break }
+            let m = o.memory(all[i]) ?? continue
+            v.row("m${m.id}", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.text("id", "#${m.id}", v.style(jfa_ui.Text.Mono.style(t).with_color(t.muted)))
+                jfa_ui.line(mut v, "text", m.interpretation, .Body, t.text, t)
+            }
+        }
+        if all.len() > QUOTED { jfa_ui.text(mut v, "more", "and ${all.len() - QUOTED} more", .Meta, t) }
+    }
+}
+
+priv fn ids(mut v: ui.View<app.view.Msg>, what: str, all: Vec<i64>, t: jfa_ui.Theme) {
+    if !all.is_empty() { jfa_ui.text(mut v, what, "$what: ${app.text.numbers(all)}", .Body, t) }
+}
+
+/// The plan box: waiting for it, why it could not be worked out, or what it says.
+priv fn plan(loading: Option<u64>, error: Option<str>, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme, says: |mut ui.View<app.view.Msg>| -> ()) {
+    if error is .Some(why) { app.view.parts.said(mut v, "plan", .Danger, "What this would do could not be worked out, so it cannot run: $why", ASK_IN, t); return }
+    jfa_ui.callout(mut v, "plan", .Neutral, t) { mut v =>
+        if loading is .Some(_) { app.view.parts.working(mut v, "waiting", "Working out what this would do…", t) } else { says(mut v) }
+    }
+}
+
+/// With which model a rebuild embeds, and what of it is downloaded first. The model's state is read
+/// again when the question is asked; a read that failed leaves the plain rebuild.
+priv fn rebuild(a: app.App, o: app.Open, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let i = a.at(o.key.machine) ?? return
+    let m = a.machines[i].model
+    if m.loading is .Some(_) { plan(m.loading, .None, mut v, t) { _ => }; return }
+    if m.error is .Some(_) { return }
+    let model = m.value ?? return
+    let missing = model.missing.len()
+    let words = if missing == 0 { "With ${model.model}, the model config.toml names." }
+        else { "With ${model.model}, the model config.toml names. $missing of its files ${if missing == 1 { "is" } else { "are" }} not on ${o.key.machine}: they are downloaded first." }
+    jfa_ui.notice(mut v, "plan", .Neutral, words, t)
+}
+
+// THE LORE PAGE
+
+priv fn lore(a: app.App, p: app.LorePage, q: app.LoreAsking, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let words = match q.what {
+        .Strike => Words { title: "Strike this line from ${q.entry}?", description: "No companion reads it again. It stays in the ledger with your strike after it, and git keeps the change on record where the lore is a repository.", action: "Strike", danger: true }
+        .New => Words { title: "New lore entry", description: "An entry is a file in the lore, named by its ID: lowercase words joined by -, with / for a directory. Edit… on it writes its text.", action: "Create" }
+        .Redigest => Words { title: "Write a new digest of ${q.entry}?", description: "The model folds the entry's lines into one digest, in no companion's voice, checked as the keeper's is: every name and number in it must be in the entry or a line it cites.", action: "Redigest" }
+    }
+    let yes: Option<app.view.Act> = if p.confirmable() { .Some(.ConfirmLore) } else { .None }
+    question(words, p.confirmable(), .CloseLoreAsk, .ConfirmLore, mut v, t) { mut v =>
+        match q.what {
+            .Strike => if q.line is .Some(l) {
+                jfa_ui.callout(mut v, "line", .Neutral, t) { mut v =>
+                    jfa_ui.text(mut v, "by", app.view.lore.byline(l, a.now), .Meta, t)
+                    jfa_ui.text(mut v, "text", l.text, .Body, t)
+                }
+            }
+            .New => {
+                field(mut v, "id", "ID", "ashford/manor", q.entry, false, .EntryId, yes, t)
+                field(mut v, "title", "Title", "The ID's last word, unless you give one", q.title, false, .EntryTitle, yes, t)
+            }
+            .Redigest => {
+                let all = a.recallable(p.machine)
+                if all.is_empty() { jfa_ui.text(mut v, "none", "No companion on ${p.machine} has been opened, so none has a model to run it.", .Body, t); return }
+                jfa_ui.text(mut v, "whose", "On whose model:", .Meta, t)
+                let names = [c.1.clone() for c in all]
+                chips(mut v, "on", names, ASK_IN, t) { i =>
+                    (q.companion == .Some(all[i].0.clone()), .RedigestOn(all[i].0.clone()))
+                }
+            }
+        }
+    }
+}
+
+/// Buttons that go on to another line where they pass `width`; `each` says whether one is chosen and
+/// what it sends.
+pub fn chips(mut v: ui.View<app.view.Msg>, key: str, names: Vec<str>, width: f32, t: jfa_ui.Theme, each: |u64| -> (bool, app.view.Msg)) {
+    let plain = jfa_ui.ButtonStyle { kind: .Outline }
+    let widths: Vec<f32> = []
+    for n in names { widths.push(jfa_ui.button_width(mut v, n, plain, t)) }
+    jfa_ui.wrap(mut v, key, width, 6.0, widths) { mut v, i =>
+        let (on, msg) = each(i)
+        jfa_ui.button(mut v, names[i], names[i], jfa_ui.ButtonStyle { kind: if on { .Contrast } else { .Outline } }, t, move msg)
+    }
+}
+
+// THE TIDY PAGE
+
+/// The question before one of the page's buttons: what the report on screen says it will do.
+priv fn chores(p: app.TidyPage, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let what = p.asking ?? return
+    let r = p.report.value ?? return
+    let lines = what.in_report(r)
+    let stops = "Cancel stops it between two chores; the ones done stay done."
+    let words = match what {
+        .Apply => Words { title: "Do the chores?", description: "On ${p.machine}: what the report lists, and anything like it that tidy finds when it runs, since it looks again first. $stops", action: "Do the chores" }
+        .Sleep => Words { title: "Sleep on the nights left?", description: "Each companion sleeps on its nights with its own model, as after a conversation: these are model calls, and they write memories. $stops", action: "Sleep" }
+        .Strike => Words { title: "Strike the repeats?", description: "No companion reads a struck line again; each stays in its ledger with your strike after it. A repeat written after this report is struck too: it copies a line that stays.", action: "Strike ${app.text.plural(lines.len(), "line", "lines")}", danger: true }
+    }
+    let rebuilds = false
+    if what is .Apply { for s in r.sections { for c in s.chores { if c is .StaleVectors { rebuilds = true } else if c is .Skipped { step, .. } { if step == "rebuilding" { rebuilds = true } } } } }
+    question(words, p.offers(what), .CloseChores, .ConfirmChores, mut v, t) { mut v =>
+        jfa_ui.callout(mut v, "plan", .Neutral, t) { mut v =>
+            for i in 0..lines.len() { if i < LISTED { jfa_ui.text(mut v, "l$i", lines[i], .Body, t) } }
+            if lines.len() > LISTED { jfa_ui.text(mut v, "more", "and ${lines.len() - LISTED} more.", .Meta, t) }
+        }
+        if rebuilds { app.view.parts.said(mut v, "rebuilds", .Warning, "Anything that has a rebuilt companion open, such as a Hermes gateway or an MCP server, fails its turns until it is restarted. Restart Hermes' gateway… is offered afterwards where the plugin is installed.", ASK_IN, t) }
+        if rebuilds || what is .Sleep { app.view.parts.said(mut v, "snapshots", .Neutral, "A snapshot of each companion is taken first, before its vectors are rebuilt or its nights slept on: its Doctor tab goes back to it.", ASK_IN, t) }
+    }
+}
+
+// THE REST
+
+/// Restart Hermes' gateway…: asks first, then says what it restarted.
+priv fn gateway(g: app.Restarting, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let running = g.done.loading is .Some(_)
+    jfa_ui.dialog(mut v, "gateway", jfa_ui.DialogSpec {
+        title: "Restart Hermes' gateway on ${g.machine}?"
+        description: "Every Hermes conversation on that machine is cut, for every companion there, live ones included, and the gateway opens each companion again from what is on disk now."
+        width: ASK
+    }, t, .Do(.CloseGateway)) { mut v =>
+        if g.done.value is .Some(done) {
+            jfa_ui.text(mut v, "done", "Restarted ${std.text.join(done.restarted, " and ")}.", .Body, t)
+            jfa_ui.dialog_buttons(mut v, "buttons") { mut v => jfa_ui.button(mut v, "close", "Close", jfa_ui.ButtonStyle {}, t, .Do(.CloseGateway)) }
+            return
+        }
+        if g.done.error is .Some(why) { app.view.parts.said(mut v, "why", .Danger, "It was not restarted: $why", ASK_IN, t) }
+        if running { app.view.parts.working(mut v, "work", "Restarting…", t) }
+        jfa_ui.dialog_buttons(mut v, "buttons") { mut v =>
+            jfa_ui.button(mut v, "cancel", "Cancel", jfa_ui.ButtonStyle { kind: .Ghost, disabled: running }, t, .Do(.CloseGateway))
+            jfa_ui.button(mut v, "restart", "Restart", jfa_ui.ButtonStyle { kind: .Danger, disabled: running || g.done.error is .Some(_) }, t, .Do(.ConfirmGateway))
+        }
+    }
+}
+
+/// `clanka soul guide`, to read beside the soul.md.
+priv fn guide(g: app.Data<str>, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let tall = std.num.max<f32>(160.0, v.height() - 210.0)
+    jfa_ui.dialog(mut v, "guide", jfa_ui.DialogSpec { title: "Writing a soul", width: 640.0 }, t, .Do(.CloseGuide)) { mut v =>
+        if g.error is .Some(why) { jfa_ui.text(mut v, "error", "The guide could not be read: $why", .Body, t) }
+        else if g.value is .Some(text) {
+            v.scroll("text", ui.Box { max_h: tall, gap: 10.0 }) { mut v =>
+                let blocks = text.split("\n\n")
+                for i in 0..blocks.len() {
+                    // A block indented by four is code, which trimming would hide.
+                    let code = blocks[i].starts_with("    ") || blocks[i].trim().starts_with("```")
+                    let b = blocks[i].trim()
+                    if b.is_empty() { continue }
+                    if code { jfa_ui.code(mut v, "b$i", b.replace("```", "").trim(), t) }
+                    else if b.starts_with("#") { jfa_ui.text(mut v, "b$i", b.replace("#", "").trim(), .Heading, t) }
+                    else { jfa_ui.prose(mut v, "b$i", b, .Body, 584.0, t.text, t) }
+                }
+            }
+        } else { app.view.parts.working(mut v, "reading", "Reading…", t) }
+        v.row("foot", ui.Box { align: .Center }) { mut v =>
+            app.view.parts.docs(mut v, "/souls/writing-a-persona/", t)
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            jfa_ui.button(mut v, "close", "Close", jfa_ui.ButtonStyle {}, t, .Do(.CloseGuide))
+        }
+    }
+}
+
+/// Draft: a new companion on a machine, written by its model from a brief.
+priv fn draft(a: app.App, d: app.Drafting, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let running = d.running is .Some(_)
+    jfa_ui.dialog(mut v, "draft", jfa_ui.DialogSpec {
+        title: "Draft a companion on ${d.machine}"
+        description: "The machine's model writes a soul.md from your brief and the guide, and the lint's warnings go back to it. Nothing is made until the last round is in. It is a draft: read the persona before anyone talks to it."
+        width: FORM
+    }, t, .Do(.CloseDraft)) { mut v =>
+        field(mut v, "name", "Name", "Mara", d.name, running, .DraftName, .None, t)
+        jfa_ui.text_area(mut v, "brief", jfa_ui.InputSpec { label: "Brief", show_label: true, disabled: running, placeholder: "Who they are, in a sentence or a paragraph: age, look, situation, how they talk." }, d.brief, FORM_IN, 104.0, t, { move e => .Area { of: .Brief, event: move e } })
+        v.col("rounds", ui.Box { gap: 6.0 }) { mut v =>
+            jfa_ui.text(mut v, "label", "Rewrites", .Strong, t)
+            v.row("each", ui.Box { gap: 6.0 }) { mut v =>
+                for n in 0..=app.MAX_ROUNDS { jfa_ui.button(mut v, "r$n", "$n", jfa_ui.ButtonStyle { kind: if d.rounds == n { .Contrast } else { .Outline }, disabled: running }, t, .Rounds(n)) }
+            }
+            jfa_ui.text(mut v, "what", "Most times the lint's warnings go back to the model for another try.", .Meta, t)
+        }
+        if d.running is .Some(id) { app.view.make.at_work(a, d.machine, id, "Asking the model…", mut v, t) }
+        if d.error is .Some(why) { app.view.parts.said(mut v, "error", .Danger, "No companion was made: $why", FORM_IN, t) }
+        jfa_ui.dialog_buttons(mut v, "buttons") { mut v =>
+            jfa_ui.button(mut v, "cancel", if running { "Stop" } else { "Cancel" }, jfa_ui.ButtonStyle { kind: .Ghost }, t, .Do(.CancelDraft))
+            jfa_ui.button(mut v, "draft", "Draft", jfa_ui.ButtonStyle { kind: .Contrast, disabled: !d.ready() }, app.brand.action(t), .Do(.StartDraft))
+        }
+    }
+}
+
+/// Add a machine, over Settings' Machines.
+pub fn add_machine(a: app.App, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    if a.adding.is_empty() { return }
+    let d = a.adding[0]
+    let ready = !d.target.trim().is_empty()
+    jfa_ui.dialog(mut v, "adding", jfa_ui.DialogSpec { title: "Add a machine", width: 480.0 }, t, .Do(.CloseAdding)) { mut v =>
+        jfa_ui.prose(mut v, "what", "The app runs `clanka rpc` there over SSH, without a password prompt: the machine needs a key SSH can use on its own, and a clanka new enough to have `clanka rpc`.", .Meta, 440.0, t.muted, t)
+        jfa_ui.text_input(mut v, "target", jfa_ui.InputSpec { label: "SSH target", placeholder: "A Host from ~/.ssh/config, or user@host", error: (d.error ?? "").clone() }, d.target, t, { move text => .Typed { what: .Target, text } }, if ready { .Some(.Do(.AddTarget)) } else { .None })
+        let hosts = [h.clone() for h in d.suggestions if a.at(h) is .None]
+        if hosts.is_empty() { jfa_ui.text(mut v, "none", "No more Host names in ~/.ssh/config to suggest.", .Meta, t) } else {
+            jfa_ui.text(mut v, "from", "From ~/.ssh/config:", .Meta, t)
+            chips(mut v, "hosts", hosts, 440.0, t) { i => (false, .Typed { what: .Target, text: hosts[i].clone() }) }
+        }
+        jfa_ui.dialog_buttons(mut v, "buttons") { mut v =>
+            jfa_ui.button(mut v, "cancel", "Cancel", jfa_ui.ButtonStyle { kind: .Ghost }, t, .Do(.CloseAdding))
+            jfa_ui.button(mut v, "add", "Add", jfa_ui.ButtonStyle { kind: .Contrast, disabled: !ready }, app.brand.action(t), .Do(.AddTarget))
+        }
+    }
+}
+
+/// A failed update's Details: the last lines `clanka upgrade` wrote.
+priv fn update_failed(latest: str, why: str, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    jfa_ui.dialog(mut v, "update", jfa_ui.DialogSpec { title: "The update failed", description: "clanka upgrade did not install $latest. The last lines it wrote:", width: FORM }, t, .Do(.CloseDetails)) { mut v =>
+        jfa_ui.code(mut v, "why", why, t)
+        jfa_ui.dialog_buttons(mut v, "buttons") { mut v => jfa_ui.button(mut v, "close", "Close", jfa_ui.ButtonStyle {}, t, .Do(.CloseDetails)) }
+    }
+}

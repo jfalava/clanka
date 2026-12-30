@@ -53,9 +53,13 @@ pub fn lint(name: str, body: str) -> clanka.wire.Lint {
 
 /// A model with a command line of its own, `--writer`: the command, as the
 /// shell reads it, gets the whole request on stdin and prints the reply.
-pub layer Llm.Command(command: str): clanka.core.Llm needs { std.sys.Process } {
+pub layer Llm.Command(command: str): clanka.core.Llm needs { clanka.chat.Screen, std.sys.Process } {
     fn tool_calls() -> bool { false }
-    fn complete(request: clanka.core.Request) -> clanka.core.Response fails { clanka.core.Error } { clanka.core.Response { text: through(command, request)? } }
+    fn complete(request: clanka.core.Request) -> clanka.core.Response fails { clanka.core.Error } {
+        // No live row is drawn over what the command says.
+        clanka.chat.Screen.write("")
+        clanka.core.Response { text: through(command, request)? }
+    }
 }
 
 priv fn through(command: str, request: clanka.core.Request) -> str needs { std.sys.Process } fails { clanka.core.Error } {

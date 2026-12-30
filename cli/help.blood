@@ -72,32 +72,6 @@ pub fn of(command: str) -> Option<str> {
     }
 }
 
-/// Help as a terminal shows it: headings and the usage in bold, what is typed
-/// in cyan.
-pub fn painted(text: str, paint: clanka.term.Paint) -> str {
-    if !paint.color { return text.clone() }
-    let listing = false
-    let lines: Vec<str> = []
-    for line in text.split("\n") {
-        let heading = line == "Commands:" || line == "Arguments:" || line == "Options:"
-        if heading || !line.starts_with(" ") && !line.is_empty() { listing = heading }
-        if heading {
-            lines.push(paint.with("1", line))
-        } else if line.starts_with("Usage: ") {
-            lines.push("${paint.with("1", "Usage:")} ${paint.with("36", line[7..].clone())}")
-        } else if listing && line.starts_with("  ") && !line.starts_with("       ") {
-            // `  name   what it does` or `      --option <VALUE>`.
-            let indent = line.len() - line.trim_start().len()
-            let end = indent + (line[indent..].find("  ") ?? line.len() - indent)
-            let word = paint.with("36", line[indent..end].clone())
-            lines.push("${line[..indent].clone()}$word${line[end..].clone()}")
-        } else {
-            lines.push(line.clone())
-        }
-    }
-    std.text.join(lines, "\n")
-}
-
 /// The first line, the usage and the commands of a group's help, for a group
 /// typed alone.
 pub fn short(text: str) -> str {

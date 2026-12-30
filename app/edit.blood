@@ -1,0 +1,226 @@
+namespace app
+
+// Editing a soul.md or a lore entry in the user's own editor. `soul.read` or `lore.show` answers
+// the file, which `app.host` puts in a private copy and opens. While the session is open the host
+// says each time round what the copy holds, and every save that changed it goes back with the hash
+// of the file it started from. A refusal is shown, and the copy kept to fix; nothing on the machine
+// changes. The session ends on Done, when an editor that waited for the edit exits, or when the
+// file changed on the machine since the edit started, which no save can get past. A copy that holds
+// an edit not written is kept, and a new session never writes over it.
+
+@derive(Eq)
+pub enum EditState {
+    /// Waiting for `soul.read` or `lore.show`.
+    Reading
+    /// In the editor; each changed save is written back.
+    Open
+    /// The last save was refused: the file is as it was, and the copy holds the edit to fix.
+    Refused(str)
+    /// Ended with an edit not written: the copy stays. `stale` when the file changed on the machine
+    /// since the edit started.
+    Kept { stale: bool }
+    /// The edit could not start.
+    Failed(str)
+}
+
+pub struct Edit {
+    pub machine: str
+    pub target: Target
+    /// Whose soul.md, or the entry's ID, as the app says it.
+    pub name: str
+    pub state: EditState = .Reading
+    /// The private copy; empty until there is one, and in scenes.
+    pub file: str = ""
+    /// The hash a write sends: the file's on the machine as last read or written.
+    pub base: str = ""
+    /// The text last read or sent, so a save is sent once.
+    pub last: str = ""
+    /// The write waiting for its answer.
+    pub saving: Option<u64> = .None
+    pub saves: u64 = 0
+    /// End once the last save is answered.
+    pub closing: bool = false
+    /// What it opened in, as the session box says.
+    pub how: str = ""
+}
+
+/// What the session box calls the file.
+pub fn Target.file_word(t: Target) -> str { match t { .Soul(_) => "soul.md", .Lore(_) => "entry" } }
+
+/// The copy's name, without `.md`. A companion's ID has no dot and an entry's neither, so a soul's
+/// copy and an entry's never share a name.
+pub fn Target.stem(t: Target, machine: str) -> str {
+    let on = ""
+    for c in machine.chars() {
+        if c < 128 && std.text.is_alphanumeric(c) { std.text.push_char(mut on, c) } else { on.push("-") }
+    }
+    match t { .Soul(id) => "$on-$id", .Lore(id) => "$on-lore.${id.replace("/", ".")}" }
+}
+
+/// Whether saves are being looked for.
+pub fn Edit.watching(e: Edit) -> bool { !e.file.is_empty() && e.state is .Open | .Refused(_) }
+
+/// Edit soul.md…: reads the open companion's soul.md to edit.
+pub fn App.edit_soul(mut a: App) {
+    if a.open.is_empty() || !a.editing.is_empty() { return }
+    let key = a.open[0].key.clone()
+    let target: Target = .Soul(key.companion.clone())
+    let sent = a.send(key.machine, "soul.read", app.wire.Of { companion: key.companion.clone() }, .EditRead(target.clone()))
+    a.begin_edit(key.machine, target, "${a.open[0].name}'s soul.md", sent)
+}
+
+/// Edit… on a lore entry: reads the entry open on the Lore page.
+pub fn App.edit_lore(mut a: App) {
+    if a.lore.is_empty() || !a.editing.is_empty() { return }
+    let entry = match a.lore[0].opened { .Some(e) => e.clone(), .None => return }
+    let machine = a.lore[0].machine.clone()
+    let target: Target = .Lore(entry.clone())
+    let sent = a.send(machine, "lore.show", app.wire.OfEntry { entry: entry.clone() }, .EditRead(target.clone()))
+    a.begin_edit(machine, target, entry, sent)
+}
+
+priv fn App.begin_edit(mut a: App, machine: str, target: Target, name: str, sent: Result<u64, str>) {
+    let state: EditState = match sent { .Ok(_) => .Reading, .Err(why) => .Failed(why.clone()) }
+    a.editing = [Edit { machine: machine.clone(), target: target.clone(), name: name.clone(), state }]
+}
+
+priv fn App.edits(a: App, machine: str, target: Target) -> bool { !a.editing.is_empty() && a.editing[0].machine == machine && a.editing[0].target == target }
+
+/// The file came: to a private copy, and into the editor. A stub nobody has written answers with
+/// what `lore new` would write.
+pub fn App.edit_read(mut a: App, machine: str, target: Target, outcome: Result<str, app.wire.RpcError>) {
+    if !a.edits(machine, target) || !(a.editing[0].state is .Reading) { return }
+    let read: Result<app.wire.FileText, str> = match target {
+        .Soul(_) => parse(outcome)
+        .Lore(_) => {
+            let entry: Result<app.wire.LoreEntry, str> = parse(outcome)
+            match entry { .Ok(e) => .Ok(e.file.clone()), .Err(why) => .Err(why.clone()) }
+        }
+    }
+    match read {
+        .Err(why) => a.editing[0].state = .Failed(why.clone())
+        .Ok(f) => {
+            a.editing[0].base = f.hash.clone()
+            a.editing[0].last = f.text.clone()
+            a.editing[0].state = .Open
+            a.todo.push(.EditCopy { stem: target.stem(machine), text: f.text.clone() })
+        }
+    }
+}
+
+/// The private copy was written at a path of its own, or could not be. A session that ended
+/// meanwhile leaves none.
+pub fn App.edit_copied(mut a: App, went: Result<str, str>) {
+    if a.editing.is_empty() || !(a.editing[0].state is .Open) || !a.editing[0].file.is_empty() {
+        if went is .Ok(file) { a.todo.push(.EditDrop { file: file.clone(), only: .None }) }
+        return
+    }
+    match went {
+        .Ok(file) => { a.editing[0].file = file.clone(); a.todo.push(.EditOpen(file.clone())) }
+        .Err(why) => a.editing[0].state = .Failed(why.clone())
+    }
+}
+
+/// The editor opened the copy, or could not.
+pub fn App.edit_opened(mut a: App, went: Result<str, str>) {
+    if a.editing.is_empty() { return }
+    match went { .Ok(how) => a.editing[0].how = how.clone(), .Err(why) => a.editing[0].state = .Failed(why.clone()) }
+}
+
+/// Open Again, after a refusal: the copy in the editor once more, for an editor that was quit with
+/// the save. A GUI editor just shows the file.
+pub fn App.reopen_edit(mut a: App) {
+    if a.editing.is_empty() || a.editing[0].file.is_empty() || !(a.editing[0].state is .Refused(_)) { return }
+    a.todo.push(.EditOpen(a.editing[0].file.clone()))
+}
+
+/// An editor that waited for the edit exited.
+pub fn App.editor_exited(mut a: App) { if !a.editing.is_empty() && a.editing[0].watching() { a.editing[0].closing = true } }
+
+/// What the copy holds now, `last` when it could not be read: a changed save goes out, and a
+/// session that is closing with nothing left to send ends.
+pub fn App.edit_seen(mut a: App, text: str) {
+    if a.editing.is_empty() || !a.editing[0].watching() || a.editing[0].saving is .Some(_) { return }
+    if text != a.editing[0].last {
+        a.editing[0].last = text.clone()
+        let machine = a.editing[0].machine.clone()
+        let base = a.editing[0].base.clone()
+        let target = a.editing[0].target.clone()
+        let sent = match target {
+            .Soul(companion) => a.send(machine, "soul.write", app.wire.SoulEdit { companion: companion.clone(), text: text.clone(), base }, .EditWrite(target.clone()))
+            .Lore(entry) => a.send(machine, "lore.set", app.wire.EntryEdit { entry: entry.clone(), text: text.clone(), base: .Some(base) }, .EditWrite(target.clone()))
+        }
+        match sent { .Ok(id) => a.editing[0].saving = .Some(id), .Err(why) => a.editing[0].state = .Refused(why.clone()) }
+        return
+    }
+    if !a.editing[0].closing { return }
+    if a.editing[0].state is .Refused(_) { a.keep_edit(false); return }
+    a.todo.push(.EditDrop { file: a.editing[0].file.clone(), only: .Some(text.clone()) })
+    a.editing = []
+}
+
+/// How a save went. A refusal leaves the file on the machine as it was; one because that file
+/// changed since the edit started ends the session, since no save of this edit can get past it.
+pub fn App.edit_written(mut a: App, machine: str, target: Target, id: u64, outcome: Result<str, app.wire.RpcError>) {
+    if !a.edits(machine, target) || a.editing[0].saving != .Some(id) { return }
+    a.editing[0].saving = .None
+    let stale = match outcome { .Err(e) => e.code == app.wire.STALE, .Ok(_) => false }
+    let lint: Option<app.wire.Lint> = .None
+    let hash: Result<str, str> = match target {
+        .Soul(_) => {
+            let read: Result<app.wire.SoulWritten, str> = parse(outcome)
+            match read { .Ok(w) => { lint = .Some(w.lint.clone()); .Ok(w.hash.clone()) }, .Err(why) => .Err(why.clone()) }
+        }
+        .Lore(_) => {
+            let read: Result<app.wire.LoreWritten, str> = parse(outcome)
+            match read { .Ok(w) => .Ok(w.hash.clone()), .Err(why) => .Err(why.clone()) }
+        }
+    }
+    match hash {
+        .Ok(h) => {
+            a.editing[0].base = h.clone()
+            a.editing[0].saves += 1
+            a.editing[0].state = .Open
+            match target {
+                .Soul(c) => if a.shows(machine, c) {
+                    if lint is .Some(l) { a.open[0].lint = Data.ready(l.clone()) }
+                    // The persona may have changed: the overview says, and the persona pane shows it.
+                    a.load_companion()
+                    a.load_soul()
+                }
+                .Lore(_) => a.lore_written(machine)
+            }
+        }
+        .Err(why) => {
+            a.editing[0].state = .Refused(why.clone())
+            a.editing[0].closing = false
+            if stale { a.keep_edit(true) }
+        }
+    }
+}
+
+/// Done: the last save goes out first, and then the session ends. A session with nothing to watch
+/// (reading, failed, kept, or a scene's) just closes.
+pub fn App.finish_edit(mut a: App) {
+    if a.editing.is_empty() { return }
+    if a.editing[0].watching() { a.editing[0].closing = true } else { a.abandon_edit() }
+}
+
+/// Ends the session on a refused edit, which stays in its copy, shown.
+priv fn App.keep_edit(mut a: App, stale: bool) {
+    a.editing[0].closing = false
+    a.editing[0].state = .Kept { stale }
+    a.todo.push(.EditLeave(a.editing[0].file.clone()))
+}
+
+/// Ends the session at once, when what it edits has gone: its machine was removed, or a fork gave
+/// the soul.md a new ID. A copy with an edit not written is kept; one with nothing new goes.
+pub fn App.abandon_edit(mut a: App) {
+    if a.editing.is_empty() { return }
+    let file = a.editing[0].file.clone()
+    let unsent = a.editing[0].saving is .Some(_) || a.editing[0].state is .Refused(_) | .Kept { .. }
+    if !file.is_empty() {
+        if unsent { a.todo.push(.EditLeave(file)) } else { a.todo.push(.EditDrop { file, only: .Some(a.editing[0].last.clone()) }) }
+    }
+    a.editing = []
+}

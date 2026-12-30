@@ -1,0 +1,114 @@
+namespace app
+
+// New companions on a machine. Draft: its soul.md written from a brief by the machine's model;
+// nothing is made until the last round is in, so Cancel before then leaves nothing. New companion:
+// `init`, with the template's persona or one's own.
+
+/// The + on a machine's section: the Draft dialog for that machine.
+pub fn App.begin_draft(mut a: App, machine: str) {
+    a.close_menu()
+    if !a.drafting.is_empty() && a.drafting[0].running is .Some(_) { return }
+    a.drafting = [Drafting { machine: machine.clone() }]
+}
+
+pub fn App.set_rounds(mut a: App, rounds: u64) {
+    if a.drafting.is_empty() || a.drafting[0].running is .Some(_) { return }
+    a.drafting[0].rounds = if rounds > MAX_ROUNDS { MAX_ROUNDS } else { rounds }
+}
+
+/// Draft: sends `soul.draft`, and the dialog shows its rounds as they go.
+pub fn App.draft(mut a: App) {
+    if a.drafting.is_empty() || !a.drafting[0].ready() { return }
+    let order = app.wire.DraftOrder { name: a.drafting[0].name.trim(), brief: a.drafting[0].brief.text().trim(), rounds: a.drafting[0].rounds }
+    let sent = a.send(a.drafting[0].machine.clone(), "soul.draft", order, .Draft)
+    match sent {
+        .Ok(id) => { a.drafting[0].running = .Some(id); a.drafting[0].error = .None }
+        .Err(why) => a.drafting[0].error = .Some(why.clone())
+    }
+}
+
+/// Cancel: stops a draft at work, which makes nothing; else closes the dialog.
+pub fn App.cancel_draft(mut a: App) {
+    if a.drafting.is_empty() { return }
+    if a.drafting[0].running is .Some(id) { a.cancel(a.drafting[0].machine.clone(), .Some(id)) } else { a.end_drafting() }
+}
+
+/// How the draft went: a new companion, opened on its Soul tab, or why not.
+pub fn App.draft_answer(mut a: App, machine: str, id: u64, outcome: Result<str, app.wire.RpcError>) {
+    if a.drafting.is_empty() || a.drafting[0].machine != machine || a.drafting[0].running != .Some(id) { return }
+    a.drafting[0].running = .None
+    let read: Result<app.wire.Drafted, str> = parse(outcome)
+    match read {
+        .Err(why) => a.drafting[0].error = .Some(why.clone())
+        .Ok(d) => {
+            let name = a.drafting[0].name.trim()
+            a.end_drafting()
+            a.refresh()
+            let lint = if d.lint.valid { "the lint passes" } else { "the lint fails" }
+            let summary = "Drafted $name in ${app.text.plural(d.rounds, "round", "rounds")}: $lint, with ${app.text.plural(d.lint.warnings.len(), "warning", "warnings")}. It is a draft: read the persona before anyone talks to it."
+            a.open_new(Key { machine: machine.clone(), companion: d.id.clone() }, name, summary, d.soul)
+        }
+    }
+}
+
+/// Opens a companion just made on its Soul tab, and says where its soul.md is.
+priv fn App.open_new(mut a: App, key: Key, name: str, summary: str, soul: str) {
+    a.select_companion(key, name)
+    a.open[0].repair = Repair.done(summary, ["Its soul.md is $soul."])
+    a.show_tab(.Soul)
+}
+
+// NEW COMPANION
+
+/// + › New companion…: the dialog for that machine.
+pub fn App.begin_new(mut a: App, machine: str) {
+    a.close_menu()
+    if !a.creating.is_empty() && a.creating[0].running is .Some(_) { return }
+    a.creating = [Creating { machine: machine.clone() }]
+}
+
+/// The template's persona, or one's own.
+pub fn App.set_own(mut a: App, own: bool) { if !a.creating.is_empty() && a.creating[0].running is .None { a.creating[0].own = own } }
+
+/// Read from a file…: a persona from a file on this Mac, sent as text, so it works for a companion
+/// on another machine too.
+pub fn App.persona_read(mut a: App, read: Result<str, str>) {
+    if a.creating.is_empty() || a.creating[0].running is .Some(_) { return }
+    match read {
+        .Ok(text) => { a.creating[0].body = jfa_ui.TextArea.new(text.clone()); a.creating[0].own = true; a.creating[0].error = .None }
+        .Err(why) => a.creating[0].error = .Some(why.clone())
+    }
+}
+
+/// Create: sends `init`, which downloads the embedding model first when it is not there and makes
+/// nothing until it is.
+pub fn App.create(mut a: App) {
+    if a.creating.is_empty() || !a.creating[0].ready() { return }
+    let body: Option<str> = if a.creating[0].own { .Some(a.creating[0].body.text().to_owned()) } else { .None }
+    let sent = a.send(a.creating[0].machine.clone(), "init", app.wire.NewCompanion { name: a.creating[0].name.trim(), body }, .Init)
+    match sent {
+        .Ok(id) => { a.creating[0].running = .Some(id); a.creating[0].error = .None }
+        .Err(why) => a.creating[0].error = .Some(why.clone())
+    }
+}
+
+/// Cancel: stops an `init` still downloading the model, which leaves nothing; else closes the dialog.
+pub fn App.cancel_create(mut a: App) {
+    if a.creating.is_empty() { return }
+    if a.creating[0].running is .Some(id) { a.cancel(a.creating[0].machine.clone(), .Some(id)) } else { a.end_creating() }
+}
+
+pub fn App.create_answer(mut a: App, machine: str, id: u64, outcome: Result<str, app.wire.RpcError>) {
+    if a.creating.is_empty() || a.creating[0].machine != machine || a.creating[0].running != .Some(id) { return }
+    a.creating[0].running = .None
+    let read: Result<app.wire.Created, str> = parse(outcome)
+    match read {
+        .Err(why) => a.creating[0].error = .Some(why.clone())
+        .Ok(made) => {
+            let name = a.creating[0].name.trim()
+            a.end_creating()
+            a.list(machine)
+            a.open_new(Key { machine: machine.clone(), companion: made.id.clone() }, name, "Created $name. Edit its persona here; it has no memory until its first conversation.", made.soul)
+        }
+    }
+}

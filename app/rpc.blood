@@ -1,0 +1,130 @@
+namespace app.rpc
+
+// The app's end of `clanka rpc`: requests written to a child's stdin, one line each, and what
+// comes back read without waiting, each time the window loop comes round. The same client runs
+// over this Mac's `clanka rpc` and over `ssh`.
+//
+// Each request gets a number and stays pending until its answer, with the last `$/progress`
+// about it. An answer nobody waits for any more (an abandoned request) is dropped.
+
+/// How many of the last stderr lines are kept to explain a failure.
+const STDERR_LINES: u64 = 12
+
+/// How a connection ended: the child's exit status, and the last lines it wrote to stderr.
+@derive(Eq)
+pub struct Ended { pub status: Option<u8> = .None, pub stderr: Vec<str> = [] }
+
+/// The ending in a sentence or two, with stderr's last lines when there are any.
+pub fn Ended.describe(e: Ended) -> str {
+    let why = match e.status { .Some(code) => "Exit status $code.", .None => "The connection closed." }
+    if e.stderr.is_empty() { why } else { "$why\n${std.text.join(e.stderr, "\n")}" }
+}
+
+/// Whether the far end has no `clanka rpc`: no clanka on its PATH (exit 127, the shell's
+/// "command not found"), or a clanka from before the app, which does not know the subcommand.
+pub fn Ended.without_rpc(e: Ended) -> bool {
+    if e.status == .Some(127) { return true }
+    for line in e.stderr {
+        let l = std.text.lower(line)
+        if l.contains("unrecognized subcommand") || l.contains("unknown command") || l.contains("command not found") || l.contains("clanka: not found") { return true }
+    }
+    false
+}
+
+/// Something the app has to act on. `Closed` comes after every pending request was answered with an error.
+pub enum Event<P> {
+    Answer { id: u64, purpose: P, outcome: Result<str, app.wire.RpcError> }
+    Closed { ended: Ended }
+}
+
+pub struct Pending<P> { pub id: u64, pub purpose: P, pub progress: Option<app.wire.Progress> }
+
+/// One end of a connection, without the process at the other: what goes out waits in `outbox`,
+/// and `app.host` writes it and hands back each line that comes.
+pub struct Client<P> {
+    pub outbox: Vec<str> = []
+    pub pending: Vec<Pending<P>> = []
+    priv tail: Vec<str> = []
+    priv next: u64 = 0
+}
+
+pub fn Client.new<P>() -> Client<P> { Client<P> { outbox: [], pending: [], tail: [], next: 0 } }
+
+priv fn Client.write<P>(mut c: Client<P>, line: str) { c.outbox.push(line.clone()) }
+
+/// Sends a request and gives its number.
+pub fn Client.send<P, T: std.Json>(mut c: Client<P>, method: str, params: T, move purpose: P) -> u64 {
+    c.next += 1
+    let id = c.next
+    c.pending.push(Pending<P> { id, purpose: move purpose, progress: .None })
+    c.write("{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":${std.json.encode(method)},\"params\":${std.json.encode(params)}}")
+    id
+}
+
+/// Asks the server to stop a request. Its answer still comes: the result when it had already
+/// changed something, else as cancelled.
+pub fn Client.cancel<P>(mut c: Client<P>, id: u64) {
+    if c.at(id) is .Some(_) { c.write("{\"jsonrpc\":\"2.0\",\"method\":\"$$/cancelRequest\",\"params\":{\"id\":$id}}") }
+}
+
+/// Cancels a request that something newer replaced, and forgets it.
+pub fn Client.abandon<P>(mut c: Client<P>, id: u64) {
+    c.cancel(id)
+    if c.at(id) is .Some(i) { let _ = try c.pending.remove(i) }
+}
+
+priv fn Client.at<P>(c: Client<P>, id: u64) -> Option<u64> {
+    for i in 0..c.pending.len() { if c.pending[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn Client.progress<P>(c: Client<P>, id: u64) -> Option<app.wire.Progress> {
+    let i = c.at(id) ?? return .None
+    c.pending[i].progress.clone()
+}
+
+/// Keeps a line of stderr.
+pub fn Client.keep<P>(mut c: Client<P>, line: str) {
+    if line.trim().is_empty() { return }
+    if c.tail.len() == STDERR_LINES { let _ = try c.tail.remove(0) }
+    c.tail.push(line.clone())
+}
+
+@derive(std.Json)
+priv struct Incoming {
+    jsonrpc: str = ""
+    id: Option<u64> = .None
+    method: Option<str> = .None
+    @std.Json(raw: true)
+    params: str = ""
+    @std.Json(raw: true)
+    result: str = ""
+    error: Option<app.wire.RpcError> = .None
+}
+
+/// Takes in one line the server wrote.
+pub fn Client.take_line<P>(mut c: Client<P>, line: str, mut events: Vec<Event<P>>) {
+    // stdout carries only the protocol, but a remote shell's startup files may print to it. Kept
+    // to explain a failure, not one itself.
+    let m = try { std.json.decode<Incoming>(line)? } catch { std.json.Bad { .. } => { c.keep("stdout: $line"); return } }
+    if m.method is .Some(method) {
+        if method != "$$/progress" { return }
+        let p = std.json.decode<app.wire.Progress>(m.params) ?? return
+        if c.at(p.id) is .Some(i) { c.pending[i].progress = .Some(p) }
+        return
+    }
+    let id = m.id ?? return
+    let i = c.at(id) ?? return
+    let was = c.pending.remove(i) ?? return
+    let outcome: Result<str, app.wire.RpcError> = match m.error { .Some(e) => .Err(e.clone()), .None => .Ok(m.result.clone()) }
+    events.push(.Answer { id, purpose: move was.purpose, outcome })
+}
+
+/// The process ended: every request still pending is answered with why, and then `Closed`.
+pub fn Client.end<P: std.Clone>(mut c: Client<P>, status: Option<u8>, mut events: Vec<Event<P>>) {
+    let ended = Ended { status, stderr: c.tail.clone() }
+    let why = ended.describe()
+    c.pending.reverse()
+    while (try c.pending.pop()).ok() is .Some(p) { events.push(.Answer { id: p.id, purpose: p.purpose.clone(), outcome: .Err(app.wire.RpcError { code: app.wire.INTERNAL, message: why.clone() }) }) }
+    events.push(.Closed { ended })
+}

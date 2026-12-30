@@ -1,0 +1,167 @@
+namespace app.text
+
+// How numbers, times and outcomes read: the words `clanka doctor` prints, and times in UTC, as
+// the log takes them back.
+
+/// The civil date of a day count since 1970-01-01 (Howard Hinnant's algorithm).
+priv fn civil(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468
+    let era = floor_div(z, 146_097)
+    let doe = z - era * 146_097
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let month = if mp < 10 { mp + 3 } else { mp - 9 }
+    (yoe + era * 400 + (if month <= 2 { 1 } else { 0 }), month, doy - (153 * mp + 2) / 5 + 1)
+}
+
+priv fn floor_div(a: i64, b: i64) -> i64 { if a >= 0 { a / b } else { (a - b + 1) / b } }
+
+priv struct Parts { year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64 }
+
+priv fn parts(at: i64) -> Parts {
+    let secs = floor_div(at, 1000)
+    let days = floor_div(secs, 86_400)
+    let (year, month, day) = civil(days)
+    let t = secs - days * 86_400
+    Parts { year, month, day, hour: t / 3600, minute: t % 3600 / 60, second: t % 60 }
+}
+
+priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// `YYYY-MM-DDTHH:MM:SS`: what `clanka doctor log` prints and `clanka doctor rollback --to` reads.
+pub fn utc(at: i64) -> str {
+    let p = parts(at)
+    "${day(at)}T${two(p.hour)}:${two(p.minute)}:${two(p.second)}"
+}
+
+/// A time to read: `2026-11-30 14:05 UTC`.
+pub fn when(at: i64) -> str {
+    let p = parts(at)
+    "${day(at)} ${two(p.hour)}:${two(p.minute)} UTC"
+}
+
+pub fn day(at: i64) -> str {
+    let p = parts(at)
+    "${p.year}-${two(p.month)}-${two(p.day)}"
+}
+
+const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+/// A time to scan in a list: `2 Dec, 07:00`, with the year when it is not this one.
+pub fn short(at: i64, now: i64) -> str {
+    let p = parts(at)
+    let year = if p.year == parts(now).year { "" } else { " ${p.year}" }
+    "${p.day} ${MONTHS[(p.month - 1).to_u64()]}$year, ${two(p.hour)}:${two(p.minute)}"
+}
+
+priv fn value(v: std.json.Value) -> str {
+    if v.is_null() { return "none" }
+    if v.as_str() is .Some(s) { return words(s) }
+    if v.is_array() {
+        let out: Vec<str> = []
+        for i in 0..v.len() { if v.at_view(i) is .Some(item) { out.push(value(item)) } }
+        return std.text.join(out, ", ")
+    }
+    v.encode()
+}
+
+/// A JSON object's names and values, in its order. None when it is no object.
+priv fn entries(json: str) -> Vec<(str, std.json.Value)> {
+    let out: Vec<(str, std.json.Value)> = []
+    let v = try { std.json.Value.parse(json)? } catch { std.json.Bad { .. } => return out }
+    match v {
+        .Object { keys, values } => { for i in 0..keys.len() { out.push((keys.get(i).clone(), values.get(i).clone())) } }
+        _ => {}
+    }
+    out
+}
+
+/// A write's payload as words: `{"kind": "open_thread", "ids": [3, 7]}` reads `kind open thread · ids 3, 7`.
+pub fn details(payload: str) -> str {
+    std.text.join([("${words(e.0)} ${value(e.1)}") for e in entries(payload)], " · ")
+}
+
+/// A memory's facts, each by its name.
+pub fn facts(json: str) -> Vec<(str, str)> { [(e.0.clone(), e.1.as_str() ?? e.1.encode()) for e in entries(json)] }
+
+pub fn plural(n: u64, one: str, many: str) -> str { "$n ${if n == 1 { one } else { many }}" }
+
+/// `v` with one decimal, halves away from zero.
+pub fn tenth(v: f64) -> str {
+    let size = if v < 0.0 { -v } else { v }
+    let n = (size * 10.0 + 0.5).to_u64()
+    "${if v < 0.0 && n > 0 { "-" } else { "" }}${n / 10}.${n % 10}"
+}
+
+/// `v` with two decimals, halves away from zero.
+pub fn hundredth(v: f64) -> str {
+    let n = ((if v < 0.0 { -v } else { v }) * 100.0 + 0.5).to_u64()
+    "${if v < 0.0 && n > 0 { "-" } else { "" }}${n / 100}.${two((n % 100).to_i64())}"
+}
+
+/// A mood or feeling with its sign: `+0.4`, `−0.2`.
+pub fn signed(v: f64) -> str {
+    if v > 0.0 { "+${tenth(v)}" } else if v < 0.0 { "−${tenth(-v)}" } else { "0.0" }
+}
+
+/// A type or action as words: `open_thread` reads `open thread`.
+pub fn words(name: str) -> str { name.replace("_", " ") }
+
+/// A ledger line's ID as `clanka lore show` prints it: its last eight characters.
+pub fn short_id(line: str) -> str {
+    if line.len() <= 8 { return line.clone() }
+    line[line.floor_char_boundary(line.len() - 8)..]
+}
+
+pub fn numbers(ids: Vec<i64>) -> str { std.text.join(["#$id" for id in ids], ", ") }
+
+/// A database's size: in KB under a megabyte, so a small one is not "0.0 MB".
+pub fn megabytes(bytes: u64) -> str {
+    if bytes < 1_048_576 { "${(bytes + 1023) / 1024} KB" } else { "${tenth(bytes.to_f64() / 1_048_576.0)} MB" }
+}
+
+/// What a download of the embedding model fetched, in a sentence.
+pub fn fetched(m: app.wire.ModelFetched) -> str {
+    if m.fetched.is_empty() { "Every file of ${m.model} was already here and whole." } else { "Downloaded ${plural(m.fetched.len(), "file", "files")} of ${m.model}." }
+}
+
+/// What a rollback does, in the words `clanka doctor rollback` prints.
+pub fn rollback_summary(r: app.wire.Rollback) -> str {
+    "${plural(r.removed.len(), "memory", "memories")} removed, ${r.restored.len()} restored to their earlier text, ${plural(r.reopened.len(), "thread", "threads")} reopened or made hot again, ${plural(r.state_rows, "mood, note and section entry", "mood, note and section entries")} dropped"
+}
+
+pub fn deleted_summary(count: u64, d: app.wire.Deletion) -> (str, Vec<str>) {
+    let memories = plural(count, "memory", "memories")
+    let summary = if d.turns.is_empty() {
+        "Deleted $memories. No turn left the transcript with ${if count == 1 { "it" } else { "them" }}."
+    } else {
+        "Deleted $memories and ${plural(d.turns.len(), "turn", "turns")} only ${if count == 1 { "it" } else { "they" }} cited."
+    }
+    let notes: Vec<str> = []
+    if !d.restored.is_empty() {
+        notes.push("Current again, now that what replaced ${if d.restored.len() == 1 { "it" } else { "them" }} is gone: ${numbers(d.restored)}.")
+    }
+    if still_held(d.snapshots) is .Some(note) { notes.push(note.clone()) }
+    (summary, notes)
+}
+
+/// The snapshots that still hold deleted memories, which a delete leaves.
+pub fn still_held(snapshots: Vec<str>) -> Option<str> {
+    if snapshots.is_empty() { return .None }
+    let times = std.text.join([snapshot_time(n) for n in snapshots], ", ")
+    let one = snapshots.len() == 1
+    .Some("Still in ${plural(snapshots.len(), "snapshot", "snapshots")}, of $times UTC, which a delete leaves as ${if one { "it is" } else { "they are" }}: delete ${if one { "it" } else { "them" }} on the Doctor tab to be rid of ${if one { "what it holds" } else { "what they hold" }} for good.")
+}
+
+/// When a snapshot was taken, from its name (`<ms>-<reason>.db`).
+pub fn snapshot_time(name: str) -> str {
+    let dash = name.find("-") ?? return name.clone()
+    utc(std.num.parse_i64(name[..dash]) ?? return name.clone())
+}
+
+pub fn ended_summary(e: app.wire.Ended) -> str {
+    if e.ended == "dream" { return "Dropped the open dream; nothing of it is kept." }
+    if e.ended == "conversation" { return "Ended the open conversation. The next message starts a new one." }
+    "No conversation was open."
+}

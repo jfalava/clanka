@@ -1,0 +1,469 @@
+namespace app
+
+// What the app asks `clanka rpc` and what it does with the answers. Every request goes out from
+// here and from the files beside this one, and every answer comes back to `App.answer`.
+
+// CONNECTIONS
+
+/// The outside is there and the files kept are read: connects to every machine.
+pub fn App.start(mut a: App, targets: Vec<str>) {
+    a.live = true
+    a.editor_field = (a.prefs.editor ?? "").clone()
+    for t in targets { if a.at(t) is .None { a.machines.push(Machine { name: t.clone(), remote: true }) } }
+    for m in a.machines { a.todo.push(.Connect(m.name.clone())) }
+    if a.bundled && a.prefs.check_at_launch { a.checking = true; a.todo.push(.CheckLatest) }
+}
+
+/// Its `clanka rpc` started: greets it.
+pub fn App.attached(mut a: App, name: str) {
+    let i = a.at(name) ?? return
+    a.machines[i].client = app.rpc.Client.new<Purpose>()
+    let _ = a.machines[i].client.send("hello", app.wire.Empty {}, .Hello)
+    a.machines[i].link = .Connecting
+    a.machines[i].companions.loading = .None
+}
+
+/// It could not start.
+pub fn App.unstarted(mut a: App, name: str, why: str) {
+    let i = a.at(name) ?? return
+    a.machines[i].link = .Failed(why.clone())
+}
+
+/// Try Again on a machine that failed.
+pub fn App.reconnect(mut a: App, name: str) {
+    let i = a.at(name) ?? return
+    a.machines[i].link = .Connecting
+    a.todo.push(.Connect(name.clone()))
+}
+
+/// Why a machine's `clanka rpc` ended before or after it greeted the app.
+pub fn failure(name: str, ended: app.rpc.Ended, greeted: bool) -> str {
+    let there = if name == app.machines.THIS_MAC { "on this Mac" } else { "there" }
+    let why = if greeted {
+        "The connection to clanka rpc closed.\n"
+    } else if name != app.machines.THIS_MAC && ended.status == .Some(255) {
+        // 255 is ssh's own failure: it never reached the machine's clanka.
+        "SSH did not connect to $name. Run `ssh $name` in Terminal. It must connect without a password or a host key prompt.\n\n"
+    } else if ended.without_rpc() {
+        "The clanka on $name is missing or too old for the app. Run `clanka upgrade` $there. To install it, run `${app.machines.INSTALL}`.\n\n"
+    } else { "" }
+    "$why${ended.describe()}"
+}
+
+/// What to say when the two ends speak different protocols, and which one to upgrade.
+pub fn mismatch(name: str, g: app.wire.Greeting) -> str {
+    let there = if name == app.machines.THIS_MAC { "on this Mac" } else { "there" }
+    if g.protocol < app.wire.PROTOCOL {
+        "Its clanka (${g.clanka}) is older than this app. Run `clanka upgrade` $there, then Try Again."
+    } else {
+        "Its clanka (${g.clanka}) is newer than this app. Update the app with Check for Updates… in Settings › About."
+    }
+}
+
+// REQUESTS
+
+/// Sends a request to a machine that greeted the app.
+pub fn App.send<T: std.Json>(mut a: App, machine: str, method: str, params: T, purpose: Purpose) -> Result<u64, str> {
+    let i = a.at(machine) ?? return .Err("$machine is no longer in the list.")
+    if !a.machines[i].connected() { return .Err("$machine is not connected.") }
+    .Ok(a.machines[i].client.send(method, params, purpose.clone()))
+}
+
+/// Sends one that replaces `old`, when that is still out.
+pub fn App.again<T: std.Json>(mut a: App, machine: str, old: Option<u64>, method: str, params: T, purpose: Purpose) -> Result<u64, str> {
+    a.abandon(machine, old)
+    a.send(machine, method, params, purpose)
+}
+
+pub fn App.abandon(mut a: App, machine: str, id: Option<u64>) {
+    let n = id ?? return
+    let i = a.at(machine) ?? return
+    a.machines[i].client.abandon(n)
+}
+
+pub fn App.cancel(mut a: App, machine: str, id: Option<u64>) {
+    let n = id ?? return
+    let i = a.at(machine) ?? return
+    a.machines[i].client.cancel(n)
+}
+
+pub fn App.list(mut a: App, name: str) {
+    let i = a.at(name) ?? return
+    let sent = a.again(name, a.machines[i].companions.loading, "list", app.wire.Empty {}, .List)
+    a.machines[i].companions.asked(sent)
+}
+
+/// Reads which embedding model a machine's config.toml names and whether its files are there.
+pub fn App.load_model(mut a: App, name: str) {
+    let i = a.at(name) ?? return
+    if a.machines[i].model.loading is .Some(_) { return }
+    let sent = a.send(name, "embedding.state", app.wire.Empty {}, .ModelState)
+    a.machines[i].model.asked(sent)
+}
+
+/// Reads the open companion again: its overview, memories and facts never said, and the rest of
+/// what is shown.
+pub fn App.load_companion(mut a: App) {
+    if a.open.is_empty() { return }
+    let c = a.open[0].key.companion.clone()
+    let m = a.open[0].key.machine.clone()
+    let of = app.wire.Of { companion: c.clone() }
+    let sent = a.again(m, a.open[0].overview.loading, "overview", of, .Overview(c.clone()))
+    a.open[0].overview.asked(sent)
+    sent = a.again(m, a.open[0].memories.loading, "memories", of, .Memories(c.clone()))
+    a.open[0].memories.asked(sent)
+    sent = a.again(m, a.open[0].issues.loading, "doctor.check_facts", of, .Facts(c.clone()))
+    a.open[0].issues.asked(sent)
+    if a.open[0].opened is .Some(id) { a.load_detail(id) }
+    if a.open[0].log.value is .Some(_) || a.tab is .Log { a.load_log() }
+    if a.open[0].lint.value is .Some(_) || a.tab is .Soul { a.load_soul() }
+    if a.open[0].notes.value is .Some(_) || a.tab is .Lore { a.load_notes() }
+    if a.open[0].snapshots.value is .Some(_) || a.tab is .Doctor && a.doctor_on() { a.load_snapshots() }
+}
+
+priv fn App.load_detail(mut a: App, memory: i64) {
+    let key = a.open[0].key.clone()
+    let sent = a.again(key.machine, a.open[0].detail.loading, "memory", app.wire.OfMemory { companion: key.companion.clone(), memory }, .Detail(key.companion.clone(), memory))
+    a.open[0].detail.asked(sent)
+}
+
+/// The Soul tab's lint and persona, read from the soul.md: no database opens.
+pub fn App.load_soul(mut a: App) {
+    if a.open.is_empty() { return }
+    let key = a.open[0].key.clone()
+    let of = app.wire.Of { companion: key.companion.clone() }
+    let sent = a.again(key.machine, a.open[0].lint.loading, "soul.lint", of, .Lint(key.companion.clone()))
+    a.open[0].lint.asked(sent)
+    sent = a.again(key.machine, a.open[0].persona.loading, "soul.persona", of, .Persona(key.companion.clone()))
+    a.open[0].persona.asked(sent)
+}
+
+pub fn App.load_log(mut a: App) {
+    if a.open.is_empty() { return }
+    let key = a.open[0].key.clone()
+    let since = a.open[0].period.since(a.now)
+    let sent = a.again(key.machine, a.open[0].log.loading, "doctor.log", app.wire.Since { companion: key.companion.clone(), since }, .Log(key.companion.clone()))
+    a.open[0].log.asked(sent)
+}
+
+pub fn App.load_notes(mut a: App) {
+    if a.open.is_empty() { return }
+    let key = a.open[0].key.clone()
+    let sent = a.again(key.machine, a.open[0].notes.loading, "lore.notes", app.wire.OfNotes { companion: key.companion.clone() }, .Notes(key.companion.clone()))
+    a.open[0].notes.asked(sent)
+}
+
+pub fn App.load_snapshots(mut a: App) {
+    if a.open.is_empty() { return }
+    let key = a.open[0].key.clone()
+    let sent = a.again(key.machine, a.open[0].snapshots.loading, "doctor.snapshots", app.wire.Of { companion: key.companion.clone() }, .Snapshots(key.companion.clone()))
+    a.open[0].snapshots.asked(sent)
+}
+
+/// The Soul tab's Guide: `clanka soul guide`, read once.
+pub fn App.show_guide(mut a: App) {
+    if a.open.is_empty() { return }
+    let sent = a.send(a.open[0].key.machine.clone(), "soul.guide", app.wire.Empty {}, .Guide)
+    let guide = Data.empty<str>()
+    guide.asked(sent)
+    a.guide = [move guide]
+}
+
+/// Refresh: the companions on every connected machine, and the page shown. A machine that failed
+/// is connected again.
+pub fn App.refresh(mut a: App) {
+    let names = [m.name.clone() for m in a.machines]
+    for name in names {
+        let i = a.at(name) ?? continue
+        if a.machines[i].connected() {
+            // Its answer looks for chores again while Home shows.
+            a.list(name)
+            a.load_model(name)
+        } else if a.machines[i].link is .Failed(_) { a.reconnect(name) }
+    }
+    a.load_companion()
+    a.load_lore()
+    // Tidy opens every companion on the machine: only for the page shown.
+    if a.selected is .Tidy(_) { a.load_tidy() }
+}
+
+// HOME
+
+priv const LOOK: app.wire.TidyOrder = app.wire.TidyOrder { companion: .None, apply: false, sleep: false, strike_repeats: false }
+
+/// Asks a machine for the report Home lists its chores from: a look, never a run, only while Home
+/// shows and Settings' switch is on, and not beside a run on that machine's Tidy page.
+pub fn App.look_for_chores(mut a: App, name: str) {
+    if !a.prefs.chores_at_launch || !(a.selected is .Home) { return }
+    if !a.tidy.is_empty() && a.tidy[0].machine == name && a.tidy[0].status.busy() { return }
+    let i = a.at(name) ?? return
+    let sent = a.again(name, a.machines[i].chores.loading, "tidy", LOOK, .HomeChores)
+    a.machines[i].chores.asked(sent)
+}
+
+/// Another page is chosen: a look still out is stopped, so it never runs beside the Tidy page's
+/// own, and the reports go: by the time Home comes back they may be stale.
+pub fn App.leave_home(mut a: App) {
+    for i in 0..a.machines.len() {
+        let name = a.machines[i].name.clone()
+        a.abandon(name, a.machines[i].chores.loading)
+        a.machines[i].chores = Data.empty<app.wire.TidyReport>()
+    }
+}
+
+// CHOOSING
+
+pub fn App.select_companion(mut a: App, key: Key, name: str) {
+    a.close_menu()
+    a.leave_home()
+    a.selected = .Companion(key.clone())
+    if !a.open.is_empty() && a.open[0].key == key { return }
+    a.open = [Open { key: key.clone(), name: name.clone() }]
+    a.load_companion()
+}
+
+pub fn App.show_tab(mut a: App, tab: Tab) {
+    a.tab = tab
+    a.close_menu()
+    if a.open.is_empty() { return }
+    match tab {
+        .Log => if unread(a.open[0].log) { a.load_log() }
+        .Soul => if unread(a.open[0].lint) { a.load_soul() }
+        .Lore => if unread(a.open[0].notes) { a.load_notes() }
+        .Doctor => if a.doctor_on() && unread(a.open[0].snapshots) { a.load_snapshots() }
+        _ => {}
+    }
+}
+
+priv fn unread<T>(d: Data<T>) -> bool { d.value is .None && d.loading is .None }
+
+pub fn App.set_period(mut a: App, period: Period) {
+    a.close_menu()
+    if a.open.is_empty() { return }
+    a.open[0].period = period
+    a.load_log()
+}
+
+pub fn App.open_memory(mut a: App, memory: i64) {
+    if a.open.is_empty() || a.open[0].opened == .Some(memory) { return }
+    a.close_memory()
+    a.open[0].opened = .Some(memory)
+    a.load_detail(memory)
+}
+
+pub fn App.close_memory(mut a: App) {
+    if a.open.is_empty() { return }
+    a.abandon(a.open[0].key.machine.clone(), a.open[0].detail.loading)
+    a.open[0].opened = .None
+    a.open[0].detail = Data.empty<app.wire.Detail>()
+}
+
+/// Runs the query in the Recall field. One still running is cancelled.
+pub fn App.recall(mut a: App) {
+    if a.open.is_empty() { return }
+    let query = a.open[0].query.trim()
+    if query.is_empty() { return }
+    let key = a.open[0].key.clone()
+    let sent = a.again(key.machine, a.open[0].found.loading, "recall", app.wire.Query { companion: key.companion.clone(), query: query.clone() }, .Recall(key.companion.clone()))
+    a.open[0].asked = query
+    a.open[0].found.asked(sent)
+}
+
+// MACHINES
+
+/// Opens Add a machine, over Settings' Machines.
+pub fn App.begin_adding(mut a: App) {
+    a.adding = [Adding {}]
+    a.todo.push(.SshHosts)
+}
+
+/// Adds the SSH target typed in the dialog, keeps it and connects to it.
+pub fn App.add_machine(mut a: App) {
+    if a.adding.is_empty() { return }
+    let target = a.adding[0].target.trim()
+    let why = app.machines.refused(target)
+    if why is .None && a.at(target) is .Some(_) { why = .Some("$target is already in the list.") }
+    if why is .Some(_) { a.adding[0].error = why; return }
+    a.adding = []
+    a.machines.push(Machine { name: target.clone(), remote: true, link: .Connecting })
+    a.todo.push(.SaveMachines)
+    a.todo.push(.Connect(target.clone()))
+}
+
+/// Removes an SSH target, and closes whatever was open on it.
+pub fn App.remove_machine(mut a: App, name: str) {
+    let i = a.at(name) ?? return
+    if !a.machines[i].remote { return }
+    let _ = try a.machines.remove(i)
+    a.todo.push(.Disconnect(name.clone()))
+    a.doctor.retain({ k => k.machine != name })
+    if !a.editing.is_empty() && a.editing[0].machine == name { a.abandon_edit() }
+    a.open.retain({ o => o.key.machine != name })
+    a.lore.retain({ p => p.machine != name })
+    a.tidy.retain({ p => p.machine != name })
+    if !a.drafting.is_empty() && a.drafting[0].machine == name { a.end_drafting() }
+    if !a.creating.is_empty() && a.creating[0].machine == name { a.end_creating() }
+    a.exporting.retain({ e => e.key.machine != name })
+    a.importing.retain({ d => d.machine != name })
+    if a.machine_open == name { a.machine_open = "" }
+    let gone = match a.selected { .Companion(k) => k.machine == name, .Lore(m) | .Tidy(m) => m == name, _ => false }
+    if gone { a.selected = .Home }
+    a.todo.push(.SaveMachines)
+    if a.prefs.collapsed.contains(name) { a.toggle_machine(name) }
+}
+
+// SETTINGS
+
+/// What a check found is said in Settings alone: closing it puts that away.
+pub fn App.close_settings(mut a: App) { a.settings = false; a.checked = .Nothing; a.check_asked = false }
+
+/// Opens the Settings window, or brings it forward, on `tab`.
+pub fn App.open_settings(mut a: App, tab: SettingsTab) {
+    if a.settings { a.todo.push(.RaiseSettings) }
+    a.settings = true
+    a.settings_tab = tab
+}
+
+pub fn App.set_appearance(mut a: App, appearance: app.prefs.Appearance) { a.prefs.appearance = appearance; a.todo.push(.SavePrefs) }
+pub fn App.set_palette(mut a: App, palette: app.prefs.Palette) { a.close_menu(); a.prefs.palette = palette; a.todo.push(.SavePrefs) }
+
+/// Settings' Size and the zoom keys: both windows, at the step `by` from this one; 0 is Actual Size.
+pub fn App.zoom_by(mut a: App, by: i64) {
+    let at = app.prefs.zoom_step(a.prefs.zoom).to_i64() + by
+    let step: u64 = if by == 0 { 1 } else if at < 0 { 0 } else if at > 5 { 5 } else { at.to_u64() }
+    a.prefs.zoom = app.prefs.ZOOMS[step]
+    a.todo.push(.SavePrefs)
+}
+
+/// Settings' Editor: the command a soul.md or lore entry opens in, kept as typed.
+pub fn App.set_editor(mut a: App, typed: str) {
+    a.editor_field = typed.clone()
+    a.prefs.editor = if typed.trim().is_empty() { .None } else { .Some(typed.trim()) }
+    a.todo.push(.SavePrefs)
+}
+
+/// A machine's name in the sidebar: folds its companions away, or brings them back.
+pub fn App.toggle_machine(mut a: App, name: str) {
+    if a.prefs.collapsed.contains(name) { a.prefs.collapsed.retain({ c => c != name }) } else { a.prefs.collapsed.push(name.clone()) }
+    a.todo.push(.SavePrefs)
+}
+
+pub fn App.set_check_at_launch(mut a: App, on: bool) { a.prefs.check_at_launch = on; a.todo.push(.SavePrefs) }
+
+/// Settings' Look for chores at launch: on while Home shows, every connected machine is looked at
+/// now; off, what Home lists goes, and a look still out stops.
+pub fn App.set_chores_at_launch(mut a: App, on: bool) {
+    a.prefs.chores_at_launch = on
+    a.todo.push(.SavePrefs)
+    if !on { a.leave_home(); return }
+    let names = [m.name.clone() for m in a.machines if m.connected()]
+    for name in names { a.look_for_chores(name) }
+}
+
+// ANSWERS
+
+/// Takes in what a machine's connection said.
+pub fn App.hear(mut a: App, name: str, move events: Vec<app.rpc.Event<Purpose>>) {
+    for e in events {
+        match e {
+            .Answer { id, purpose, outcome } => a.answer(name, id, purpose, outcome)
+            .Closed { ended } => {
+                let i = a.at(name) ?? return
+                let greeted = a.machines[i].connected()
+                if !(a.machines[i].link is .Mismatch(_)) { a.machines[i].link = .Failed(failure(name, ended, greeted)) }
+            }
+        }
+    }
+    a.follow(name)
+}
+
+/// Keeps the last progress about each repair at work on `machine` with it, for its status box.
+priv fn App.follow(mut a: App, machine: str) {
+    let i = a.at(machine) ?? return
+    if !a.open.is_empty() && a.open[0].key.machine == machine {
+        if a.open[0].repair.running() is .Some(id) { a.open[0].repair = a.open[0].repair.with_progress(a.machines[i].client.progress(id)) }
+    }
+    if !a.lore.is_empty() && a.lore[0].machine == machine {
+        if a.lore[0].status.running() is .Some(id) { a.lore[0].status = a.lore[0].status.with_progress(a.machines[i].client.progress(id)) }
+    }
+    if !a.tidy.is_empty() && a.tidy[0].machine == machine {
+        if a.tidy[0].status.running() is .Some(id) { a.tidy[0].status = a.tidy[0].status.with_progress(a.machines[i].client.progress(id)) }
+    }
+}
+
+/// Whether the companion being looked at is `c` on `machine`.
+pub fn App.shows(a: App, machine: str, c: str) -> bool { !a.open.is_empty() && a.open[0].key.machine == machine && a.open[0].key.companion == c }
+
+pub fn App.answer(mut a: App, name: str, id: u64, purpose: Purpose, outcome: Result<str, app.wire.RpcError>) {
+    let i = a.at(name) ?? return
+    match purpose {
+        .Hello => a.greeted(name, i, outcome)
+        .List => {
+            a.machines[i].companions.take(id, outcome)
+            if outcome is .Ok(_) { a.look_for_chores(name) }
+        }
+        .HomeChores => a.machines[i].chores.take(id, outcome)
+        .ModelState => a.machines[i].model.take(id, outcome)
+        .Overview(c) => {
+            if !a.shows(name, c) || a.open[0].overview.loading != .Some(id) { return }
+            a.open[0].stale_vectors = match outcome { .Err(e) => e.code == app.wire.REEMBED, .Ok(_) => false }
+            a.open[0].overview.take(id, outcome)
+            if a.open[0].overview.value is .Some(v) { a.open[0].name = v.name.clone() }
+            // Whether it failed for want of the model, or what a rebuild needs.
+            if outcome is .Err(_) { a.load_model(name) }
+        }
+        .Memories(c) => if a.shows(name, c) { a.open[0].memories.take(id, outcome); a.open[0].refilter() }
+        .Facts(c) => if a.shows(name, c) { a.open[0].issues.take(id, outcome); a.open[0].refilter() }
+        .Detail(c, _) => if a.shows(name, c) { a.open[0].detail.take(id, outcome) }
+        .Recall(c) => if a.shows(name, c) { a.open[0].found.take(id, outcome) }
+        .Log(c) => if a.shows(name, c) { a.open[0].log.take(id, outcome) }
+        .Snapshots(c) => if a.shows(name, c) { a.open[0].snapshots.take(id, outcome) }
+        .Lint(c) => if a.shows(name, c) { a.open[0].lint.take(id, outcome) }
+        .Persona(c) => if a.shows(name, c) { a.open[0].persona.take(id, outcome) }
+        .Notes(c) => if a.shows(name, c) { a.open[0].notes.take(id, outcome) }
+        .DeletePlan(c) => if a.shows(name, c) && !a.open[0].asking.is_empty() { a.open[0].asking[0].deletion.take(id, outcome) }
+        .RollbackPlan(c) => if a.shows(name, c) && !a.open[0].asking.is_empty() { a.open[0].asking[0].rollback.take(id, outcome) }
+        .RestorePlan(c) => if a.shows(name, c) && !a.open[0].asking.is_empty() { a.open[0].asking[0].restore.take(id, outcome) }
+        .StrikePlan(c) => if a.shows(name, c) && !a.open[0].asking.is_empty() { a.open[0].asking[0].strike.take(id, outcome) }
+        .Repair(c, kind) => a.repair_answer(name, c, kind, id, outcome)
+        .Guide => if !a.guide.is_empty() { a.guide[0].take(id, outcome) }
+        .EditRead(target) => a.edit_read(name, target, outcome)
+        .EditWrite(target) => a.edit_written(name, target, id, outcome)
+        .LoreList | .LoreLint | .LoreEntry(_) | .LoreChange(_) => a.lore_answer(name, id, purpose, outcome)
+        .Draft => a.draft_answer(name, id, outcome)
+        .Init => a.create_answer(name, id, outcome)
+        .Export => a.export_answer(name, id, outcome)
+        .Import => a.import_answer(name, id, outcome)
+        .ExportRemove => a.export_removed(name, id, outcome)
+        .Move => a.move_answer(name, id, outcome)
+        .TidyReport => if !a.tidy.is_empty() && a.tidy[0].machine == name { a.tidy[0].report.take(id, outcome) }
+        .TidyRun(_) | .Download => a.tidy_answer(name, id, purpose, outcome)
+        .Tics => if !a.toolbox.is_empty() { a.toolbox[0].tics.take(id, outcome) }
+        .Eval => if !a.toolbox.is_empty() && a.toolbox[0].machine == name { a.toolbox[0].report.take(id, outcome) }
+        .GatewayRestart => if !a.gateway.is_empty() && a.gateway[0].machine == name { a.gateway[0].done.take(id, outcome) }
+    }
+}
+
+priv fn App.greeted(mut a: App, name: str, i: u64, outcome: Result<str, app.wire.RpcError>) {
+    let read: Result<app.wire.Greeting, str> = parse(outcome)
+    match read {
+        .Ok(g) => {
+            if g.protocol != app.wire.PROTOCOL {
+                a.machines[i].link = .Mismatch(mismatch(name, g))
+                a.todo.push(.Disconnect(name.clone()))
+                return
+            }
+            a.machines[i].link = .Connected(g.clone())
+            // A number of the process that ended means nothing to this one.
+            a.machines[i].chores.loading = .None
+            a.machines[i].model.loading = .None
+            a.list(name)
+            // Home says when the model is missing, without opening anything.
+            a.load_model(name)
+        }
+        .Err(why) => {
+            a.machines[i].link = .Failed(why.clone())
+            a.todo.push(.Disconnect(name.clone()))
+        }
+    }
+}

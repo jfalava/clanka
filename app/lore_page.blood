@@ -1,0 +1,182 @@
+namespace app.view.lore
+
+// The world's lore on a machine, which its companions share (the Lore page): what the lint says,
+// the entries, and the one open beside them with its ledger. And a companion's Lore tab: its
+// notes, and a strike of every line it added since a time. Every change asks first.
+
+const TAB_PAD: ui.Insets = ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 20.0 }
+
+pub fn page(a: app.App, p: app.LorePage, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    // The table and an entry's pane side by side need this much beside the sidebar. In less, an
+    // open entry takes the table's place, and Close brings the table back.
+    let wide = v.width() - (if a.pane.open { a.pane.width } else { 0.0 }) >= 820.0
+    v.col("lore", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+        v.col("head", ui.Box { gap: 2.0 }) { mut v =>
+            app.view.parts.machine(mut v, p.machine, t)
+            app.view.parts.title(mut v, "Lore", t)
+            if p.index.value is .Some(index) { jfa_ui.line(mut v, "dir", index.dir, .Mono, t.muted, t) }
+        }
+        app.view.parts.status(a, p.status, .DismissLore, .Nop, mut v, t)
+        // The lint is about the whole lore: on a narrow window an open entry gets the room.
+        if wide || p.opened is .None { lint(p, app.view.parts.room(a, mut v), mut v, t) }
+        v.row("bar", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            jfa_ui.button(mut v, "new", "New entry…", jfa_ui.ButtonStyle { disabled: p.status.busy() }, t, .NewEntry)
+            app.view.parts.docs(mut v, "/app/lore/", t)
+        }
+        let index = p.index.value ?? {
+            jfa_ui.text(mut v, "none", match p.index.error { .Some(e) => "The lore could not be read: $e", .None => "Reading…" }, .Meta, t)
+            return
+        }
+        v.row("middle", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+            if wide || p.opened is .None {
+                if index.entries.is_empty() {
+                    v.col("empty", ui.Box { h: .Fill }) { mut v => jfa_ui.text(mut v, "none", "No entries yet. New entry… writes the first, or a companion names one as it talks.", .Meta, t) }
+                } else { app.view.parts.frame(mut v, "frame", t) { mut v => table(p, index, mut v, t) } }
+            }
+            if p.opened is .Some(id) { opened(a, p, id, wide, mut v, t) }
+        }
+        let unread = if index.unread.is_empty() { "" } else { " Not read, as no entry is named so: ${std.text.join(index.unread, ", ")}." }
+        v.col("count", ui.Box { pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 12.0 } }) { mut v => jfa_ui.text(mut v, "count", "${app.text.plural(index.entries.len(), "entry", "entries")}.$unread", .Meta, t) }
+    }
+}
+
+priv fn lint(p: app.LorePage, wide: f32, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let l = p.lint.value ?? {
+        if p.lint.error is .Some(e) { jfa_ui.text(mut v, "lint", "The lore could not be linted: $e", .Meta, t) }
+        return
+    }
+    if l.errors.is_empty() && l.warnings.is_empty() { return }
+    v.col("lint", ui.Box { gap: 6.0 }) { mut v =>
+        if l.errors.len() == 1 { app.view.parts.said(mut v, "errors", .Danger, "An error keeps companions from reading the lore: ${l.errors[0]}", wide, t) }
+        if l.errors.len() > 1 { app.view.parts.said(mut v, "errors", .Danger, "${l.errors.len()} errors keep companions from reading the lore: ${std.text.join(l.errors, "; ")}", wide, t) }
+        for i in 0..l.warnings.len() { app.view.parts.said(mut v, "w$i", .Warning, l.warnings[i], wide, t) }
+    }
+}
+
+priv fn table(p: app.LorePage, index: app.wire.LoreIndex, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    // With an entry open beside it the table is narrow: the title is in the pane.
+    let narrow = p.opened is .Some(_)
+    let columns: Vec<jfa_ui.Column> = [jfa_ui.Column { title: "Entry", width: if narrow { .Flex { min: 140.0 } } else { .Fixed { pt: 170.0 } } }]
+    if !narrow { columns.push(jfa_ui.Column { title: "Title", width: .Flex { min: 140.0 } }) }
+    columns.push(jfa_ui.Column { title: "Lines", width: .Fixed { pt: 64.0 }, align: .Right })
+    columns.push(jfa_ui.Column { title: "", label: "State", width: .Fixed { pt: 84.0 } })
+    let selected: Option<u64> = .None
+    for i in 0..index.entries.len() { if p.opened == .Some(index.entries[i].id.clone()) { selected = .Some(i) } }
+    jfa_ui.table(mut v, "table", jfa_ui.TableSpec { label: "Entries", rows: index.entries.len(), selected }, columns, p.table, t, { e => .LoreTable(e) }) { mut v, r, c =>
+        let e = index.entries[r]
+        match if narrow && c > 0 { c + 1 } else { c } {
+            0 => jfa_ui.line(mut v, "id", e.id, .Mono, t.text, t)
+            1 => if e.error is .Some(why) { jfa_ui.line(mut v, "title", why, .Body, t.muted, t) } else { jfa_ui.line(mut v, "title", e.title ?? "", .Body, t.text, t) }
+            2 => jfa_ui.line_aligned(mut v, "standing", "${e.standing}", .Body, t.muted, .Right, t)
+            _ => if e.error is .Some(_) { jfa_ui.mark(mut v, "state", "error", .Danger, t) } else if e.stub { jfa_ui.mark(mut v, "state", "stub", .Neutral, t) } else if e.sealed { jfa_ui.mark(mut v, "state", "sealed", .Neutral, t) }
+        }
+    }
+}
+
+/// The entry open beside the table: its text and what stands in its ledger.
+priv fn opened(a: app.App, p: app.LorePage, id: str, wide: bool, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let st = v.style(ui.Style { border_w: 1.0, border: .Some(t.border), radius: t.radius, clip_children: true })
+    v.col("entry", ui.Box { w: if wide { .Fixed(420.0) } else { .Fill }, h: .Fill, style: st }) { mut v =>
+        v.scroll("scroll", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                jfa_ui.line(mut v, "id", id, .Mono, t.text, t)
+                if p.entry.value is .Some(e) && e.id == id {
+                    if e.stub { jfa_ui.mark(mut v, "stub", "stub", .Neutral, t) }
+                    if e.sealed { jfa_ui.mark(mut v, "sealed", "sealed", .Neutral, t) }
+                }
+                app.view.parts.icon(a, mut v, "close", "Close the entry", "xmark", jfa_ui.ButtonStyle { kind: .Ghost, size: .Small }, t, .CloseEntry)
+            }
+            if p.entry.error is .Some(e) { jfa_ui.text(mut v, "error", "The entry could not be read: $e", .Meta, t); return }
+            if p.entry.value is .Some(e) && e.id == id { entry(a, p, e, mut v, t) } else { jfa_ui.text(mut v, "reading", "Reading…", .Meta, t) }
+        }
+    }
+}
+
+priv fn entry(a: app.App, p: app.LorePage, e: app.wire.LoreEntry, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let busy = p.status.busy()
+    jfa_ui.text(mut v, "title", e.title, .Strong, t)
+    let editing = !a.editing.is_empty()
+    if editing && a.editing[0].machine == p.machine && a.editing[0].target == .Lore(e.id.clone()) {
+        app.view.soul.session(a.editing[0], true, mut v, t)
+    } else {
+        v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
+            jfa_ui.button(mut v, "edit", "Edit…", jfa_ui.ButtonStyle { kind: .Contrast, disabled: editing }, app.brand.action(t), .EditLore)
+            jfa_ui.button(mut v, "redigest", "Redigest…", jfa_ui.ButtonStyle { disabled: busy || e.sealed || e.digest is .None && e.lines.is_empty() }, t, .Redigest(e.id.clone()))
+        }
+        if editing { jfa_ui.text(mut v, "first", "Finish editing ${a.editing[0].name} first.", .Meta, t) }
+    }
+    if e.stub { jfa_ui.text(mut v, "text", "A stub: a companion named it, and nobody has written it yet. Edit… writes it.", .Meta, t) } else {
+        v.col("text", ui.Box { gap: 8.0 }) { mut v =>
+            let parts = e.text.split("\n\n")
+            for i in 0..parts.len() { if !parts[i].trim().is_empty() { jfa_ui.text(mut v, "p$i", parts[i].trim(), .Body, t) } }
+        }
+    }
+    if e.digest is .Some(d) { app.view.parts.section(mut v, "digest", "Digest", t) { mut v => line(e.id, d, a.now, busy, mut v, t) } }
+    if !e.anchored.is_empty() {
+        app.view.parts.section(mut v, "anchored", "Against the text", t) { mut v =>
+            for i in 0..e.anchored.len() {
+                v.col("a$i", ui.Box { gap: 4.0 }) { mut v =>
+                    jfa_ui.text(mut v, "quote", "Makes this untrue: “${e.anchored[i].quote}”", .Meta, t)
+                    line(e.id, e.anchored[i].line, a.now, busy, mut v, t)
+                }
+            }
+        }
+    }
+    app.view.parts.section(mut v, "lines", "Lines", t) { mut v =>
+        if e.lines.is_empty() { jfa_ui.text(mut v, "none", "No line stands in its ledger.", .Meta, t) }
+        for l in e.lines { line(e.id, l, a.now, busy, mut v, t) }
+    }
+    let hidden: Vec<str> = []
+    if e.struck > 0 { hidden.push("${app.text.plural(e.struck, "line", "lines")} struck") }
+    if e.unreadable > 0 { hidden.push("${e.unreadable} unreadable") }
+    if !hidden.is_empty() { jfa_ui.text(mut v, "hidden", "Not shown: ${std.text.join(hidden, ", ")}.", .Meta, t) }
+}
+
+/// Who wrote a line, how they know it and when, in one line.
+pub fn byline(l: app.wire.LoreLine, now: i64) -> str {
+    let how = match l.provenance { .Some(p) => ", ${app.text.words(p)}", .None => "" }
+    "[${l.short}] ${l.kind} by ${if l.by == "user" { "you" } else { l.name }}$how · ${app.text.short(l.at, now)}"
+}
+
+/// A ledger line with its Strike….
+priv fn line(entry: str, l: app.wire.LoreLine, now: i64, busy: bool, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let st = v.style(ui.Style { border_w: 1.0, border: .Some(t.border), radius: t.radius, pad: ui.Insets.all(8.0) })
+    v.col("l-${l.short}", ui.Box { gap: 4.0, style: st }) { mut v =>
+        v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.col("by", ui.Box {}) { mut v => jfa_ui.text(mut v, "by", byline(l, now), .Meta, t) }
+            jfa_ui.button(mut v, "strike", "Strike…", jfa_ui.ButtonStyle { kind: .Ghost, size: .Small, disabled: busy }, t, .Strike { entry: entry.clone(), line: l.clone() })
+        }
+        jfa_ui.text(mut v, "text", l.text, .Body, t)
+    }
+}
+
+// THE COMPANION'S LORE TAB
+
+pub fn tab(a: app.App, o: app.Open, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let busy = o.repair.busy()
+    v.scroll("lore-tab", ui.Box { h: .Fill, gap: 24.0, pad: TAB_PAD }) { mut v =>
+        app.view.parts.section(mut v, "notes", "Notes", t) { mut v =>
+            jfa_ui.text(mut v, "what", "What it keeps for itself about entries, newest first. A released note is also a line in the entry's ledger, which forgetting leaves there.", .Meta, t)
+            if o.notes.error is .Some(e) { jfa_ui.text(mut v, "error", "The notes could not be read: $e", .Meta, t); return }
+            let notes = o.notes.value ?? { jfa_ui.text(mut v, "reading", "Reading…", .Meta, t); return }
+            if notes.is_empty() { jfa_ui.text(mut v, "none", "${o.name} keeps no notes on the lore.", .Meta, t) }
+            for n in notes {
+                let st = v.style(ui.Style { border_w: 1.0, border: .Some(t.border), radius: t.radius, pad: ui.Insets.all(8.0) })
+                v.row("n${n.id}", ui.Box { gap: 12.0, style: st }) { mut v =>
+                    v.col("words", ui.Box { gap: 4.0 }) { mut v =>
+                        let released = match n.released { .Some(l) => ", released as [${app.text.short_id(l)}]", .None => "" }
+                        jfa_ui.text(mut v, "head", "#${n.id} on ${n.entry} · ${app.text.words(n.provenance)}$released · ${app.text.day(n.created_at)}", .Meta, t)
+                        jfa_ui.text(mut v, "text", n.text, .Body, t)
+                    }
+                    jfa_ui.button(mut v, "forget", "Forget…", jfa_ui.ButtonStyle { kind: .Ghost, size: .Small, disabled: busy }, t, .Forget(n.clone()))
+                }
+            }
+        }
+        jfa_ui.settings_group(mut v, "strike", "Strike what it added", t) { mut v =>
+            jfa_ui.settings_row(mut v, "strike", jfa_ui.SettingsRow { title: "Strike its lines", description: "Hides every line ${o.name} added to the lore in that time, in every entry, from every reader. Each stays in its ledger with your strike after it. You see how many first." }, t) { mut v =>
+                app.view.parts.period(a, mut v, "Since", o.strike_period, .StrikePeriod, busy, t)
+                jfa_ui.button(mut v, "ask", "Strike…", jfa_ui.ButtonStyle { disabled: busy }, t, .Ask(.StrikeBy))
+            }
+        }
+    }
+}

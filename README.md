@@ -171,8 +171,10 @@ target/debug/clanka-app --snap app.png --scene overview --size 1100x720
 The app is frozen until it moves to the Rune written in Blood: CI does not
 check it and releases do not have it, so run these after a change to it.
 
-CI's `macos` job runs on the owner's Mac, a self-hosted runner labelled `clanka-mac`, when it is
-online, else on GitHub's `macos-15`. The `mac` job picks, with the
+CI's `app` job checks, tests and builds the port of it to Blood, in `app/`.
+
+CI's `macos` and `app` jobs run on the owner's Mac, a self-hosted runner
+labelled `clanka-mac`, when it is online, else on GitHub's `macos-15`. The `mac` job picks, with the
 `RUNNERS_TOKEN` secret, a fine-grained token that can read this repository's
 Administration; without it every macOS job runs on GitHub. The release's macOS
 build picks the same way.

@@ -99,15 +99,15 @@ pub fn summary(r: clanka.wire.EvalReport) -> str {
 }
 
 /// False on a miss or on noise, which the exit status passes on.
-pub fn run(mut t: clanka.term.Term, soul: str, file: str) -> bool needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
+pub fn run(mut t: jfa_cli.Term, soul: str, file: str) -> bool needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
     let cases = try { cases(clanka.read_file(file)?)? } catch {
         clanka.config.Error { message } => fail clanka.failed("$file: $message")
         clanka.Failed { message, .. } => fail clanka.failed(message)
     }
     let marks = PLAIN
     if t.out.marks {
-        let g = t.set()
-        marks = (t.out.with("32", g.success()), t.out.with("31", g.error()), t.out.with("33", g.warning()))
+        let g = t.ui_out().glyphs
+        marks = (t.out.with(jfa_cli.GREEN, g.success), t.out.with(jfa_cli.RED, g.error), t.out.with(jfa_cli.YELLOW, g.warning))
     }
     let c = clanka.opened(soul)?
     defer clanka.core.Companion.close(move c)

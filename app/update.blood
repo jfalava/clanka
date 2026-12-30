@@ -1,0 +1,121 @@
+namespace app
+
+// The app's own updates. At launch an app running from its bundle asks GitHub for the latest
+// release; when it is newer, a badge offers it. Update runs the bundle's own `clanka upgrade`,
+// which replaces the bundle and the CLI, and Relaunch opens the new bundle and quits this one. A
+// development build is not in a bundle and never asks.
+
+/// This app's version, compared with the latest release's.
+pub const VERSION: str = "0.19.5"
+/// The Blood it is built with: package.blood's `toolchain`.
+pub const BLOOD: str = "0.0.27"
+
+/// How many of the last lines `clanka upgrade` wrote explain a failure.
+const SAID_LINES: u64 = 12
+
+/// What `clanka upgrade` is doing. Where the Hermes plugin is, the profiles' refresh after the
+/// install takes minutes, so the badge names each step.
+@derive(Copy, Eq)
+pub enum UpdateStep { Installing, Refreshing, Restarting }
+
+/// Where an update stands, as the badge says it.
+@derive(Eq)
+pub enum Update {
+    None
+    /// This release is newer than the app.
+    Available(str)
+    Updating { latest: str, step: UpdateStep }
+    /// Installed. `note` is what `clanka upgrade` said when a step after the install failed, such
+    /// as Hermes' gateway refusing a restart without a terminal while a session was live.
+    Done { latest: str, note: Option<str> }
+    Failed { latest: str, why: str }
+}
+
+/// What a check asked for from Settings found, when there is no update to offer.
+@derive(Eq)
+pub enum Checked { Nothing, Latest, Failed(str) }
+
+/// The step a line `clanka upgrade` printed begins: `clanka 0.8.3 is now 0.9.0: <path>` once
+/// installed, then `Restarting …`.
+pub fn step_after(line: str) -> Option<UpdateStep> {
+    if line.starts_with("Restarting ") { return .Some(.Restarting) }
+    if line.starts_with("clanka ") && line.contains(" is now ") { return .Some(.Refreshing) }
+    .None
+}
+
+/// Whether `latest` is a later version than `current`, both numbers with dots between.
+pub fn newer(latest: str, current: str) -> bool {
+    let l = version(latest) ?? return false
+    let c = version(current) ?? return false
+    let n = if l.len() < c.len() { l.len() } else { c.len() }
+    for i in 0..n { if l[i] != c[i] { return l[i] > c[i] } }
+    l.len() > c.len()
+}
+
+priv fn version(v: str) -> Option<Vec<u64>> {
+    let out: Vec<u64> = []
+    for p in v.split(".") { out.push(std.num.parse_u64(p) ?? return .None) }
+    .Some(out)
+}
+
+@derive(std.Json)
+priv struct Release { tag_name: str }
+
+/// The release GitHub's answer names, without its `v`.
+pub fn release(json: str) -> Result<str, str> {
+    let r = try { std.json.decode<Release>(json)? } catch { _ => return .Err("GitHub's answer named no release.") }
+    .Ok(if r.tag_name.starts_with("v") { r.tag_name[1..].clone() } else { r.tag_name.clone() })
+}
+
+/// Check for Updates…: asks now, and says what it found.
+pub fn App.check_now(mut a: App) {
+    if !a.bundled || !(a.update is .None) || a.checking { return }
+    a.checking = true
+    a.check_asked = true
+    a.checked = .Nothing
+    a.todo.push(.CheckLatest)
+}
+
+/// The latest release, or why it could not be asked for, which only a check asked for shows.
+pub fn App.latest(mut a: App, found: Result<str, str>) {
+    if !a.checking { return }
+    a.checking = false
+    match found {
+        .Ok(v) => if newer(v, VERSION) { a.update = .Available(v.clone()) } else if a.check_asked { a.checked = .Latest }
+        .Err(why) => if a.check_asked { a.checked = .Failed(why.clone()) }
+    }
+    a.check_asked = false
+}
+
+/// The badge's Update and Try again: runs `clanka upgrade` from the bundle.
+pub fn App.start_update(mut a: App) {
+    if !a.bundled { return }
+    let latest = match a.update { .Available(v) => v.clone(), .Failed { latest, .. } => latest.clone(), _ => return }
+    a.update = .Updating { latest, step: .Installing }
+    a.update_details = false
+    a.todo.push(.Upgrade)
+}
+
+/// A line `clanka upgrade` printed.
+pub fn App.upgrade_said(mut a: App, line: str) {
+    let step = step_after(line) ?? return
+    if a.update is .Updating { latest, .. } { a.update = .Updating { latest: latest.clone(), step } }
+}
+
+/// `clanka upgrade` ended, or never started. It puts the new bundle in place before it refreshes
+/// the Hermes profiles and restarts the gateway, so when one of those fails the update is
+/// `installed` all the same, and what it said is a note.
+pub fn App.upgraded(mut a: App, ok: bool, installed: bool, said: str) {
+    let latest = match a.update { .Updating { latest, .. } => latest.clone(), _ => return }
+    let lines = [l.clone() for l in said.lines() if !l.trim().is_empty()]
+    let from = if lines.len() > SAID_LINES { lines.len() - SAID_LINES } else { 0 }
+    let why = std.text.join(lines.slice(from, lines.len()), "\n")
+    a.update = if ok { .Done { latest, note: .None } } else if installed { .Done { latest, note: .Some(why) } } else { .Failed { latest, why } }
+}
+
+pub fn App.relaunch(mut a: App) { if a.bundled && a.update is .Done { .. } { a.todo.push(.Relaunch) } }
+
+/// The new bundle did not open, so this app stays.
+pub fn App.not_relaunched(mut a: App, bundle: str) {
+    if a.update is .Done { latest, .. } { a.update = .Failed { latest: latest.clone(), why: "Updated, but $bundle did not open; quit this app and open it yourself." } }
+}

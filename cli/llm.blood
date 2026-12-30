@@ -306,6 +306,6 @@ namespace clanka.core
 /// The companion's model, for writing its memory.
 pub layer Llm.Endpoint(client: clanka.llm.Client): Llm needs { clanka.llm.Retries, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } {
     // `http.Tls` can't be shared between tasks, so each request has its own.
-    fn complete(request: Request) -> Response fails { Error } { provide { http.DnsLookup, http.tls.Live } { client.complete(request)? } }
+    fn complete(request: Request) -> Response fails { Error } { provide { http.DnsLookup, tls.Unaudited, http.tls.Live } { client.complete(request)? } }
     fn tool_calls() -> bool { true }
 }

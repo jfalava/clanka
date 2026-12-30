@@ -1,0 +1,175 @@
+namespace app.brand
+
+// The app's look: its own violet and gold, in the roles jfalava/ui's brand gives purple and gold,
+// jfa.dev's fonts, and the accent's drift, with controls beveled as if lit from above. The Plain
+// theme is flat neutral grays, with the text's own color as the accent, and sets everything but
+// code in macOS's own fonts.
+
+const SANS: u8 = ui.FACE_USER
+const SANS_MEDIUM: u8 = ui.FACE_USER + 1
+const SANS_SEMIBOLD: u8 = ui.FACE_USER + 2
+const MONO: u8 = ui.FACE_USER + 3
+pub const MONO_MEDIUM: u8 = ui.FACE_USER + 4
+const SERIF: u8 = ui.FACE_USER + 5
+const SERIF_SEMIBOLD: u8 = ui.FACE_USER + 6
+const NEW_YORK: u8 = ui.FACE_USER + 7
+const NEW_YORK_SEMIBOLD: u8 = ui.FACE_USER + 8
+
+/// Names every face for the windows. The families come with the bundle, whose Info.plist has macOS
+/// register them (`ATSApplicationFontsPath`); New York is macOS's. A family that is not there
+/// leaves its slot in the system's face.
+pub fn fonts<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) needs { ui.WindowHost } {
+    r.font(SANS, "IBM Plex Sans", 0)
+    r.font(SANS_MEDIUM, "IBM Plex Sans", 1)
+    r.font(SANS_SEMIBOLD, "IBM Plex Sans", 2)
+    r.font(MONO, "Google Sans Code", 0)
+    r.font(MONO_MEDIUM, "Google Sans Code", 1)
+    r.font(SERIF, "Zilla Slab", 0)
+    r.font(SERIF_SEMIBOLD, "Zilla Slab", 2)
+    r.font(NEW_YORK, ".New York", 0)
+    r.font(NEW_YORK_SEMIBOLD, ".New York", 2)
+}
+
+priv fn faces(palette: app.prefs.Palette) -> jfa_ui.Faces {
+    match palette {
+        .Clanka => jfa_ui.Faces { regular: SANS, medium: SANS_MEDIUM, semibold: SANS_SEMIBOLD, mono: MONO, display: SERIF_SEMIBOLD, input: SERIF, label: SANS_MEDIUM }
+        .Plain => jfa_ui.Faces { mono: MONO, display: NEW_YORK_SEMIBOLD, input: NEW_YORK }
+    }
+}
+
+priv fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+/// How long each step of the drift is shown.
+const STEP_MS: u64 = 2500
+
+/// The accent's drift, from its violet toward a bluer shade: OKLCH at the violet's
+/// lightness, its hue turned by 19 degrees and its chroma eased to what sRGB holds there.
+const LIGHT: [u32; 12] = [0x6429c4, 0x612bc5, 0x5e2cc7, 0x5b2ec8, 0x5830c9, 0x5431cb, 0x5133cc, 0x4d35cc, 0x4937cd, 0x4538ce, 0x413acf, 0x3c3ccf]
+const DARK: [u32; 12] = [0xb99aff, 0xb69bff, 0xb49dff, 0xb19eff, 0xae9fff, 0xaca0ff, 0xa9a1ff, 0xa7a2ff, 0xa4a3ff, 0xa1a4ff, 0x9fa5ff, 0x9ca6ff]
+
+/// The step shown `ms` after the start: out to the bluest and back, in about a minute.
+pub fn step_at(ms: u64) -> u64 {
+    let n = ms / STEP_MS % 22
+    if n < 12 { n } else { 22 - n }
+}
+
+pub fn accent(palette: app.prefs.Palette, dark: bool, step: u64) -> ui.Color {
+    match palette {
+        .Clanka => rgb(if dark { DARK[step] } else { LIGHT[step] })
+        .Plain => rgb(if dark { 0xfafafa } else { 0x171717 })
+    }
+}
+
+priv fn plain(dark: bool) -> jfa_ui.Theme {
+    let ink = accent(.Plain, dark, 0)
+    let faces = faces(.Plain)
+    if dark {
+        jfa_ui.Theme {
+            dark
+            page: rgb(0x0b0b0b)
+            sidebar: rgb(0x121212)
+            surface: rgb(0x121212)
+            fill: rgb(0x222222)
+            selected: rgb(0x292929)
+            // White at 12%, which `jfa_ui` needs opaque: as it looks on a card.
+            border: rgb(0x2f2f2f)
+            text: rgb(0xfafafa)
+            muted: rgb(0x9e9e9e)
+            accent: ink
+            on_accent: rgb(0x0b0b0b)
+            link: ink
+            success: rgb(0x00bc7d)
+            warning: rgb(0xfe9a00)
+            danger: rgb(0xff6467)
+            radius: 6.4
+            faces
+        }
+    } else {
+        jfa_ui.Theme {
+            dark
+            page: rgb(0xffffff)
+            sidebar: rgb(0xfafafa)
+            surface: rgb(0xffffff)
+            fill: rgb(0xf5f5f5)
+            selected: rgb(0xe8e8e8)
+            border: rgb(0xe6e6e6)
+            text: rgb(0x171717)
+            muted: rgb(0x555555)
+            accent: ink
+            on_accent: rgb(0xfafafa)
+            link: ink
+            success: rgb(0x007e4d)
+            warning: rgb(0xbb4d00)
+            danger: rgb(0xb3000b)
+            radius: 6.4
+            faces
+        }
+    }
+}
+
+pub fn theme(palette: app.prefs.Palette, dark: bool, step: u64) -> jfa_ui.Theme {
+    if palette is .Plain { return plain(dark) }
+    let ink = accent(palette, dark, step)
+    let faces = faces(palette)
+    if dark {
+        jfa_ui.Theme {
+            dark
+            page: rgb(0x15121e)
+            sidebar: rgb(0x0e0b16)
+            surface: rgb(0x1b1727)
+            fill: rgb(0x2a2440)
+            selected: rgb(0x3e2a69)
+            border: rgb(0x362e4c)
+            text: rgb(0xece7f7)
+            muted: rgb(0xb3aaca)
+            accent: ink
+            on_accent: rgb(0x1c0b3d)
+            link: ink
+            success: rgb(0x77dfb9)
+            warning: rgb(0xff8f5e)
+            danger: rgb(0xff7b8b)
+            radius: 6.4
+            bevel: true
+            faces
+        }
+    } else {
+        jfa_ui.Theme {
+            dark
+            page: rgb(0xf8f7fb)
+            sidebar: rgb(0xf3f1f8)
+            surface: rgb(0xfefeff)
+            fill: rgb(0xebe8f2)
+            selected: rgb(0xe4d9f9)
+            border: rgb(0xdad5e5)
+            text: rgb(0x231b33)
+            muted: rgb(0x5a5070)
+            accent: ink
+            on_accent: rgb(0xffffff)
+            link: ink
+            success: rgb(0x11654b)
+            warning: rgb(0xa34400)
+            danger: rgb(0xac2136)
+            radius: 6.4
+            bevel: true
+            faces
+        }
+    }
+}
+
+/// Whether `t` is the brand's own theme and not Plain, whose faces are macOS's.
+priv fn branded(t: jfa_ui.Theme) -> bool { t.faces.regular == SANS }
+
+/// `t` for the button to press on a page or a dialog: violet marks where you are, gold what you press.
+pub fn action(t: jfa_ui.Theme) -> jfa_ui.Theme {
+    if !branded(t) { return jfa_ui.Theme { ..t } }
+    jfa_ui.Theme { accent: rgb(if t.dark { 0xffc954 } else { 0xf7b52c }), on_accent: rgb(if t.dark { 0x261900 } else { 0x2b1a00 }), ..t }
+}
+
+/// The ink of a page's title.
+pub fn heading(t: jfa_ui.Theme) -> ui.Color { if !branded(t) { t.text } else { rgb(if t.dark { 0xf6f0ff } else { 0x2f1266 }) } }
+
+/// `palette`'s colors in little, in light or dark: its accent as it is before it drifts.
+pub fn swatch(palette: app.prefs.Palette, dark: bool) -> jfa_ui.Swatch {
+    let t = theme(palette, dark, 0)
+    jfa_ui.Swatch { page: t.page, accent: t.accent, border: t.border }
+}

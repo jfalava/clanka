@@ -1,0 +1,154 @@
+namespace app
+
+// Moving a companion between machines by hand: Export… writes it to a new directory on its
+// machine, Import… sets one up from such a directory, and Delete the export… takes away what an
+// export wrote once the import opened.
+
+/// A directory name made from a companion's: lowercase words joined by `-`.
+pub fn slug(name: str) -> str {
+    let out = ""
+    let gap = false
+    for c in std.text.lower(name).chars() {
+        if !std.text.is_alphanumeric(c) { gap = true; continue }
+        if gap && !out.is_empty() { out.push("-") }
+        gap = false
+        std.text.push_char(mut out, c)
+    }
+    if out.is_empty() { "companion" } else { out }
+}
+
+// EXPORT
+
+/// Export… in the toolbar: the open companion, opened or not.
+pub fn App.begin_export(mut a: App) {
+    if a.open.is_empty() || !a.exporting.is_empty() && a.exporting[0].running is .Some(_) { return }
+    a.exporting = [Exporting { key: a.open[0].key.clone(), name: a.open[0].name.clone(), dir: "~/${slug(a.open[0].name)}-export" }]
+}
+
+/// Choose…'s answer on This Mac: the export goes in a new directory there.
+pub fn App.export_into(mut a: App, parent: str) {
+    if a.exporting.is_empty() || a.exporting[0].running is .Some(_) { return }
+    a.exporting[0].dir = std.path.join(parent, "${slug(a.exporting[0].name)}-export")
+    a.exporting[0].error = .None
+}
+
+/// Export: refused here when the directory is not a whole path.
+pub fn App.export(mut a: App) {
+    if a.exporting.is_empty() || a.exporting[0].running is .Some(_) { return }
+    let dir = a.exporting[0].dir.trim()
+    if bad_directory(dir) is .Some(why) { a.exporting[0].error = .Some(why.clone()); return }
+    let key = a.exporting[0].key.clone()
+    let sent = a.send(key.machine, "export", app.wire.ExportTo { companion: key.companion.clone(), dir }, .Export)
+    match sent {
+        .Ok(id) => { a.exporting[0].running = .Some(id); a.exporting[0].error = .None }
+        .Err(why) => a.exporting[0].error = .Some(why.clone())
+    }
+}
+
+/// Closes the dialog. An export cannot be stopped once it started.
+pub fn App.close_export(mut a: App) { if !a.exporting.is_empty() && a.exporting[0].running is .None { a.exporting = [] } }
+
+/// What Export says when it is done: where it is, the lore it left out, and how to copy it to each
+/// other machine in the sidebar.
+pub fn App.exported(a: App, machine: str, e: app.wire.Exported) -> Repair {
+    let notes: Vec<str> = []
+    if !e.lore.is_empty() { notes.push("The lore it is granted is not in the export: ${std.text.join(e.lore, ", ")}. Copy those entries from ${e.lore_dir} too.") }
+    let dir = app.machines.shell_quote(e.dir)
+    for m in a.machines {
+        if m.name == machine { continue }
+        notes.push("Copy it to ${m.name}, then Import… there:")
+        notes.push("`scp ${std.text.join(scp_args(machine, dir, m.name), " ")}`")
+    }
+    Repair.done("Exported ${e.name} to ${e.dir}. Whoever can read it can read every memory: keep it where only you can, and delete it once it is imported.", notes)
+}
+
+pub fn App.export_answer(mut a: App, machine: str, id: u64, outcome: Result<str, app.wire.RpcError>) {
+    if a.exporting.is_empty() || a.exporting[0].key.machine != machine || a.exporting[0].running != .Some(id) { return }
+    a.exporting[0].running = .None
+    let read: Result<app.wire.Exported, str> = parse(outcome)
+    match read {
+        .Err(why) => a.exporting[0].error = .Some(why.clone())
+        .Ok(done) => {
+            let key = a.exporting[0].key.clone()
+            a.exporting = []
+            let status = a.exported(machine, done)
+            if !a.open.is_empty() && a.open[0].key == key { a.open[0].repair = status }
+        }
+    }
+}
+
+// IMPORT
+
+/// + › Import…: the dialog for that machine.
+pub fn App.begin_import(mut a: App, machine: str) {
+    a.close_menu()
+    if !a.importing.is_empty() && a.importing[0].running is .Some(_) { return }
+    let i = a.at(machine) ?? return
+    a.importing = [Importing { machine: machine.clone(), dir: if a.machines[i].remote { "~/" } else { "" } }]
+}
+
+/// Choose…'s answer on This Mac: the export directory.
+pub fn App.import_from(mut a: App, dir: str) {
+    if a.importing.is_empty() || a.importing[0].running is .Some(_) { return }
+    a.importing[0].dir = dir.clone()
+    a.importing[0].error = .None
+}
+
+pub fn App.import(mut a: App) {
+    if a.importing.is_empty() || a.importing[0].running is .Some(_) || a.importing[0].imported is .Some(_) { return }
+    let dir = a.importing[0].dir.trim()
+    if bad_directory(dir) is .Some(why) { a.importing[0].error = .Some(why.clone()); return }
+    let sent = a.send(a.importing[0].machine.clone(), "import", app.wire.Directory { dir: dir.clone() }, .Import)
+    match sent {
+        .Ok(id) => { a.importing[0].running = .Some(id); a.importing[0].from = dir; a.importing[0].error = .None }
+        .Err(why) => a.importing[0].error = .Some(why.clone())
+    }
+}
+
+/// Cancel: stops an import before it copies the database, which leaves nothing; else closes the dialog.
+pub fn App.cancel_import(mut a: App) {
+    if a.importing.is_empty() { return }
+    let running = a.importing[0].running
+    if a.importing[0].removal is .Running(id) { running = .Some(id) }
+    if running is .Some(_) { a.cancel(a.importing[0].machine.clone(), running) } else { a.importing = [] }
+}
+
+pub fn App.import_answer(mut a: App, machine: str, id: u64, outcome: Result<str, app.wire.RpcError>) {
+    if a.importing.is_empty() || a.importing[0].machine != machine || a.importing[0].running != .Some(id) { return }
+    a.importing[0].running = .None
+    let read: Result<app.wire.Imported, str> = parse(outcome)
+    match read {
+        .Ok(done) => { a.importing[0].imported = .Some(done.clone()); a.list(machine) }
+        .Err(why) => a.importing[0].error = .Some(why.clone())
+    }
+}
+
+/// Open: the imported companion, and the dialog closes.
+pub fn App.open_imported(mut a: App) {
+    if a.importing.is_empty() { return }
+    let made = match a.importing[0].imported { .Some(i) => i.clone(), .None => return }
+    let machine = a.importing[0].machine.clone()
+    a.importing = []
+    a.select_companion(Key { machine, companion: made.id.clone() }, made.name)
+}
+
+/// Delete the export…: asks first, only after an import that opened.
+pub fn App.ask_remove(mut a: App, asking: bool) {
+    if a.importing.is_empty() { return }
+    let opened = match a.importing[0].imported { .Some(i) => i.check is .Opened, .None => false }
+    if !opened || a.importing[0].removal is .Running(_) | .Done(_) { return }
+    a.importing[0].removal = if asking { .Asking } else { .None }
+}
+
+/// The yes: `export.remove` on the directory imported from.
+pub fn App.remove_export(mut a: App) {
+    if a.importing.is_empty() || !(a.importing[0].removal is .Asking) { return }
+    let sent = a.send(a.importing[0].machine.clone(), "export.remove", app.wire.RemoveExport { dir: a.importing[0].from.clone(), keep: true }, .ExportRemove)
+    a.importing[0].removal = match sent { .Ok(id) => .Running(id), .Err(why) => .Failed(why.clone()) }
+}
+
+pub fn App.export_removed(mut a: App, machine: str, id: u64, outcome: Result<str, app.wire.RpcError>) {
+    if a.importing.is_empty() || a.importing[0].machine != machine || a.importing[0].removal != .Running(id) { return }
+    let read: Result<app.wire.ExportRemoved, str> = parse(outcome)
+    a.importing[0].removal = match read { .Ok(done) => .Done(done.clone()), .Err(why) => .Failed(why.clone()) }
+}

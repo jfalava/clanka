@@ -1,0 +1,276 @@
+namespace app.view.lists
+
+// The three tables of a companion: its memories, with the one opened beside them, what a query
+// brings up (Recall), and every write (Log).
+
+const FIXED: f32 = 78.0
+
+priv fn fixed(title: str, pt: f32) -> jfa_ui.Column { jfa_ui.Column { title: title.clone(), width: .Fixed { pt } } }
+priv fn number(title: str, pt: f32) -> jfa_ui.Column { jfa_ui.Column { title: title.clone(), width: .Fixed { pt }, align: .Right } }
+priv fn wide(title: str) -> jfa_ui.Column { jfa_ui.Column { title: title.clone(), width: .Flex { min: 160.0 } } }
+
+// MEMORIES
+
+pub fn memories(a: app.App, o: app.Open, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let all = o.memories.value ?? {
+        jfa_ui.text(mut v, "none", match o.memories.error { .Some(e) => "The memories could not be read: $e", .None => "Reading…" }, .Meta, t)
+        return
+    }
+    v.col("memories", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+        filters(a, o, mut v, t)
+        if a.doctor_on() { ticked(o, mut v, t) }
+        v.row("middle", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+            if o.shown.is_empty() {
+                v.col("empty", ui.Box { h: .Fill }) { mut v => jfa_ui.text(mut v, "none", if all.is_empty() { "This companion remembers nothing yet." } else { "No memory matches these filters." }, .Meta, t) }
+            } else { app.view.parts.frame(mut v, "frame", t) { mut v => table(a, o, all, mut v, t) } }
+            if o.opened is .Some(id) { if o.memory(id) is .Some(m) { opened(a, o, m, mut v, t) } }
+        }
+        let most = if a.doctor_on() && !o.ticked.is_empty() { " At most ${app.REREAD_BATCH} are re-read at a time." } else { "" }
+        v.col("count", ui.Box { pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 12.0 } }) { mut v =>
+            jfa_ui.text(mut v, "count", "${o.shown.len()} of ${app.text.plural(all.len(), "memory", "memories")} shown.$most", .Meta, t)
+        }
+    }
+}
+
+const FACTS: [str; 2] = ["Any facts", "Facts never said"]
+
+/// Find and the four filters, on as many lines as they need.
+priv fn filters(a: app.App, o: app.Open, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let f = o.filters
+    jfa_ui.wrap(mut v, "filters", app.view.parts.room(a, mut v), 8.0, [250.0, 130.0, 112.0, 104.0, 138.0]) { mut v, i =>
+        match i {
+            0 => v.col("find", ui.Box { w: .Fixed(250.0) }) { mut v => jfa_ui.text_input(mut v, "find", jfa_ui.InputSpec { label: "Find", placeholder: "Words in a memory or its facts, or #12" }, o.find, t, { move text => .Typed { what: .Find, text } }) }
+            1 => app.view.parts.choose(a, mut v, "kind", "Type", 130.0, [if k == "" { "Every type" } else { app.text.words(k) } for k in app.view.KINDS], at(app.view.KINDS, f.kind), .Kind, false, t)
+            2 => app.view.parts.choose(a, mut v, "level", "Level", 112.0, [if l == "" { "Every level" } else { l.clone() } for l in app.view.LEVELS], at(app.view.LEVELS, f.level), .Level, false, t)
+            3 => app.view.parts.choose(a, mut v, "status", "Status", 104.0, ["Current", "Replaced", "Both"], at(app.view.STATUSES, f.status), .Status, false, t)
+            _ => app.view.parts.choose(a, mut v, "facts", "Facts", 138.0, [s.clone() for s in FACTS], .Some(if f.unsaid { 1 } else { 0 }), .Facts, false, t)
+        }
+    }
+}
+
+priv fn at(all: [str], word: str) -> Option<u64> {
+    for i in 0..all.len() { if all[i] == word { return .Some(i) } }
+    .None
+}
+
+/// With the doctor on: what to do with the ticked memories.
+priv fn ticked(o: app.Open, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    if o.ticked.is_empty() { jfa_ui.text(mut v, "tick", "Tick memories to delete them or have them re-read.", .Meta, t); return }
+    let busy = o.repair.busy()
+    let block = o.reread_block()
+    v.row("ticked", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        v.text("n", "${o.ticked.len()} ticked", v.style(jfa_ui.Text.Strong.style(t)))
+        jfa_ui.button(mut v, "delete", "Delete…", jfa_ui.ButtonStyle { kind: .Danger, disabled: busy }, t, .Delete(o.ticked.clone()))
+        jfa_ui.button(mut v, "reread", "Re-read…", jfa_ui.ButtonStyle { disabled: busy || block is .Some(_) }, t, .Reread)
+        jfa_ui.button(mut v, "clear", "Clear", jfa_ui.ButtonStyle { kind: .Ghost }, t, .ClearTicks)
+        if block is .Some(why) { v.col("why", ui.Box {}) { mut v => jfa_ui.text(mut v, "why", why, .Meta, t) } }
+    }
+}
+
+@derive(Copy, Eq)
+enum Shown { Tick, Id, Kind, Level, Written, Text }
+
+priv fn table(a: app.App, o: app.Open, all: Vec<app.wire.Memory>, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    // With a memory open beside it the table is narrow: its type and date are in the pane, and the
+    // text keeps the room.
+    let narrow = o.opened is .Some(_)
+    let what: Vec<Shown> = []
+    let columns: Vec<jfa_ui.Column> = []
+    if a.doctor_on() { what.push(.Tick); columns.push(jfa_ui.Column { title: "", label: "Ticked", width: .Fixed { pt: 36.0 } }) }
+    what.push(.Id); columns.push(number("#", 56.0))
+    if !narrow { what.push(.Kind); columns.push(fixed("Type", 110.0)) }
+    what.push(.Level); columns.push(fixed("Level", FIXED))
+    if !narrow { what.push(.Written); columns.push(fixed("Written", 106.0)) }
+    what.push(.Text); columns.push(wide("Memory"))
+    let selected: Option<u64> = .None
+    for i in 0..o.shown.len() { if o.opened == .Some(all[o.shown[i]].id) { selected = .Some(i) } }
+    jfa_ui.table(mut v, "table", jfa_ui.TableSpec { label: "Memories", rows: o.shown.len(), selected }, columns, o.memories_table, t, { e => .MemoriesTable(e) }) { mut v, r, c =>
+        let m = all[o.shown[r]]
+        let ink = if m.status == "superseded" { t.muted } else { t.text }
+        match what[c] {
+            .Tick => jfa_ui.tick(mut v, "tick", "Tick memory #${m.id}", jfa_ui.Check.of(o.ticked.contains(m.id)), t, .Tick(m.id))
+            .Id => jfa_ui.line_aligned(mut v, "id", "#${m.id}", .Mono, t.muted, .Right, t)
+            .Kind => jfa_ui.line(mut v, "kind", app.text.words(m.kind), .Body, ink, t)
+            .Level => app.view.parts.level(mut v, m.level, t)
+            .Written => jfa_ui.line(mut v, "written", app.text.day(m.created_at), .Body, ink, t)
+            .Text => jfa_ui.line(mut v, "text", m.interpretation, .Body, ink, t)
+        }
+    }
+}
+
+priv fn opened(a: app.App, o: app.Open, m: app.wire.Memory, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let st = v.style(ui.Style { border_w: 1.0, border: .Some(t.border), radius: t.radius, clip_children: true })
+    v.col("opened", ui.Box { w: .Fixed(380.0), h: .Fill, style: st }) { mut v =>
+        v.scroll("scroll", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.text("id", "#${m.id}", v.style(jfa_ui.Text.Mono.style(t)))
+                v.text("kind", app.text.words(m.kind), v.style(jfa_ui.Text.Body.style(t).with_color(t.muted)))
+                app.view.parts.level(mut v, m.level, t)
+                v.spacer("gap", .Fill, .Fixed(1.0))
+                app.view.parts.icon(a, mut v, "close", "Close the memory", "xmark", jfa_ui.ButtonStyle { kind: .Ghost, size: .Small }, t, .CloseMemory)
+            }
+            jfa_ui.text(mut v, "text", m.interpretation, .Body, t)
+            app.view.parts.marks(mut v, m, o.unsaid(m.id), t)
+            app.view.parts.section(mut v, "facts", "Facts", t) { mut v => facts(o, m, mut v, t) }
+            app.view.parts.section(mut v, "about", "About it", t) { mut v => about(o, m, mut v, t) }
+            said(o, mut v, t)
+            if a.doctor_on() {
+                v.row("delete", ui.Box {}) { mut v => jfa_ui.button(mut v, "delete", "Delete this memory…", jfa_ui.ButtonStyle { kind: .Danger, disabled: o.repair.busy() }, t, .Delete([m.id])) }
+            }
+        }
+    }
+}
+
+priv fn facts(o: app.Open, m: app.wire.Memory, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let all = app.text.facts(m.facts)
+    if all.is_empty() { jfa_ui.text(mut v, "none", "No facts: nothing here can be checked against what was said.", .Meta, t); return }
+    let never: Vec<str> = []
+    let uncited = false
+    if o.issues.value is .Some(issues) {
+        for i in issues { if i.memory == m.id { match i.fact { .Some(f) => if !f.is_empty() { never.push(f[0].clone()) }, .None => uncited = true } } }
+    }
+    for (name, value) in all {
+        v.row("f-$name", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.text("name", name, v.style(jfa_ui.Text.Meta.style(t)))
+            v.col("value", ui.Box {}) { mut v => jfa_ui.text(mut v, "value", value, .Body, t) }
+            if never.contains(name) { jfa_ui.mark(mut v, "never", "never said", .Danger, t) }
+        }
+    }
+    if uncited { jfa_ui.text_in(mut v, "uncited", "It has facts and cites no turns to check them against.", .Meta, t.danger, t) }
+}
+
+priv fn about(o: app.Open, m: app.wire.Memory, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let lines: Vec<str> = ["Written ${app.text.when(m.created_at)}${if m.updated_at == m.created_at { "" } else { ", changed ${app.text.when(m.updated_at)}" }}"]
+    if m.occurred_at is .Some(at) { lines.push("About ${app.text.day(at)}") }
+    lines.push("Recalled ${app.text.plural(m.recall_count.to_u64(), "time", "times")}")
+    if m.strength is .Some(s) { lines.push("Held with strength ${app.text.hundredth(s)}") }
+    if m.valence is .Some(f) { lines.push("Feels ${app.text.signed(f)}") }
+    if m.resolved_at is .Some(at) { lines.push("Closed ${app.text.when(at)}") }
+    if m.superseded_by is .Some(by) { lines.push("Replaced by #$by") }
+    if o.memories.value is .Some(all) { for other in all { if other.superseded_by == .Some(m.id) { lines.push("Replaced #${other.id}") } } }
+    lines.push("Persona ${if m.persona_hash.len() > 8 { m.persona_hash[..8].clone() } else { m.persona_hash.clone() }}")
+    v.col("lines", ui.Box { gap: 2.0 }) { mut v => for i in 0..lines.len() { jfa_ui.text(mut v, "l$i", lines[i], .Meta, t) } }
+}
+
+priv fn said(o: app.Open, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let d = o.detail.value ?? {
+        jfa_ui.text(mut v, "none", match o.detail.error { .Some(e) => "This memory's history could not be read: $e", .None => "Reading…" }, .Meta, t)
+        return
+    }
+    app.view.parts.section(mut v, "said", "What was said", t) { mut v =>
+        if d.turns.is_empty() { jfa_ui.text(mut v, "none", "It cites no turns: it was not written from an exchange.", .Meta, t) }
+        for i in 0..d.turns.len() {
+            let turn = d.turns[i]
+            let who = match turn.speaker { "user" => "You", "companion" => "Companion", _ => turn.speaker.clone() }
+            let echo = "${if turn.echo { " · echo" } else { "" }}${if turn.hidden { " · rewound out of character" } else { "" }}"
+            let st = v.style(ui.Style { bg: .Some(if turn.speaker == "user" { t.fill } else { t.surface }), border_w: 1.0, border: .Some(t.border), radius: t.radius, pad: ui.Insets.all(8.0) })
+            v.col("t$i", ui.Box { gap: 4.0, style: st }) { mut v =>
+                jfa_ui.text(mut v, "who", "$who · ${app.text.when(turn.created_at)}$echo", .Meta, t)
+                jfa_ui.text(mut v, "text", turn.content, .Body, t)
+            }
+        }
+    }
+    app.view.parts.section(mut v, "history", "History", t) { mut v =>
+        for i in 0..d.versions.len() {
+            let old = d.versions[d.versions.len() - 1 - i]
+            let st = v.style(ui.Style { border_w: 1.0, border: .Some(t.border), radius: t.radius, pad: ui.Insets.all(8.0) })
+            v.col("v$i", ui.Box { gap: 4.0, style: st }) { mut v =>
+                v.row("head", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                    v.text("at", app.text.when(old.created_at), v.style(jfa_ui.Text.Meta.style(t)))
+                    jfa_ui.mark(mut v, "reason", old.reason, .Neutral, t)
+                    app.view.parts.level(mut v, old.level, t)
+                    if old.drift_magnitude is .Some(d) { v.text("drift", "drift ${app.text.hundredth(d)}", v.style(jfa_ui.Text.Meta.style(t))) }
+                }
+                jfa_ui.text(mut v, "text", old.interpretation, .Body, t)
+            }
+        }
+    }
+}
+
+// RECALL
+
+pub fn recall(o: app.Open, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    v.col("recall", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+        let busy = o.found.loading is .Some(_)
+        let ready = !o.query.trim().is_empty()
+        v.row("ask", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.col("query", ui.Box {}) { mut v =>
+                jfa_ui.text_input(mut v, "query", jfa_ui.InputSpec { label: "What you would say", placeholder: "What you would say, such as: how was the concert" }, o.query, t, { move text => .Typed { what: .Query, text } }, if ready { .Some(.Do(.Recall)) } else { .None })
+            }
+            // A newer query replaces one still running.
+            jfa_ui.button(mut v, "recall", "Recall", jfa_ui.ButtonStyle { kind: .Contrast, disabled: !ready }, app.brand.action(t), .Do(.Recall))
+        }
+        if o.found.error is .Some(e) { jfa_ui.text(mut v, "error", "Memory could not be searched: $e", .Meta, t) }
+        if busy { jfa_ui.text(mut v, "reading", "Reading…", .Meta, t) }
+        let f = o.found.value ?? {
+            if o.found.error is .None && !busy { jfa_ui.text(mut v, "none", "The search a turn runs, on the query alone: how close each memory is to it, and its score after level, age, mood and open threads.", .Meta, t) }
+            return
+        }
+        jfa_ui.text(mut v, "for", "For “${o.asked}”", .Strong, t)
+        if f.found.is_empty() { jfa_ui.text(mut v, "nothing", "Nothing comes up for this.", .Meta, t) } else {
+            app.view.parts.frame(mut v, "frame", t) { mut v =>
+                let columns = [number("Relevance", 100.0), number("Score", 64.0), number("#", 56.0), fixed("Type", 110.0), fixed("Level", FIXED), wide("Memory")]
+                jfa_ui.table(mut v, "table", jfa_ui.TableSpec { label: "Found", rows: f.found.len(), selected: o.found_at }, columns, o.found_table, t, { e => .FoundTable(e) }) { mut v, r, c =>
+                    let one = f.found[r]
+                    match c {
+                        0 => jfa_ui.line_aligned(mut v, "relevance", app.text.hundredth(one.relevance), .Mono, t.text, .Right, t)
+                        1 => jfa_ui.line_aligned(mut v, "score", app.text.hundredth(one.score), .Mono, t.text, .Right, t)
+                        // A memory found opens in Memories, with its facts and history.
+                        2 => jfa_ui.button(mut v, "open", "#${one.memory.id}", jfa_ui.ButtonStyle { kind: .Ghost, size: .Small }, t, .Memory(one.memory.id))
+                        3 => jfa_ui.line(mut v, "kind", app.text.words(one.memory.kind), .Body, t.text, t)
+                        4 => app.view.parts.level(mut v, one.memory.level, t)
+                        _ => jfa_ui.line(mut v, "text", one.memory.interpretation, .Body, t.text, t)
+                    }
+                }
+            }
+        }
+        v.col("note", ui.Box { pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 12.0 } }) { mut v =>
+            jfa_ui.text(mut v, "note", "${f.found.len()} of at most ${f.limit} memories (min_relevance ${f.min_relevance}, min_score ${f.min_score}). Nothing was marked as recalled.", .Meta, t)
+        }
+    }
+}
+
+// LOG
+
+/// What a write did, as a phrase: `write_memory` to memory 7 reads `Write memory #7`, and
+/// `set_mood` to the mood `Set mood`.
+pub fn what(e: app.wire.WriteEntry) -> str {
+    let action = app.text.words(e.action)
+    let target = app.text.words(e.target)
+    let phrase = if action.ends_with(target) { action } else { "$action $target" }
+    if e.target_id is .Some(id) { phrase = "$phrase #$id" }
+    if phrase.is_empty() || phrase.byte(0) >= 128 { return phrase }
+    "${std.text.upper(phrase[..1])}${phrase[1..]}"
+}
+
+pub fn log(a: app.App, o: app.Open, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let doctor = a.doctor_on()
+    v.col("log", ui.Box { h: .Fill, gap: 10.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 12.0 } }) { mut v =>
+        let roll = if !doctor { "" } else if o.frozen() { " Rolling back to a write undoes it and every write after it." } else { " To roll back to a write, freeze first." }
+        v.row("head", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            v.col("words", ui.Box {}) { mut v => jfa_ui.text(mut v, "words", "Every write to the memory, newest first, in UTC.$roll", .Body, t) }
+            app.view.parts.docs(mut v, "/app/companions/#log", t)
+            app.view.parts.period(a, mut v, "Period", o.period, .LogPeriod, false, t)
+        }
+        if o.log.error is .Some(e) { jfa_ui.text(mut v, "error", "The log could not be read: $e", .Meta, t) }
+        let all = o.log.value ?? {
+            if o.log.error is .None { jfa_ui.text(mut v, "reading", "Reading…", .Meta, t) }
+            return
+        }
+        if all.is_empty() { jfa_ui.text(mut v, "none", "Nothing was written in this period.", .Meta, t); return }
+        app.view.parts.frame(mut v, "frame", t) { mut v =>
+            let columns: Vec<jfa_ui.Column> = [fixed("When (UTC)", 120.0), fixed("By", 72.0), fixed("What", 200.0), wide("Details")]
+            if doctor { columns.push(jfa_ui.Column { title: "", label: "Roll back", width: .Fixed { pt: 112.0 } }) }
+            jfa_ui.table(mut v, "table", jfa_ui.TableSpec { label: "Writes", rows: all.len(), selected: o.log_at }, columns, o.log_table, t, { e => .LogTable(e) }) { mut v, r, c =>
+                let e = all[all.len() - 1 - r]
+                match c {
+                    0 => jfa_ui.line(mut v, "when", app.text.short(e.created_at, a.now), .Body, t.text, t)
+                    1 => jfa_ui.line(mut v, "actor", e.actor, .Body, t.muted, t)
+                    2 => jfa_ui.line(mut v, "what", what(e), .Body, t.text, t)
+                    3 => jfa_ui.line(mut v, "details", app.text.details(e.payload), .Body, t.muted, t)
+                    _ => jfa_ui.button(mut v, "roll", "Roll back…", jfa_ui.ButtonStyle { size: .Small, disabled: !o.frozen() || o.repair.busy() }, t, .Rollback(e.clone()))
+                }
+            }
+        }
+    }
+}

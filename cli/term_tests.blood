@@ -1,0 +1,4 @@
+namespace clanka.term
+
+/// The `Term` of a command whose output is captured, not shown. A test that wants marks or reports turns them on.
+fn piped() -> jfa_cli.Term needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Tty } { jfa_cli.Term.open("clanka", "", .Only(.Ascii)) }

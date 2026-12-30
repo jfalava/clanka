@@ -1,0 +1,150 @@
+namespace app.view.parts
+
+// Pieces several pages use, on `jfa_ui`.
+
+/// How wide the page's own room is in the main window: `ui` lays out before it says, and what wraps
+/// by itself needs it.
+pub fn room(a: app.App, mut v: ui.View<app.view.Msg>) -> f32 { v.width() - (if a.pane.open { a.pane.width } else { 0.0 }) - 58.0 }
+
+/// A button of one symbol, which says its name while the pointer is on it.
+pub fn icon(a: app.App, mut v: ui.View<app.view.Msg>, key: str, label: str, symbol: str, style: jfa_ui.ButtonStyle, t: jfa_ui.Theme, move msg: app.view.Msg) {
+    jfa_ui.icon_button(mut v, key, label, symbol, style, t, move msg)
+    jfa_ui.tip(mut v, label, a.tip, { move tip => .Tip(move tip) })
+}
+
+/// One of the app's selects, `width` wide.
+pub fn choose(a: app.App, mut v: ui.View<app.view.Msg>, key: str, label: str, width: f32, options: Vec<str>, chosen: Option<u64>, menu: app.Menu, disabled: bool, t: jfa_ui.Theme) {
+    v.col(key, ui.Box { w: .Fixed(width) }) { mut v =>
+        jfa_ui.select(mut v, "select", label, options, chosen, a.popup_of(menu), disabled, t, { move e => .Popup { menu: menu.clone(), event: move e } })
+    }
+}
+
+/// The app's period select.
+pub fn period(a: app.App, mut v: ui.View<app.view.Msg>, label: str, now: app.Period, menu: app.Menu, disabled: bool, t: jfa_ui.Theme) {
+    let at: u64 = 0
+    for i in 0..app.PERIODS.len() { if app.PERIODS[i] == now { at = i } }
+    choose(a, mut v, "period", label, 150.0, [p.label() for p in app.PERIODS], .Some(at), menu, disabled, t)
+}
+
+/// The title of a page the app names itself, uppercase in the sans at the size of a companion's name,
+/// so every page's head is as tall. The serif is for what people wrote.
+pub fn title(mut v: ui.View<app.view.Msg>, words: str, t: jfa_ui.Theme) {
+    let name = jfa_ui.Text.Display.font(t)
+    v.text("title", std.text.upper(words), v.style(ui.Style { font: ui.Font { face: t.faces.semibold, ..name }, color: .Some(app.brand.heading(t)) }))
+    v.describe_heading()
+}
+
+/// The machine a page is about, over its title: jfa.dev's label, uppercase in the mono.
+pub fn machine(mut v: ui.View<app.view.Msg>, name: str, t: jfa_ui.Theme) {
+    let font = jfa_ui.Text.Label.font(t)
+    v.text("machine", std.text.upper(name), v.style(ui.Style { font: ui.Font { face: app.brand.MONO_MEDIUM, ..font }, color: .Some(t.muted) }))
+}
+
+/// A page's title, over what it holds.
+pub fn section(mut v: ui.View<app.view.Msg>, key: str, title: str, t: jfa_ui.Theme, body: |mut ui.View<app.view.Msg>| -> ()) {
+    v.col(key, ui.Box { gap: 8.0 }) { mut v =>
+        jfa_ui.text(mut v, "heading", title, .Heading, t)
+        body(mut v)
+    }
+}
+
+/// A callout's sides.
+pub const SIDES: f32 = 26.0
+
+/// Words in a callout `width` wide, with what stands between backticks set as code.
+pub fn said(mut v: ui.View<app.view.Msg>, key: str, tone: jfa_ui.Tone, words: str, width: f32, t: jfa_ui.Theme) {
+    jfa_ui.callout(mut v, key, tone, t) { mut v => jfa_ui.prose(mut v, "words", words, .Body, width - SIDES, tone.ink(t), t) }
+}
+
+/// A note that is one `` `command` `` and nothing else is a command to copy, any other a muted line.
+priv fn note(mut v: ui.View<app.view.Msg>, key: str, words: str, width: f32, t: jfa_ui.Theme) {
+    let parts = words.split("`")
+    if parts.len() == 3 && parts[0].is_empty() && parts[2].is_empty() { jfa_ui.command(mut v, key, parts[1], t, .Copy(parts[1].clone())) }
+    else { jfa_ui.prose(mut v, key, words, .Meta, width, t.muted, t) }
+}
+
+/// A notice with a button beside it.
+pub fn notice_with(mut v: ui.View<app.view.Msg>, key: str, tone: jfa_ui.Tone, words: str, button: str, disabled: bool, t: jfa_ui.Theme, move msg: app.view.Msg) {
+    v.row(key, ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        v.col("words", ui.Box {}) { mut v => jfa_ui.notice(mut v, "notice", tone, words, t) }
+        jfa_ui.button(mut v, "button", button, jfa_ui.ButtonStyle { disabled }, t, move msg)
+    }
+}
+
+/// "Official docs", opening `path` of the docs' site.
+pub fn docs(mut v: ui.View<app.view.Msg>, path: str, t: jfa_ui.Theme) {
+    jfa_ui.link(mut v, "docs", "Official docs", t, .OpenUrl("https://clanka.jfa.dev$path"))
+}
+
+/// A memory's level, marked only when it is not normal: most memories are.
+pub fn level(mut v: ui.View<app.view.Msg>, level: str, t: jfa_ui.Theme) {
+    if level != "normal" { jfa_ui.mark(mut v, "level", level, if level == "faint" { .Subtle } else { .Accent }, t) }
+}
+
+/// What a memory is besides its type and level.
+pub fn marks(mut v: ui.View<app.view.Msg>, m: app.wire.Memory, unsaid: bool, t: jfa_ui.Theme) {
+    let all: Vec<(str, jfa_ui.Tone)> = []
+    if m.status == "superseded" { all.push(("replaced", .Subtle)) }
+    if m.kind == "open_thread" && m.resolved_at is .None && m.status == "active" { all.push(((m.urgency ?? "open").clone(), if m.urgency == .Some("hot") { .Danger } else { .Neutral })) }
+    if m.resolved_at is .Some(_) { all.push(("closed", .Subtle)) }
+    if m.dreamt { all.push(("dreamt", .Neutral)) }
+    if unsaid { all.push(("fact never said", .Danger)) }
+    if all.is_empty() { return }
+    v.row("marks", ui.Box { gap: 6.0 }) { mut v => for (word, tone) in all { jfa_ui.mark(mut v, word, word, tone, t) } }
+}
+
+/// The repair at work, or how the last one went; Dismiss puts it away.
+pub fn status(a: app.App, r: app.Repair, dismiss: app.view.Msg, cancel: app.view.Msg, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let small = jfa_ui.ButtonStyle { kind: .Ghost, size: .Small }
+    // Beside Dismiss.
+    let wide = room(a, mut v) - SIDES - 12.0 - jfa_ui.button_width(mut v, "Dismiss", small, t)
+    match r {
+        .Idle => {}
+        .Running { label, cancellable, progress, .. } => jfa_ui.callout(mut v, "repair", .Neutral, t) { mut v =>
+            v.row("title", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                if !(progress is .Some(_)) { ui.kit.spinner(mut v, "work", 12.0, t.muted) }
+                v.col("words", ui.Box {}) { mut v => jfa_ui.text(mut v, "label", "$label…", .Body, t) }
+                if cancellable { jfa_ui.button(mut v, "cancel", "Cancel", jfa_ui.ButtonStyle { size: .Small }, t, cancel.clone()) }
+            }
+            if progress is .Some(p) {
+                if app.view.make.part(p) is .Some(far) { jfa_ui.progress(mut v, "progress", p.message, far, t) } else { jfa_ui.text(mut v, "progress", p.message, .Meta, t) }
+            }
+        }
+        .Done { summary, notes, gateway } => jfa_ui.callout(mut v, "repair", .Neutral, t) { mut v =>
+            v.row("title", ui.Box { gap: 12.0 }) { mut v =>
+                v.col("words", ui.Box { gap: 4.0 }) { mut v =>
+                    jfa_ui.text(mut v, "summary", summary, .Body, t)
+                    for i in 0..notes.len() { note(mut v, "note$i", notes[i], wide, t) }
+                    if gateway { jfa_ui.button(mut v, "gateway", "Restart Hermes' gateway…", jfa_ui.ButtonStyle { size: .Small }, t, .AskGateway) }
+                }
+                jfa_ui.button(mut v, "dismiss", "Dismiss", small, t, dismiss.clone())
+            }
+        }
+        .Failed { title, why } => jfa_ui.callout(mut v, "repair", .Danger, t) { mut v =>
+            v.row("title", ui.Box { gap: 12.0 }) { mut v =>
+                v.col("words", ui.Box { gap: 4.0 }) { mut v =>
+                    jfa_ui.text_in(mut v, "title", title, .Strong, t.danger, t)
+                    jfa_ui.prose(mut v, "why", why, .Body, wide, t.text, t)
+                }
+                jfa_ui.button(mut v, "dismiss", "Dismiss", small, t, dismiss.clone())
+            }
+        }
+    }
+}
+
+/// Something at work of unknown length, in words beside a spinner.
+pub fn working(mut v: ui.View<app.view.Msg>, key: str, words: str, t: jfa_ui.Theme) {
+    v.row(key, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        ui.kit.spinner(mut v, "work", 12.0, t.muted)
+        v.col("words", ui.Box {}) { mut v => jfa_ui.text(mut v, "words", words, .Meta, t) }
+    }
+}
+
+/// The border a table stands in.
+pub fn frame(mut v: ui.View<app.view.Msg>, key: str, t: jfa_ui.Theme, body: |mut ui.View<app.view.Msg>| -> ()) {
+    let st = v.style(ui.Style { border_w: 1.0, border: .Some(t.border), radius: t.radius, clip_children: true })
+    v.stack(key, ui.Box { h: .Fill, style: st }) { mut v =>
+        jfa_ui.raised(mut v, "relief", jfa_ui.Relief { bg: t.surface, radius: t.radius }, t)
+        v.col("on", ui.Box { h: .Fill }) { mut v => body(mut v) }
+    }
+}

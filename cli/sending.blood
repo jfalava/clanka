@@ -158,7 +158,7 @@ fn send(file: str, to: Upload, within_ms: Option<u64>) -> u64 needs { clanka.llm
                     if spent >= within { return sent }
                     most = std.num.min(most, within - spent)
                 }
-                provide { http.DnsLookup, http.tls.Live } { post(to, batch, most)? }
+                provide { http.DnsLookup, tls.Unaudited, http.tls.Live } { post(to, batch, most)? }
                 sent += events
             }
             keep(beside(file, "sent"), "$at ${p.head}\n")?
@@ -184,16 +184,18 @@ priv fn post(to: Upload, body: str, most_ms: u64) needs { http.Tls, http.HostLoo
 }
 
 /// `clanka diagnostics send`.
-pub fn send_now(mut t: clanka.term.Term) needs { clanka.term.Machine, clanka.llm.Online } fails { clanka.Failed } {
+pub fn send_now(mut t: jfa_cli.Term) needs { clanka.term.Machine, clanka.llm.Online, std.tasks.Tasks } fails { clanka.Failed } {
     let config = try { clanka.config.load()? } catch { e => fail clanka.failed(e.message) }
     let .Some(url) = config.upload else { fail clanka.failed("sending is off: put [diagnostics.upload] with the endpoint's `url` in ${clanka.config.file()} to turn it on, and make its token with `clanka diagnostics token` if it asks for one") }
     let file = clanka.config.log_file()
     let to = Upload { url: url.clone(), token: token_in(file)? }
-    t.working("Sending diagnostics", 0, 0, false)
-    t.tick()
-    let sent = send(file, to, .None)?
-    t.summary = if sent == 0 { "Nothing to send: every event was sent already." } else { "Sent ${many(sent, "event")} to $url." }
-    t.success(t.summary)
+    let sent = t.watch { live =>
+        live.with { mut t => t.phase("Sending diagnostics") }
+        send(file, to, .None)?
+    }
+    let said = if sent == 0 { "Nothing to send: every event was sent already." } else { "Sent ${many(sent, "event")} to $url." }
+    t.summary(said)
+    t.success(said)
 }
 
 /// The send at the end of a conversation, for an owner who asked for the log to
@@ -220,7 +222,7 @@ pub fn send_after(by: str) -> Option<str> needs { clanka.llm.Online, std.sys.Clo
 
 /// `clanka diagnostics token`: the token a send carries, made here or read from
 /// stdin, put away or dropped.
-pub fn token(mut t: clanka.term.Term, new: bool, clear: bool) needs { clanka.term.Machine, std.sys.Random } fails { clanka.Failed } {
+pub fn token(mut t: jfa_cli.Term, new: bool, clear: bool) needs { clanka.term.Machine, std.sys.Random } fails { clanka.Failed } {
     let config = try { clanka.config.load()? } catch { e => fail clanka.failed(e.message) }
     let path = token_file(clanka.config.log_file())
     if clear {
@@ -228,7 +230,7 @@ pub fn token(mut t: clanka.term.Term, new: bool, clear: bool) needs { clanka.ter
         return t.success(if there { "Dropped the upload token." } else { "There was no upload token to drop." })
     }
     let made = if new { random(32)? } else {
-        if std.sys.Stdio.is_tty(0) { let _ = t.prompt("Token: ") }
+        if std.sys.Stdio.is_tty(0) { t.prompt("Token: ") }
         let input = clanka.chat.Input {}
         clanka.core.text.trim(input.line()? ?? "")
     }
@@ -238,9 +240,9 @@ pub fn token(mut t: clanka.term.Term, new: bool, clear: bool) needs { clanka.ter
     try { std.sys.Fs.make_dir_all(data)? } catch { e => fail clanka.failed("making $data: ${e.kind.message()}") }
     keep(path, "$made\n")?
     t.success("Stored ${if new { "a new" } else { "the" }} upload token in $path.")
-    if config.upload is .None { t.note("Nothing is sent yet: there is no [diagnostics.upload] with a `url` in config.toml.") }
+    if config.upload is .None { clanka.term.aside(mut t, "Nothing is sent yet: there is no [diagnostics.upload] with a `url` in config.toml.") }
     if new {
-        t.note("Its hash, to give to whoever runs the endpoint (it is not the token):")
+        clanka.term.aside(mut t, "Its hash, to give to whoever runs the endpoint (it is not the token):")
         // Alone on the last line of stdout, for a script to take.
         t.print(clanka.core.soul.sha256(made))
     }

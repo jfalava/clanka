@@ -236,7 +236,7 @@ fn machine() -> (str, str) needs { std.sys.Env } {
 }
 
 /// `clanka diagnostics`.
-pub fn run(mut t: clanka.term.Term, since: Option<str>, json: bool) needs { clanka.term.Machine } fails { clanka.Failed } {
+pub fn run(mut t: jfa_cli.Term, since: Option<str>, json: bool) needs { clanka.term.Machine } fails { clanka.Failed } {
     let config = try { clanka.config.load()? } catch { e => fail clanka.failed(e.message) }
     let from = if since is .Some(when) { clanka.since(when)? } else { std.i64.MIN }
     let file = clanka.config.log_file()

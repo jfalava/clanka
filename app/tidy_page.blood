@@ -1,0 +1,166 @@
+namespace app.view.tidy
+
+// The Tidy page: what needs looking after on a machine. The embedding model its config.toml names
+// comes first, with Download, then tidy's report, section by section, each chore in the app's
+// words with the place that settles it, and the three buttons that do the page's own chores.
+
+/// Where a chore is settled, when it is not by the page's own buttons.
+enum Go { Nowhere, Tab(app.Tab), Unsaid, Lore(Option<str>) }
+
+pub struct Worded { pub title: str, pub says: str = "", pub go: Go = .Nowhere }
+
+priv fn lines(n: u64) -> str { app.text.plural(n, "line", "lines") }
+priv fn nights(n: u64) -> str { app.text.plural(n, "night", "nights") }
+
+/// A chore in the app's words: what it is, what to do about it, and where.
+pub fn worded(c: app.wire.Chore, model_missing: bool) -> Worded {
+    match c {
+        .DoesNotLoad { error } => Worded { title: "Its soul.md does not load", says: error.clone() }
+        .SoulLint { warning } => Worded { title: "Its soul.md's lint warns", says: warning.clone(), go: .Tab(.Soul) }
+        .MissingGrant { grant } => Worded { title: "It is granted lore that is not here: $grant", says: "Its soul.md names an entry this machine's lore does not have.", go: .Tab(.Soul) }
+        .NeverOpened => Worded { title: "Never opened", says: "It has no memory yet; its first conversation makes one." }
+        .Snapshot { .. } => Worded { title: "Took a snapshot first", says: "Its Doctor tab's Snapshots goes back to it.", go: .Tab(.Doctor) }
+        .StaleVectors => Worded { title: "Its vectors are from another embedding model", says: "It does not open until they are rebuilt. Do the chores… rebuilds them." }
+        .Rebuilt { memories } => Worded { title: "Rebuilt the vectors of ${app.text.plural(memories, "memory", "memories")}", says: "Restart anything that has it open, such as a Hermes gateway: until then its turns fail. The snapshot taken before is on its Doctor tab.", go: .Tab(.Doctor) }
+        .Skipped { step, error } => {
+            let what = match step { "snapshotting" => "Taking a snapshot first", "rebuilding" => "Rebuilding its vectors", "opening" => "Opening it", _ => "Compacting its database" }
+            // A look reports a skipped open too: only the chores' own steps are Do the chores…'s to try again.
+            let again = if step == "opening" { "Refresh looks again" } else { "Do the chores… tries again" }
+            match error {
+                .None => Worded { title: "$what was skipped", says: "Another process was writing to it, such as a Hermes gateway. $again when it is idle." }
+                .Some(e) => Worded { title: "$what failed", says: "$e. $again." }
+            }
+        }
+        .DoesNotOpen { error } => if model_missing { Worded { title: "It does not open without the embedding model", says: "Download the model above." } } else { Worded { title: "It does not open", says: error.clone() } }
+        .PersonaChanged => Worded { title: "Its persona changed since its memories were written", says: "Nothing talks to it until you choose on its Soul tab: continue, update or fork.", go: .Tab(.Soul) }
+        .Frozen => Worded { title: "Frozen by the doctor", says: "Nothing writes to its memory until it is unfrozen on its Doctor tab.", go: .Tab(.Doctor) }
+        .UnsaidFacts { facts } => Worded { title: "${app.text.plural(facts, "fact", "facts")} never said in the turns they cite", says: "Memories shows them alone, to delete or re-read.", go: .Unsaid }
+        .OpenConversation { days } => Worded { title: "A conversation open for ${app.text.plural(if days > 0 { days.to_u64() } else { 0 }, "day", "days")}", says: "Sleep on it, or end it on its Doctor tab.", go: .Tab(.Doctor) }
+        .Unslept { nights: n } => Worded { title: "${nights(n)} never slept on", says: "Sleep on the nights left… sleeps on them, on its model." }
+        .NoModelToSleep { nights: n } => Worded { title: "${nights(n)} never slept on, and no model to sleep with", says: "config.toml names no [model] for it." }
+        .Slept { nights: n } => Worded { title: "Slept on ${nights(n)}", says: "The snapshot taken before is on its Doctor tab, to go back to.", go: .Tab(.Doctor) }
+        .SleepFailed { error } => Worded { title: "Sleeping on the nights left failed", says: "$error. Sleep on the nights left… tries again." }
+        .QueuedLore { lines: n } => Worded { title: "${lines(n)} waiting to be written to the lore", says: "Do the chores… writes them to their ledgers." }
+        .Flushed { lines: n } => Worded { title: "Wrote ${lines(n)} to the lore" }
+        .FlushFailed { lines: n, error } => Worded { title: "${lines(n)} could not be written to the lore", says: "$error. Do the chores… tries again." }
+        .Size { bytes } => Worded { title: "${app.text.megabytes(bytes)} of memory" }
+        .FreeSpace { bytes } => Worded { title: "${app.text.megabytes(bytes)} of free space in its database", says: "Do the chores… gives it back." }
+        .Compacted { before, after } => Worded { title: "Compacted its database from ${app.text.megabytes(before)} to ${app.text.megabytes(after)}" }
+        .LoreLint { problem } => Worded { title: "The lore's lint", says: problem.clone(), go: .Lore(.None) }
+        .Repeated { entry, name, line, earlier } => Worded { title: "$name repeats itself in $entry", says: "Line [$line] repeats $name's own [$earlier]. Strike the repeats… strikes it.", go: .Lore(.Some(entry.clone())) }
+        .StruckRepeats { lines: n } => Worded { title: "Struck ${lines(n)} that repeated their writer's own", says: "Each stays in its ledger with your strike after it." }
+        .Stub { entry } => Worded { title: "$entry is a stub", says: "A companion started it and nobody wrote it. Open it on the Lore page to write it.", go: .Lore(.Some(entry.clone())) }
+        .DigestDue { entry, lines: n } => Worded { title: "$entry has ${lines(n)} since its digest", says: "Write it a new digest on the Lore page.", go: .Lore(.Some(entry.clone())) }
+        .Strangers { entry, name, lines: n } => Worded { title: "${lines(n)} in $entry by $name", says: "$name is not on this machine.", go: .Lore(.Some(entry.clone())) }
+    }
+}
+
+pub fn page(a: app.App, p: app.TidyPage, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    v.col("tidy", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+        v.col("head", ui.Box { gap: 2.0 }) { mut v =>
+            app.view.parts.machine(mut v, p.machine, t)
+            app.view.parts.title(mut v, "Tidy", t)
+        }
+        app.view.parts.status(a, p.status, .DismissTidy, .CancelTidy, mut v, t)
+        v.scroll("scroll", ui.Box { h: .Fill, gap: 24.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 20.0 } }) { mut v =>
+            v.col("model", ui.Box { gap: 8.0 }) { mut v =>
+                jfa_ui.settings_group(mut v, "group", "The embedding model", t) { mut v => model(a, p, mut v, t) }
+                app.view.parts.docs(mut v, "/app/tidy/#the-embedding-model", t)
+            }
+            report(a, p, mut v, t)
+        }
+    }
+}
+
+/// The embedding model config.toml names, whether its files are here, and Download.
+priv fn model(a: app.App, p: app.TidyPage, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let i = a.at(p.machine) ?? return
+    let m = a.machines[i].model.value ?? {
+        jfa_ui.settings_row(mut v, "row", jfa_ui.SettingsRow { title: "The embedding model", description: match a.machines[i].model.error { .Some(e) => "It could not be read: $e", .None => "Reading…" } }, t) { _ => }
+        return
+    }
+    let n = m.missing.len()
+    let here = if n == 0 { "Its files are in ${m.dir}." } else { "$n of its files ${if n == 1 { "is" } else { "are" }} not in ${m.dir}: ${std.text.join(m.missing, ", ")}. No companion opens without them." }
+    let setting = if m.setting.is_empty() || m.setting.byte(0) >= 128 { m.setting.clone() } else { "${std.text.upper(m.setting[..1])}${m.setting[1..]}" }
+    jfa_ui.settings_row(mut v, "row", jfa_ui.SettingsRow { title: "$setting: ${m.model}", description: here }, t) { mut v =>
+        jfa_ui.button(mut v, "download", if n == 0 { "Check its files" } else { "Download" }, jfa_ui.ButtonStyle { kind: if n == 0 { .Outline } else { .Contrast }, disabled: p.status.busy() }, app.brand.action(t), .TidyDownload)
+    }
+}
+
+/// The three buttons and the report.
+priv fn report(a: app.App, p: app.TidyPage, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    v.col("report", ui.Box { gap: 12.0 }) { mut v =>
+        v.row("bar", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            let all = a.recallable(p.machine)
+            let names: Vec<str> = ["Every companion and the lore"]
+            let chosen: u64 = 0
+            for i in 0..all.len() {
+                names.push(all[i].1.clone())
+                if p.companion == .Some(all[i].0.clone()) { chosen = i + 1 }
+            }
+            app.view.parts.choose(a, mut v, "on", "Report on", 240.0, names, .Some(chosen), .TidyCompanion, false, t)
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            jfa_ui.button(mut v, "apply", "Do the chores…", jfa_ui.ButtonStyle { disabled: !p.offers(.Apply) }, t, .AskChores(.Apply))
+            jfa_ui.button(mut v, "sleep", "Sleep on the nights left…", jfa_ui.ButtonStyle { disabled: !p.offers(.Sleep) }, t, .AskChores(.Sleep))
+            jfa_ui.button(mut v, "strike", "Strike the repeats…", jfa_ui.ButtonStyle { disabled: !p.offers(.Strike) }, t, .AskChores(.Strike))
+        }
+        let r = p.report.value ?? {
+            if p.report.error is .Some(e) { jfa_ui.text(mut v, "none", "The report could not be read: $e", .Meta, t) } else { app.view.parts.working(mut v, "looking", looking(a, p), t) }
+            return
+        }
+        sections(a, p, r, mut v, t)
+    }
+}
+
+/// What the report being read is looking at now.
+priv fn looking(a: app.App, p: app.TidyPage) -> str {
+    let i = a.at(p.machine) ?? return "Looking…"
+    let id = p.report.loading ?? return "Looking…"
+    match a.machines[i].client.progress(id) { .Some(at) => "${at.message}…", .None => "Looking…" }
+}
+
+priv fn sections(a: app.App, p: app.TidyPage, r: app.wire.TidyReport, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let i = a.at(p.machine) ?? return
+    let missing = a.machines[i].model_missing()
+    if r.stopped {
+        // A stopped run did not look at everything: its count is no all-clear.
+        let left = if r.left == 0 { "" } else { ", where ${app.text.plural(r.left, "chore is", "chores are")} left" }
+        jfa_ui.notice(mut v, "stopped", .Warning, "Stopped partway: this is only what it got to$left, and the chores done before it stopped stay done. Refresh looks at everything again.", t)
+    } else if r.left == 0 {
+        let place = "on ${p.machine}"
+        if p.companion is .Some(c) { if a.listed(app.Key { machine: p.machine.clone(), companion: c.clone() }) is .Some(l) { place = "for ${l.name ?? c}" } }
+        jfa_ui.notice(mut v, "clean", .Success, "Nothing is left to do $place.", t)
+    } else { jfa_ui.text(mut v, "left", "${app.text.plural(r.left, "chore", "chores")} left.", .Meta, t) }
+    for s in 0..r.sections.len() {
+        let section = r.sections[s]
+        if section.chores.is_empty() { continue }
+        jfa_ui.settings_group(mut v, "s$s", app.whose(section.head), t) { mut v =>
+            for j in 0..section.chores.len() {
+                let chore = section.chores[j]
+                let w = worded(chore, missing)
+                jfa_ui.settings_row(mut v, "c$j", jfa_ui.SettingsRow { title: w.title.clone(), description: w.says.clone() }, t) { mut v =>
+                    go(p.machine, section.head, w.go, mut v, t)
+                    // A chore left is what the report is for, so only the others are marked.
+                    match app.chore_state(chore) { .Left => {}, .Done => jfa_ui.mark(mut v, "state", "done", .Success, t), .Note => jfa_ui.mark(mut v, "state", "note", .Subtle, t) }
+                }
+            }
+        }
+    }
+}
+
+/// The button that goes where a chore is settled: a tab of its companion, or the Lore page.
+priv fn go(machine: str, head: app.wire.TidyHead, where: Go, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let small = jfa_ui.ButtonStyle { kind: .Ghost, size: .Small }
+    match head {
+        .Companion { id, name, .. } => {
+            let key = app.Key { machine: machine.clone(), companion: id.clone() }
+            match where {
+                .Tab(tab) => jfa_ui.button(mut v, "go", "${tab.label()} tab", small, t, .GoTo { key, name: name.clone(), tab, unsaid: false })
+                .Unsaid => jfa_ui.button(mut v, "go", "Memories", small, t, .GoTo { key, name: name.clone(), tab: .Memories, unsaid: true })
+                _ => {}
+            }
+        }
+        .Lore { .. } => if where is .Lore(entry) { jfa_ui.button(mut v, "go", "Lore page", small, t, .GoLore { machine: machine.clone(), entry: entry.clone() }) }
+        .Unloaded { .. } => {}
+    }
+}

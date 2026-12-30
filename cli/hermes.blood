@@ -127,7 +127,7 @@ pub fn Gateway.restart(g: Gateway) -> Vec<str> needs { std.sys.Process } fails {
 /// The same on the terminal, where `hermes gateway restart` asks first while a
 /// session is live. Detached, since without a service that command becomes the
 /// gateway and never ends.
-pub fn Gateway.restart_here(g: Gateway, mut t: clanka.term.Term) needs { clanka.term.Machine } fails { clanka.Failed } {
+pub fn Gateway.restart_here(g: Gateway, mut t: jfa_cli.Term) needs { clanka.term.Machine } fails { clanka.Failed } {
     let (argv, restarting) = g.command(["--detach"])?
     let names = std.text.join(restarting, " and ")
     // The app's update badge reads this line (crates/app/src/update.rs).
@@ -140,13 +140,11 @@ pub fn Gateway.restart_here(g: Gateway, mut t: clanka.term.Term) needs { clanka.
 pub const RESTARTING: str = "Restarting the Hermes gateway";
 
 /// `clanka hermes restart`.
-pub fn run(mut t: clanka.term.Term) needs { clanka.term.Machine, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
+pub fn run(mut t: jfa_cli.Term) needs { clanka.term.Machine, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
     let found = gateway()?
-    if t.err.marks { let _ = t.set() }
-    t.working(RESTARTING, 0, 0, false)
-    let restarted: Result<Vec<str>, clanka.Failed> = provide { clanka.chat.Screen.Terminal(t) } {
-        clanka.chat.watched({ => Result.Ok(try found.restart()) })?
+    let restarted = t.watch { live =>
+        live.with { mut t => t.phase(RESTARTING) }
+        found.restart()?
     }
-    t.quiet()
-    t.success("Restarted ${std.text.join(restarted?, " and ")}.")
+    t.success("Restarted ${std.text.join(restarted, " and ")}.")
 }

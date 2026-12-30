@@ -114,14 +114,13 @@ test "a send that ran out of time leaves the rest for the next" {
     }
 }
 
-priv bundle Machine = { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Signals.Live, std.sys.Stdio.Capture }
+priv bundle Machine = { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Signals.Live, std.sys.Stdio.Capture, std.sys.Tty.Live, jfa_cli.Cleanup.None }
 
 /// What `clanka diagnostics token` prints, or why it failed.
-priv fn token_said(new: bool, clear: bool, typed: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.sys.Stdio.CaptureControl } fails { std.Malformed } {
+priv fn token_said(new: bool, clear: bool, typed: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.sys.Tty, jfa_cli.Cleanup } fails { std.Malformed } {
     std.sys.Stdio.Capture.clear_stdout()
     std.sys.Stdio.Capture.feed_text(typed)
-    let paint = clanka.term.Paint { marks: false, color: false }
-    let t = clanka.term.Term { out: paint, err: paint, setting: "ascii", reports: false }
+    let t = clanka.term.piped()
     try {
         token(mut t, new, clear)?
         std.sys.Stdio.Capture.stdout_text()?
@@ -136,15 +135,15 @@ test "a token is kept for its owner alone and never shown" {
         std.test.with_temp_dir("clanka") { dir =>
             provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("CLANKA_HOME", dir.clone())]) ?? std.sys.EnvMap.empty()) } {
                 let file = clanka.config.log_file()
-                assert token_in(file)? == "" && token_said(false, true, "")? == "There was no upload token to drop.\n"
+                assert token_in(file)? == "" && token_said(false, true, "")? == "+ There was no upload token to drop.\n"
                 let said = token_said(true, false, "")?.lines()
                 let made = token_in(file)?
-                assert made.len() == 64 && said.len() == 2 && said[0] == "Stored a new upload token in $dir/data/diagnostics.token." && said[1] == clanka.core.soul.sha256(made)
+                assert made.len() == 64 && said.len() == 2 && said[0] == "+ Stored a new upload token in $dir/data/diagnostics.token." && said[1] == clanka.core.soul.sha256(made)
                 assert std.sys.Fs.stat(token_file(file))?.mode.to_u32() & 0o777 == 0o600
                 // One that was given, a line of what is typed.
-                assert token_said(false, false, " g1ven~ \nnot this\n")? == "Stored the upload token in $dir/data/diagnostics.token.\n" && token_in(file)? == "g1ven~"
+                assert token_said(false, false, " g1ven~ \nnot this\n")? == "+ Stored the upload token in $dir/data/diagnostics.token.\n" && token_in(file)? == "g1ven~"
                 for bad in ["", "\n", "two words\n", "t\u{f6}ken\n", "a\tb\n"] { assert token_said(false, false, bad)?.contains("nothing was stored") && token_in(file)? == "g1ven~" }
-                assert token_said(false, true, "")? == "Dropped the upload token.\n" && token_in(file)? == ""
+                assert token_said(false, true, "")? == "+ Dropped the upload token.\n" && token_in(file)? == ""
                 // One that others may have read is not used.
                 std.sys.Fs.close(std.sys.Fs.open_mode_os(std.path.OsPath.from_str(token_file(file)), .CreateNew, 0o644)?)?
                 let why = try { token_in(file)? } catch { e => e.message }

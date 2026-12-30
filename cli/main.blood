@@ -2,7 +2,7 @@ namespace clanka
 
 // `clanka`: the commands a person types.
 
-pub const VERSION: str = "0.19.4"
+pub const VERSION: str = "0.19.5"
 
 @derive(cli.Command)
 pub enum Clanka {
@@ -235,7 +235,7 @@ priv fn help_text(words: Vec<str>) -> Option<str> {
 
 /// Runs a command. False is one that worked and found something wrong: its
 /// report is printed and the exit status says the rest.
-priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Models, clanka.core.Seeds, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
+priv fn run(mut t: jfa_cli.Term, command: Clanka) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Models, clanka.core.Seeds, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
     match command {
         .Init { name, from, assistant } => clanka.soul.init(mut t, name, from, assistant)?
         .Chat { soul, budget, session_tokens } => return clanka.chat.run(mut t, soul, budget, session_tokens)?
@@ -269,7 +269,7 @@ priv fn run(mut t: clanka.term.Term, command: Clanka) -> bool needs { clanka.ter
     true
 }
 
-priv fn run_soul(mut t: clanka.term.Term, command: Soul) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
+priv fn run_soul(mut t: jfa_cli.Term, command: Soul) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
     match command {
         .Lint { soul, json, strict } => return clanka.soul.lint(mut t, soul, json, strict)?
         .Guide => t.print(clanka.core.text.trim(clanka.guide.TEXT))
@@ -289,7 +289,7 @@ priv fn all(first: i64, more: Vec<i64>) -> Vec<i64> {
     ids
 }
 
-priv fn run_doctor(mut t: clanka.term.Term, command: Doctor) needs { clanka.term.Machine, clanka.Memory, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
+priv fn run_doctor(mut t: jfa_cli.Term, command: Doctor) needs { clanka.term.Machine, clanka.Memory, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
     match command {
         .Freeze(soul) => clanka.doctor.freeze(mut t, soul)?
         .Unfreeze(soul) => clanka.doctor.unfreeze(mut t, soul)?
@@ -308,7 +308,7 @@ priv fn run_doctor(mut t: clanka.term.Term, command: Doctor) needs { clanka.term
     }
 }
 
-priv fn run_lore(mut t: clanka.term.Term, command: Lore) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
+priv fn run_lore(mut t: jfa_cli.Term, command: Lore) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
     match command {
         .New { id, title } => clanka.lore.start(mut t, id, title)?
         .Edit(id) => clanka.lore.edit(mut t, id)?
@@ -350,18 +350,18 @@ const USAGE: u8 = 2
 
 pub fn main() -> u8 needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc } {
     let args = std.os.args()
-    let t = clanka.term.Term.open("auto")
+    let t = jfa_cli.Term.open("clanka", "CLANKA_PROGRAM_STATUS", jfa_cli.GlyphSetting.parse(clanka.config.glyphs()) ?? .Auto)
     let asked = help_asked(args)
     if asked is .Some(command) {
         if help_text(command) is .Some(text) {
-            t.print(clanka.help.painted(text, t.out))
+            t.print(t.out.help(text))
             return 0
         }
     }
     // A group alone is a question about it.
     let first = if args.len() == 1 { first_word(args) } else { "" }
     if args.is_empty() || first == "access" || first == "soul" || first == "doctor" || first == "hermes" || first == "lore" || first == "debug" {
-        t.log(clanka.help.painted(clanka.help.short(help_text(args) ?? ""), t.err))
+        t.log(t.err.help(clanka.help.short(help_text(args) ?? "")))
         return USAGE
     }
     // `clanka help nope`: the command it does not know is `nope`.
@@ -369,18 +369,16 @@ pub fn main() -> u8 needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc
     let command = try { cli.parse_versioned<Clanka>("clanka", "clanka $VERSION", args)? } catch {
         u => return cli.report(move u)
     }
-    t.setting = clanka.config.glyphs()
     let began = std.sys.Clock.now()
     try {
         let well = provide { std.tasks.PoolTasks, clanka.core.Now.Live, clanka.core.Seeds.Live, clanka.core.Models.In(clanka.config.models()), clanka.core.Embedder.Local(clanka.config.embedding()), clanka.keys.Keys.In(clanka.config.keys(), clanka.config.key_files()) } { run(mut t, command)? }
-        let summary = t.summary.clone()
-        t.close(if well { "done" } else { "error" }, summary)
+        t.close(if well { .Done } else { .Error("") })
         note(args, began, well, "")
         if well { 0 } else { 1 }
     } catch {
         e => {
-            t.close("error", e.message)
-            t.failure(e.message)
+            t.close(.Error(e.message.clone()))
+            t.error(e.message)
             note(args, began, false, e.kind)
             1
         }

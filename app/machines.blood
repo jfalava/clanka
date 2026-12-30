@@ -1,0 +1,120 @@
+namespace app.machines
+
+// Where the app finds `clanka rpc`: this Mac's `clanka`, the SSH targets it keeps in
+// `machines.json`, and the `Host` names in `~/.ssh/config` it offers when one is added.
+
+/// The machine the app runs on, always first in the sidebar.
+pub const THIS_MAC: str = "This Mac"
+
+/// What a remote machine runs. `~/.local/bin` is where the installer puts clanka, and a
+/// non-interactive SSH shell often leaves it off the PATH.
+const REMOTE_RPC: str = "PATH=\"$$HOME/.local/bin:$$PATH\" exec clanka rpc"
+
+/// How to get `clanka` where it is missing or too old to have `rpc`.
+pub const INSTALL: str = "curl -fsSL https://clanka.jfa.dev/install.sh | sh"
+
+priv fn set(name: str) -> Option<str> needs { std.sys.Env } {
+    let v = std.sys.Env.var(name) ?? return .None
+    if v.is_empty() { .None } else { .Some(v) }
+}
+
+pub fn home() -> Option<str> needs { std.sys.Env } { set("HOME") }
+
+/// The first `clanka` of: `$CLANKA_BIN`, one beside the app's own program, `~/.local/bin`, then
+/// each directory of `PATH`.
+pub fn find_clanka(bin: Option<str>, beside: Option<str>, home: Option<str>, path: Option<str>) -> Option<str> needs { std.sys.Fs } {
+    if bin is .Some(b) { return .Some(b.clone()) }
+    let dirs: Vec<str> = []
+    if beside is .Some(d) { dirs.push(d.clone()) }
+    if home is .Some(h) { dirs.push(std.path.join(h, ".local/bin")) }
+    if path is .Some(p) { for d in p.split(":") { if !d.is_empty() { dirs.push(d.clone()) } } }
+    for d in dirs {
+        let at = std.path.join(d, "clanka")
+        if is_file(at) { return .Some(at) }
+    }
+    .None
+}
+
+pub fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?.kind is .File } catch { std.sys.IoError { .. } => false }
+}
+
+/// `clanka rpc` on this Mac. `beside` is the directory of the app's own program.
+pub fn local_command(beside: Option<str>) -> std.sys.Command needs { std.sys.Env, std.sys.Fs } fails { app.Failed } {
+    let found = find_clanka(set("CLANKA_BIN"), beside, home(), set("PATH")) ?? fail app.failed("The app cannot find clanka. It looks in $$CLANKA_BIN, next to the app, in ~/.local/bin and on the PATH. To install it, run `$INSTALL`.")
+    std.sys.Command { args: ["rpc"], ..std.sys.command(found) }
+}
+
+/// `clanka rpc` on `target` over SSH. `BatchMode` makes SSH fail instead of asking for a password
+/// or a host key nobody can answer. `path` is the login shell's PATH, so the `ssh` run is the one
+/// a terminal runs, not launchd's, which may not know the key types `~/.ssh/config` names.
+pub fn remote_command(target: str, path: Option<str>) -> std.sys.Command {
+    let args: Vec<str> = []
+    if path is .Some(p) { args.push("PATH=$p") }
+    for word in ["ssh", "-o", "BatchMode=yes", target.clone(), REMOTE_RPC] { args.push(word.clone()) }
+    std.sys.Command { args, ..std.sys.command("/usr/bin/env") }
+}
+
+/// Why `target` cannot be handed to `ssh` as its destination: it is one word that is no option.
+pub fn refused(target: str) -> Option<str> {
+    if target.is_empty() { return .Some("Type an SSH target, such as a Host from ~/.ssh/config or user@host.") }
+    if target.starts_with("-") { return .Some("A target cannot start with a dash.") }
+    if target == THIS_MAC { return .Some("This Mac is always there.") }
+    for c in target.chars() { if std.text.is_whitespace(c) { return .Some("A target is one word, without spaces.") } }
+    .None
+}
+
+/// The `Host` names of an ssh_config, in order and once each, without the patterns (`*`, `?`,
+/// `!`), which name no one machine.
+pub fn ssh_hosts(config: str) -> Vec<str> {
+    let hosts: Vec<str> = []
+    for line in config.lines() {
+        let words = [w.clone() for w in line.replace("=", " ").replace("\t", " ").split(" ") if !w.is_empty()]
+        if words.is_empty() || std.text.lower(words[0]) != "host" { continue }
+        for i in 1..words.len() {
+            let name = words[i]
+            if name.starts_with("#") { break }
+            if !name.contains("*") && !name.contains("?") && !name.contains("!") && !hosts.contains(name) { hosts.push(name.clone()) }
+        }
+    }
+    hosts
+}
+
+/// The `Host` names in `~/.ssh/config`, or none when it is not there.
+pub fn read_ssh_hosts() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let h = home() ?? return []
+    ssh_hosts(std.sys.Fs.read_text(std.path.join(h, ".ssh/config")) ?? return [])
+}
+
+/// Where the app keeps what is its own.
+pub fn directory() -> Option<str> needs { std.sys.Env } {
+    let h = home() ?? return .None
+    .Some(std.path.join(h, "Library/Application Support/clanka/app"))
+}
+
+/// The SSH targets kept in `path`. A file that is not there or does not read keeps none.
+pub fn load(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let kept: Vec<str> = std.json.decode<Vec<str>>(std.sys.Fs.read_text(path) ?? return []) ?? return []
+    [t.clone() for t in kept if refused(t) is .None]
+}
+
+pub fn save(path: str, targets: Vec<str>) needs { std.sys.Fs } fails { app.Failed } { write(path, std.json.encode_pretty(targets))? }
+
+/// Writes a file of the app's own, making its directory.
+pub fn write(path: str, text: str) needs { std.sys.Fs } fails { app.Failed } {
+    try {
+        if (try std.path.parent(path)).ok() is .Some(dir) { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.write_text(path, "$text\n")?
+    } catch { std.sys.IoError { kind, .. } => fail app.failed("Could not save $path: ${kind.message()}") }
+}
+
+/// A string as a POSIX shell takes it in one piece: a soul.md is under "Application Support".
+pub fn shell_quote(s: str) -> str {
+    let plain = !s.is_empty()
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let word = b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
+        if !word && b != '_' && b != '@' && b != '%' && b != '+' && b != '=' && b != ':' && b != ',' && b != '.' && b != '/' && b != '-' { plain = false }
+    }
+    if plain { s.clone() } else { "'${s.replace("'", "'\\''")}'" }
+}

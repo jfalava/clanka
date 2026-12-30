@@ -1,0 +1,86 @@
+namespace app.view.doctor
+
+// The Doctor tab. With the switch off it says whether the companion is frozen and how to turn
+// repairs on; with it on, a row for each repair. Deleting everything is never a button: the tab
+// shows the command.
+
+pub fn tab(a: app.App, o: app.Open, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    v.scroll("doctor", ui.Box { h: .Fill, gap: 24.0, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 20.0 } }) { mut v =>
+        let w = o.overview.value ?? { jfa_ui.text(mut v, "none", "Reading…", .Meta, t); return }
+        if !a.doctor_on() {
+            v.col("off", ui.Box { gap: 12.0 }) { mut v =>
+                jfa_ui.notice(mut v, "how", .Neutral, "Repairs are off. Turn on Doctor in the toolbar to make them.", t)
+                jfa_ui.text(mut v, "frozen", if w.frozen { "Frozen: nothing writes to this memory." } else { "Not frozen: conversations write to this memory." }, .Body, t)
+            }
+            return
+        }
+        repairs(a, o, w, mut v, t)
+        snapshots(o, mut v, t)
+        app.view.parts.section(mut v, "everything", "Delete everything", t) { mut v =>
+            jfa_ui.text(mut v, "why", "Not in the app. It deletes every memory, the whole transcript and every session, then every snapshot, which hold all of it, so nothing brings them back. While frozen, in a terminal on this companion's machine:", .Meta, t)
+            let line = "clanka doctor delete-all ${app.machines.shell_quote(w.soul)}"
+            jfa_ui.command(mut v, "command", line, t, .Copy(line.clone()))
+        }
+    }
+}
+
+priv fn repairs(a: app.App, o: app.Open, w: app.wire.Overview, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let busy = o.repair.busy()
+    let ghost = jfa_ui.ButtonStyle { kind: .Ghost }
+    jfa_ui.settings_group(mut v, "repairs", "Repairs", t) { mut v =>
+        jfa_ui.settings_row(mut v, "freeze", jfa_ui.SettingsRow {
+            title: if w.frozen { "Frozen" } else { "Not frozen" }
+            description: if w.frozen { "Nothing writes to this memory, in any process that has the companion open, and nothing said meanwhile is recorded. Rolling back and re-reading work only now. Unfreeze when you are done." } else { "Freezing stops every write to this memory, in every process that has the companion open, until you unfreeze. Nothing said meanwhile is recorded. Rolling back and re-reading need it." }
+        }, t) { mut v =>
+            if w.frozen { jfa_ui.button(mut v, "unfreeze", "Unfreeze", jfa_ui.ButtonStyle { disabled: busy }, t, .Freeze(false)) } else { jfa_ui.button(mut v, "freeze", "Freeze", jfa_ui.ButtonStyle { kind: .Contrast, disabled: busy }, app.brand.action(t), .Freeze(true)) }
+        }
+        jfa_ui.settings_row(mut v, "session", jfa_ui.SettingsRow {
+            title: match w.session { "dream" => "A dream is open", "conversation" => "A conversation is open", _ => "No conversation is open" }
+            description: "Ending a conversation that was left open keeps it from running into the next one. It ends without a night, and the memories already written from it stay. An open dream is dropped with nothing kept. Works frozen or not."
+        }, t) { mut v =>
+            let none = w.session != "dream" && w.session != "conversation"
+            jfa_ui.button(mut v, "end", if w.session == "dream" { "Drop the dream…" } else { "End the conversation…" }, jfa_ui.ButtonStyle { disabled: busy || none }, t, .Ask(.EndSession))
+        }
+        let reread = match w.model { .Some(m) => "Re-reading asks $m, and needs the freeze.", .None => "Re-reading is off: config.toml has no [model] for this companion." }
+        jfa_ui.settings_row(mut v, "memories", jfa_ui.SettingsRow { title: "Delete or re-read memories", description: "Tick them in Memories. A delete first shows the turns that leave the transcript with them. $reread" }, t) { mut v =>
+            jfa_ui.button(mut v, "go", "Go to Memories", ghost, t, .Tab(.Memories))
+        }
+        jfa_ui.settings_row(mut v, "rollback", jfa_ui.SettingsRow { title: "Roll back", description: "Pick a write in the Log to put the memory back as it was before it. You see what would be removed, restored and reopened before anything changes. Needs the freeze." }, t) { mut v =>
+            jfa_ui.button(mut v, "go", "Go to Log", ghost, t, .Tab(.Log))
+        }
+        jfa_ui.settings_row(mut v, "rebuild", jfa_ui.SettingsRow { title: "Rebuild vectors", description: "Embeds every memory again with the embedding model config.toml names, and replaces the vectors all at once. When the model changes, anything that has ${o.name} open, such as a Hermes gateway, fails its turns until it is restarted. Cancel stops it before the swap, with nothing changed." }, t) { mut v =>
+            jfa_ui.button(mut v, "ask", "Rebuild vectors…", jfa_ui.ButtonStyle { disabled: busy || !a.ever_opened(o.key) }, t, .Ask(.Reembed))
+        }
+    }
+}
+
+/// Why a snapshot was taken, as its row says it.
+priv fn why(reason: str) -> str {
+    match reason {
+        "manual" => "Taken by hand, kept until deleted"
+        "tidy" => "Taken by tidy before a rebuild or a sleep"
+        "restore" => "What a restore replaced"
+        "export" => "An export's database, kept when it was deleted"
+        _ => reason.clone()
+    }
+}
+
+priv fn snapshots(o: app.Open, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let busy = o.repair.busy()
+    jfa_ui.settings_group(mut v, "snapshots", "Snapshots", t) { mut v =>
+        jfa_ui.settings_row(mut v, "take", jfa_ui.SettingsRow { title: "Take a snapshot", description: "A copy of ${o.name}'s whole memory, which Restore… goes back to. One taken here is kept until you delete it; tidy takes one before it rebuilds or sleeps, and a restore one of what it replaces, and config.toml's [snapshots] keep says how many of those stay. The soul.md is not part of a snapshot." }, t) { mut v =>
+            jfa_ui.button(mut v, "take", "Take a snapshot", jfa_ui.ButtonStyle { disabled: busy }, t, .TakeSnapshot)
+        }
+        let all = o.snapshots.value ?? []
+        if all.is_empty() {
+            let said = if o.snapshots.error is .Some(e) { "They could not be read: $e" } else if o.snapshots.value is .None && o.snapshots.loading is .Some(_) { "Reading…" } else { "None yet." }
+            jfa_ui.settings_row(mut v, "none", jfa_ui.SettingsRow { title: said }, t) { _ => }
+        }
+        for s in all {
+            jfa_ui.settings_row(mut v, s.name, jfa_ui.SettingsRow { title: "${app.text.utc(s.taken_at)} UTC", description: "${why(s.reason)}. ${app.text.megabytes(s.bytes)}." }, t) { mut v =>
+                jfa_ui.button(mut v, "restore", "Restore…", jfa_ui.ButtonStyle { size: .Small, disabled: busy }, t, .Restore(s.clone()))
+                jfa_ui.button(mut v, "remove", "Delete…", jfa_ui.ButtonStyle { kind: .Ghost, size: .Small, disabled: busy }, t, .RemoveSnapshot(s.clone()))
+            }
+        }
+    }
+}

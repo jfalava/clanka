@@ -1,6 +1,6 @@
 namespace clanka.profiles
 
-priv bundle Machine = { std.os.Libc, std.sys.ProcSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture, std.sys.Signals.Live, std.tasks.PoolTasks }
+priv bundle Machine = { std.os.Libc, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture, std.sys.Signals.Live, std.sys.Tty.Live, jfa_cli.Cleanup.None, std.tasks.PoolTasks }
 
 /// A hermes that keeps each setting in a file of its name, as it was given,
 /// beside a profile's config.yaml, and notes every call in `calls`. One whose
@@ -40,22 +40,21 @@ priv fn settled(dir: str, name: str, settings: Vec<(str, str)>) needs { std.sys.
     for (key, value) in settings { put("$dir/hermes/profiles/$name/$key", "$value\n")? }
 }
 
-priv fn plain() -> clanka.term.Term {
-    let paint = clanka.term.Paint { marks: false, color: false }
-    clanka.term.Term { out: paint, err: paint, setting: "ascii", reports: false }
-}
-
 priv fn vars(dir: str) -> std.sys.EnvMap { std.sys.EnvMap.from([("HOME", dir.clone()), ("PATH", "$dir/bin"), ("HERMES_HOME", "$dir/hermes/profiles/nova")]) ?? std.sys.EnvMap.empty() }
 
 /// `clanka hermes profile` there, or `refresh` with no name: why it failed.
-priv fn why(dir: str, name: str, runs: Runs, restart: bool) -> str needs { std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.sys.ProcSys, std.tasks.Tasks } {
+priv fn why(dir: str, name: str, runs: Runs, restart: bool) -> str needs { std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.sys.Tty, jfa_cli.Cleanup, std.tasks.Tasks } {
     provide { std.sys.Env.Fixed(vars(dir)) } {
-        let t = plain()
+        let t = clanka.term.piped()
         try {
             if name.is_empty() { refresh(mut t, restart)? } else { make(mut t, name, "$dir/soul.md", runs)? }
             ""
         } catch { e => e.message.clone() }
     }
+}
+
+priv fn followed(live: std.sync.Mutex<jfa_cli.Term>, dir: str) needs { Machine } fails { clanka.Failed } {
+    provide { std.sys.Env.Fixed(vars(dir)), clanka.chat.Screen.Terminal(live) } { Work { hermes: clanka.hermes.here(), name: "nova" }.memory_follows_replies()? }
 }
 
 test "a new profile is the companion and nothing else, with the root's providers and their keys" {
@@ -78,7 +77,7 @@ test "a new profile is the companion and nothing else, with the root's providers
             for (key, value) in SETTINGS { assert text("$nova/$key") == "$value\n" }
             assert text("$nova/providers") == "{\"glm\":{\"key_env\":\"GLM_KEY\",\"url\":\"http://x\"},\"odd\":{\"key_env\":\"NOT_THERE\"}}\n"
             assert text("$nova/.env") == "GLM_KEY=a=b\n" && std.sys.Fs.stat("$nova/.env")?.mode.to_u32() & 0o777 == 0o600
-            assert std.sys.Stdio.Capture.stdout_text()? == "Profile nova is Nova: hermes -p nova chat\n"
+            assert std.sys.Stdio.Capture.stdout_text()? == "+ Profile nova is Nova: hermes -p nova chat\n"
             assert std.sys.Stdio.Capture.stderr_text()? == "warning: NOT_THERE is not in $dir/hermes/.env; its provider will not work from the nova profile\n"
         }?
     }
@@ -133,7 +132,8 @@ test "the memory is written at the replies' effort unless it has one, and a flag
                 if !memory.is_empty() { settings.push((MEMORY_EFFORT.clone(), memory.clone())) }
                 settled(dir, "nova", settings)?
                 // This step alone: setting a whole profile up starts hermes 40 times.
-                provide { std.sys.Env.Fixed(vars(dir)), clanka.chat.Screen.Terminal(plain()) } { Work { hermes: clanka.hermes.here(), name: "nova" }.memory_follows_replies()? }
+                let t = clanka.term.piped()
+                t.watch { live => followed(live, dir)? }
                 assert "$replies $memory ${text("$nova/$MEMORY_EFFORT").strip_suffix("\n") ?? ""}" == "$replies $memory $then"
                 assert clanka.core.text.trim(text("$nova/$EFFORT")) == replies
             }

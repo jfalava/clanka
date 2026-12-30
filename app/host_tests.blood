@@ -1,0 +1,86 @@
+namespace app.host_tests
+
+// The outside for real: processes the test puts on the login shell's PATH, and files in a
+// directory of its own.
+
+/// Works until `done`, for at most five seconds.
+priv fn until(mut h: app.host.Host, mut a: app.App, done: |app.App| -> bool) -> bool needs { std.sys.Host } {
+    let start = std.sys.Clock.now()
+    while std.sys.Clock.now() - start < 5_000_000_000 {
+        let _ = h.work(mut a)
+        if done(a) { return true }
+        std.sys.Clock.sleep(std.time.Duration { ns: 5_000_000 })
+    }
+    false
+}
+
+priv fn script(path: str, body: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o755)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, "#!/bin/sh\n$body\n")?
+}
+
+/// Kestrel at the copy of a move from this Mac.
+priv fn copying() -> app.App {
+    let a = app.scenes.scene("moving") ?? app.App {}
+    a.moving[0].copying = true
+    a.todo = []
+    a
+}
+
+/// Runs `body` in a directory of its own, with a host that finds programs there first.
+priv fn with_host(body: |mut app.host.Host, str| -> Result<(), std.sys.IoError>) needs { std.sys.Host } fails { std.sys.IoError } {
+    let dir = std.r#test.TempDir.with_prefix("clanka-app")?
+    let at = dir.path()
+    let h = app.host.Host.new(at)
+    h.env_known = true
+    h.env.path = "$at:/usr/bin:/bin"
+    let went = body(mut h, at)
+    h.close()
+    dir.close_quiet()
+    went?
+}
+
+/// What a file holds, or nothing when it is not there.
+priv fn held(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
+
+test "the scp on the login shell's PATH gets the copy, without a prompt, and says why it failed" {
+    provide { std.sys.Host } {
+        with_host() { mut h, at => try {
+            script("$at/scp", "printf '%s\\n' \"$$@\" > '$at/args'\necho 'no route' >&2\nexit 3")?
+            let a = copying()
+            a.todo.push(.Copy(["-r", "/tmp/a b", "oci-box:"]))
+            assert until(mut h, mut a, { a => a.moving[0].failed is .Some(_) })
+            let why = a.moving[0].failed ?? ""
+            assert why.contains("scp failed (exit status 3)") && why.contains("no route")
+            assert held("$at/args") == "-o\nBatchMode=yes\n-r\n/tmp/a b\noci-box:\n"
+        } }?
+    }
+}
+
+test "a copy to edit is only the user's, never written over, and deleted only while it is unchanged" {
+    provide { std.sys.Host } {
+        with_host() { mut h, at => try {
+            script("$at/ed", "cp \"$$1\" '$at/seen'")?
+            let a = app.App {}
+            a.prefs.editor = .Some("ed")
+            a.todo = [.EditCopy { stem: "kestrel", text: "first" }, .EditCopy { stem: "kestrel", text: "second" }]
+            let _ = h.work(mut a)
+            let first = "$at/edits/kestrel.md"
+            let second = "$at/edits/kestrel-2.md"
+            assert held(first) == "first" && held(second) == "second"
+            assert std.sys.Fs.stat(first)?.mode & 0o777 == 0o600
+            a.todo = [.EditOpen(first.clone())]
+            assert until(mut h, mut a, { _ => held("$at/seen") == "first" })
+            a.todo = [.EditDrop { file: first.clone(), only: .Some("something else") }, .EditDrop { file: second.clone(), only: .Some("second") }]
+            let _ = h.work(mut a)
+            assert held(first) == "first" && !std.sys.Fs.exists(second)?
+        } }?
+    }
+}
+
+test "the shell is read after its last mark only" {
+    let env = app.host.read_env("noise\n--clanka-env--\0old\0old\0old\n--clanka-env--\0zed --wait\0vim\0/opt/bin:/bin\nbye")
+    assert env.visual == "zed --wait" && env.editor == "vim" && env.path.starts_with("/opt/bin:/bin")
+    assert app.host.read_env("no mark") == app.host.ShellEnv {}
+}

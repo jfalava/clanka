@@ -1,0 +1,508 @@
+namespace app.view
+
+// What the windows show. Every press is a message, and `update` is the one place that turns it
+// into something the app does. Its look is `app.brand`'s.
+
+pub enum Msg {
+    Nop
+    Refresh, CloseSettings, Pane(jfa_ui.Pane), Zoom(i64)
+    Settings(app.SettingsTab), MoreInfo(str), AddMachine, RemoveMachine(str), Reconnect(str), Fold(str)
+    Companion { key: app.Key, name: str }
+    Lore(str), Tidy(str), Toolbox
+    New(str), Draft(str), Import(str), Export
+    Tab(app.Tab), Doctor, Freeze(bool), Memory(i64), Earlier(str), DismissRepair, CancelRepair, AskGateway
+    CloseMemory, MemoriesTable(jfa_ui.TableEvent), FoundTable(jfa_ui.TableEvent), LogTable(jfa_ui.TableEvent)
+    Tick(i64), ClearTicks, Delete(Vec<i64>), Reread, Rollback(app.wire.WriteEntry)
+    Ask(app.Question), TakeSnapshot, Restore(app.wire.Snapshot), RemoveSnapshot(app.wire.Snapshot)
+    EditSoul, FinishEdit, ReopenEdit, Guide
+    LoreTable(jfa_ui.TableEvent), CloseEntry, NewEntry, EditLore, Redigest(str), DismissLore, Strike { entry: str, line: app.wire.LoreLine }
+    Forget(app.wire.LoreNote), DownloadModel
+    TidyDownload, DismissTidy, CancelTidy, AskChores(app.Chores), GoTo { key: app.Key, name: str, tab: app.Tab, unsaid: bool }, GoLore { machine: str, entry: Option<str> }
+    OpenUrl(str), Copy(str)
+    /// A press that needs nothing said with it.
+    Do(Act)
+    Typed { what: Field, text: str }, Area { of: Area, event: jfa_ui.AreaEvent }, Popup { menu: app.Menu, event: jfa_ui.PopupEvent }, Tip(jfa_ui.Tip)
+    Rounds(u64), Own(bool), RedigestOn(str), Badge(jfa_ui.UpdateAction)
+    Appearance(app.prefs.Appearance), CheckAtLaunch(bool), ChoresAtLaunch(bool), OpenMachine(str), OpenLicense(str), Tool(app.ToolboxTab)
+}
+
+/// What the dialogs' buttons do, and the Toolbox's.
+@derive(Copy, Eq)
+pub enum Act {
+    CloseAsk, Confirm, CloseLoreAsk, ConfirmLore, CloseChores, ConfirmChores, CloseGateway, ConfirmGateway, CloseGuide, CloseDetails
+    StartDraft, CancelDraft, CloseDraft, Create, CancelCreate, CloseCreate, ChoosePersona, AddTarget, CloseAdding
+    Export, CloseExport, ChooseExport, StartMove, CancelMove, CloseMove, OpenMoved, AskLeftovers, KeepLeftovers, DeleteLeftovers
+    Import, CancelImport, CloseImport, ChooseImport, AskRemove, KeepExport, RemoveExport, OpenImported
+    Recall, FindTics, CheckRecall, StopCheck, ChooseCases, CheckNow
+}
+
+/// The fields of one line.
+@derive(Copy, Eq)
+pub enum Field { Name, EntryId, EntryTitle, DraftName, NewName, ExportDir, ImportDir, Target, Find, Query, Editor }
+
+/// The fields of several.
+@derive(Copy, Eq)
+pub enum Area { Brief, Persona, Reply, Cases }
+
+/// A dialog that opens has its first field ready to type in.
+pub fn update(mut a: app.App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    let before = first_field(a)
+    act(mut a, move msg)
+    let now = first_field(a) ?? return
+    if before != .Some(now) { cmds.focus(now) }
+}
+
+/// The first field of the dialog on top, if it opens on one of a single line.
+fn first_field(a: app.App) -> Option<ui.Id> {
+    let window = ui.key("window")
+    if !a.adding.is_empty() { return .Some(jfa_ui.dialog_field(window.child("adding"), "target")) }
+    if !a.guide.is_empty() || !a.moving.is_empty() { return .None }
+    if !a.importing.is_empty() { return if a.importing[0].imported is .None { .Some(place(window.child("import"))) } else { .None } }
+    if !a.exporting.is_empty() { return if a.exporting[0].to is .None { .Some(place(window.child("export"))) } else { .None } }
+    if !a.creating.is_empty() { return .Some(jfa_ui.dialog_field(window.child("new"), "name")) }
+    if !a.drafting.is_empty() { return .Some(jfa_ui.dialog_field(window.child("draft"), "name")) }
+    if a.selected is .Lore(_) && !a.lore.is_empty() && !a.lore[0].asking.is_empty() { if a.lore[0].asking[0].what is .New { return .Some(jfa_ui.dialog_field(window.child("ask"), "id")) } }
+    if a.selected is .Companion(_) && !a.open.is_empty() && !a.open[0].asking.is_empty() { if a.open[0].asking[0].what is .Rollback | .Restore | .Fork { return .Some(jfa_ui.dialog_field(window.child("ask"), "typed")) } }
+    .None
+}
+
+/// The field of `app.view.make`'s `place`, which stands in a row with Choose….
+priv fn place(dialog: ui.Id) -> ui.Id { dialog.child("middle").child("panel").child("scroll").child("place").child("field").child("dir").child("box").child("field") }
+
+priv fn act(mut a: app.App, move msg: Msg) {
+    match move msg {
+        .Nop => {}
+        .Refresh => a.refresh()
+        .CloseSettings => a.close_settings()
+        .Pane(p) => a.pane = p
+        .Zoom(by) => a.zoom_by(by)
+        .Settings(tab) => a.open_settings(tab)
+        .MoreInfo(m) => { a.machine_open = m; a.open_settings(.Machines) }
+        .AddMachine => { a.open_settings(.Machines); a.begin_adding() }
+        .RemoveMachine(m) => a.remove_machine(m)
+        .Reconnect(m) => a.reconnect(m)
+        .Fold(m) => a.toggle_machine(m)
+        .Companion { key, name } => a.select_companion(key, name)
+        .Lore(m) => a.select_lore(m)
+        .Tidy(m) => a.select_tidy(m)
+        .Toolbox => a.open_toolbox()
+        .New(m) => a.begin_new(m)
+        .Draft(m) => a.begin_draft(m)
+        .Import(m) => a.begin_import(m)
+        .Export => a.begin_export()
+        .Tab(t) => a.show_tab(t)
+        .Doctor => a.toggle_doctor()
+        .Freeze(on) => a.freeze(on)
+        .Memory(id) => { a.show_tab(.Memories); a.open_memory(id) }
+        .Earlier(name) => if !a.open.is_empty() {
+            if a.open[0].earlier.contains(name) { a.open[0].earlier.retain({ n => n != name }) } else { a.open[0].earlier.push(name) }
+        }
+        .DismissRepair => if !a.open.is_empty() { a.open[0].repair = .Idle }
+        .CancelRepair => a.cancel_repair()
+        .AskGateway => a.ask_gateway()
+        .CloseMemory => a.close_memory()
+        .MemoriesTable(e) => if !a.open.is_empty() {
+            a.open[0].memories_table = e.state
+            if e.action is .Select { row } && row < a.open[0].shown.len() {
+                if a.open[0].memories.value is .Some(all) { a.open_memory(all[a.open[0].shown[row]].id) }
+            }
+        }
+        .FoundTable(e) => if !a.open.is_empty() {
+            a.open[0].found_table = e.state
+            match e.action {
+                .Select { row } => a.open[0].found_at = .Some(row)
+                .Open { row } => {
+                    let id = match a.open[0].found.value { .Some(f) if row < f.found.len() => f.found[row].memory.id, _ => return }
+                    a.show_tab(.Memories)
+                    a.open_memory(id)
+                }
+                _ => {}
+            }
+        }
+        .LogTable(e) => if !a.open.is_empty() {
+            a.open[0].log_table = e.state
+            if e.action is .Select { row } { a.open[0].log_at = .Some(row) }
+        }
+        .Tick(id) => if !a.open.is_empty() {
+            if a.open[0].ticked.contains(id) { a.open[0].ticked.retain({ n => n != id }) } else { a.open[0].ticked.push(id) }
+        }
+        .ClearTicks => if !a.open.is_empty() { a.open[0].ticked = [] }
+        .Delete(ids) => a.ask(app.Asking { what: .Delete, ids })
+        .Reread => if !a.open.is_empty() { a.ask(app.Asking { what: .Reread, ids: a.open[0].rereadable().ids }) }
+        .Rollback(entry) => a.ask(app.Asking { what: .Rollback, entry: .Some(entry) })
+        .Ask(what) => a.ask(app.Asking { what })
+        .TakeSnapshot => a.take_snapshot()
+        .Restore(s) => a.ask(app.Asking { what: .Restore, snapshot: .Some(s) })
+        .RemoveSnapshot(s) => a.ask(app.Asking { what: .RemoveSnapshot, snapshot: .Some(s) })
+        .EditSoul => a.edit_soul()
+        .FinishEdit => a.finish_edit()
+        .ReopenEdit => a.reopen_edit()
+        .Guide => a.show_guide()
+        .LoreTable(e) => if !a.lore.is_empty() {
+            a.lore[0].table = e.state
+            let row = match e.action { .Select { row } => row, _ => return }
+            let id = match a.lore[0].index.value { .Some(i) if row < i.entries.len() => i.entries[row].id.clone(), _ => return }
+            a.open_entry(id)
+        }
+        .CloseEntry => a.close_entry()
+        .NewEntry => a.ask_lore(app.LoreAsking { what: .New })
+        .EditLore => a.edit_lore()
+        .Redigest(entry) => if !a.lore.is_empty() {
+            let all = a.recallable(a.lore[0].machine)
+            a.ask_lore(app.LoreAsking { what: .Redigest, entry, companion: if all.is_empty() { .None } else { .Some(all[0].0.clone()) } })
+        }
+        .DismissLore => if !a.lore.is_empty() { a.lore[0].status = .Idle }
+        .Strike { entry, line } => a.ask_lore(app.LoreAsking { what: .Strike, entry, line: .Some(line) })
+        .Forget(note) => a.ask(app.Asking { what: .Forget, note: .Some(note) })
+        .DownloadModel => a.download_model()
+        .TidyDownload => a.tidy_download()
+        .DismissTidy => if !a.tidy.is_empty() { a.tidy[0].status = .Idle }
+        .CancelTidy => a.cancel_tidy()
+        .AskChores(c) => a.ask_chores(c)
+        .GoTo { key, name, tab, unsaid } => a.go_to_companion(key, name, tab, unsaid)
+        .GoLore { machine, entry } => a.go_to_lore(machine, entry)
+        .OpenUrl(url) => a.todo.push(.OpenUrl(url))
+        .Copy(text) => a.todo.push(.CopyText(text))
+        .Do(act) => perform(mut a, act)
+        .Typed { what, text } => typed(mut a, what, text)
+        .Area { of, event } => {
+            match of {
+                .Brief => if !a.drafting.is_empty() { let _ = a.drafting[0].brief.apply(move event) }
+                .Persona => if !a.creating.is_empty() { let _ = a.creating[0].body.apply(move event) }
+                .Reply => if !a.toolbox.is_empty() { let _ = a.toolbox[0].reply.apply(move event) }
+                .Cases => if !a.toolbox.is_empty() { let _ = a.toolbox[0].cases.apply(move event) }
+            }
+        }
+        .Popup { menu, event } => {
+            a.menu = if event.state.open { menu.clone() } else { .None }
+            a.popup = event.state.clone()
+            if event.picked is .Some(i) { pick(mut a, menu, i) }
+        }
+        .Tip(tip) => a.tip = tip
+        .Rounds(n) => a.set_rounds(n)
+        .Appearance(mode) => a.set_appearance(mode)
+        .CheckAtLaunch(on) => a.set_check_at_launch(on)
+        .ChoresAtLaunch(on) => a.set_chores_at_launch(on)
+        .OpenMachine(m) => a.machine_open = m
+        .OpenLicense(p) => a.license_open = p
+        .Tool(tab) => if !a.toolbox.is_empty() { a.toolbox[0].tab = tab }
+        .Own(own) => a.set_own(own)
+        .RedigestOn(c) => if !a.lore.is_empty() && !a.lore[0].asking.is_empty() { a.lore[0].asking[0].companion = .Some(c) }
+        .Badge(what) => match what {
+            .Update => a.start_update()
+            .Relaunch => a.relaunch()
+            .Details => a.update_details = true
+            .Close => a.update = .None
+        }
+    }
+}
+
+priv fn perform(mut a: app.App, act: Act) {
+    match act {
+        .CloseAsk => a.dismiss()
+        .Confirm => a.confirm()
+        .CloseLoreAsk => if !a.lore.is_empty() { a.lore[0].asking = [] }
+        .ConfirmLore => a.confirm_lore()
+        .CloseChores => if !a.tidy.is_empty() { a.tidy[0].asking = .None }
+        .ConfirmChores => a.confirm_chores()
+        .CloseGateway => a.close_gateway()
+        .ConfirmGateway => a.confirm_gateway()
+        .CloseGuide => a.guide = []
+        .CloseDetails => a.update_details = false
+        .StartDraft => a.draft()
+        .CancelDraft => a.cancel_draft()
+        // Escape and a press outside close a dialog, and never stop what it has at work.
+        .CloseDraft => if !a.drafting.is_empty() && a.drafting[0].running is .None { a.end_drafting() }
+        .Create => a.create()
+        .CancelCreate => a.cancel_create()
+        .CloseCreate => if !a.creating.is_empty() && a.creating[0].running is .None { a.end_creating() }
+        .ChoosePersona => a.todo.push(.Choose(.Persona))
+        .AddTarget => a.add_machine()
+        .CloseAdding => a.adding = []
+        .Export => a.export()
+        .CloseExport => a.close_export()
+        .ChooseExport => a.todo.push(.Choose(.ExportInto))
+        .StartMove => a.start_move()
+        .CancelMove => a.cancel_move()
+        .CloseMove => a.close_move()
+        .OpenMoved => a.open_moved()
+        .AskLeftovers => a.ask_leftovers(true)
+        .KeepLeftovers => a.ask_leftovers(false)
+        .DeleteLeftovers => a.delete_leftovers()
+        .Import => a.import()
+        .CancelImport => a.cancel_import()
+        .CloseImport => if !a.importing.is_empty() && a.importing[0].running is .None && !(a.importing[0].removal is .Running(_)) { a.importing = [] }
+        .ChooseImport => a.todo.push(.Choose(.ImportFrom))
+        .AskRemove => a.ask_remove(true)
+        .KeepExport => a.ask_remove(false)
+        .RemoveExport => a.remove_export()
+        .OpenImported => a.open_imported()
+        .Recall => a.recall()
+        .FindTics => a.find_tics()
+        .CheckRecall => a.check_recall()
+        .StopCheck => a.stop_check()
+        .ChooseCases => a.todo.push(.Choose(.Cases))
+        .CheckNow => a.check_now()
+    }
+}
+
+priv fn typed(mut a: app.App, what: Field, text: str) {
+    match what {
+        .Name => if !a.open.is_empty() && !a.open[0].asking.is_empty() { a.open[0].asking[0].typed = text.clone() }
+        .EntryId => if !a.lore.is_empty() && !a.lore[0].asking.is_empty() { a.lore[0].asking[0].entry = text.clone() }
+        .EntryTitle => if !a.lore.is_empty() && !a.lore[0].asking.is_empty() { a.lore[0].asking[0].title = text.clone() }
+        .DraftName => if !a.drafting.is_empty() { a.drafting[0].name = text.clone() }
+        .NewName => if !a.creating.is_empty() { a.creating[0].name = text.clone() }
+        .ExportDir => if !a.exporting.is_empty() { a.exporting[0].dir = text.clone() }
+        .ImportDir => if !a.importing.is_empty() { a.importing[0].dir = text.clone() }
+        .Target => if !a.adding.is_empty() { a.adding[0].target = text.clone(); a.adding[0].error = .None }
+        .Find => if !a.open.is_empty() { a.open[0].find = text.clone(); a.open[0].refilter() }
+        .Query => if !a.open.is_empty() { a.open[0].query = text.clone() }
+        .Editor => a.set_editor(text)
+    }
+}
+
+/// The memory kinds, levels and statuses the Memories tab filters by; an empty word is every one.
+pub const KINDS: [str; 9] = ["", "user_fact", "preference", "episode", "relationship", "promise", "opinion", "open_thread", "persona_note"]
+pub const LEVELS: [str; 5] = ["", "faint", "normal", "vivid", "seared"]
+pub const STATUSES: [str; 3] = ["active", "superseded", ""]
+
+/// The `i`th entry of a menu or select.
+priv fn pick(mut a: app.App, menu: app.Menu, i: u64) {
+    match menu {
+        .None => {}
+        .Add(m) => if i == 0 { a.begin_new(m) } else if i == 1 { a.begin_draft(m) } else { a.begin_import(m) }
+        .Kind => if !a.open.is_empty() { a.open[0].filters.kind = KINDS[i].clone(); a.open[0].refilter() }
+        .Level => if !a.open.is_empty() { a.open[0].filters.level = LEVELS[i].clone(); a.open[0].refilter() }
+        .Status => if !a.open.is_empty() { a.open[0].filters.status = STATUSES[i].clone(); a.open[0].refilter() }
+        .Facts => if !a.open.is_empty() { a.open[0].filters.unsaid = i == 1; a.open[0].refilter() }
+        .LogPeriod => a.set_period(app.PERIODS[i])
+        .StrikePeriod => if !a.open.is_empty() { a.open[0].strike_period = app.PERIODS[i] }
+        .TidyCompanion => if !a.tidy.is_empty() {
+            let all = a.recallable(a.tidy[0].machine)
+            a.set_tidy_companion(if i == 0 || i > all.len() { .None } else { .Some(all[i - 1].0.clone()) })
+        }
+        .ExportTo => if !a.exporting.is_empty() {
+            let all = a.move_targets(a.exporting[0].key.machine)
+            a.export_to(if i == 0 || i > all.len() { .None } else { .Some(all[i - 1].clone()) })
+        }
+        .EvalMachine => { let all = [m.name.clone() for m in a.machines if m.connected()]; if i < all.len() { a.check_on(all[i]) } }
+        .EvalCompanion => if !a.toolbox.is_empty() { let all = a.recallable(a.toolbox[0].machine); if i < all.len() { a.check_companion(all[i].0) } }
+        .Palette => a.set_palette(app.prefs.PALETTES[i])
+    }
+}
+
+pub fn theme(a: app.App) -> jfa_ui.Theme { app.brand.theme(a.prefs.palette, a.prefs.appearance.dark(a.system_dark), if a.still { 0 } else { a.accent }) }
+
+pub fn draw(w: app.main.Win, a: app.App, mut v: ui.View<Msg>) {
+    keys(a, mut v)
+    let t = theme(a)
+    if a.settings_alone { app.view.settings.page(a, mut v, t); return }
+    match w {
+        .Main => v.stack("window", ui.Box { h: .Fill }) { mut v =>
+            // The page is a card in this window; only Settings has cards on the brand's page.
+            let t = jfa_ui.Theme { page: t.surface, ..t }
+            jfa_ui.split_view(mut v, "split", a.pane, 8.0, t, { p => .Pane(p) }, { mut v => sidebar(a, mut v, t) }, { mut v => page(a, mut v, t) })
+            badge(a, mut v, t)
+            app.view.ask.draw(a, mut v, t)
+            over(a, !(a.menu is .Palette), mut v, t)
+        }
+        .Settings => app.view.settings.page(a, mut v, t)
+    }
+}
+
+/// What lies over everything in a window: the menu open there, and what the pointer is on.
+fn over(a: app.App, here: bool, mut v: ui.View<Msg>, t: jfa_ui.Theme) {
+    if here { jfa_ui.popup_layer(mut v, "popup", a.popup, t, { move e => .Popup { menu: a.menu.clone(), event: move e } }) }
+    jfa_ui.tip_layer(mut v, "tip", a.tip, t)
+}
+
+/// A newer release, the upgrade to it, or how that went.
+priv fn badge(a: app.App, mut v: ui.View<Msg>, t: jfa_ui.Theme) {
+    let restarts = if a.hermes { "This will restart Hermes' gateway" } else { "" }
+    let (state, title, help): (jfa_ui.UpdateState, str, str) = match a.update {
+        .None => return
+        .Available(latest) => (.Available { version: latest.clone() }, "", restarts)
+        // `clanka upgrade` reports steps, not a percentage.
+        .Updating { latest, step } => (.Installing, match step { .Installing => "Updating to $latest…", .Refreshing => "Refreshing Hermes' profiles…", .Restarting => "Restarting Hermes' gateway…" }, restarts)
+        .Done { latest, note } => (.Done { version: latest.clone() }, "", match note { .Some(n) => "Updated, but clanka upgrade did not finish everything after the install:\n$n", .None => "" })
+        .Failed { .. } => (.Failed, "", restarts)
+    }
+    jfa_ui.update_badge(mut v, "update", jfa_ui.UpdateBadge { state, app: "clanka", title, help, inset: 24.0 }, app.brand.action(t), { what => .Badge(what) })
+}
+
+/// The keys the menu bar held in the Rust app: `ui` has no menu items of the app's own.
+priv fn keys(a: app.App, mut v: ui.View<Msg>) {
+    let cmd = ui.Mods { cmd: true }
+    v.key(.Char { ch: ',' }, cmd, .Settings(.General))
+    v.key(.Char { ch: 'b' }, cmd, .Pane(a.pane.toggled()))
+    v.key(.Char { ch: '0' }, cmd, .Zoom(0))
+    v.key(.Char { ch: '+' }, cmd, .Zoom(1))
+    v.key(.Char { ch: '=' }, cmd, .Zoom(1))
+    v.key(.Char { ch: '-' }, cmd, .Zoom(-1))
+}
+
+// THE SIDEBAR
+
+pub fn link_ink(m: app.Machine, t: jfa_ui.Theme) -> ui.Color {
+    match m.link {
+        .Idle | .Connecting => t.muted
+        .Connected(_) => t.success
+        .Mismatch(_) => t.warning
+        .Failed(why) => if why.contains("too old for the app") { t.warning } else { t.danger }
+    }
+}
+
+priv fn sidebar(a: app.App, mut v: ui.View<Msg>, t: jfa_ui.Theme) {
+    // The window's own buttons are above.
+    v.col("side", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets { left: 12.0, top: 48.0, right: 4.0, bottom: 12.0 } }) { mut v =>
+        v.scroll("machines", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+            for m in a.machines { machine(a, m, mut v, t) }
+        }
+        v.col("tools", ui.Box { gap: 4.0 }) { mut v =>
+            nav(mut v, "toolbox", "briefcase", "Toolbox", "", false, [], a.selected is .Toolbox, true, t, .Toolbox)
+            v.row("foot", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+                nav(mut v, "settings", "gearshape", "Settings", "", false, ["⌘", ","], false, true, t, .Settings(.General))
+                app.view.parts.icon(a, mut v, "hide", "Hide sidebar (⌘B)", "sidebar.left", jfa_ui.ButtonStyle { kind: .Neutral, size: .Large }, t, .Pane(a.pane.toggled()))
+            }
+        }
+    }
+}
+
+/// The + menu on a machine.
+pub fn add_items() -> Vec<jfa_ui.MenuItem> {
+    [
+        jfa_ui.MenuItem { label: "New companion…", description: "From the template's persona, or your own" }
+        jfa_ui.MenuItem { label: "Draft with the model…", description: "The machine's model writes the persona from a brief" }
+        jfa_ui.MenuItem { label: "Import…", description: "From an export directory on the machine" }
+    ]
+}
+pub const ADD_WIDTH: f32 = 340.0
+
+priv fn machine(a: app.App, m: app.Machine, mut v: ui.View<Msg>, t: jfa_ui.Theme) {
+    let small = jfa_ui.ButtonStyle { kind: .Ghost, size: .Small }
+    let folded = a.prefs.collapsed.contains(m.name)
+    // Its Lore comes with a connection; companions may be known without one.
+    let folds = m.connected() || (match m.companions.value { .Some(all) => !all.is_empty(), .None => false })
+    v.col(m.name, ui.Box { gap: 2.0 }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(28.0), gap: 4.0, align: .Center }) { mut v =>
+            let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(if folds { t.text.with_alpha(0.06) } else { ui.Color.clear() }), radius: t.radius, pad: ui.Insets.xy(8.0, 0.0) })
+            v.row("name", ui.Box { h: .Fixed(28.0), gap: 6.0, align: .Center, style: st }) { mut v =>
+                if folds { v.on_click(.Fold(m.name.clone())) }
+                v.describe_label(m.name)
+                v.describe(if folds && !folded { ui.EXPANDED } else { 0 }, app.status_line(m))
+                jfa_ui.dot(mut v, "dot", link_ink(m, t))
+                v.text("line", m.name, v.style(jfa_ui.Text.Strong.style(t).with_color(t.muted)))
+                v.decorative()
+                if m.link is .Connecting { jfa_ui.spinner(mut v, "work", 10.0, t.muted) }
+                if folds {
+                    v.system_symbol("fold", if folded { "chevron.right" } else { "chevron.down" }, 10.0, 8.0, 2, .Color(t.muted))
+                    v.decorative()
+                }
+            }
+            jfa_ui.tip(mut v, app.status_line(m), a.tip, { move tip => .Tip(move tip) })
+            if m.connected() {
+                let menu: app.Menu = .Add(m.name.clone())
+                jfa_ui.menu(mut v, "add", "Add a companion on ${m.name}", "plus", add_items(), a.popup_of(menu), ADD_WIDTH, false, small, t, { move e => .Popup { menu: menu.clone(), event: move e } })
+                jfa_ui.tip(mut v, "Add a companion on ${m.name}", a.tip, { move tip => .Tip(move tip) })
+            }
+            if m.remote { app.view.parts.icon(a, mut v, "remove", "Remove ${m.name}", "minus", small, t, .RemoveMachine(m.name.clone())) }
+        }
+        if folded { return }
+        if m.connected() {
+            nav(mut v, "lore", "book", "Lore", "", false, [], a.selected == .Lore(m.name.clone()), false, t, .Lore(m.name.clone()))
+            nav(mut v, "tidy", "paintbrush", "Tidy", "", false, [], a.selected == .Tidy(m.name.clone()), false, t, .Tidy(m.name.clone()))
+        }
+        if m.companions.value is .Some(all) {
+            for l in all {
+                if l.id is .Some(id) {
+                    let key = app.Key { machine: m.name.clone(), companion: id.clone() }
+                    let name = (l.name ?? id).clone()
+                    let size = match l.db_bytes { .Some(b) => app.text.megabytes(b), .None => "never opened" }
+                    nav(mut v, id, "person", name, size, a.doctor.contains(key), [], a.selected == .Companion(key.clone()), false, t, .Companion { key, name: name.clone() })
+                } else {
+                    let parts = l.soul.split("/")
+                    v.col(l.soul, ui.Box { pad: ui.Insets.xy(10.0, 4.0) }) { mut v =>
+                        jfa_ui.line(mut v, "file", parts[parts.len() - 1], .Body, t.text, t)
+                        jfa_ui.text_in(mut v, "why", l.error ?? "This soul.md does not load.", .Meta, t.danger, t)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A row of the sidebar: a name, and on the right what is said of it, whether its doctor is on, and
+/// its shortcut. `filled` is a button of the footer.
+priv fn nav(mut v: ui.View<Msg>, key: str, symbol: str, name: str, detail: str, doctor: bool, keys: [str], on: bool, filled: bool, t: jfa_ui.Theme, move msg: Msg) {
+    let rest = if on { t.selected } else if filled { t.fill } else { ui.Color.clear() }
+    let st = v.style(ui.Style {
+        bg: .Some(rest)
+        hover_bg: .Some(if on || filled { t.selected } else { t.text.with_alpha(0.06) })
+        pressed_bg: .Some(t.selected)
+        radius: t.radius
+        border_w: if t.bevel && (on || filled) { 1.0 } else { 0.0 }
+        border: .Some(t.border)
+        focus_for: v.scope_id().child(key)
+    })
+    v.stack(key, ui.Box { h: .Fixed(32.0), style: st }) { mut v =>
+        v.on_click(move msg)
+        v.describe_label(name)
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { 0 }, std.text.join([w.clone() for w in [detail.clone(), if doctor { "doctor" } else { "" }] if !w.is_empty()], ", "))
+        // The page you are on is pressed into the sidebar.
+        if on { jfa_ui.sunken(mut v, "relief", t.selected, t.radius, t) }
+        else if filled { jfa_ui.raised(mut v, "relief", jfa_ui.Relief { bg: t.fill, radius: t.radius, live: .Some((t.selected, t.selected)) }, t) }
+        v.row("on", ui.Box { h: .Fill, gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            v.system_symbol("icon", symbol, 16.0, 13.0, 1, .Color(if on { t.text } else { t.muted }))
+            v.decorative()
+            let font = jfa_ui.Text.Strong.font(t)
+            // Companions in the serif, as their pages head them.
+            v.text_box("name", name, .Fill, .Fixed(font.line_height), v.style(ui.Style { font: if symbol == "person" { ui.Font { face: t.faces.display, ..font } } else { font }, color: .Some(t.text), text_trim: .Cap }))
+            v.decorative()
+            if !detail.is_empty() {
+                v.text("detail", detail, v.style(jfa_ui.Text.Meta.style(t)))
+                v.decorative()
+            }
+            if doctor { v.row("doctor", ui.Box { w: .Hug }) { mut v => jfa_ui.mark(mut v, "mark", "doctor", .Neutral, t) } }
+            if !keys.is_empty() { jfa_ui.kbd(mut v, "keys", keys, t) }
+        }
+    }
+}
+
+// THE PAGE
+
+priv fn page(a: app.App, mut v: ui.View<Msg>, t: jfa_ui.Theme) {
+    v.col("page", ui.Box { h: .Fill }) { mut v =>
+        toolbar(a, mut v, t)
+        v.col("body", ui.Box { h: .Fill, pad: ui.Insets { left: 20.0, top: 4.0, right: 20.0, bottom: 0.0 } }) { mut v =>
+            match a.selected {
+                .Companion(_) if !a.open.is_empty() => app.view.companion.page(a, mut v, t)
+                .Lore(_) if !a.lore.is_empty() => app.view.lore.page(a, a.lore[0], mut v, t)
+                .Tidy(_) if !a.tidy.is_empty() => app.view.tidy.page(a, a.tidy[0], mut v, t)
+                .Toolbox if !a.toolbox.is_empty() => app.view.toolbox.page(a, a.toolbox[0], mut v, t)
+                _ => app.view.home.page(a, mut v, t)
+            }
+        }
+    }
+}
+
+priv fn toolbar(a: app.App, mut v: ui.View<Msg>, t: jfa_ui.Theme) {
+    // A hidden sidebar leaves the window's own buttons over the page.
+    v.row("toolbar", ui.Box { h: .Fixed(44.0), gap: 8.0, align: .Center, pad: ui.Insets { left: if a.pane.open { 12.0 } else { 84.0 }, top: 8.0, right: 12.0, bottom: 0.0 } }) { mut v =>
+        if !a.pane.open { app.view.parts.icon(a, mut v, "show", "Show sidebar", "sidebar.left", jfa_ui.ButtonStyle { kind: .Neutral }, t, .Pane(a.pane.toggled())) }
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        if a.selected is .Companion(_) && !a.open.is_empty() {
+            jfa_ui.button(mut v, "export", "Export…", jfa_ui.ButtonStyle { kind: .Neutral }, t, .Export)
+            let pill = v.style(ui.Style { bg: .Some(t.fill), radius: t.radius, border_w: if t.bevel { 1.0 } else { 0.0 }, border: .Some(t.border) })
+            v.stack("doctor", ui.Box { w: .Hug, h: .Fixed(28.0), style: pill }) { mut v =>
+                jfa_ui.raised(mut v, "relief", jfa_ui.Relief { bg: t.fill, radius: t.radius }, t)
+                v.row("on", ui.Box { w: .Hug, h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets { left: 10.0, top: 0.0, right: 6.0, bottom: 0.0 } }) { mut v =>
+                    v.text("label", "Doctor", v.style(jfa_ui.Text.Strong.style(t)))
+                    v.decorative()
+                    jfa_ui.switch(mut v, "switch", "Doctor", jfa_ui.Toggle { on: a.doctor_on() }, t, .Doctor)
+                }
+            }
+        }
+        app.view.parts.icon(a, mut v, "refresh", "Refresh", "arrow.clockwise", jfa_ui.ButtonStyle { kind: .Neutral }, t, .Refresh)
+    }
+}
