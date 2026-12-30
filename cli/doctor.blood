@@ -125,7 +125,7 @@ pub fn delete_all(mut t: jfa_cli.Term, soul: str) needs { clanka.term.Machine, c
     }
 }
 
-priv fn rebuilt(live: std.sync.Mutex<jfa_cli.Term>, place: clanka.Place, who: clanka.engine.soul.Soul) -> clanka.engine.Reembedded needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
+priv fn rebuilt(live: std.sync.Mutex<jfa_cli.Term>, place: clanka.Place, who: clanka.engine.soul.Soul) -> clanka.core.wire.Reembedded needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
     let label = "Embedding the memories of ${place.name}"
     provide { clanka.chat.Screen.Terminal(live) } {
         clanka.chat.Screen.phase(label, 0, 0)

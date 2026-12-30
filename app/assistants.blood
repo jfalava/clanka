@@ -31,7 +31,7 @@ pub fn AssistantTab.label(t: AssistantTab) -> str { match t { .Memories => "Memo
 /// The assistant being looked at.
 pub struct AssistantPage {
     pub id: str
-    pub kept: Data<app.wire.AssistantKept> = Data.empty<app.wire.AssistantKept>()
+    pub kept: Data<clanka.core.wire.AssistantKept> = Data.empty<clanka.core.wire.AssistantKept>()
     pub find: str = ""
     pub filters: KeptFilters = KeptFilters {}
     /// The memories the table shows, as indices into `kept`'s, newest first.
@@ -58,13 +58,13 @@ pub struct AssistantPage {
 pub struct Naming { pub name: str = "", pub running: Option<u64> = .None, pub error: Option<str> = .None }
 
 pub struct Online {
-    pub list: Data<app.wire.Assistants> = Data.empty<app.wire.Assistants>()
+    pub list: Data<clanka.core.wire.Assistants> = Data.empty<clanka.core.wire.Assistants>()
     /// The hub said last that nobody is signed in, and with what words.
     pub signed_out: Option<str> = .None
     /// The sign-in or sign-out at work.
     pub signing: Option<u64> = .None
     /// What to approve in the browser, once the sign-in has it.
-    pub code: Option<app.wire.Progress> = .None
+    pub code: Option<clanka.core.wire.Progress> = .None
     pub error: Option<str> = .None
 }
 
@@ -81,13 +81,13 @@ pub fn App.hub_name(a: App) -> str {
 /// Where an app reaches the assistant: at its ID, which a new name does not change.
 pub fn App.address(a: App, id: str) -> str { match a.online.list.value { .Some(l) => "${l.hub}/a/$id", .None => "" } }
 
-pub fn AssistantPage.memory(p: AssistantPage, id: i64) -> Option<app.wire.AssistantMemory> {
+pub fn AssistantPage.memory(p: AssistantPage, id: i64) -> Option<clanka.core.wire.AssistantMemory> {
     if p.kept.value is .Some(k) { for m in k.memories { if m.id == id { return .Some(m.clone()) } } }
     .None
 }
 
 /// Whether a memory is what the assistant goes by now, or was replaced or forgotten.
-pub fn standing(m: app.wire.AssistantMemory) -> str { if m.superseded_by is .Some(_) { "replaced" } else if m.forgotten_at is .Some(_) { "forgotten" } else { "current" } }
+pub fn standing(m: clanka.core.wire.AssistantMemory) -> str { if m.superseded_by is .Some(_) { "replaced" } else if m.forgotten_at is .Some(_) { "forgotten" } else { "current" } }
 
 /// Works out again which memories the table shows.
 pub fn AssistantPage.refilter(mut p: AssistantPage) {
@@ -172,7 +172,7 @@ pub fn App.close_assistant(mut a: App) {
 
 /// Reads the assistants again, and the one open.
 pub fn App.load_assistants(mut a: App) {
-    let sent = a.again(app.machines.THIS_MAC, a.online.list.loading, "assistants.list", app.wire.Empty {}, .Assistants)
+    let sent = a.again(app.machines.THIS_MAC, a.online.list.loading, "assistants.list", clanka.core.wire.Empty {}, .Assistants)
     a.online.list.asked(sent)
     a.look()
 }
@@ -180,7 +180,7 @@ pub fn App.load_assistants(mut a: App) {
 priv fn App.look(mut a: App) {
     if a.assistant.is_empty() { return }
     let id = a.assistant[0].id.clone()
-    let sent = a.again(app.machines.THIS_MAC, a.assistant[0].kept.loading, "assistants.look", app.wire.OfAssistant { assistant: id.clone() }, .Kept(id.clone()))
+    let sent = a.again(app.machines.THIS_MAC, a.assistant[0].kept.loading, "assistants.look", clanka.core.wire.OfAssistant { assistant: id.clone() }, .Kept(id.clone()))
     a.assistant[0].kept.asked(sent)
 }
 
@@ -192,7 +192,7 @@ pub fn App.sign_out(mut a: App) { a.sign("assistants.sign_out", .SignOut) }
 priv fn App.sign(mut a: App, method: str, purpose: Purpose) {
     if a.online.signing is .Some(_) { return }
     a.online.code = .None
-    match a.send(app.machines.THIS_MAC, method, app.wire.Empty {}, purpose) {
+    match a.send(app.machines.THIS_MAC, method, clanka.core.wire.Empty {}, purpose) {
         .Ok(id) => { a.online.signing = .Some(id); a.online.error = .None }
         .Err(why) => a.online.error = .Some(why)
     }
@@ -201,7 +201,7 @@ priv fn App.sign(mut a: App, method: str, purpose: Purpose) {
 pub fn App.cancel_sign_in(mut a: App) { a.cancel(app.machines.THIS_MAC, a.online.signing) }
 
 /// Opens the page that takes the code, once it is known.
-fn App.follow_sign_in(mut a: App, progress: Option<app.wire.Progress>) {
+fn App.follow_sign_in(mut a: App, progress: Option<clanka.core.wire.Progress>) {
     if a.online.signing is .None || a.online.code is .Some(_) { return }
     let p = progress ?? return
     let url = p.url ?? return
@@ -230,12 +230,12 @@ pub fn App.change_assistant(mut a: App, change: AssistantChange) {
     let purpose: Purpose = .AssistantChange(assistant.clone(), change.clone())
     let mac = app.machines.THIS_MAC
     let sent = match change {
-        .DeleteMemory(memory) => a.send(mac, "assistants.delete_memory", app.wire.OfAssistantMemory { assistant, memory }, purpose)
-        .ShutOut(name) => a.send(mac, "assistants.shut_out", app.wire.OfAssistantApp { assistant, app: name.clone() }, purpose)
-        .Remove => a.send(mac, "assistants.remove", app.wire.OfAssistant { assistant }, purpose)
-        .LetIn(name) => a.send(mac, "assistants.let_in", app.wire.OfAssistantApp { assistant, app: name.clone() }, purpose)
-        .Notes(notes) => a.send(mac, "assistants.set_notes", app.wire.AssistantNotes { assistant, notes: notes.clone() }, purpose)
-        .Rename(alias) => a.send(mac, "assistants.rename", app.wire.AssistantName { assistant, alias: alias.clone() }, purpose)
+        .DeleteMemory(memory) => a.send(mac, "assistants.delete_memory", clanka.core.wire.OfAssistantMemory { assistant, memory }, purpose)
+        .ShutOut(name) => a.send(mac, "assistants.shut_out", clanka.core.wire.OfAssistantApp { assistant, app: name.clone() }, purpose)
+        .Remove => a.send(mac, "assistants.remove", clanka.core.wire.OfAssistant { assistant }, purpose)
+        .LetIn(name) => a.send(mac, "assistants.let_in", clanka.core.wire.OfAssistantApp { assistant, app: name.clone() }, purpose)
+        .Notes(notes) => a.send(mac, "assistants.set_notes", clanka.core.wire.AssistantNotes { assistant, notes: notes.clone() }, purpose)
+        .Rename(alias) => a.send(mac, "assistants.rename", clanka.core.wire.AssistantName { assistant, alias: alias.clone() }, purpose)
     }
     let (doing, _, failed) = change.words()
     a.assistant[0].status = Repair.sent(sent, doing, false, failed)
@@ -244,7 +244,7 @@ pub fn App.change_assistant(mut a: App, change: AssistantChange) {
 /// Create, in New assistant….
 pub fn App.create_assistant(mut a: App) {
     if a.naming.is_empty() || a.naming[0].running is .Some(_) || a.naming[0].name.trim().is_empty() { return }
-    match a.send(app.machines.THIS_MAC, "assistants.create", app.wire.NewAssistant { alias: a.naming[0].name.trim() }, .NewAssistant) {
+    match a.send(app.machines.THIS_MAC, "assistants.create", clanka.core.wire.NewAssistant { alias: a.naming[0].name.trim() }, .NewAssistant) {
         .Ok(id) => { a.naming[0].running = .Some(id); a.naming[0].error = .None }
         .Err(why) => a.naming[0].error = .Some(why)
     }
@@ -253,18 +253,18 @@ pub fn App.create_assistant(mut a: App) {
 // ANSWERS
 
 /// Whether the hub said nobody is signed in, which every answer from it can.
-priv fn App.shut(mut a: App, outcome: Result<str, app.wire.RpcError>) -> bool {
+priv fn App.shut(mut a: App, outcome: Result<str, clanka.core.wire.RpcError>) -> bool {
     match outcome {
-        .Err(e) if e.code == app.wire.SIGN_IN => {
+        .Err(e) if e.code == clanka.core.wire.SIGN_IN => {
             a.online.signed_out = .Some(e.message.clone())
-            a.online.list = Data.empty<app.wire.Assistants>()
+            a.online.list = Data.empty<clanka.core.wire.Assistants>()
             true
         }
         _ => false
     }
 }
 
-pub fn App.online_answer(mut a: App, id: u64, purpose: Purpose, outcome: Result<str, app.wire.RpcError>) {
+pub fn App.online_answer(mut a: App, id: u64, purpose: Purpose, outcome: Result<str, clanka.core.wire.RpcError>) {
     match purpose {
         .SignIn | .SignOut => {
             if a.online.signing != .Some(id) { return }
@@ -273,7 +273,7 @@ pub fn App.online_answer(mut a: App, id: u64, purpose: Purpose, outcome: Result<
             match outcome {
                 .Err(e) => {
                     // Cancelled by the person, who knows.
-                    a.online.error = if e.code == app.wire.CANCELLED { .None } else { .Some(e.message.clone()) }
+                    a.online.error = if e.code == clanka.core.wire.CANCELLED { .None } else { .Some(e.message.clone()) }
                     // A sign-out forgets the sign-in here even when the server could not be told.
                     if purpose is .SignOut { a.load_assistants() }
                 }
@@ -304,7 +304,7 @@ pub fn App.online_answer(mut a: App, id: u64, purpose: Purpose, outcome: Result<
             if a.naming.is_empty() || a.naming[0].running != .Some(id) { return }
             a.naming[0].running = .None
             if a.shut(outcome) { a.naming = []; return }
-            let read: Result<app.wire.Assistant, str> = parse(outcome)
+            let read: Result<clanka.core.wire.Assistant, str> = parse(outcome)
             match read {
                 .Err(why) => a.naming[0].error = .Some(why.clone())
                 .Ok(made) => {
@@ -334,14 +334,14 @@ priv fn AssistantPage.read(mut p: AssistantPage) {
     p.refilter()
 }
 
-priv fn App.changed(mut a: App, change: AssistantChange, outcome: Result<str, app.wire.RpcError>) {
+priv fn App.changed(mut a: App, change: AssistantChange, outcome: Result<str, clanka.core.wire.RpcError>) {
     let (_, done, failed) = change.words()
     if outcome is .Err(e) { a.assistant[0].status = .Failed { title: failed, why: e.message.clone() }; return }
     a.assistant[0].status = if done.is_empty() { .Idle } else { Repair.done(done, []) }
     match change {
         .Remove => a.close_assistant()
         .LetIn(name) => {
-            let read: Result<app.wire.AppToken, str> = parse(outcome)
+            let read: Result<clanka.core.wire.AppToken, str> = parse(outcome)
             match read {
                 .Ok(t) => { a.assistant[0].token = .Some((name.clone(), t.token.clone())); a.assistant[0].new_app = "" }
                 .Err(why) => a.assistant[0].status = .Failed { title: failed, why: why.clone() }

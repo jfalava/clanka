@@ -140,7 +140,7 @@ priv fn first_words(s: str, most: u64) -> str {
 pub struct Rewind {
     /// Taken out, oldest first.
     pub exchanges: Vec<Exchange>
-    pub undone: Rollback
+    pub undone: clanka.core.wire.Rollback
     /// Edits the user applied out of character after the point it goes back
     /// to. It would undo them without a word, so any refuse it.
     pub blocking: i64
@@ -202,7 +202,7 @@ fn hide(c: Companion, taken: Vec<Exchange>, to: i64, now: i64) needs { std.sys.F
 /// What `discard` would do: every exchange of the conversation rewound.
 pub fn Companion.discard_plan(c: Companion) -> Rewind needs { Embedder, Now, std.sys.Fs } fails { Error } {
     let n = c.exchanges()?.len().to_i64()
-    if n == 0 { Rewind { exchanges: [], undone: Rollback {}, blocking: 0, to: 0, seen: 0 } } else { c.rewind_plan(n)? }
+    if n == 0 { Rewind { exchanges: [], undone: clanka.core.wire.Rollback {}, blocking: 0, to: 0, seen: 0 } } else { c.rewind_plan(n)? }
 }
 
 /// Rewinds the conversation to its start, ends it with no night (a dream is

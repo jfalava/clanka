@@ -65,7 +65,7 @@ pub fn App.edit_soul(mut a: App) {
     if a.open.is_empty() || !a.editing.is_empty() { return }
     let key = a.open[0].key.clone()
     let target: Target = .Soul(key.companion.clone())
-    let sent = a.send(key.machine, "soul.read", app.wire.Of { companion: key.companion.clone() }, .EditRead(target.clone()))
+    let sent = a.send(key.machine, "soul.read", clanka.core.wire.Of { companion: key.companion.clone() }, .EditRead(target.clone()))
     a.begin_edit(key.machine, target, "${a.open[0].name}'s soul.md", sent)
 }
 
@@ -75,7 +75,7 @@ pub fn App.edit_lore(mut a: App) {
     let entry = match a.lore[0].opened { .Some(e) => e.clone(), .None => return }
     let machine = a.lore[0].machine.clone()
     let target: Target = .Lore(entry.clone())
-    let sent = a.send(machine, "lore.show", app.wire.OfEntry { entry: entry.clone() }, .EditRead(target.clone()))
+    let sent = a.send(machine, "lore.show", clanka.core.wire.OfEntry { entry: entry.clone() }, .EditRead(target.clone()))
     a.begin_edit(machine, target, entry, sent)
 }
 
@@ -88,12 +88,12 @@ priv fn App.edits(a: App, machine: str, target: Target) -> bool { !a.editing.is_
 
 /// The file came: to a private copy, and into the editor. A stub nobody has written answers with
 /// what `lore new` would write.
-pub fn App.edit_read(mut a: App, machine: str, target: Target, outcome: Result<str, app.wire.RpcError>) {
+pub fn App.edit_read(mut a: App, machine: str, target: Target, outcome: Result<str, clanka.core.wire.RpcError>) {
     if !a.edits(machine, target) || !(a.editing[0].state is .Reading) { return }
-    let read: Result<app.wire.FileText, str> = match target {
+    let read: Result<clanka.core.wire.FileText, str> = match target {
         .Soul(_) => parse(outcome)
         .Lore(_) => {
-            let entry: Result<app.wire.LoreEntry, str> = parse(outcome)
+            let entry: Result<clanka.core.wire.LoreEntry, str> = parse(outcome)
             match entry { .Ok(e) => .Ok(e.file.clone()), .Err(why) => .Err(why.clone()) }
         }
     }
@@ -147,8 +147,8 @@ pub fn App.edit_seen(mut a: App, text: str) {
         let base = a.editing[0].base.clone()
         let target = a.editing[0].target.clone()
         let sent = match target {
-            .Soul(companion) => a.send(machine, "soul.write", app.wire.SoulEdit { companion: companion.clone(), text: text.clone(), base }, .EditWrite(target.clone()))
-            .Lore(entry) => a.send(machine, "lore.set", app.wire.EntryEdit { entry: entry.clone(), text: text.clone(), base: .Some(base) }, .EditWrite(target.clone()))
+            .Soul(companion) => a.send(machine, "soul.write", clanka.core.wire.SoulEdit { companion: companion.clone(), text: text.clone(), base }, .EditWrite(target.clone()))
+            .Lore(entry) => a.send(machine, "lore.set", clanka.core.wire.EntryEdit { entry: entry.clone(), text: text.clone(), base: .Some(base) }, .EditWrite(target.clone()))
         }
         match sent { .Ok(id) => a.editing[0].saving = .Some(id), .Err(why) => a.editing[0].state = .Refused(why.clone()) }
         return
@@ -161,18 +161,18 @@ pub fn App.edit_seen(mut a: App, text: str) {
 
 /// How a save went. A refusal leaves the file on the machine as it was; one because that file
 /// changed since the edit started ends the session, since no save of this edit can get past it.
-pub fn App.edit_written(mut a: App, machine: str, target: Target, id: u64, outcome: Result<str, app.wire.RpcError>) {
+pub fn App.edit_written(mut a: App, machine: str, target: Target, id: u64, outcome: Result<str, clanka.core.wire.RpcError>) {
     if !a.edits(machine, target) || a.editing[0].saving != .Some(id) { return }
     a.editing[0].saving = .None
-    let stale = match outcome { .Err(e) => e.code == app.wire.STALE, .Ok(_) => false }
-    let lint: Option<app.wire.Lint> = .None
+    let stale = match outcome { .Err(e) => e.code == clanka.core.wire.STALE, .Ok(_) => false }
+    let lint: Option<clanka.core.wire.Lint> = .None
     let hash: Result<str, str> = match target {
         .Soul(_) => {
-            let read: Result<app.wire.SoulWritten, str> = parse(outcome)
+            let read: Result<clanka.core.wire.SoulWritten, str> = parse(outcome)
             match read { .Ok(w) => { lint = .Some(w.lint.clone()); .Ok(w.hash.clone()) }, .Err(why) => .Err(why.clone()) }
         }
         .Lore(_) => {
-            let read: Result<app.wire.LoreWritten, str> = parse(outcome)
+            let read: Result<clanka.core.wire.LoreWritten, str> = parse(outcome)
             match read { .Ok(w) => .Ok(w.hash.clone()), .Err(why) => .Err(why.clone()) }
         }
     }

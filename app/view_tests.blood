@@ -170,7 +170,7 @@ test "the Log keeps its rows when a dialog opens over the pointer" {
     let r = Rig.open("rollback")
     r.a.tab = .Log
     let all = r.a.open[0].log.value.clone() ?? []
-    let many: Vec<app.wire.WriteEntry> = []
+    let many: Vec<clanka.core.wire.WriteEntry> = []
     for _ in 0..8u64 { for e in all { many.push(e.clone()) } }
     r.a.open[0].log.value = .Some(move many)
     r.send(.Key { key: .Escape })

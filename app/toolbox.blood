@@ -42,7 +42,7 @@ priv fn tics(b: app.Toolbox, wide: f32, mut v: ui.View<app.view.Msg>, t: jfa_ui.
         jfa_ui.text(mut v, "found", "The shapes of sentence a model repeats: a reveal that first says what something is not, a significance label, clipped fragments, a closing maxim. One reply at a time, read on this Mac.", .Meta, t)
         return
     }
-    let all: Vec<app.wire.Tic> = []
+    let all: Vec<clanka.core.wire.Tic> = []
     for r in replies { for one in r.tics { all.push(one.clone()) } }
     if all.is_empty() { jfa_ui.notice(mut v, "found", .Success, "No tics in this reply.", t); return }
     jfa_ui.callout(mut v, "found", .Neutral, t) { mut v =>

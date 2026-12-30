@@ -59,7 +59,7 @@ pub struct Context {
     /// Each with the day it was written, for a soul with a sense of time.
     pub sections: Vec<(clanka.core.words.Section, str, Option<str>)>
     /// With any shift from time away already in it.
-    pub mood: Option<Mood>
+    pub mood: Option<clanka.core.wire.Mood>
     pub time_away: Option<TimeAway>
     /// Now, for a soul with a sense of time.
     pub today: Option<i64>
@@ -265,7 +265,7 @@ pub fn fatigue(traits: clanka.engine.soul.Traits, said: u64, allowance: u64) -> 
 /// cooler if not, fading over the user's first messages back. How it ended is
 /// the last mood from before this conversation: sleep, and a reflection still
 /// running at goodnight, write theirs after the session has ended.
-priv fn Companion.missed(c: Companion, m: Mood) -> Option<(Mood, TimeAway)> needs { Now, std.sys.Fs } fails { Error } {
+priv fn Companion.missed(c: Companion, m: clanka.core.wire.Mood) -> Option<(clanka.core.wire.Mood, TimeAway)> needs { Now, std.sys.Fs } fails { Error } {
     if !c.soul.traits.time_sense { return .None }
     // Dreams aren't time together.
     let .Some(r) = row(c.db, "SELECT max(ended_at) FROM sessions WHERE ended_at IS NOT NULL AND dream = 0", [])? else { return .None }
@@ -282,7 +282,7 @@ priv fn Companion.missed(c: Companion, m: Mood) -> Option<(Mood, TimeAway)> need
     let strength = AWAY_MAX * std.num.min(hours / AWAY_FULL_HOURS, 1.0) * fade
     let warmth = if parted >= 0.0 { std.num.min(m.warmth + strength, 1.0) } else { std.num.max(m.warmth - strength, std.num.min(m.warmth, AWAY_FLOOR)) }
     let cause = "${m.cause} It's been about ${std.text.fmt_f64_fixed_ties_even(hours, 0)} hours since you last talked."
-    .Some((Mood { valence: m.valence, energy: m.energy, warmth, cause }, TimeAway { hours, warmth_shift: warmth - m.warmth }))
+    .Some((clanka.core.wire.Mood { valence: m.valence, energy: m.energy, warmth, cause }, TimeAway { hours, warmth_shift: warmth - m.warmth }))
 }
 
 /// All but the turns, for the system prompt.
@@ -315,7 +315,7 @@ priv fn shown_section(section: clanka.core.words.Section, content: str, from: Op
 // A memory's "this morning" was read as today's, even marked "(yesterday)".
 priv fn shown_day(day: str) -> str { "Today is $day. What you remember with a day beside it is as you put it that day: its \"today\", \"this morning\" or \"tomorrow\" is counted from then, not from now." }
 
-priv fn shown_mood(m: Mood) -> str { "Your mood: valence ${signed(m.valence)}, energy ${signed(m.energy)}, warmth toward the user ${signed(m.warmth)}. Why: ${m.cause}" }
+priv fn shown_mood(m: clanka.core.wire.Mood) -> str { "Your mood: valence ${signed(m.valence)}, energy ${signed(m.energy)}, warmth toward the user ${signed(m.warmth)}. Why: ${m.cause}" }
 
 priv fn shown_note(note: str) -> str { "Your note from last turn: $note" }
 

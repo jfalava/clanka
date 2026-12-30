@@ -2,7 +2,7 @@ namespace clanka.tidy
 
 // `clanka tidy`: the routine chores over every companion and the lore, for a
 // person, a scheduler (`--unattended`) and the app. The report is data
-// (`clanka.wire.TidyReport`): `lines` words it here, and the app words it itself.
+// (`clanka.core.wire.TidyReport`): `lines` words it here, and the app words it itself.
 
 /// A conversation open longer than this is reported.
 const STALE_DAYS: i64 = 3
@@ -83,7 +83,7 @@ pub bundle Chores = { Host, clanka.llm.Retries, clanka.Memory, clanka.engine.See
 struct Found {
     log: clanka.engine.Log
     unattended: bool
-    sections: Vec<clanka.wire.TidySection> = []
+    sections: Vec<clanka.core.wire.TidySection> = []
     /// Whether a chore ran, so a cancel has something to answer.
     ran: bool = false
     stopped: bool = false
@@ -91,8 +91,8 @@ struct Found {
     snapped: str = ""
 }
 
-priv fn Found.head(mut f: Found, head: clanka.wire.TidyHead) { f.sections.push(clanka.wire.TidySection { head: head.clone(), chores: [] }) }
-priv fn Found.add(mut f: Found, chore: clanka.wire.Chore) needs { clanka.engine.Now, std.sys.Fs } {
+priv fn Found.head(mut f: Found, head: clanka.core.wire.TidyHead) { f.sections.push(clanka.core.wire.TidySection { head: head.clone(), chores: [] }) }
+priv fn Found.add(mut f: Found, chore: clanka.core.wire.Chore) needs { clanka.engine.Now, std.sys.Fs } {
     let section = f.sections.len() - 1
     if ran(chore) is .Some((name, done, failed)) {
         let id = if f.sections[section].head is .Companion { id, .. } { id.clone() } else { "" }
@@ -103,7 +103,7 @@ priv fn Found.add(mut f: Found, chore: clanka.wire.Chore) needs { clanka.engine.
 
 /// A chore that was run: its name in the log, how much it did (memories, nights,
 /// lines, or bytes given back), and whether it failed.
-priv fn ran(c: clanka.wire.Chore) -> Option<(str, u64, bool)> {
+priv fn ran(c: clanka.core.wire.Chore) -> Option<(str, u64, bool)> {
     .Some(match c {
         .Rebuilt { memories } => ("reembed", memories, false)
         .Slept { nights } => ("sleep", nights, false)
@@ -125,11 +125,11 @@ priv fn busy(e: clanka.engine.Error) -> bool {
     }
 }
 
-priv fn skipped(step: str, e: clanka.engine.Error) -> clanka.wire.Chore { .Skipped { step: step.clone(), error: if busy(e) { .None } else { .Some(e.message()) } } }
+priv fn skipped(step: str, e: clanka.engine.Error) -> clanka.core.wire.Chore { .Skipped { step: step.clone(), error: if busy(e) { .None } else { .Some(e.message()) } } }
 
 /// Does the chores. A cancel before any of them ran is `Error.Cancelled`;
 /// after, the report so far.
-pub fn Order.report(o: Order) -> clanka.wire.TidyReport needs { Chores } fails { clanka.engine.Error } {
+pub fn Order.report(o: Order) -> clanka.core.wire.TidyReport needs { Chores } fails { clanka.engine.Error } {
     let f = Found { log: o.log.clone(), unattended: o.unattended }
     let ids = o.lore.ids()?
     for s in o.subjects {
@@ -142,7 +142,7 @@ pub fn Order.report(o: Order) -> clanka.wire.TidyReport needs { Chores } fails {
     if f.stopped && !f.ran { fail clanka.engine.Error.Cancelled }
     let left: u64 = 0
     for section in f.sections { for chore in section.chores { if mark(chore) == "-" { left += 1 } } }
-    clanka.wire.TidyReport { sections: f.sections, left, stopped: f.stopped }
+    clanka.core.wire.TidyReport { sections: f.sections, left, stopped: f.stopped }
 }
 
 priv fn Found.companion(mut f: Found, o: Order, s: Subject, ids: Vec<str>) needs { Chores } fails { clanka.engine.Error } {
@@ -347,7 +347,7 @@ priv fn Found.lore(mut f: Found, o: Order) needs { Chores } fails { clanka.engin
 }
 
 /// `-` for a chore left to the owner, `+` for one done, `·` for a remark.
-priv fn mark(c: clanka.wire.Chore) -> str {
+priv fn mark(c: clanka.core.wire.Chore) -> str {
     match c {
         .MissingGrant { .. } | .NeverOpened | .Snapshot { .. } | .Size { .. } | .Strangers { .. } => "·"
         .Rebuilt { .. } | .Slept { .. } | .Flushed { .. } | .Compacted { .. } | .StruckRepeats { .. } => "+"
@@ -356,7 +356,7 @@ priv fn mark(c: clanka.wire.Chore) -> str {
 }
 
 /// A chore in words; `soul` is the soul.md of the companion it is about.
-priv fn line(c: clanka.wire.Chore, soul: str) -> str {
+priv fn line(c: clanka.core.wire.Chore, soul: str) -> str {
     match c {
         .DoesNotLoad { error } => "does not load: $error"
         .SoulLint { warning } => "soul lint: $warning"
@@ -401,7 +401,7 @@ priv fn undone(step: str, error: Option<str>) -> str {
     "skipped $what: another process is writing to it, such as the Hermes gateway; run tidy again when it is idle"
 }
 
-pub fn lines(report: clanka.wire.TidyReport) -> Vec<str> {
+pub fn lines(report: clanka.core.wire.TidyReport) -> Vec<str> {
     let out: Vec<str> = []
     for section in report.sections {
         let (head, about) = match section.head {
@@ -418,7 +418,7 @@ pub fn lines(report: clanka.wire.TidyReport) -> Vec<str> {
 /// The report's closing line.
 priv fn summary(left: u64) -> str { if left == 0 { "Nothing left to do." } else { "$left things left for you." } }
 
-priv fn looked(live: std.sync.Mutex<jfa_cli.Term>, asked: Order) -> clanka.wire.TidyReport needs { clanka.term.Machine, clanka.Memory, clanka.engine.Seeds, clanka.chat.Online } fails { clanka.Failed } {
+priv fn looked(live: std.sync.Mutex<jfa_cli.Term>, asked: Order) -> clanka.core.wire.TidyReport needs { clanka.term.Machine, clanka.Memory, clanka.engine.Seeds, clanka.chat.Online } fails { clanka.Failed } {
     provide { clanka.chat.Screen.Terminal(live) } {
         clanka.chat.Screen.phase("Looking over the companions", 0, 0)
         provide { Host.Watched, clanka.chat.Retries.Told } { clanka.done(try asked.report())? }

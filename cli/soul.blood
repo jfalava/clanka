@@ -2,7 +2,7 @@ namespace clanka.soul
 
 /// The report for `soul`, marked on a terminal and as plain `warning:` and
 /// `note:` lines anywhere else.
-pub fn print_lint(mut t: jfa_cli.Term, report: clanka.wire.Lint, soul: str) needs { clanka.term.Machine } {
+pub fn print_lint(mut t: jfa_cli.Term, report: clanka.core.wire.Lint, soul: str) needs { clanka.term.Machine } {
     let verdict = if report.valid { "ok" } else { "invalid" }
     let summary = "$soul: $verdict (${report.core_values} core values, ${report.warnings.len()} warnings)"
     if t.out.marks {
@@ -82,13 +82,13 @@ pub fn update(mut t: jfa_cli.Term, soul: str) needs { clanka.term.Machine, clank
 /// Archives the companion and gives its soul.md, which reads `text`, a new ID.
 /// The file goes last, so stopping anywhere leaves the old companion, or an
 /// archived one that another fork finishes.
-pub fn forked(c: clanka.engine.Companion, soul: str, text: str) -> clanka.wire.Forked needs { clanka.engine.Now, clanka.engine.Seeds, std.sys.Fs } fails { clanka.engine.Error } {
+pub fn forked(c: clanka.engine.Companion, soul: str, text: str) -> clanka.core.wire.Forked needs { clanka.engine.Now, clanka.engine.Seeds, std.sys.Fs } fails { clanka.engine.Error } {
     let old = clanka.engine.soul.parse(text)?.traits.id
     let new = new_id()?
     let changed = with_id(text, old, new)?
     c.archive()?
     clanka.engine.file.replace(soul, changed)?
-    clanka.wire.Forked { archived: old, id: new }
+    clanka.core.wire.Forked { archived: old, id: new }
 }
 
 pub fn fork(mut t: jfa_cli.Term, soul: str) needs { clanka.term.Machine, clanka.Memory, clanka.engine.Seeds } fails { clanka.Failed } {

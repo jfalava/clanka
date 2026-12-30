@@ -70,7 +70,7 @@ priv fn ticked(o: app.Open, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
 @derive(Copy, Eq)
 enum Shown { Tick, Id, Kind, Level, Written, Text }
 
-priv fn table(a: app.App, o: app.Open, all: Vec<app.wire.Memory>, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+priv fn table(a: app.App, o: app.Open, all: Vec<clanka.core.wire.Memory>, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
     // With a memory open beside it the table is narrow: its type and date are in the pane, and the
     // text keeps the room.
     let narrow = o.opened is .Some(_)
@@ -98,7 +98,7 @@ priv fn table(a: app.App, o: app.Open, all: Vec<app.wire.Memory>, mut v: ui.View
     }
 }
 
-priv fn opened(a: app.App, o: app.Open, m: app.wire.Memory, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+priv fn opened(a: app.App, o: app.Open, m: clanka.core.wire.Memory, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
     let st = v.style(ui.Style { border_w: 1.0, border: .Some(t.border), radius: t.radius, clip_children: true })
     v.col("opened", ui.Box { w: .Fixed(380.0), h: .Fill, style: st }) { mut v =>
         v.scroll("scroll", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(12.0) }) { mut v =>
@@ -121,7 +121,7 @@ priv fn opened(a: app.App, o: app.Open, m: app.wire.Memory, mut v: ui.View<app.v
     }
 }
 
-priv fn facts(o: app.Open, m: app.wire.Memory, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+priv fn facts(o: app.Open, m: clanka.core.wire.Memory, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
     let all = app.text.facts(m.facts)
     if all.is_empty() { jfa_ui.text(mut v, "none", "No facts: nothing here can be checked against what was said.", .Meta, t); return }
     let never: Vec<str> = []
@@ -139,7 +139,7 @@ priv fn facts(o: app.Open, m: app.wire.Memory, mut v: ui.View<app.view.Msg>, t: 
     if uncited { jfa_ui.text_in(mut v, "uncited", "It has facts and cites no turns to check them against.", .Meta, t.danger, t) }
 }
 
-priv fn about(o: app.Open, m: app.wire.Memory, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+priv fn about(o: app.Open, m: clanka.core.wire.Memory, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
     let lines: Vec<str> = ["Written ${app.text.when(m.created_at)}${if m.updated_at == m.created_at { "" } else { ", changed ${app.text.when(m.updated_at)}" }}"]
     if m.occurred_at is .Some(at) { lines.push("About ${app.text.day(at)}") }
     lines.push("Recalled ${app.text.plural(m.recall_count.to_u64(), "time", "times")}")
@@ -234,7 +234,7 @@ pub fn recall(o: app.Open, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
 
 /// What a write did, as a phrase: `write_memory` to memory 7 reads `Write memory #7`, and
 /// `set_mood` to the mood `Set mood`.
-pub fn what(e: app.wire.WriteEntry) -> str {
+pub fn what(e: clanka.core.wire.WriteEntry) -> str {
     let action = app.text.words(e.action)
     let target = app.text.words(e.target)
     let phrase = if action.ends_with(target) { action } else { "$action $target" }

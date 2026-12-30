@@ -28,8 +28,8 @@ pub fn wanted() -> Wanted needs { std.sys.Env, std.sys.Fs } fails { clanka.engin
 
 /// Which files are not here. Only whether each exists is checked: a damaged one
 /// shows as here until a download checks it.
-pub fn Wanted.state(w: Wanted) -> clanka.wire.ModelState needs { std.sys.Fs } {
-    clanka.wire.ModelState {
+pub fn Wanted.state(w: Wanted) -> clanka.core.wire.ModelState needs { std.sys.Fs } {
+    clanka.core.wire.ModelState {
         setting: match w.choice { .English => "english", .Multilingual => "multilingual", .Nomic => "nomic" }
         model: w.choice.id()
         dir: w.dir.clone()
@@ -39,10 +39,10 @@ pub fn Wanted.state(w: Wanted) -> clanka.wire.ModelState needs { std.sys.Fs } {
 
 /// Fetches each file of the model that is missing or not the expected one, such
 /// as a damaged one. Stopped, it keeps the files that are already whole.
-pub fn Wanted.fetch(w: Wanted, told: |clanka.download.Step| -> bool) -> clanka.wire.ModelFetched needs { clanka.llm.Online, std.os.Libc, std.sys.Clock, std.sys.Fs } fails { clanka.engine.Error } {
+pub fn Wanted.fetch(w: Wanted, told: |clanka.download.Step| -> bool) -> clanka.core.wire.ModelFetched needs { clanka.llm.Online, std.os.Libc, std.sys.Clock, std.sys.Fs } fails { clanka.engine.Error } {
     // Whatever a network's DNS answers with, the checksums say what it is.
     let config = http.StreamConfig { allow_private_ips: true, max_body_bytes: .Some(MAX_FILE) }
-    clanka.wire.ModelFetched { model: w.choice.id(), dir: w.dir.clone(), fetched: gather(source(w.choice), w.dir, config, told)? }
+    clanka.core.wire.ModelFetched { model: w.choice.id(), dir: w.dir.clone(), fetched: gather(source(w.choice), w.dir, config, told)? }
 }
 
 /// The files of `from` in `dir`, whole. Returns the names of those it fetched.
@@ -83,7 +83,7 @@ pub fn run(mut t: jfa_cli.Term) needs { clanka.term.Machine, clanka.chat.Online,
 }
 
 /// `fetch`, for whoever watches a command.
-priv fn shown(live: std.sync.Mutex<jfa_cli.Term>, w: Wanted) -> clanka.wire.ModelFetched needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc } fails { clanka.Failed } {
+priv fn shown(live: std.sync.Mutex<jfa_cli.Term>, w: Wanted) -> clanka.core.wire.ModelFetched needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc } fails { clanka.Failed } {
     let said = ""
     provide { clanka.chat.Screen.Terminal(live) } {
         clanka.chat.Screen.phase("Looking at the embedding model", 0, 0)

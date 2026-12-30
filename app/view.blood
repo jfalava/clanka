@@ -12,11 +12,11 @@ pub enum Msg {
     New(str), Draft(str), Import(str), Export
     Tab(app.Tab), Doctor, Freeze(bool), Memory(i64), Earlier(str), DismissRepair, CancelRepair, AskGateway
     CloseMemory, MemoriesTable(jfa_ui.TableEvent), FoundTable(jfa_ui.TableEvent), LogTable(jfa_ui.TableEvent)
-    Tick(i64), ClearTicks, Delete(Vec<i64>), Reread, Rollback(app.wire.WriteEntry)
-    Ask(app.Question), TakeSnapshot, Restore(app.wire.Snapshot), RemoveSnapshot(app.wire.Snapshot)
+    Tick(i64), ClearTicks, Delete(Vec<i64>), Reread, Rollback(clanka.core.wire.WriteEntry)
+    Ask(app.Question), TakeSnapshot, Restore(clanka.core.wire.Snapshot), RemoveSnapshot(clanka.core.wire.Snapshot)
     EditSoul, FinishEdit, ReopenEdit, Guide
-    LoreTable(jfa_ui.TableEvent), CloseEntry, NewEntry, EditLore, Redigest(str), DismissLore, Strike { entry: str, line: app.wire.LoreLine }
-    Forget(app.wire.LoreNote), DownloadModel
+    LoreTable(jfa_ui.TableEvent), CloseEntry, NewEntry, EditLore, Redigest(str), DismissLore, Strike { entry: str, line: clanka.core.wire.LoreLine }
+    Forget(clanka.core.wire.LoreNote), DownloadModel
     TidyDownload, DismissTidy, CancelTidy, AskChores(app.Chores), GoTo { key: app.Key, name: str, tab: app.Tab, unsaid: bool }, GoLore { machine: str, entry: Option<str> }
     OpenUrl(str), Copy(str)
     Assistants, Assistant(str), AssistantTab(app.AssistantTab), KeptTable(jfa_ui.TableEvent), AskAssistant(app.AssistantChange)

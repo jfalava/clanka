@@ -14,16 +14,16 @@ pub fn souls() -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { clanka.Fail
 
 /// Every soul.md, whose it is and how big its memory. Opens no database. The
 /// app shows no `assistants`.
-pub fn listed(assistants: bool) -> Vec<clanka.wire.Listed> needs { std.sys.Env, std.sys.Fs } fails { clanka.Failed } {
-    let out: Vec<clanka.wire.Listed> = []
+pub fn listed(assistants: bool) -> Vec<clanka.core.wire.Listed> needs { std.sys.Env, std.sys.Fs } fails { clanka.Failed } {
+    let out: Vec<clanka.core.wire.Listed> = []
     for path in souls()? {
         let loaded = try clanka.engine.soul.load(path)
         out.push(match loaded {
-            .Err(e) => clanka.wire.Listed { soul: path.clone(), error: .Some(e.message()) }
+            .Err(e) => clanka.core.wire.Listed { soul: path.clone(), error: .Some(e.message()) }
             .Ok(soul) => {
                 if soul.traits.assistant && !assistants { continue }
                 let db = try std.sys.Fs.stat(std.path.join(clanka.config.data(), "${soul.traits.id}.db"))
-                clanka.wire.Listed { soul: path.clone(), id: .Some(soul.traits.id.clone()), name: .Some(soul.traits.name.clone()), db_bytes: if db is .Ok(file) { .Some(file.len) } else { .None } }
+                clanka.core.wire.Listed { soul: path.clone(), id: .Some(soul.traits.id.clone()), name: .Some(soul.traits.name.clone()), db_bytes: if db is .Ok(file) { .Some(file.len) } else { .None } }
             }
         })
     }

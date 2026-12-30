@@ -14,13 +14,13 @@ pub fn draw(a: app.App, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
 }
 
 /// What a request at work last said.
-fn progress(a: app.App, machine: str, id: u64) -> Option<app.wire.Progress> {
+fn progress(a: app.App, machine: str, id: u64) -> Option<clanka.core.wire.Progress> {
     let i = a.at(machine) ?? return .None
     a.machines[i].client.progress(id)
 }
 
 /// How far a request says it is, from 0 to 1, or none when it does not say.
-pub fn part(p: app.wire.Progress) -> Option<f32> {
+pub fn part(p: clanka.core.wire.Progress) -> Option<f32> {
     let done = p.done ?? return .None
     let total = p.total ?? return .None
     if total == 0 { return .None }
@@ -202,7 +202,7 @@ priv fn moving(a: app.App, m: app.Moving, mut v: ui.View<app.view.Msg>, t: jfa_u
 
 /// The steps done, and the step at work as far as it says.
 priv fn bar(a: app.App, m: app.Moving, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
-    let p: Option<app.wire.Progress> = match m.running { .Some(id) => progress(a, m.step_machine(), id), .None => .None }
+    let p: Option<clanka.core.wire.Progress> = match m.running { .Some(id) => progress(a, m.step_machine(), id), .None => .None }
     let inner: f32 = match p { .Some(p) => part(p) ?? 0.0, .None => 0.0 }
     let line = match p {
         .Some(p) => p.message.clone()
@@ -296,7 +296,7 @@ priv fn import(a: app.App, i: app.Importing, mut v: ui.View<app.view.Msg>, t: jf
 }
 
 /// How the import went, and Delete the export… once it opened.
-priv fn imported(a: app.App, i: app.Importing, done: app.wire.Imported, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+priv fn imported(a: app.App, i: app.Importing, done: clanka.core.wire.Imported, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
     let name = done.name
     let (tone, says): (jfa_ui.Tone, str) = match done.check {
         .Opened => (.Success, "Imported $name and opened it: the copy is whole.")

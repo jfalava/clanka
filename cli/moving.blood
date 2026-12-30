@@ -5,7 +5,7 @@ const MEMORY: str = "companion.db"
 
 /// Writes the companion of the soul.md `soul` to the new directory `to`, given
 /// whole: its soul.md and a copy of its database.
-pub fn exported(soul: str, to: str) -> clanka.wire.Exported needs { clanka.keys.Keys, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { clanka.Failed } {
+pub fn exported(soul: str, to: str) -> clanka.core.wire.Exported needs { clanka.keys.Keys, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { clanka.Failed } {
     if std.sys.Fs.exists(to) ?? true { fail clanka.refused("$to already exists; export to a new directory") }
     let text = clanka.read_file(soul)?
     let traits = clanka.done(try clanka.engine.soul.parse(text))?.traits
@@ -17,7 +17,7 @@ pub fn exported(soul: str, to: str) -> clanka.wire.Exported needs { clanka.keys.
             fail clanka.failed("the export failed and $to was removed again: ${e.message()}")
         }
     }
-    clanka.wire.Exported { dir: to.clone(), name: traits.name.clone(), id: traits.id.clone(), lore: traits.lore.clone(), lore_dir: lore.dir.clone() }
+    clanka.core.wire.Exported { dir: to.clone(), name: traits.name.clone(), id: traits.id.clone(), lore: traits.lore.clone(), lore_dir: lore.dir.clone() }
 }
 
 pub fn export(mut t: jfa_cli.Term, soul: str, dir: str) needs { clanka.term.Machine, clanka.keys.Keys } fails { clanka.Failed } {
@@ -50,7 +50,7 @@ pub fn place_text(path: str, text: str, mode: u32) needs { std.sys.Fs } fails { 
 
 /// Sets up here the companion that the export directory `from`, given whole,
 /// holds. `told` hears each phase.
-pub fn brought(from: str, told: str -> ()) -> clanka.wire.Imported needs { clanka.Memory, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { clanka.Failed } {
+pub fn brought(from: str, told: str -> ()) -> clanka.core.wire.Imported needs { clanka.Memory, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { clanka.Failed } {
     let text = try { clanka.read_file(std.path.join(from, SOUL))? } catch { e => fail clanka.failed("${e.message}; is this a `clanka export` directory?") }
     let parsed = try { clanka.engine.soul.parse(text)? } catch { e => fail clanka.failed("$from/$SOUL: ${e.message()}") }
     let traits = parsed.traits.clone()
@@ -78,11 +78,11 @@ pub fn brought(from: str, told: str -> ()) -> clanka.wire.Imported needs { clank
     told("Opening it to check it")
     let check = try {
         clanka.engine.Companion.close(place.open()?)
-        clanka.wire.Check.Opened
+        clanka.core.wire.Check.Opened
     } catch {
-        clanka.engine.Error.EmbedderChanged { stored, .. } => clanka.wire.Check.Reembed { stored }
+        clanka.engine.Error.EmbedderChanged { stored, .. } => clanka.core.wire.Check.Reembed { stored }
         // The model's trouble is not the import's.
-        clanka.engine.Error.Embedder(why) => clanka.wire.Check.Unchecked { why: "embedder: $why" }
+        clanka.engine.Error.Embedder(why) => clanka.core.wire.Check.Unchecked { why: "embedder: $why" }
         e => {
             withdraw(soul, db)
             fail clanka.failed("the imported companion does not open, so it was removed again; $from is untouched: ${e.message()}")
@@ -92,7 +92,7 @@ pub fn brought(from: str, told: str -> ()) -> clanka.wire.Imported needs { clank
     // One that doesn't read names no entry.
     let known = try { lore.ids()? } catch { _ => [] }
     let missing = ["lore grants ${clanka.quoted(grant)}, which names no entry here" for grant in clanka.lore.missing(parsed, known)]
-    clanka.wire.Imported { soul, name: traits.name.clone(), id: traits.id.clone(), check, missing_lore: missing, lore_dir: lore.dir.clone() }
+    clanka.core.wire.Imported { soul, name: traits.name.clone(), id: traits.id.clone(), check, missing_lore: missing, lore_dir: lore.dir.clone() }
 }
 
 pub fn bring(mut t: jfa_cli.Term, dir: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
@@ -109,7 +109,7 @@ pub fn bring(mut t: jfa_cli.Term, dir: str) needs { clanka.term.Machine, clanka.
 /// Deletes what an export wrote in `dir`, and the directory when that leaves it
 /// empty. With `keep`, the database of a companion that is here is copied into
 /// its snapshots first; when it can't be, nothing is deleted.
-pub fn removed(dir: str, keep: bool) -> clanka.wire.ExportRemoved needs { clanka.keys.Keys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { clanka.Failed } {
+pub fn removed(dir: str, keep: bool) -> clanka.core.wire.ExportRemoved needs { clanka.keys.Keys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { clanka.Failed } {
     let (soul, memory) = (std.path.join(dir, SOUL), std.path.join(dir, MEMORY))
     let found = try clanka.engine.soul.load(soul)
     let here = (try std.sys.Fs.stat(memory)) is .Ok(file) && file.kind is .File
@@ -128,7 +128,7 @@ pub fn removed(dir: str, keep: bool) -> clanka.wire.ExportRemoved needs { clanka
     let left = try { [f.name.clone() for f in std.sys.Fs.list(dir)?] } catch { e => fail clanka.failed("reading $dir: ${e.kind.message()}") }
     left.sort()
     if left.is_empty() { try { std.os.rmdir(dir)? } catch { std.os.Errno { code } => fail clanka.failed("deleting $dir: ${std.sys.io_of(code, dir).kind.message()}") } }
-    clanka.wire.ExportRemoved { left, kept: if kept is .Some(s) { .Some(clanka.wire.snapshot(s)) } else { .None } }
+    clanka.core.wire.ExportRemoved { left, kept: if kept is .Some(s) { .Some(clanka.wire.snapshot(s)) } else { .None } }
 }
 
 /// The database at `memory` as a snapshot of the companion `id`; none when it

@@ -304,7 +304,7 @@ pub fn Companion.settle_mood_call(c: Companion, call: Call, dreamt: bool) -> str
     let a = arguments(call)?
     let cause = a.text("cause", .None)?
     if dreamt && !clanka.core.text.is_blank(cause) { cause = "${clanka.engine.dream.LEFT_BY_DREAM} $cause" }
-    c.set_mood(.Sleep, Mood { valence: a.needed("valence")?, energy: a.needed("energy")?, warmth: a.needed("warmth")?, cause })?
+    c.set_mood(.Sleep, clanka.core.wire.Mood { valence: a.needed("valence")?, energy: a.needed("energy")?, warmth: a.needed("warmth")?, cause })?
     "mood settled"
 }
 

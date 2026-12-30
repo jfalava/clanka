@@ -38,7 +38,7 @@ pub fn App.export(mut a: App) {
     let dir = a.exporting[0].dir.trim()
     if bad_directory(dir) is .Some(why) { a.exporting[0].error = .Some(why.clone()); return }
     let key = a.exporting[0].key.clone()
-    let sent = a.send(key.machine, "export", app.wire.ExportTo { companion: key.companion.clone(), dir }, .Export)
+    let sent = a.send(key.machine, "export", clanka.core.wire.ExportTo { companion: key.companion.clone(), dir }, .Export)
     match sent {
         .Ok(id) => { a.exporting[0].running = .Some(id); a.exporting[0].error = .None }
         .Err(why) => a.exporting[0].error = .Some(why.clone())
@@ -50,7 +50,7 @@ pub fn App.close_export(mut a: App) { if !a.exporting.is_empty() && a.exporting[
 
 /// What Export says when it is done: where it is, the lore it left out, and how to copy it to each
 /// other machine in the sidebar.
-pub fn App.exported(a: App, machine: str, e: app.wire.Exported) -> Repair {
+pub fn App.exported(a: App, machine: str, e: clanka.core.wire.Exported) -> Repair {
     let notes: Vec<str> = []
     if !e.lore.is_empty() { notes.push("The lore it is granted is not in the export: ${std.text.join(e.lore, ", ")}. Copy those entries from ${e.lore_dir} too.") }
     let dir = app.machines.shell_quote(e.dir)
@@ -62,10 +62,10 @@ pub fn App.exported(a: App, machine: str, e: app.wire.Exported) -> Repair {
     Repair.done("Exported ${e.name} to ${e.dir}. Whoever can read it can read every memory: keep it where only you can, and delete it once it is imported.", notes)
 }
 
-pub fn App.export_answer(mut a: App, machine: str, id: u64, outcome: Result<str, app.wire.RpcError>) {
+pub fn App.export_answer(mut a: App, machine: str, id: u64, outcome: Result<str, clanka.core.wire.RpcError>) {
     if a.exporting.is_empty() || a.exporting[0].key.machine != machine || a.exporting[0].running != .Some(id) { return }
     a.exporting[0].running = .None
-    let read: Result<app.wire.Exported, str> = parse(outcome)
+    let read: Result<clanka.core.wire.Exported, str> = parse(outcome)
     match read {
         .Err(why) => a.exporting[0].error = .Some(why.clone())
         .Ok(done) => {
@@ -98,7 +98,7 @@ pub fn App.import(mut a: App) {
     if a.importing.is_empty() || a.importing[0].running is .Some(_) || a.importing[0].imported is .Some(_) { return }
     let dir = a.importing[0].dir.trim()
     if bad_directory(dir) is .Some(why) { a.importing[0].error = .Some(why.clone()); return }
-    let sent = a.send(a.importing[0].machine.clone(), "import", app.wire.Directory { dir: dir.clone() }, .Import)
+    let sent = a.send(a.importing[0].machine.clone(), "import", clanka.core.wire.Directory { dir: dir.clone() }, .Import)
     match sent {
         .Ok(id) => { a.importing[0].running = .Some(id); a.importing[0].from = dir; a.importing[0].error = .None }
         .Err(why) => a.importing[0].error = .Some(why.clone())
@@ -113,10 +113,10 @@ pub fn App.cancel_import(mut a: App) {
     if running is .Some(_) { a.cancel(a.importing[0].machine.clone(), running) } else { a.importing = [] }
 }
 
-pub fn App.import_answer(mut a: App, machine: str, id: u64, outcome: Result<str, app.wire.RpcError>) {
+pub fn App.import_answer(mut a: App, machine: str, id: u64, outcome: Result<str, clanka.core.wire.RpcError>) {
     if a.importing.is_empty() || a.importing[0].machine != machine || a.importing[0].running != .Some(id) { return }
     a.importing[0].running = .None
-    let read: Result<app.wire.Imported, str> = parse(outcome)
+    let read: Result<clanka.core.wire.Imported, str> = parse(outcome)
     match read {
         .Ok(done) => { a.importing[0].imported = .Some(done.clone()); a.list(machine) }
         .Err(why) => a.importing[0].error = .Some(why.clone())
@@ -143,12 +143,12 @@ pub fn App.ask_remove(mut a: App, asking: bool) {
 /// The yes: `export.remove` on the directory imported from.
 pub fn App.remove_export(mut a: App) {
     if a.importing.is_empty() || !(a.importing[0].removal is .Asking) { return }
-    let sent = a.send(a.importing[0].machine.clone(), "export.remove", app.wire.RemoveExport { dir: a.importing[0].from.clone(), keep: true }, .ExportRemove)
+    let sent = a.send(a.importing[0].machine.clone(), "export.remove", clanka.core.wire.RemoveExport { dir: a.importing[0].from.clone(), keep: true }, .ExportRemove)
     a.importing[0].removal = match sent { .Ok(id) => .Running(id), .Err(why) => .Failed(why.clone()) }
 }
 
-pub fn App.export_removed(mut a: App, machine: str, id: u64, outcome: Result<str, app.wire.RpcError>) {
+pub fn App.export_removed(mut a: App, machine: str, id: u64, outcome: Result<str, clanka.core.wire.RpcError>) {
     if a.importing.is_empty() || a.importing[0].machine != machine || a.importing[0].removal != .Running(id) { return }
-    let read: Result<app.wire.ExportRemoved, str> = parse(outcome)
+    let read: Result<clanka.core.wire.ExportRemoved, str> = parse(outcome)
     a.importing[0].removal = match read { .Ok(done) => .Done(done.clone()), .Err(why) => .Failed(why.clone()) }
 }

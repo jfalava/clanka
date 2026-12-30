@@ -1,4 +1,4 @@
-namespace clanka.wire
+namespace clanka.core.wire
 
 test "a chore has only the fields its kind has" {
     let c: Chore = std.json.decode("{\"chore\":\"skipped\",\"step\":\"opening\",\"error\":null}")?

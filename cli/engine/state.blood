@@ -7,19 +7,7 @@ namespace clanka.engine
 /// Longest a section may be, in characters: they go into every turn.
 const SECTION_MAX_CHARS: u64 = 2000
 
-@derive(std.Json)
-pub struct Mood {
-    /// Bad or good, −1 to 1.
-    pub valence: f64
-    /// Tired or lively, −1 to 1.
-    pub energy: f64
-    /// How it feels about the user now, −1 to 1.
-    pub warmth: f64
-    /// One line on why.
-    pub cause: str
-}
-
-pub fn Companion.set_mood(c: Companion, actor: clanka.core.words.Actor, m: Mood) needs { Now, std.sys.Fs } fails { Error } {
+pub fn Companion.set_mood(c: Companion, actor: clanka.core.words.Actor, m: clanka.core.wire.Mood) needs { Now, std.sys.Fs } fails { Error } {
     for (axis, value) in [("valence", m.valence), ("energy", m.energy), ("warmth", m.warmth)] {
         if !within(value, -1.0, 1.0) { fail invalid("$axis = ${clanka.core.text.number(value)} is outside −1–1") }
     }
@@ -34,10 +22,10 @@ pub fn Companion.set_mood(c: Companion, actor: clanka.core.words.Actor, m: Mood)
     commit(c.db)?
 }
 
-pub fn Companion.mood(c: Companion) -> Option<Mood> needs { std.sys.Fs } fails { Error } {
+pub fn Companion.mood(c: Companion) -> Option<clanka.core.wire.Mood> needs { std.sys.Fs } fails { Error } {
     match row(c.db, "SELECT valence, energy, warmth, cause FROM mood_states ORDER BY id DESC LIMIT 1", [])? {
         .None => .None
-        .Some(r) => .Some(Mood { valence: real(r, 0)?, energy: real(r, 1)?, warmth: real(r, 2)?, cause: text(r, 3)? })
+        .Some(r) => .Some(clanka.core.wire.Mood { valence: real(r, 0)?, energy: real(r, 1)?, warmth: real(r, 2)?, cause: text(r, 3)? })
     }
 }
 
@@ -103,15 +91,11 @@ pub fn Companion.write_section(c: Companion, actor: clanka.core.words.Actor, sec
     commit(c.db)?
 }
 
-/// One version of a section.
-@derive(std.Json)
-pub struct SectionVersion { pub id: i64, pub content: str, pub persona_hash: str, pub created_at: i64 }
-
 /// Every version of a section, oldest first.
-pub fn Companion.section_history(c: Companion, section: clanka.core.words.Section) -> Vec<SectionVersion> needs { std.sys.Fs } fails { Error } {
-    let out: Vec<SectionVersion> = []
+pub fn Companion.section_history(c: Companion, section: clanka.core.words.Section) -> Vec<clanka.core.wire.SectionVersion> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<clanka.core.wire.SectionVersion> = []
     for r in rows(c.db, "SELECT id, content, persona_hash, created_at FROM soul_section_versions WHERE name = ? ORDER BY id", [clanka.db.text(section.text())])? {
-        out.push(SectionVersion { id: int(r, 0)?, content: text(r, 1)?, persona_hash: text(r, 2)?, created_at: int(r, 3)? })
+        out.push(clanka.core.wire.SectionVersion { id: int(r, 0)?, content: text(r, 1)?, persona_hash: text(r, 2)?, created_at: int(r, 3)? })
     }
     out
 }

@@ -13,7 +13,7 @@ priv fn lines(n: u64) -> str { app.text.plural(n, "line", "lines") }
 priv fn nights(n: u64) -> str { app.text.plural(n, "night", "nights") }
 
 /// A chore in the app's words: what it is, what to do about it, and where.
-pub fn worded(c: app.wire.Chore, model_missing: bool) -> Worded {
+pub fn worded(c: clanka.core.wire.Chore, model_missing: bool) -> Worded {
     match c {
         .DoesNotLoad { error } => Worded { title: "Its soul.md does not load", says: error.clone() }
         .SoulLint { warning } => Worded { title: "Its soul.md's lint warns", says: warning.clone(), go: .Tab(.Soul) }
@@ -119,7 +119,7 @@ priv fn looking(a: app.App, p: app.TidyPage) -> str {
     match a.machines[i].client.progress(id) { .Some(at) => "${at.message}…", .None => "Looking…" }
 }
 
-priv fn sections(a: app.App, p: app.TidyPage, r: app.wire.TidyReport, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+priv fn sections(a: app.App, p: app.TidyPage, r: clanka.core.wire.TidyReport, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
     let i = a.at(p.machine) ?? return
     let missing = a.machines[i].model_missing()
     if r.stopped {
@@ -149,7 +149,7 @@ priv fn sections(a: app.App, p: app.TidyPage, r: app.wire.TidyReport, mut v: ui.
 }
 
 /// The button that goes where a chore is settled: a tab of its companion, or the Lore page.
-priv fn go(machine: str, head: app.wire.TidyHead, where: Go, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+priv fn go(machine: str, head: clanka.core.wire.TidyHead, where: Go, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
     let small = jfa_ui.ButtonStyle { kind: .Ghost, size: .Small }
     match head {
         .Companion { id, name, .. } => {

@@ -114,7 +114,7 @@ test "a freeze from another handle stops every write and leaves no trace" {
                 defer Companion.close(move doctor)
                 doctor.set_frozen(true)?
             }
-            let mood = Mood { valence: 0.2, energy: 0.1, warmth: 0.5, cause: "Laura called" }
+            let mood = clanka.core.wire.Mood { valence: 0.2, energy: 0.1, warmth: 0.5, cause: "Laura called" }
             let frozen = "memory writes are frozen by the doctor"
             assert (try { let _ = c.open_session()?; "" } catch { e => e.message() }) == frozen
             assert (try { let _ = c.record_turn(s, .User, "hello?")?; "" } catch { e => e.message() }) == frozen
@@ -287,7 +287,7 @@ test "names in facts count, moods pull, and nothing typed breaks the search" {
             let other = c.write(.Writer, Draft { valence: .Some(0.8), ..draft(.Episode, "Dad cooks badly") })?
             assert ids(c, "Dad?")? == [other, marta]
             assert ids(c, "Marta's dad?")? == [marta, other]
-            c.set_mood(.Writer, Mood { valence: -0.9, energy: 0.0, warmth: 0.0, cause: "test" })?
+            c.set_mood(.Writer, clanka.core.wire.Mood { valence: -0.9, energy: 0.0, warmth: 0.0, cause: "test" })?
             assert ids(c, "Dad?")? == [marta, other]
             for hostile in ["Marta\" OR -NEAR(dad*", "\"", "", "a b", "*:^-"] { let _ = c.recall(.None, hostile, Ranking {})? }
             assert (try { let _ = c.recall(.None, "x", Ranking { faint_half_life: 0.0 })?; "" } catch { e => e.message() }).ends_with("it must be above 0")
@@ -323,10 +323,10 @@ test "mood, notes and sections read back their latest" {
             let c = begun(dir)?
             defer Companion.close(move c)
             assert c.mood()? is .None && c.last_turn_note()? is .None && c.section(.AboutUser)? is .None
-            c.set_mood(.Writer, Mood { valence: -0.4, energy: -1.0, warmth: 1.0, cause: "Sam blew me off" })?
-            c.set_mood(.Writer, Mood { valence: 0.6, energy: -1.0, warmth: 1.0, cause: "Sam apologised" })?
+            c.set_mood(.Writer, clanka.core.wire.Mood { valence: -0.4, energy: -1.0, warmth: 1.0, cause: "Sam blew me off" })?
+            c.set_mood(.Writer, clanka.core.wire.Mood { valence: 0.6, energy: -1.0, warmth: 1.0, cause: "Sam apologised" })?
             assert c.mood()? is .Some(m) && m.valence == 0.6 && m.cause == "Sam apologised"
-            assert (try { c.set_mood(.Writer, Mood { valence: 1.5, energy: 0.0, warmth: 0.0, cause: "x" })?; "" } catch { e => e.message() }).contains("valence = 1.5")
+            assert (try { c.set_mood(.Writer, clanka.core.wire.Mood { valence: 1.5, energy: 0.0, warmth: 0.0, cause: "x" })?; "" } catch { e => e.message() }).contains("valence = 1.5")
             let said = c.record_turn(c.open_session()?, .User, "Work")?
             c.write_turn_note(.Writer, said, "Check on Sam")?
             assert c.last_turn_note()? is .Some((turn, note)) && turn == said && note == "Check on Sam"

@@ -22,13 +22,13 @@ pub fn App.select_lore(mut a: App, machine: str) {
 pub fn App.load_lore(mut a: App) {
     if a.lore.is_empty() { return }
     let m = a.lore[0].machine.clone()
-    let sent = a.again(m, a.lore[0].index.loading, "lore.list", app.wire.Empty {}, .LoreList)
+    let sent = a.again(m, a.lore[0].index.loading, "lore.list", clanka.core.wire.Empty {}, .LoreList)
     a.lore[0].index.asked(sent)
-    sent = a.again(m, a.lore[0].lint.loading, "lore.lint", app.wire.Empty {}, .LoreLint)
+    sent = a.again(m, a.lore[0].lint.loading, "lore.lint", clanka.core.wire.Empty {}, .LoreLint)
     a.lore[0].lint.asked(sent)
     if a.lore[0].opened is .Some(entry) {
         let e = entry.clone()
-        sent = a.again(m, a.lore[0].entry.loading, "lore.show", app.wire.OfEntry { entry: e.clone() }, .LoreEntry(e))
+        sent = a.again(m, a.lore[0].entry.loading, "lore.show", clanka.core.wire.OfEntry { entry: e.clone() }, .LoreEntry(e))
         a.lore[0].entry.asked(sent)
     }
 }
@@ -38,7 +38,7 @@ pub fn App.open_entry(mut a: App, entry: str) {
     if a.lore.is_empty() || a.lore[0].opened == .Some(entry.clone()) { return }
     a.close_entry()
     a.lore[0].opened = .Some(entry.clone())
-    let sent = a.send(a.lore[0].machine.clone(), "lore.show", app.wire.OfEntry { entry: entry.clone() }, .LoreEntry(entry.clone()))
+    let sent = a.send(a.lore[0].machine.clone(), "lore.show", clanka.core.wire.OfEntry { entry: entry.clone() }, .LoreEntry(entry.clone()))
     a.lore[0].entry.asked(sent)
 }
 
@@ -46,7 +46,7 @@ pub fn App.close_entry(mut a: App) {
     if a.lore.is_empty() { return }
     a.abandon(a.lore[0].machine.clone(), a.lore[0].entry.loading)
     a.lore[0].opened = .None
-    a.lore[0].entry = Data.empty<app.wire.LoreEntry>()
+    a.lore[0].entry = Data.empty<clanka.core.wire.LoreEntry>()
 }
 
 /// An entry on `machine` was written from the app: the page reads it again.
@@ -64,19 +64,19 @@ pub fn App.confirm_lore(mut a: App) {
     let (sent, label) = match a.lore[0].asking[0].what {
         .Strike => {
             let line = match a.lore[0].asking[0].line { .Some(l) => l.id.clone(), .None => return }
-            (a.send(m, "lore.strike", app.wire.OfLine { entry: entry.clone(), line }, .LoreChange(.Strike)), "Striking a line from $entry")
+            (a.send(m, "lore.strike", clanka.core.wire.OfLine { entry: entry.clone(), line }, .LoreChange(.Strike)), "Striking a line from $entry")
         }
-        .New => (a.send(m, "lore.new", app.wire.NewEntry { entry: entry.clone(), title: if title.is_empty() { .None } else { .Some(title) } }, .LoreChange(.New(entry.clone()))), "Creating $entry")
+        .New => (a.send(m, "lore.new", clanka.core.wire.NewEntry { entry: entry.clone(), title: if title.is_empty() { .None } else { .Some(title) } }, .LoreChange(.New(entry.clone()))), "Creating $entry")
         .Redigest => {
             let companion = match a.lore[0].asking[0].companion { .Some(c) => c.clone(), .None => return }
-            (a.send(m, "lore.redigest", app.wire.OfDigest { companion, entry: entry.clone() }, .LoreChange(.Redigest)), "Writing a new digest of $entry")
+            (a.send(m, "lore.redigest", clanka.core.wire.OfDigest { companion, entry: entry.clone() }, .LoreChange(.Redigest)), "Writing a new digest of $entry")
         }
     }
     a.lore[0].asking = []
     a.lore[0].status = Repair.sent(sent, label, false, CHANGE_FAILED)
 }
 
-pub fn App.lore_answer(mut a: App, machine: str, id: u64, purpose: Purpose, outcome: Result<str, app.wire.RpcError>) {
+pub fn App.lore_answer(mut a: App, machine: str, id: u64, purpose: Purpose, outcome: Result<str, clanka.core.wire.RpcError>) {
     if a.lore.is_empty() || a.lore[0].machine != machine { return }
     match purpose {
         .LoreList => a.lore[0].index.take(id, outcome)
@@ -98,14 +98,14 @@ pub fn App.lore_answer(mut a: App, machine: str, id: u64, purpose: Purpose, outc
 }
 
 /// How a change went, in the words its `clanka lore` command prints.
-priv fn changed(change: LoreChange, outcome: Result<str, app.wire.RpcError>) -> Repair {
+priv fn changed(change: LoreChange, outcome: Result<str, clanka.core.wire.RpcError>) -> Repair {
     match change {
         .Strike => {
-            let read: Result<app.wire.Struck, str> = parse(outcome)
+            let read: Result<clanka.core.wire.Struck, str> = parse(outcome)
             match read { .Ok(s) => Repair.done("Struck [${s.line.short}]: ${s.line.text} It stays in the ledger with your strike after it.", []), .Err(why) => .Failed { title: CHANGE_FAILED, why: why.clone() } }
         }
         .New(entry) => {
-            let read: Result<app.wire.LoreCreated, str> = parse(outcome)
+            let read: Result<clanka.core.wire.LoreCreated, str> = parse(outcome)
             match read {
                 .Ok(c) => {
                     let notes: Vec<str> = if c.git { [] } else { ["The lore is not a git repository, or git is not installed: changes to it are not kept on record."] }
@@ -115,7 +115,7 @@ priv fn changed(change: LoreChange, outcome: Result<str, app.wire.RpcError>) -> 
             }
         }
         .Redigest => {
-            let read: Result<app.wire.Redigested, str> = parse(outcome)
+            let read: Result<clanka.core.wire.Redigested, str> = parse(outcome)
             match read { .Ok(r) => Repair.done(if r.digest { "The entry has a new digest." } else { "No digest: the entry has no lines to fold, is sealed, or the digest was refused." }, []), .Err(why) => .Failed { title: CHANGE_FAILED, why: why.clone() } }
         }
     }
@@ -127,7 +127,7 @@ priv fn changed(change: LoreChange, outcome: Result<str, app.wire.RpcError>) -> 
 @derive(Copy, Eq)
 pub enum ChoreState { Left, Done, Note }
 
-pub fn chore_state(c: app.wire.Chore) -> ChoreState {
+pub fn chore_state(c: clanka.core.wire.Chore) -> ChoreState {
     match c {
         .MissingGrant { .. } | .NeverOpened | .Snapshot { .. } | .Size { .. } | .Strangers { .. } => .Note
         .Rebuilt { .. } | .Slept { .. } | .Flushed { .. } | .Compacted { .. } | .StruckRepeats { .. } => .Done
@@ -136,7 +136,7 @@ pub fn chore_state(c: app.wire.Chore) -> ChoreState {
 }
 
 /// Whose a section of the report is, as its heading says it.
-pub fn whose(head: app.wire.TidyHead) -> str {
+pub fn whose(head: clanka.core.wire.TidyHead) -> str {
     match head {
         .Companion { name, .. } => name.clone()
         .Unloaded { soul } => { let parts = soul.split("/"); parts[parts.len() - 1].clone() }
@@ -146,7 +146,7 @@ pub fn whose(head: app.wire.TidyHead) -> str {
 
 /// What a button would do about a chore, as a line of its question; none when the chore is not
 /// this button's. A chore that failed in a run is tried again.
-priv fn Chores.line(b: Chores, who: str, c: app.wire.Chore) -> Option<str> {
+priv fn Chores.line(b: Chores, who: str, c: clanka.core.wire.Chore) -> Option<str> {
     match b {
         .Apply => match c {
             .StaleVectors => .Some("Rebuild $who's vectors")
@@ -169,7 +169,7 @@ priv fn Chores.line(b: Chores, who: str, c: app.wire.Chore) -> Option<str> {
 }
 
 /// What a button would do about the chores in a report, a line each.
-pub fn Chores.in_report(b: Chores, r: app.wire.TidyReport) -> Vec<str> {
+pub fn Chores.in_report(b: Chores, r: clanka.core.wire.TidyReport) -> Vec<str> {
     let out: Vec<str> = []
     for s in r.sections { for c in s.chores { if b.line(whose(s.head), c) is .Some(l) { out.push(l) } } }
     out
@@ -200,7 +200,7 @@ pub fn App.load_tidy(mut a: App) {
     a.load_model(m)
     // A run answers with its own report: a look beside it would race it.
     if a.tidy[0].chores_run && a.tidy[0].status.busy() { return }
-    let order = app.wire.TidyOrder { companion: a.tidy[0].companion.clone(), apply: false, sleep: false, strike_repeats: false }
+    let order = clanka.core.wire.TidyOrder { companion: a.tidy[0].companion.clone(), apply: false, sleep: false, strike_repeats: false }
     let sent = a.again(m, a.tidy[0].report.loading, "tidy", order, .TidyReport)
     a.tidy[0].report.asked(sent)
 }
@@ -211,14 +211,14 @@ pub fn App.set_tidy_companion(mut a: App, companion: Option<str>) {
     if a.tidy.is_empty() || a.tidy[0].companion == companion { return }
     a.abandon(a.tidy[0].machine.clone(), a.tidy[0].report.loading)
     a.tidy[0].companion = companion.clone()
-    a.tidy[0].report = Data.empty<app.wire.TidyReport>()
+    a.tidy[0].report = Data.empty<clanka.core.wire.TidyReport>()
     a.load_tidy()
 }
 
 /// Download or Check: fetches the model's files that are missing or damaged.
 pub fn App.tidy_download(mut a: App) {
     if a.tidy.is_empty() || a.tidy[0].status.busy() { return }
-    let sent = a.send(a.tidy[0].machine.clone(), "embedding.download", app.wire.Empty {}, .Download)
+    let sent = a.send(a.tidy[0].machine.clone(), "embedding.download", clanka.core.wire.Empty {}, .Download)
     a.tidy[0].chores_run = false
     a.tidy[0].status = Repair.sent(sent, "Downloading the embedding model", true, DOWNLOAD_FAILED)
 }
@@ -230,7 +230,7 @@ pub fn App.confirm_chores(mut a: App) {
     if a.tidy.is_empty() { return }
     let c = a.tidy[0].asking ?? return
     if !a.tidy[0].offers(c) { return }
-    let order = app.wire.TidyOrder { companion: a.tidy[0].companion.clone(), apply: c is .Apply, sleep: c is .Sleep, strike_repeats: c is .Strike }
+    let order = clanka.core.wire.TidyOrder { companion: a.tidy[0].companion.clone(), apply: c is .Apply, sleep: c is .Sleep, strike_repeats: c is .Strike }
     let label = match c { .Apply => "Doing the chores", .Sleep => "Sleeping on the nights left", .Strike => "Striking the repeats" }
     let sent = a.send(a.tidy[0].machine.clone(), "tidy", order, .TidyRun(c))
     a.tidy[0].asking = .None
@@ -240,16 +240,16 @@ pub fn App.confirm_chores(mut a: App) {
 
 pub fn App.cancel_tidy(mut a: App) { if !a.tidy.is_empty() { a.cancel(a.tidy[0].machine.clone(), a.tidy[0].status.running()) } }
 
-pub fn App.tidy_answer(mut a: App, machine: str, id: u64, purpose: Purpose, outcome: Result<str, app.wire.RpcError>) {
+pub fn App.tidy_answer(mut a: App, machine: str, id: u64, purpose: Purpose, outcome: Result<str, clanka.core.wire.RpcError>) {
     if a.tidy.is_empty() || a.tidy[0].machine != machine || a.tidy[0].status.running() != .Some(id) { return }
     let i = a.at(machine) ?? return
     if purpose is .Download {
-        let read: Result<app.wire.ModelFetched, str> = parse(outcome)
+        let read: Result<clanka.core.wire.ModelFetched, str> = parse(outcome)
         a.tidy[0].status = match read { .Ok(m) => Repair.done(app.text.fetched(m), []), .Err(why) => .Failed { title: DOWNLOAD_FAILED, why: why.clone() } }
         // The model's state, and the report the missing model shaped.
         if a.selected == .Tidy(machine.clone()) { a.load_tidy() } else { a.load_model(machine) }
     } else {
-        let read: Result<app.wire.TidyReport, str> = parse(outcome)
+        let read: Result<clanka.core.wire.TidyReport, str> = parse(outcome)
         match read {
             .Ok(report) => {
                 // A rebuild always moved the vectors to another model.
@@ -266,7 +266,7 @@ pub fn App.tidy_answer(mut a: App, machine: str, id: u64, purpose: Purpose, outc
 }
 
 /// How a run went: what it did, what is left, and whether it stopped.
-pub fn ran(report: app.wire.TidyReport, hermes: bool) -> Repair {
+pub fn ran(report: clanka.core.wire.TidyReport, hermes: bool) -> Repair {
     let n: u64 = 0
     let rebuilt = false
     for s in report.sections { for c in s.chores { if chore_state(c) is .Done { n += 1 }; if c is .Rebuilt { .. } { rebuilt = true } } }
@@ -333,7 +333,7 @@ pub fn App.find_tics(mut a: App) {
     if a.toolbox.is_empty() { return }
     let reply = a.toolbox[0].reply.text().trim()
     if reply.is_empty() { return }
-    let sent = a.again(app.machines.THIS_MAC, a.toolbox[0].tics.loading, "tics", app.wire.Replies { replies: [reply] }, .Tics)
+    let sent = a.again(app.machines.THIS_MAC, a.toolbox[0].tics.loading, "tics", clanka.core.wire.Replies { replies: [reply] }, .Tics)
     a.toolbox[0].tics.asked(sent)
 }
 
@@ -344,14 +344,14 @@ pub fn App.check_on(mut a: App, machine: str) {
     let first = a.first_recallable(machine)
     a.toolbox[0].machine = machine.clone()
     a.toolbox[0].companion = first
-    a.toolbox[0].report = Data.empty<app.wire.EvalReport>()
+    a.toolbox[0].report = Data.empty<clanka.core.wire.EvalReport>()
 }
 
 pub fn App.check_companion(mut a: App, companion: str) {
     a.close_menu()
     a.stop_check()
     a.toolbox[0].companion = .Some(companion.clone())
-    a.toolbox[0].report = Data.empty<app.wire.EvalReport>()
+    a.toolbox[0].report = Data.empty<clanka.core.wire.EvalReport>()
 }
 
 /// Check recall: the cases in the field, against the companion picked.
@@ -360,7 +360,7 @@ pub fn App.check_recall(mut a: App) {
     let cases = a.toolbox[0].cases.text().trim()
     let companion = match a.toolbox[0].companion { .Some(c) => c.clone(), .None => return }
     if cases.is_empty() { return }
-    let sent = a.again(a.toolbox[0].machine.clone(), a.toolbox[0].report.loading, "eval", app.wire.EvalOrder { companion, cases }, .Eval)
+    let sent = a.again(a.toolbox[0].machine.clone(), a.toolbox[0].report.loading, "eval", clanka.core.wire.EvalOrder { companion, cases }, .Eval)
     a.toolbox[0].report.asked(sent)
 }
 

@@ -25,7 +25,7 @@ const DAY: i64 = 86_400_000
 priv fn furnish(c: Companion) -> i64 needs { Embedder, Now, std.sys.Fs } fails { Error } {
     c.write_section(.Writer, .AboutUser, "Has a sister Sam adores")?
     c.write_section(.Writer, .Relationship, "Close, a little guarded")?
-    c.set_mood(.Writer, Mood { valence: 0.3, energy: 0.1, warmth: 0.6, cause: "Sam came back early" })?
+    c.set_mood(.Writer, clanka.core.wire.Mood { valence: 0.3, energy: 0.1, warmth: 0.6, cause: "Sam came back early" })?
     let hot = c.write(.Writer, Draft { urgency: .Some(.Hot), ..draft(.OpenThread, "Sam never said why Laura left") })?
     let _ = c.write(.Writer, Draft { urgency: .Some(.Simmering), ..draft(.OpenThread, "Who took the concert tickets?") })?
     let _ = c.write(.Writer, draft(.UserFact, "Laura is Sam's older sister"))?
@@ -122,7 +122,7 @@ test "a host that replays hears each thing once" {
             let c = begun(dir)?
             defer Companion.close(move c)
             c.write_section(.Writer, .AboutUser, "Has a sister")?
-            c.set_mood(.Writer, Mood { valence: 0.3, energy: 0.1, warmth: 0.6, cause: "Sam came back" })?
+            c.set_mood(.Writer, clanka.core.wire.Mood { valence: 0.3, energy: 0.1, warmth: 0.6, cause: "Sam came back" })?
             for words in ["Laura moved away", "Laura went to the concert", "Laura, dad and the concert ticket"] { let _ = c.write(.Writer, draft(.Episode, words))? }
             let two = Ranking { limit: 2 }
             // Before the user's first message it has seen nothing.
@@ -270,7 +270,7 @@ test "time away warms or cools it by how they parted, and fades" {
             std.test.with_temp_dir("clanka") { dir =>
                 let c = begun(dir)?
                 defer Companion.close(move c)
-                c.set_mood(.Writer, Mood { valence: parted, energy: 0.0, warmth: 0.2, cause: "Goodnight." })?
+                c.set_mood(.Writer, clanka.core.wire.Mood { valence: parted, energy: 0.0, warmth: 0.2, cause: "Goodnight." })?
                 let _ = exchange(c, "night", "Night.")?
                 c.end_session(c.open_session()?, "sleep")?
                 Hands.pass(HOUR - 1)

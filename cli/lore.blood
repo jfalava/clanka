@@ -95,7 +95,7 @@ pub fn show(mut t: jfa_cli.Term, id: str) needs { clanka.term.Machine } fails { 
 }
 
 /// Every problem in the lore, and in what the souls here grant of it.
-pub fn checked(lore: clanka.engine.lore.Lore) -> clanka.wire.LoreLint needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { clanka.engine.Error, clanka.Failed } {
+pub fn checked(lore: clanka.engine.lore.Lore) -> clanka.core.wire.LoreLint needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { clanka.engine.Error, clanka.Failed } {
     let errors = [p.text.clone() for p in lore.problems()?]
     let warnings: Vec<str> = []
     let ids = lore.ids()?
@@ -116,7 +116,7 @@ pub fn checked(lore: clanka.engine.lore.Lore) -> clanka.wire.LoreLint needs { st
     } else if !lore.has_git() {
         warnings.push("${lore.dir} is not a git repository, or git is not installed: changes to the lore are not kept on record")
     }
-    clanka.wire.LoreLint { errors, warnings, entries: ids.len() }
+    clanka.core.wire.LoreLint { errors, warnings, entries: ids.len() }
 }
 
 /// False when it found an error.

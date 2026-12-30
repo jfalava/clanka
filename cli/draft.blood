@@ -44,10 +44,10 @@ pub fn write(name: str, brief: str, rounds: u64, told: Round -> ()) -> str needs
 
 /// The lint of the soul a body would make. The placeholders pass the same
 /// checks as real ones, or every round would hear of something it can't mend.
-pub fn lint(name: str, body: str) -> clanka.wire.Lint {
+pub fn lint(name: str, body: str) -> clanka.core.wire.Lint {
     let text = clanka.soul.file_text("01a2a373-c7cc-777e-9839-af5727d68623", name, "0".repeat(32), body)
     try { clanka.lint.lint(clanka.engine.soul.parse(text)?) } catch {
-        e => clanka.wire.Lint { valid: false, core_values: 0, chat_tokens: 0, memory_tokens: 0, warnings: ["not a valid soul.md: ${e.message()}"], notes: [] }
+        e => clanka.core.wire.Lint { valid: false, core_values: 0, chat_tokens: 0, memory_tokens: 0, warnings: ["not a valid soul.md: ${e.message()}"], notes: [] }
     }
 }
 

@@ -50,7 +50,7 @@ test "each line is answered once, by the ID it had, and stdout holds nothing els
             // The last has no newline: the app went away right after it.
             let said = served(dir, "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"hello\",\"params\":{}}\nnot json\n\n{\"id\":\"a\\\"b\",\"method\":\"list\"}\n{\"jsonrpc\":\"2.0\",\"method\":\"$$/cancelRequest\",\"params\":{\"id\":99}}\n[]\n{\"jsonrpc\":\"2.0\",\"id\":\"s\",\"method\":\"list\"}")?
             assert said.len() == 5
-            assert said.any({ l => l.starts_with("{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"protocol\":${clanka.wire.PROTOCOL},\"clanka\":\"${clanka.VERSION}\"") && l.contains("\"hermes\":false") })
+            assert said.any({ l => l.starts_with("{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"protocol\":${clanka.core.wire.PROTOCOL},\"clanka\":\"${clanka.VERSION}\"") && l.contains("\"hermes\":false") })
             assert said.any({ l => l.starts_with("{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,") })
             assert said.any({ l => l.starts_with("{\"jsonrpc\":\"2.0\",\"id\":\"a\\\"b\",\"error\":{\"code\":-32600,") })
             // Listed, and not opened by looking.
@@ -77,7 +77,7 @@ test "what /ooc keeps next to a soul.md is no companion" {
             for name in ["nova.2026-12-25T03-39-25", "nova.proposed"] { std.sys.Fs.write("$dir/config/souls/$name.md", std.bytes.of_str(soul.replace("Nova", "Old")))? }
             // A name of the user's own stays a companion's.
             for name in ["wren.v2", "wren.2026-12-25", "wren.2026-02-31T03-39-25"] { std.sys.Fs.write("$dir/config/souls/$name.md", std.bytes.of_str(soul.replace("Nova", "Wren").replace("8623", "8624")))? }
-            let listed = std.json.decode<Vec<clanka.wire.Listed>>(ask(dir, "list", "")?)?
+            let listed = std.json.decode<Vec<clanka.core.wire.Listed>>(ask(dir, "list", "")?)?
             assert [std.path.file_name(one.soul) ?? "" for one in listed] == ["nova.md", "wren.2026-02-31T03-39-25.md", "wren.2026-12-25.md", "wren.v2.md"]
             assert ask(dir, "overview", "")?.contains("Nova")
         }?
@@ -342,19 +342,19 @@ test "a companion is made from a body or the template, and nothing from a bad on
             std.sys.Fs.write("$dir/data/models", std.bytes.of_str("in the way"))?
             assert order(dir, "init", "{\"name\":\"Wren\"}")?.contains("embedder: making $dir/data/models/") && !(std.sys.Fs.exists("$dir/config/souls")?)
             std.sys.Fs.remove("$dir/data/models")?
-            assert std.json.decode<clanka.wire.ModelState>(order(dir, "embedding.state", "{}")?)?.missing.len() == 5
+            assert std.json.decode<clanka.core.wire.ModelState>(order(dir, "embedding.state", "{}")?)?.missing.len() == 5
             std.sys.Fs.make_dir_all("$dir/config")?
             std.sys.Fs.make_dir_all("$dir/data/models/${clanka.engine.embed.Choice.English.id()}")?
             for name in ["model.onnx", "tokenizer.json"] { std.sys.Fs.write("$dir/data/models/${clanka.engine.embed.Choice.English.id()}/$name", std.bytes.of_str("x"))? }
-            let state = std.json.decode<clanka.wire.ModelState>(order(dir, "embedding.state", "{}")?)?
+            let state = std.json.decode<clanka.core.wire.ModelState>(order(dir, "embedding.state", "{}")?)?
             assert state.setting == "english" && state.model == "all-MiniLM-L6-v2-q" && state.missing == ["config.json", "special_tokens_map.json", "tokenizer_config.json"]
             std.sys.Fs.write("$dir/config/config.toml", std.bytes.of_str("nope"))?
             assert order(dir, "embedding.download", "{}")?.contains("\"code\":-32603,")
             assert order(dir, "init", "{\"name\":\"Wren\"}")?.contains("\"code\":-32603,") && !(std.sys.Fs.exists("$dir/config/souls")?)
             std.sys.Fs.write("$dir/config/config.toml", std.bytes.of_str(""))?
-            let made = std.json.decode<clanka.wire.Created>(order(dir, "init", "{\"name\":\"Wren\",\"body\":\"# Wren\\n\\nA pilot.\"}")?)?
+            let made = std.json.decode<clanka.core.wire.Created>(order(dir, "init", "{\"name\":\"Wren\",\"body\":\"# Wren\\n\\nA pilot.\"}")?)?
             assert made.soul == "$dir/config/souls/${made.id}.md" && std.sys.Fs.read_text(made.soul)?.ends_with("# Wren\n\nA pilot.\n")
-            let blank = std.json.decode<clanka.wire.Created>(order(dir, "init", "{\"name\":\"Finch\",\"body\":null}")?)?
+            let blank = std.json.decode<clanka.core.wire.Created>(order(dir, "init", "{\"name\":\"Finch\",\"body\":null}")?)?
             assert std.sys.Fs.read_text(blank.soul)?.contains("# Finch\n") && std.sys.Fs.read_text(blank.soul)?.contains("TODO")
         }?
     }
@@ -381,7 +381,7 @@ test "an export goes home again, and is deleted with its database kept" {
             std.sys.Fs.write("$dir/data/snapshots/$NOVA/9000000000000-tidy.db", std.bytes.of_str("newer"))?
             for mine in ["notes.txt", "a.txt"] { std.sys.Fs.write("$dir/out/$mine", std.bytes.of_str("mine"))? }
             let got = order(dir, "export.remove", "{\"dir\":\"~/out\"}")?
-            let done = std.json.decode<clanka.wire.ExportRemoved>(got)?
+            let done = std.json.decode<clanka.core.wire.ExportRemoved>(got)?
             assert done.left == ["a.txt", "notes.txt"] && std.sys.Fs.list("$dir/out")?.len() == 2
             let .Some(kept) = done.kept else { fail std.sys.IoError { kind: .NotFound, path: dir.clone() } }
             assert kept.reason == "export" && [f.name.clone() for f in std.sys.Fs.list("$dir/data/snapshots/$NOVA")?] == [kept.name.clone(), "9000000000000-tidy.db"]
@@ -427,7 +427,7 @@ test "tics are named, and cases scored over what they recall" {
             let _ = remember(c, "They moved", [])?
             assert ask(dir, "eval", ",\"cases\":$cases")? == "{\"cases\":[{\"query\":\"They moved\",\"recalled\":1,\"expected\":[{\"text\":\"MOVED\",\"rank\":1},{\"text\":\"rain\",\"rank\":null}],\"unwanted\":[{\"text\":\"they\",\"rank\":1}]}],\"found\":1,\"expected\":2,\"mean_rank\":0.5,\"unwanted\":1}"
             let two = std.json.encode("[[case]]\nquery = \"a\"\nreject = [\"b\"]\n[[case]]\nquery = \"c\"\nreject = [\"d\"]\n")
-            provide { App.Hasty } { assert code_of(dir, "eval", ",\"cases\":$two") == CANCELLED }
+            provide { App.Hasty } { assert code_of(dir, "eval", ",\"cases\":$two") == clanka.core.wire.CANCELLED }
         }?
     }
 }
@@ -475,7 +475,7 @@ test "a draft cancelled before its first round asks no model, and after its last
             for name in ["model.onnx", "tokenizer.json"] { std.sys.Fs.write("$dir/data/models/${clanka.engine.embed.Choice.English.id()}/$name", std.bytes.of_str("x"))? }
             for after in [0u64, 1] {
                 let (code, asked) = provide { App.Late(after) } { with_model(dir, [DONE], { => code_of(dir, "soul.draft", ",\"name\":\"Wren\",\"brief\":\"a pilot\",\"rounds\":0") })? }
-                assert code == CANCELLED && asked.len() == after && std.sys.Fs.list("$dir/config/souls")?.len() == 1
+                assert code == clanka.core.wire.CANCELLED && asked.len() == after && std.sys.Fs.list("$dir/config/souls")?.len() == 1
             }
         }?
     }
@@ -513,12 +513,12 @@ test "a cancelled request changes nothing, and a rebuild stops partway with the 
             defer clanka.engine.Companion.close(move c)
             for words in ["They moved", "They came back"] { let _ = remember(c, words, [])? }
             std.sys.Fs.write("$dir/config/config.toml", std.bytes.of_str("[embedding]\nmodel = \"nomic\"\n"))?
-            provide { App.Hasty } { assert code_of(dir, "doctor.reembed", "") == CANCELLED }
+            provide { App.Hasty } { assert code_of(dir, "doctor.reembed", "") == clanka.core.wire.CANCELLED }
             assert clanka.engine.meta(c.db, "embedder_model")? == .Some(clanka.engine.embed.Choice.English.id())
             std.sys.Fs.write("$dir/config/config.toml", std.bytes.of_str(""))?
             provide { App.Hasty } {
                 App.cancel("5")
-                for method in ["doctor.freeze", "doctor.snapshot", "doctor.reembed"] { assert code_of(dir, method, "") == CANCELLED }
+                for method in ["doctor.freeze", "doctor.snapshot", "doctor.reembed"] { assert code_of(dir, method, "") == clanka.core.wire.CANCELLED }
             }
             // Stopped on purpose, which is no failure to log.
             let _ = provide { App.Late(0) } { served(dir, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"doctor.freeze\",\"params\":{\"companion\":\"$NOVA\"}}\n")? }

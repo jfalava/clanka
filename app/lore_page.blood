@@ -53,7 +53,7 @@ priv fn lint(p: app.LorePage, wide: f32, mut v: ui.View<app.view.Msg>, t: jfa_ui
     }
 }
 
-priv fn table(p: app.LorePage, index: app.wire.LoreIndex, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+priv fn table(p: app.LorePage, index: clanka.core.wire.LoreIndex, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
     // With an entry open beside it the table is narrow: the title is in the pane.
     let narrow = p.opened is .Some(_)
     let columns: Vec<jfa_ui.Column> = [jfa_ui.Column { title: "Entry", width: if narrow { .Flex { min: 140.0 } } else { .Fixed { pt: 170.0 } } }]
@@ -92,7 +92,7 @@ priv fn opened(a: app.App, p: app.LorePage, id: str, wide: bool, mut v: ui.View<
     }
 }
 
-priv fn entry(a: app.App, p: app.LorePage, e: app.wire.LoreEntry, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+priv fn entry(a: app.App, p: app.LorePage, e: clanka.core.wire.LoreEntry, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
     let busy = p.status.busy()
     jfa_ui.text(mut v, "title", e.title, .Strong, t)
     let editing = !a.editing.is_empty()
@@ -133,13 +133,13 @@ priv fn entry(a: app.App, p: app.LorePage, e: app.wire.LoreEntry, mut v: ui.View
 }
 
 /// Who wrote a line, how they know it and when, in one line.
-pub fn byline(l: app.wire.LoreLine, now: i64) -> str {
+pub fn byline(l: clanka.core.wire.LoreLine, now: i64) -> str {
     let how = match l.provenance { .Some(p) => ", ${app.text.words(p)}", .None => "" }
     "[${l.short}] ${l.kind} by ${if l.by == "user" { "you" } else { l.name }}$how · ${app.text.short(l.at, now)}"
 }
 
 /// A ledger line with its Strike….
-priv fn line(entry: str, l: app.wire.LoreLine, now: i64, busy: bool, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+priv fn line(entry: str, l: clanka.core.wire.LoreLine, now: i64, busy: bool, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
     let st = v.style(ui.Style { border_w: 1.0, border: .Some(t.border), radius: t.radius, pad: ui.Insets.all(8.0) })
     v.col("l-${l.short}", ui.Box { gap: 4.0, style: st }) { mut v =>
         v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>

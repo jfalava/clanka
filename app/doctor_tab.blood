@@ -24,7 +24,7 @@ pub fn tab(a: app.App, o: app.Open, mut v: ui.View<app.view.Msg>, t: jfa_ui.Them
     }
 }
 
-priv fn repairs(a: app.App, o: app.Open, w: app.wire.Overview, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+priv fn repairs(a: app.App, o: app.Open, w: clanka.core.wire.Overview, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
     let busy = o.repair.busy()
     let ghost = jfa_ui.ButtonStyle { kind: .Ghost }
     jfa_ui.settings_group(mut v, "repairs", "Repairs", t) { mut v =>

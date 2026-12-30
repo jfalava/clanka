@@ -885,7 +885,7 @@ priv fn Companion.run_tool(c: Companion, call: Call, spoken: Spoken, rumours: Ru
             // What a mood is put down to is read back the next night as so.
             spoken.check_named(a.text("cause", .None)?, std.text.join(c.names_here(spoken)?, " "))?
             rumours.check(a.text("cause", .None)?, false)?
-            c.set_mood(.Writer, Mood { valence: a.needed("valence")?, energy: a.needed("energy")?, warmth: a.needed("warmth")?, cause: a.text("cause", .None)? })?
+            c.set_mood(.Writer, clanka.core.wire.Mood { valence: a.needed("valence")?, energy: a.needed("energy")?, warmth: a.needed("warmth")?, cause: a.text("cause", .None)? })?
             "mood set"
         }
         "pushed_back" => {

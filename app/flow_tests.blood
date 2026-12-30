@@ -51,11 +51,11 @@ priv fn kestrel(frozen: bool) -> app.App {
     let a = app.App {}
     a.machines.push(app.Machine { name: BOX, remote: true })
     for i in 0..2u64 {
-        a.machines[i].link = .Connected(app.wire.Greeting { protocol: app.wire.PROTOCOL, clanka: "0.19.4", os: "macos", arch: "aarch64" })
-        a.machines[i].model = app.Data.ready(app.wire.ModelState { setting: "m", model: "m", dir: "/m", missing: [] })
+        a.machines[i].link = .Connected(clanka.core.wire.Hello { protocol: clanka.core.wire.PROTOCOL, clanka: "0.19.4", os: "macos", arch: "aarch64" })
+        a.machines[i].model = app.Data.ready(clanka.core.wire.ModelState { setting: "m", model: "m", dir: "/m", missing: [] })
     }
-    a.machines[0].companions = app.Data.ready([app.wire.Listed { soul: "/k.md", id: .Some(KESTREL), name: .Some("Kestrel"), db_bytes: .Some(4096) }])
-    a.machines[1].companions = app.Data.ready<Vec<app.wire.Listed>>([])
+    a.machines[0].companions = app.Data.ready([clanka.core.wire.Listed { soul: "/k.md", id: .Some(KESTREL), name: .Some("Kestrel"), db_bytes: .Some(4096) }])
+    a.machines[1].companions = app.Data.ready<Vec<clanka.core.wire.Listed>>([])
     a.selected = .Companion(key())
     a.open = [app.Open { key: key(), name: "Kestrel" }]
     a.open[0].overview.loading = .Some(1)
@@ -89,7 +89,7 @@ priv fn play(mut a: app.App, there: There) -> Vec<str> fails { std.json.Bad } {
             }
         }
         for ask in asks {
-            let dir = (std.json.decode<app.wire.Directory>(ask.params) ?? app.wire.Directory { dir: "" }).dir
+            let dir = (std.json.decode<clanka.core.wire.Directory>(ask.params) ?? clanka.core.wire.Directory { dir: "" }).dir
             let step = ask.method is "doctor.freeze" | "doctor.unfreeze" | "export" | "import" | "export.remove" | "embedding.download"
             if step { log.push("${ask.machine} ${ask.method} $dir".trim()) }
             let body = match ask.method {
@@ -233,7 +233,7 @@ test "a move to a machine that has the companion sends nothing" {
     a.begin_export()
     a.export_to(.Some(BOX))
     let _ = asked(mut a)?
-    a.machines[1].companions = app.Data.ready([app.wire.Listed { soul: "/k.md", id: .Some(KESTREL) }])
+    a.machines[1].companions = app.Data.ready([clanka.core.wire.Listed { soul: "/k.md", id: .Some(KESTREL) }])
     match a.move_plan() { .Some(.Refused(why)) => assert why.starts_with("oci-box already has Kestrel"), _ => assert false }
     a.start_move()
     assert a.moving.is_empty() && asked(mut a)?.is_empty()
@@ -297,7 +297,7 @@ test "a refused edit is kept when the session ends, and a stale one ends it" {
     assert a.editing[0].state == .Kept { stale: false } && a.todo == [app.Todo.EditLeave("/copy.md")]
     let s = editing("a")?
     s.edit_seen("b")
-    say(mut s, asked(mut s)?[0], no(app.wire.STALE, "changed since"))
+    say(mut s, asked(mut s)?[0], no(clanka.core.wire.STALE, "changed since"))
     assert s.editing[0].state == .Kept { stale: true } && s.todo == [app.Todo.EditLeave("/copy.md")]
     s.edit_seen("c")
     assert asked(mut s)?.is_empty()
@@ -322,7 +322,7 @@ test "a fork opens the new ID and ends an edit of the old one" {
 
 test "a rollback asks for its plan, and runs only with the name typed exactly" {
     let a = kestrel(false)
-    let entry = app.wire.WriteEntry { id: 9, actor: "chat", action: "add", target: "memory", payload: "{}", created_at: 1000 }
+    let entry = clanka.core.wire.WriteEntry { id: 9, actor: "chat", action: "add", target: "memory", payload: "{}", created_at: 1000 }
     a.ask(app.Asking { what: .Rollback, entry: .Some(entry.clone()) })
     assert a.open[0].asking.is_empty() && asked(mut a)?.is_empty()
     a.toggle_doctor()
@@ -345,7 +345,7 @@ test "a rollback asks for its plan, and runs only with the name typed exactly" {
 test "a rebuild waiting on the model does not start once the doctor is off" {
     for stays in [true, false] {
         let a = kestrel(false)
-        a.machines[0].model = app.Data.ready(app.wire.ModelState { setting: "m", model: "m", dir: "/m", missing: ["x"] })
+        a.machines[0].model = app.Data.ready(clanka.core.wire.ModelState { setting: "m", model: "m", dir: "/m", missing: ["x"] })
         a.toggle_doctor()
         a.ask(app.Asking { what: .Reembed })
         // Whether the model is there is read again for the question, and waited for.
@@ -385,7 +385,7 @@ test "a recall replaced by a newer one is cancelled, and its answer dropped" {
     say(mut a, out[0], ok("{\"found\":[],\"limit\":1,\"min_relevance\":0.1,\"min_score\":0.1}"))
     assert a.open[0].found.value is .None && a.open[0].found.loading is .Some(_)
     say(mut a, out[2], ok("{\"found\":[],\"limit\":2,\"min_relevance\":0.1,\"min_score\":0.1}"))
-    assert (a.open[0].found.value ?? app.wire.Found { found: [], limit: 0, min_relevance: 0.0, min_score: 0.0 }).limit == 2
+    assert (a.open[0].found.value ?? clanka.core.wire.Found { found: [], limit: 0, min_relevance: 0.0, min_score: 0.0 }).limit == 2
 }
 
 test "a draft keeps its brief when it fails, and opens the companion when done" {
@@ -469,7 +469,7 @@ test "signing in opens the page once with its code, then reads the assistants" {
 
 test "a sign-in cancelled says nothing, and one refused says why" {
     let a = kestrel(false)
-    for (code, why) in [(app.wire.CANCELLED, ""), (-32001i64, "Nobody approved the code in time.")] {
+    for (code, why) in [(clanka.core.wire.CANCELLED, ""), (-32001i64, "Nobody approved the code in time.")] {
         a.sign_in()
         let out = asked(mut a)?
         say(mut a, out[0], no(code, "Nobody approved the code in time."))
@@ -559,10 +559,9 @@ test "a new assistant opens where apps are let in, and a name refused stays to b
 
 // UPDATE
 
-test "the app has the version of `clanka` and speaks its protocol" {
+test "the app has the version of `clanka`" {
     provide { std.sys.Host } {
         assert std.sys.Fs.read_text("../cli/main.blood")?.contains("\npub const VERSION: str = \"${app.VERSION}\"\n")
-        assert std.sys.Fs.read_text("../cli/wire.blood")?.contains("\npub const PROTOCOL: u32 = ${app.wire.PROTOCOL}\n")
     }
 }
 

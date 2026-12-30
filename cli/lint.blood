@@ -136,7 +136,7 @@ const LONG_PERSONA_TOKENS: u64 = 1000
 
 /// `lint`, and a warning for each lore grant that names no entry here, which may
 /// be on another machine. Lore that can't be read adds none.
-pub fn on_this_machine(soul: clanka.engine.soul.Soul) -> clanka.wire.Lint needs { std.sys.Env, std.sys.Fs } {
+pub fn on_this_machine(soul: clanka.engine.soul.Soul) -> clanka.core.wire.Lint needs { std.sys.Env, std.sys.Fs } {
     let report = lint(soul)
     let config = try clanka.config.load()
     if config is .Ok(c) {
@@ -152,10 +152,10 @@ pub fn on_this_machine(soul: clanka.engine.soul.Soul) -> clanka.wire.Lint needs 
 
 /// What `clanka soul lint` has to say about a soul: the report as text for a
 /// person, and as JSON for a script or a model rewriting the persona.
-pub fn lint(soul: clanka.engine.soul.Soul) -> clanka.wire.Lint {
+pub fn lint(soul: clanka.engine.soul.Soul) -> clanka.core.wire.Lint {
     let warnings = ["still to fill in: \"$line\"" for line in todos(soul.body)]
     // The rest is about a voice, and an assistant's notes have none.
-    if soul.traits.assistant { return clanka.wire.Lint { valid: true, core_values: 0, chat_tokens: clanka.engine.tokens(soul.body), memory_tokens: 0, warnings, notes: [] } }
+    if soul.traits.assistant { return clanka.core.wire.Lint { valid: true, core_values: 0, chat_tokens: clanka.engine.tokens(soul.body), memory_tokens: 0, warnings, notes: [] } }
     if soul.core_values.is_empty() { warnings.push("no core values: nothing is defended against the user") }
     for value in soul.core_values {
         if clanka.core.text.words(value).len() < 3 { warnings.push("core value \"$value\" may be too vague to defend") }
@@ -172,5 +172,5 @@ pub fn lint(soul: clanka.engine.soul.Soul) -> clanka.wire.Lint {
     if chat_tokens > LONG_PERSONA_TOKENS {
         warnings.push("the persona is about $chat_tokens tokens; it is sent every turn and again for every memory write, so keep it short")
     }
-    clanka.wire.Lint { valid: true, core_values: soul.core_values.len(), chat_tokens, memory_tokens: clanka.engine.tokens(clanka.engine.reflecting(soul)), warnings, notes }
+    clanka.core.wire.Lint { valid: true, core_values: soul.core_values.len(), chat_tokens, memory_tokens: clanka.engine.tokens(clanka.engine.reflecting(soul)), warnings, notes }
 }

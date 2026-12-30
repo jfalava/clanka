@@ -36,12 +36,12 @@ pub fn scene(name: str) -> Option<app.App> {
             a.selected = .Home
             a.open = []
             a.machines.truncate(1)
-            a.machines[0].companions = app.Data.ready<Vec<app.wire.Listed>>([])
+            a.machines[0].companions = app.Data.ready<Vec<clanka.core.wire.Listed>>([])
         }
         "home-model" => {
             a.selected = .Home
             a.open = []
-            a.machines[0].model = app.Data.ready(app.wire.ModelState { setting: "english", model: "all-MiniLM-L6-v2-q", dir: "$SOULS/models/all-MiniLM-L6-v2-q", missing: ["model.onnx", "tokenizer.json"] })
+            a.machines[0].model = app.Data.ready(clanka.core.wire.ModelState { setting: "english", model: "all-MiniLM-L6-v2-q", dir: "$SOULS/models/all-MiniLM-L6-v2-q", missing: ["model.onnx", "tokenizer.json"] })
         }
         "overview" => {}
         "memories" => remember(mut a, false)
@@ -127,7 +127,7 @@ pub fn scene(name: str) -> Option<app.App> {
         "tidy" => tidy(mut a, tidy_report())
         "tidy-clean" => tidy(mut a, report([
             section(KESTREL, "Kestrel", [.Size { bytes: 4_718_592 }]), section("wren", "Wren", [.Size { bytes: 1_258_291 }]), section("mira", "Mira", [.Size { bytes: 802_816 }])
-            section("lisette", "Lisette", [.NeverOpened]), app.wire.TidySection { head: .Lore { dir: LORE }, chores: [] }
+            section("lisette", "Lisette", [.NeverOpened]), clanka.core.wire.TidySection { head: .Lore { dir: LORE }, chores: [] }
         ]))
         "model-missing" => unmodelled(mut a)
         "downloading" => { unmodelled(mut a); a.tidy[0].status = running("Downloading the embedding model", "Downloading model.onnx", 14_680_064, 23_068_672) }
@@ -158,7 +158,7 @@ pub fn scene(name: str) -> Option<app.App> {
             a.tab = .Doctor
             let all = snapshots()
             a.open[0].snapshots = app.Data.ready(all.clone())
-            ask(mut a, app.Asking { what: .Restore, snapshot: .Some(all[2].clone()), typed: "Kes", restore: app.Data.ready(app.wire.RestorePlan { snapshot: all[2].clone(), memories: 6, turns: 41, writes: 19 }) })
+            ask(mut a, app.Asking { what: .Restore, snapshot: .Some(all[2].clone()), typed: "Kes", restore: app.Data.ready(clanka.core.wire.RestorePlan { snapshot: all[2].clone(), memories: 6, turns: 41, writes: 19 }) })
         }
         "gateway-ask" => {
             doctor(mut a, true)
@@ -170,7 +170,7 @@ pub fn scene(name: str) -> Option<app.App> {
             doctor(mut a, false)
             a.tab = .Memories
             a.open[0].ticked = [3, 7]
-            ask(mut a, app.Asking { what: .Delete, ids: [3, 7], deletion: app.Data.ready(app.wire.Deletion { turns: [30, 31] }) })
+            ask(mut a, app.Asking { what: .Delete, ids: [3, 7], deletion: app.Data.ready(clanka.core.wire.Deletion { turns: [30, 31] }) })
         }
         "reread" => {
             doctor(mut a, true)
@@ -187,7 +187,7 @@ pub fn scene(name: str) -> Option<app.App> {
         "menu-kind" => { a.tab = .Memories; open_menu(mut a, .Kind, under(["split", "frame", "main", "page", "body", "companion", "memories", "filters"]).index(0).child("kind").child("select"), [jfa_ui.MenuItem { label: if k == "" { "Every type" } else { app.text.words(k) } } for k in app.view.KINDS], 0.0) }
         "new-companion" => a.creating = [app.Creating { machine: app.machines.THIS_MAC, name: "Mara", own: true, body: jfa_ui.TextArea.new("# Mara\n\nA night-shift radiographer in a coastal town, forty, dry and kind. She keeps bees on the hospital roof and talks about them more than about herself.") }]
         "export" => a.exporting = [app.Exporting { key: kestrel(), name: "Kestrel", dir: "~/kestrel-export" }]
-        "exported" => a.open[0].repair = a.exported(app.machines.THIS_MAC, app.wire.Exported { dir: "/Users/jfa/kestrel-export", name: "Kestrel", id: KESTREL, lore: ["ashford/manor"], lore_dir: LORE })
+        "exported" => a.open[0].repair = a.exported(app.machines.THIS_MAC, clanka.core.wire.Exported { dir: "/Users/jfa/kestrel-export", name: "Kestrel", id: KESTREL, lore: ["ashford/manor"], lore_dir: LORE })
         "move-ask" => { oci_box(mut a); a.exporting = [app.Exporting { key: kestrel(), name: "Kestrel", dir: "~/kestrel-export", to: .Some("oci-box") }] }
         "moving" => { oci_box(mut a); let m = moving(); m.at = 3; a.moving = [move m] }
         "moved" => {
@@ -212,18 +212,18 @@ pub fn scene(name: str) -> Option<app.App> {
         "import-remove" => a.importing = [app.Importing { machine: "oci-box", dir: "~/kestrel-export", from: "/home/jfa/kestrel-export", imported: .Some(imported(.Opened)), removal: .Asking }]
         "toolbox" => {
             a.selected = .Toolbox
-            a.toolbox = [app.Toolbox { companion: .Some(KESTREL), reply: jfa_ui.TextArea.new("That isn't fear. That's the tide coming in. Few words. Hard ones. No speeches. The sea keeps what it takes."), tics: app.Data.ready([app.wire.ReplyTics { tics: [
-                app.wire.Tic { kind: "negation", quote: "That isn't fear. That's the tide coming in." }
-                app.wire.Tic { kind: "fragments", quote: "Few words. Hard ones. No speeches." }
-                app.wire.Tic { kind: "maxim", quote: "The sea keeps what it takes." }
+            a.toolbox = [app.Toolbox { companion: .Some(KESTREL), reply: jfa_ui.TextArea.new("That isn't fear. That's the tide coming in. Few words. Hard ones. No speeches. The sea keeps what it takes."), tics: app.Data.ready([clanka.core.wire.ReplyTics { tics: [
+                clanka.core.wire.Tic { kind: "negation", quote: "That isn't fear. That's the tide coming in." }
+                clanka.core.wire.Tic { kind: "fragments", quote: "Few words. Hard ones. No speeches." }
+                clanka.core.wire.Tic { kind: "maxim", quote: "The sea keeps what it takes." }
             ] }]) }]
         }
         "toolbox-eval" => {
             a.selected = .Toolbox
-            a.toolbox = [app.Toolbox { tab: .Recall, companion: .Some(KESTREL), cases: jfa_ui.TextArea.new("[[case]]\nquery = \"how was the concert\"\nexpect = [\"Laura\", \"concert\"]\nreject = [\"dentist\"]\n\n[[case]]\nquery = \"when is the move\"\nexpect = [\"Lisbon\", \"January\"]\n"), report: app.Data.ready(app.wire.EvalReport {
+            a.toolbox = [app.Toolbox { tab: .Recall, companion: .Some(KESTREL), cases: jfa_ui.TextArea.new("[[case]]\nquery = \"how was the concert\"\nexpect = [\"Laura\", \"concert\"]\nreject = [\"dentist\"]\n\n[[case]]\nquery = \"when is the move\"\nexpect = [\"Lisbon\", \"January\"]\n"), report: app.Data.ready(clanka.core.wire.EvalReport {
                 cases: [
-                    app.wire.EvalCase { query: "how was the concert", recalled: 6, expected: [came("Laura", .Some(1)), came("concert", .Some(2))], unwanted: [came("dentist", .Some(5))] }
-                    app.wire.EvalCase { query: "when is the move", recalled: 4, expected: [came("Lisbon", .Some(2)), came("January", .None)], unwanted: [] }
+                    clanka.core.wire.EvalCase { query: "how was the concert", recalled: 6, expected: [came("Laura", .Some(1)), came("concert", .Some(2))], unwanted: [came("dentist", .Some(5))] }
+                    clanka.core.wire.EvalCase { query: "when is the move", recalled: 4, expected: [came("Lisbon", .Some(2)), came("January", .None)], unwanted: [] }
                 ]
                 found: 3, expected: 4, mean_rank: 0.5, unwanted: 1
             }) }]
@@ -239,7 +239,7 @@ pub fn scene(name: str) -> Option<app.App> {
             a.tab = .Lore
             a.open[0].notes = app.Data.ready(notes())
             a.open[0].strike_period = .Week
-            ask(mut a, app.Asking { what: .StrikeBy, since: NOW - 7 * DAY, period: .Week, strike: app.Data.ready(app.wire.StruckBy { struck: 4 }) })
+            ask(mut a, app.Asking { what: .StrikeBy, since: NOW - 7 * DAY, period: .Week, strike: app.Data.ready(clanka.core.wire.StruckBy { struck: 4 }) })
         }
         "forget" => {
             a.tab = .Lore
@@ -277,12 +277,12 @@ pub fn scene(name: str) -> Option<app.App> {
             a.popup.chosen = .Some(1)
         }
         "assistants" => online(mut a)
-        "assistants-none" => { online(mut a); a.online.list = app.Data.ready(app.wire.Assistants { hub: HUB, assistants: [] }) }
-        "assistants-failed" => { online(mut a); a.online.list = app.Data.empty<app.wire.Assistants>(); a.online.list.error = .Some("$HUB did not answer: timed out after 30 s") }
+        "assistants-none" => { online(mut a); a.online.list = app.Data.ready(clanka.core.wire.Assistants { hub: HUB, assistants: [] }) }
+        "assistants-failed" => { online(mut a); a.online.list = app.Data.empty<clanka.core.wire.Assistants>(); a.online.list.error = .Some("$HUB did not answer: timed out after 30 s") }
         "assistants-offline" => {
             a = app.App { now: NOW }
             a.prefs.half = .Assistants
-            a.machines[0].link = .Mismatch(app.mismatch(app.machines.THIS_MAC, greeting(app.wire.PROTOCOL - 1, "0.24.0")))
+            a.machines[0].link = .Mismatch(app.mismatch(app.machines.THIS_MAC, greeting(clanka.core.wire.PROTOCOL - 1, "0.24.0")))
         }
         "assistants-only" => { online(mut a); a.prefs.only = .Some(.Assistants) }
         "settings-assistants-only" => { settings(mut a, .General); a.prefs.only = .Some(.Assistants) }
@@ -290,7 +290,7 @@ pub fn scene(name: str) -> Option<app.App> {
         "sign-in-code" => {
             signed_out(mut a)
             a.online.signing = .Some(9)
-            a.online.code = .Some(app.wire.Progress { id: 9, message: "Approve the sign-in in your browser", code: .Some("KTR-MWQ"), url: .Some("https://example.cloudflareaccess.com/cdn-cgi/access/oauth/device?user_code=KTR-MWQ") })
+            a.online.code = .Some(clanka.core.wire.Progress { id: 9, message: "Approve the sign-in in your browser", code: .Some("KTR-MWQ"), url: .Some("https://example.cloudflareaccess.com/cdn-cgi/access/oauth/device?user_code=KTR-MWQ") })
         }
         "sign-in-refused" => { signed_out(mut a); a.online.error = .Some("Nobody approved the code in time. Sign in again for a new one.") }
         "assistant" => frontier(mut a, .Memories)
@@ -334,19 +334,19 @@ priv fn update(mut a: app.App, state: app.Update) { a.hermes = true; a.update = 
 
 priv fn failed() -> app.Update { .Failed { latest: "0.7.0", why: "Error: replacing /Users/jfa/.local/bin/clanka\n\nCaused by:\n    Permission denied (os error 13)" } }
 
-priv fn came(text: str, rank: Option<u64>) -> app.wire.EvalText { app.wire.EvalText { text: text.clone(), rank } }
+priv fn came(text: str, rank: Option<u64>) -> clanka.core.wire.EvalText { clanka.core.wire.EvalText { text: text.clone(), rank } }
 
 priv fn rollback(mut a: app.App, typed: str) {
     doctor(mut a, true)
     a.tab = .Log
-    ask(mut a, app.Asking { what: .Rollback, entry: .Some(log()[2].clone()), typed: typed.clone(), rollback: app.Data.ready(app.wire.RollbackPlan { plan: app.wire.Rollback { removed: [12], restored: [7], state_rows: 1 }, seen: 105 }) })
+    ask(mut a, app.Asking { what: .Rollback, entry: .Some(log()[2].clone()), typed: typed.clone(), rollback: app.Data.ready(clanka.core.wire.RollbackPlan { plan: clanka.core.wire.Rollback { removed: [12], restored: [7], state_rows: 1 }, seen: 105 }) })
 }
 
 /// oci-box answering, with no companion and without the embedding model.
 priv fn oci_box(mut a: app.App) {
-    a.machines[1].link = .Connected(greeting(app.wire.PROTOCOL, app.VERSION))
-    a.machines[1].companions = app.Data.ready<Vec<app.wire.Listed>>([])
-    a.machines[1].model = app.Data.ready(app.wire.ModelState { setting: "english", model: "all-MiniLM-L6-v2-q", dir: "/home/jfa/.local/share/clanka/models/all-MiniLM-L6-v2-q", missing: ["model.onnx"] })
+    a.machines[1].link = .Connected(greeting(clanka.core.wire.PROTOCOL, app.VERSION))
+    a.machines[1].companions = app.Data.ready<Vec<clanka.core.wire.Listed>>([])
+    a.machines[1].model = app.Data.ready(clanka.core.wire.ModelState { setting: "english", model: "all-MiniLM-L6-v2-q", dir: "/home/jfa/.local/share/clanka/models/all-MiniLM-L6-v2-q", missing: ["model.onnx"] })
 }
 
 /// Kestrel moved from this Mac to oci-box, after its export.
@@ -357,24 +357,24 @@ priv fn moving() -> app.Moving {
     }
 }
 
-priv fn imported(check: app.wire.Check) -> app.wire.Imported {
-    app.wire.Imported {
+priv fn imported(check: clanka.core.wire.Check) -> clanka.core.wire.Imported {
+    clanka.core.wire.Imported {
         soul: "/home/jfa/.local/share/clanka/kestrel.md", name: "Kestrel", id: KESTREL, check: check.clone()
         missing_lore: ["It is granted ashford/manor, which is not in the lore here."], lore_dir: "/home/jfa/.local/share/clanka/lore"
     }
 }
 
-priv fn greeting(protocol: u32, clanka: str) -> app.wire.Greeting { app.wire.Greeting { protocol, clanka: clanka.clone(), os: "macos", arch: "aarch64", hermes: true } }
+priv fn greeting(protocol: u32, clanka: str) -> clanka.core.wire.Hello { clanka.core.wire.Hello { protocol, clanka: clanka.clone(), os: "macos", arch: "aarch64", hermes: true } }
 
-priv fn listed(id: str, name: str, db_bytes: Option<u64>) -> app.wire.Listed {
-    app.wire.Listed { soul: "$SOULS/${std.text.lower(name)}.md", id: .Some(id.clone()), name: .Some(name.clone()), db_bytes }
+priv fn listed(id: str, name: str, db_bytes: Option<u64>) -> clanka.core.wire.Listed {
+    clanka.core.wire.Listed { soul: "$SOULS/${std.text.lower(name)}.md", id: .Some(id.clone()), name: .Some(name.clone()), db_bytes }
 }
 
 priv fn base() -> app.App {
     let a = app.App { now: NOW }
-    a.machines[0].link = .Connected(greeting(app.wire.PROTOCOL, app.VERSION))
+    a.machines[0].link = .Connected(greeting(clanka.core.wire.PROTOCOL, app.VERSION))
     a.machines[0].companions = app.Data.ready([listed(KESTREL, "Kestrel", .Some(4_718_592)), listed("wren", "Wren", .Some(1_258_291)), listed("mira", "Mira", .Some(802_816)), listed("lisette", "Lisette", .None)])
-    a.machines[0].model = app.Data.ready(app.wire.ModelState { setting: "english", model: "all-MiniLM-L6-v2-q", dir: "$SOULS/models/all-MiniLM-L6-v2-q", missing: [] })
+    a.machines[0].model = app.Data.ready(clanka.core.wire.ModelState { setting: "english", model: "all-MiniLM-L6-v2-q", dir: "$SOULS/models/all-MiniLM-L6-v2-q", missing: [] })
     let old = app.failure("oci-box", app.rpc.Ended { status: .Some(127), stderr: ["zsh: command not found: clanka"] }, false)
     let away = app.failure("nas", app.rpc.Ended { status: .Some(255), stderr: ["ssh: connect to host nas port 22: Operation timed out"] }, false)
     a.machines.push(app.Machine { name: "oci-box", remote: true, link: .Failed(old) })
@@ -385,9 +385,9 @@ priv fn base() -> app.App {
     a.open = [app.Open { key, name: "Kestrel" }]
     a.open[0].overview = app.Data.ready(overview(false))
     a.open[0].memories = app.Data.ready(memories())
-    a.open[0].issues = app.Data.ready([app.wire.FactIssue { memory: 7, fact: .Some(["piece", "Elgar"]) }, app.wire.FactIssue { memory: 2, fact: .None }])
+    a.open[0].issues = app.Data.ready([clanka.core.wire.FactIssue { memory: 7, fact: .Some(["piece", "Elgar"]) }, clanka.core.wire.FactIssue { memory: 2, fact: .None }])
     a.open[0].log = app.Data.ready(log())
-    a.open[0].lint = app.Data.ready(app.wire.Lint {
+    a.open[0].lint = app.Data.ready(clanka.core.wire.Lint {
         valid: true, core_values: 3, chat_tokens: 512, memory_tokens: 1840
         warnings: ["core value \"Be kind\" may be too vague to defend"]
         notes: ["clipped fragments, once: \"Short. Dry. Warm underneath.\". Fine once; a shape the persona repeats is one its companion copies"]
@@ -397,33 +397,33 @@ priv fn base() -> app.App {
     a
 }
 
-priv fn version(id: i64, content: str, days: i64) -> app.wire.SectionVersion { app.wire.SectionVersion { id, content: content.clone(), persona_hash: "9f2c41d0aa", created_at: NOW - days * DAY } }
+priv fn version(id: i64, content: str, days: i64) -> clanka.core.wire.SectionVersion { clanka.core.wire.SectionVersion { id, content: content.clone(), persona_hash: "9f2c41d0aa", created_at: NOW - days * DAY } }
 
-priv fn overview(frozen: bool) -> app.wire.Overview {
-    app.wire.Overview {
+priv fn overview(frozen: bool) -> clanka.core.wire.Overview {
+    clanka.core.wire.Overview {
         id: KESTREL, name: "Kestrel", soul: "$SOULS/kestrel.md", frozen, ooc: false, archived: false, persona_changed: false, session: "conversation", nights_waiting: 1
-        mood: .Some(app.wire.Mood { valence: 0.4, energy: -0.2, warmth: 0.7, cause: "Glad the concert went well, a little tired after a long talk about the move." })
+        mood: .Some(clanka.core.wire.Mood { valence: 0.4, energy: -0.2, warmth: 0.7, cause: "Glad the concert went well, a little tired after a long talk about the move." })
         note: .Some("Ask whether the landlord answered about the deposit.")
         sections: [
-            app.wire.SectionHistory { name: "about_user", versions: [
+            clanka.core.wire.SectionHistory { name: "about_user", versions: [
                 version(1, "Works on databases. Plays the cello badly and happily.", 40),
                 version(4, "Works on storage engines and is moving to Lisbon in January. Plays the cello in a community orchestra and gets nervous before concerts.", 3),
             ] },
-            app.wire.SectionHistory { name: "relationship", versions: [version(2, "We talk most evenings. They like being teased about their tempo.", 20)] },
+            clanka.core.wire.SectionHistory { name: "relationship", versions: [version(2, "We talk most evenings. They like being teased about their tempo.", 20)] },
         ]
         model: .Some("claude-sonnet-4-5")
     }
 }
 
-priv fn memory(id: i64, kind: str, level: str, text: str, facts: str, days: i64) -> app.wire.Memory {
-    app.wire.Memory {
+priv fn memory(id: i64, kind: str, level: str, text: str, facts: str, days: i64) -> clanka.core.wire.Memory {
+    clanka.core.wire.Memory {
         id, kind: kind.clone(), level: level.clone(), facts: facts.clone(), interpretation: text.clone(), status: "active", superseded_by: .None, occurred_at: .None
         persona_hash: "9f2c41d0aa", strength: .Some(0.62), urgency: .None, resolved_at: .None, valence: .Some(0.3), dreamt: false, recall_count: 3
         last_recalled_session: .Some(40), source_turns: [id * 10, id * 10 + 1], created_at: NOW - days * DAY, updated_at: NOW - days * DAY
     }
 }
 
-priv fn memories() -> Vec<app.wire.Memory> {
+priv fn memories() -> Vec<clanka.core.wire.Memory> {
     let all = [
         memory(1, "user_fact", "seared", "They play the cello in a community orchestra.", "{\"instrument\":\"cello\"}", 60),
         memory(2, "preference", "normal", "They take their coffee black and strong.", "{\"coffee\":\"black\"}", 55),
@@ -473,15 +473,15 @@ priv fn editing(mut a: app.App, state: app.EditState, file: str) {
     a.editing = [app.Edit { machine: app.machines.THIS_MAC, target: .Soul(KESTREL), name: "Kestrel's soul.md", state: state.clone(), file: file.clone(), how: "zed --wait", saves: 2 }]
 }
 
-priv fn turn(id: i64, speaker: str, content: str, hours: i64, hidden: bool) -> app.wire.SourceTurn {
-    app.wire.SourceTurn { id, session: 41, speaker: speaker.clone(), content: content.clone(), echo: false, created_at: NOW - 3 * DAY - hours * HOUR, hidden }
+priv fn turn(id: i64, speaker: str, content: str, hours: i64, hidden: bool) -> clanka.core.wire.SourceTurn {
+    clanka.core.wire.SourceTurn { id, session: 41, speaker: speaker.clone(), content: content.clone(), echo: false, created_at: NOW - 3 * DAY - hours * HOUR, hidden }
 }
 
-priv fn detail(rewound: bool) -> app.wire.Detail {
-    app.wire.Detail {
+priv fn detail(rewound: bool) -> clanka.core.wire.Detail {
+    clanka.core.wire.Detail {
         versions: [
-            app.wire.MemoryVersion { id: 31, interpretation: "The concert on Saturday went well and their sister came.", level: "vivid", persona_hash: "9f2c41d0aa", reason: "written", created_at: NOW - 3 * DAY }
-            app.wire.MemoryVersion { id: 32, interpretation: "The concert on Saturday went well: the slow movement held together and their sister came.", level: "vivid", persona_hash: "9f2c41d0aa", reason: "drift", drift_magnitude: .Some(0.18), created_at: NOW - DAY }
+            clanka.core.wire.MemoryVersion { id: 31, interpretation: "The concert on Saturday went well and their sister came.", level: "vivid", persona_hash: "9f2c41d0aa", reason: "written", created_at: NOW - 3 * DAY }
+            clanka.core.wire.MemoryVersion { id: 32, interpretation: "The concert on Saturday went well: the slow movement held together and their sister came.", level: "vivid", persona_hash: "9f2c41d0aa", reason: "drift", drift_magnitude: .Some(0.18), created_at: NOW - DAY }
         ]
         turns: [
             turn(70, "user", "The concert was on Saturday! The slow movement actually held together.", 2, false)
@@ -491,23 +491,23 @@ priv fn detail(rewound: bool) -> app.wire.Detail {
     }
 }
 
-priv fn found() -> app.wire.Found {
+priv fn found() -> clanka.core.wire.Found {
     let all = memories()
-    app.wire.Found {
+    clanka.core.wire.Found {
         found: [
-            app.wire.Recalled { memory: all[6].clone(), relevance: 0.82, score: 1.21 }
-            app.wire.Recalled { memory: all[2].clone(), relevance: 0.64, score: 0.88 }
-            app.wire.Recalled { memory: all[0].clone(), relevance: 0.51, score: 0.79 }
+            clanka.core.wire.Recalled { memory: all[6].clone(), relevance: 0.82, score: 1.21 }
+            clanka.core.wire.Recalled { memory: all[2].clone(), relevance: 0.64, score: 0.88 }
+            clanka.core.wire.Recalled { memory: all[0].clone(), relevance: 0.51, score: 0.79 }
         ]
         limit: 8, min_relevance: 0.35, min_score: 0.5
     }
 }
 
-priv fn write(id: i64, actor: str, action: str, target: str, target_id: Option<i64>, payload: str, hours: i64) -> app.wire.WriteEntry {
-    app.wire.WriteEntry { id, actor: actor.clone(), action: action.clone(), target: target.clone(), target_id, payload: payload.clone(), created_at: NOW - hours * HOUR }
+priv fn write(id: i64, actor: str, action: str, target: str, target_id: Option<i64>, payload: str, hours: i64) -> clanka.core.wire.WriteEntry {
+    clanka.core.wire.WriteEntry { id, actor: actor.clone(), action: action.clone(), target: target.clone(), target_id, payload: payload.clone(), created_at: NOW - hours * HOUR }
 }
 
-priv fn log() -> Vec<app.wire.WriteEntry> {
+priv fn log() -> Vec<clanka.core.wire.WriteEntry> {
     [
         write(101, "turn", "write_memory", "memory", .Some(7), "{\"kind\":\"episode\"}", 72)
         write(102, "turn", "set_mood", "mood", .None, "{\"valence\":0.4}", 71)
@@ -517,9 +517,9 @@ priv fn log() -> Vec<app.wire.WriteEntry> {
     ]
 }
 
-priv fn snapshot(at: i64, reason: str, bytes: u64) -> app.wire.Snapshot { app.wire.Snapshot { name: "$at-$reason.db", taken_at: at, reason: reason.clone(), bytes } }
+priv fn snapshot(at: i64, reason: str, bytes: u64) -> clanka.core.wire.Snapshot { clanka.core.wire.Snapshot { name: "$at-$reason.db", taken_at: at, reason: reason.clone(), bytes } }
 
-priv fn snapshots() -> Vec<app.wire.Snapshot> {
+priv fn snapshots() -> Vec<clanka.core.wire.Snapshot> {
     [
         snapshot(1_796_407_371_000, "restore", 4_718_592)
         snapshot(1_796_320_800_000, "tidy", 4_620_288)
@@ -531,16 +531,16 @@ priv fn snapshots() -> Vec<app.wire.Snapshot> {
 const LORE: str = "$SOULS/lore"
 
 priv fn running(label: str, message: str, done: u64, total: u64) -> app.Repair {
-    .Running { label: label.clone(), id: 9, cancellable: true, progress: .Some(app.wire.Progress { id: 9, message: message.clone(), done: .Some(done), total: .Some(total) }) }
+    .Running { label: label.clone(), id: 9, cancellable: true, progress: .Some(clanka.core.wire.Progress { id: 9, message: message.clone(), done: .Some(done), total: .Some(total) }) }
 }
 
 priv fn model_gone(mut a: app.App) {
-    a.machines[0].model = app.Data.ready(app.wire.ModelState { setting: "english", model: "all-MiniLM-L6-v2-q", dir: "$SOULS/models/all-MiniLM-L6-v2-q", missing: ["model.onnx", "tokenizer.json"] })
+    a.machines[0].model = app.Data.ready(clanka.core.wire.ModelState { setting: "english", model: "all-MiniLM-L6-v2-q", dir: "$SOULS/models/all-MiniLM-L6-v2-q", missing: ["model.onnx", "tokenizer.json"] })
 }
 
 /// Kestrel, whose overview was refused: its vectors are from another model.
 priv fn stale(mut a: app.App) {
-    a.open[0].overview = app.Data.empty<app.wire.Overview>()
+    a.open[0].overview = app.Data.empty<clanka.core.wire.Overview>()
     a.open[0].overview.error = .Some("the memory was embedded with paraphrase-multilingual-MiniLM-L12-v2-q, but config.toml names all-MiniLM-L6-v2-q")
     a.open[0].stale_vectors = true
 }
@@ -548,33 +548,33 @@ priv fn stale(mut a: app.App) {
 /// Kestrel, which does not open: the embedding model is not on this Mac.
 priv fn no_model(mut a: app.App) {
     model_gone(mut a)
-    a.open[0].overview = app.Data.empty<app.wire.Overview>()
+    a.open[0].overview = app.Data.empty<clanka.core.wire.Overview>()
     a.open[0].overview.error = .Some("embedding model file model.onnx is missing; run `clanka embedding`")
 }
 
 // LORE
 
-priv fn lore_line(n: u64, kind: str, by: str, name: str, provenance: Option<str>, at: i64, text: str) -> app.wire.LoreLine {
-    app.wire.LoreLine { id: "01938000-0000-7000-8000-00003fa9c2d$n", short: "3fa9c2d$n", kind: kind.clone(), by: by.clone(), name: name.clone(), provenance: provenance.clone(), at, text: text.clone() }
+priv fn lore_line(n: u64, kind: str, by: str, name: str, provenance: Option<str>, at: i64, text: str) -> clanka.core.wire.LoreLine {
+    clanka.core.wire.LoreLine { id: "01938000-0000-7000-8000-00003fa9c2d$n", short: "3fa9c2d$n", kind: kind.clone(), by: by.clone(), name: name.clone(), provenance: provenance.clone(), at, text: text.clone() }
 }
 
-priv fn listed_entry(id: str, title: str, standing: u64) -> app.wire.LoreListed { app.wire.LoreListed { id: id.clone(), title: .Some(title.clone()), standing } }
+priv fn listed_entry(id: str, title: str, standing: u64) -> clanka.core.wire.LoreListed { clanka.core.wire.LoreListed { id: id.clone(), title: .Some(title.clone()), standing } }
 
 /// This Mac's lore, with ashford/manor open beside the table or not.
 priv fn lore_page(mut a: app.App, open: bool) {
     a.selected = .Lore(app.machines.THIS_MAC)
     let p = app.LorePage { machine: app.machines.THIS_MAC }
-    p.index = app.Data.ready(app.wire.LoreIndex {
+    p.index = app.Data.ready(clanka.core.wire.LoreIndex {
         dir: LORE
         entries: [
             listed_entry("ashford/manor", "Ashford Manor", 3), listed_entry("ashford/village", "Ashford village", 0)
-            app.wire.LoreListed { id: "ashford/chapel", error: .Some("TOML parse error at line 2, column 7: expected `=`") }
-            app.wire.LoreListed { id: "moonrot", title: .Some("Moonrot"), standing: 1, stub: true }
-            app.wire.LoreListed { id: "old-roads", title: .Some("The old roads"), sealed: true }
+            clanka.core.wire.LoreListed { id: "ashford/chapel", error: .Some("TOML parse error at line 2, column 7: expected `=`") }
+            clanka.core.wire.LoreListed { id: "moonrot", title: .Some("Moonrot"), standing: 1, stub: true }
+            clanka.core.wire.LoreListed { id: "old-roads", title: .Some("The old roads"), sealed: true }
         ]
         unread: ["Notes.txt"]
     })
-    p.lint = app.Data.ready(app.wire.LoreLint {
+    p.lint = app.Data.ready(clanka.core.wire.LoreLint {
         errors: ["ashford/chapel: TOML parse error at line 2, column 7: expected `=`"]
         warnings: ["$SOULS/wren.md: grants \"harbour/\", which names no entry"], entries: 5
     })
@@ -582,61 +582,61 @@ priv fn lore_page(mut a: app.App, open: bool) {
         p.opened = .Some("ashford/manor")
         let text = "The manor stands above the ferry landing, nine rooms around a courtyard. The east wing is never locked.\n\nThe Ashfords sold it in the spring; nobody in the village knows to whom."
         let locked = lore_line(4, "deed", KESTREL, "Kestrel", .Some("saw"), NOW - 2 * HOUR, "Kestrel locked the east wing behind her after the storm.")
-        p.entry = app.Data.ready(app.wire.LoreEntry {
+        p.entry = app.Data.ready(clanka.core.wire.LoreEntry {
             id: "ashford/manor", title: "Ashford Manor", text: text.clone(), stub: false, sealed: false
             digest: .Some(lore_line(0, "digest", "keeper", "the keeper", .None, NOW - 9 * DAY, "Kestrel and Wren have both been inside; the courtyard well is dry."))
-            anchored: [app.wire.Anchored { line: locked.clone(), quote: "The east wing is never locked." }]
+            anchored: [clanka.core.wire.Anchored { line: locked.clone(), quote: "The east wing is never locked." }]
             lines: [
                 locked.clone()
                 lore_line(2, "note", "wren", "Wren", .Some("told"), NOW - DAY, "The new owner signs letters only with an initial, R.")
                 lore_line(3, "note", KESTREL, "Kestrel", .Some("worked_out"), NOW - 3 * DAY, "There are ten rooms, not nine: one behind the library is bricked up.")
             ]
-            struck: 1, unreadable: 0, file: app.wire.FileText { path: "$LORE/ashford/manor.md", text, hash: "9f2c" }
+            struck: 1, unreadable: 0, file: clanka.core.wire.FileText { path: "$LORE/ashford/manor.md", text, hash: "9f2c" }
         })
     }
     a.lore = [move p]
 }
 
-priv fn notes() -> Vec<app.wire.LoreNote> {
+priv fn notes() -> Vec<clanka.core.wire.LoreNote> {
     [
-        app.wire.LoreNote { id: 12, entry: "ashford/manor", text: "There are ten rooms, not nine: one behind the library is bricked up.", provenance: "worked_out", released: .Some("01938000-0000-7000-8000-00003fa9c2d3"), created_at: NOW - 3 * DAY }
-        app.wire.LoreNote { id: 9, entry: "moonrot", text: "The ferry crew won't say the word aloud.", provenance: "told", released: .None, created_at: NOW - 12 * DAY }
+        clanka.core.wire.LoreNote { id: 12, entry: "ashford/manor", text: "There are ten rooms, not nine: one behind the library is bricked up.", provenance: "worked_out", released: .Some("01938000-0000-7000-8000-00003fa9c2d3"), created_at: NOW - 3 * DAY }
+        clanka.core.wire.LoreNote { id: 9, entry: "moonrot", text: "The ferry crew won't say the word aloud.", provenance: "told", released: .None, created_at: NOW - 12 * DAY }
     ]
 }
 
 // TIDY
 
-priv fn section(id: str, name: str, chores: Vec<app.wire.Chore>) -> app.wire.TidySection {
-    app.wire.TidySection { head: .Companion { id: id.clone(), name: name.clone(), soul: "$SOULS/${std.text.lower(name)}.md" }, chores: chores.clone() }
+priv fn section(id: str, name: str, chores: Vec<clanka.core.wire.Chore>) -> clanka.core.wire.TidySection {
+    clanka.core.wire.TidySection { head: .Companion { id: id.clone(), name: name.clone(), soul: "$SOULS/${std.text.lower(name)}.md" }, chores: chores.clone() }
 }
 
 /// A report with its chores left counted.
-priv fn report(sections: Vec<app.wire.TidySection>) -> app.wire.TidyReport {
+priv fn report(sections: Vec<clanka.core.wire.TidySection>) -> clanka.core.wire.TidyReport {
     let left: u64 = 0
     for s in sections { for c in s.chores { if app.chore_state(c) is .Left { left += 1 } } }
-    app.wire.TidyReport { sections: sections.clone(), left, stopped: false }
+    clanka.core.wire.TidyReport { sections: sections.clone(), left, stopped: false }
 }
 
-priv fn tidy(mut a: app.App, r: app.wire.TidyReport) {
+priv fn tidy(mut a: app.App, r: clanka.core.wire.TidyReport) {
     a.selected = .Tidy(app.machines.THIS_MAC)
     a.tidy = [app.TidyPage { machine: app.machines.THIS_MAC, report: app.Data.ready(r.clone()) }]
 }
 
 /// Every companion that was opened fails to open without the model.
 priv fn unmodelled(mut a: app.App) {
-    let gone: app.wire.Chore = .DoesNotOpen { error: "embedding model file model.onnx is missing; run `clanka embedding`" }
+    let gone: clanka.core.wire.Chore = .DoesNotOpen { error: "embedding model file model.onnx is missing; run `clanka embedding`" }
     tidy(mut a, report([section(KESTREL, "Kestrel", [gone.clone()]), section("wren", "Wren", [gone.clone()]), section("mira", "Mira", [gone.clone()]), section("lisette", "Lisette", [.NeverOpened])]))
     model_gone(mut a)
 }
 
 /// Something for each of the page's buttons, and chores settled elsewhere.
-priv fn tidy_report() -> app.wire.TidyReport {
+priv fn tidy_report() -> clanka.core.wire.TidyReport {
     report([
         section(KESTREL, "Kestrel", [.SoulLint { warning: "The persona says nothing about how it speaks." }, .Unslept { nights: 2 }, .FreeSpace { bytes: 1_258_291 }, .Size { bytes: 4_718_592 }])
         section("wren", "Wren", [.StaleVectors, .Frozen, .UnsaidFacts { facts: 3 }, .QueuedLore { lines: 4 }, .Size { bytes: 1_258_291 }])
         section("mira", "Mira", [.OpenConversation { days: 3 }, .Size { bytes: 802_816 }])
         section("lisette", "Lisette", [.NeverOpened])
-        app.wire.TidySection { head: .Lore { dir: LORE }, chores: [
+        clanka.core.wire.TidySection { head: .Lore { dir: LORE }, chores: [
             .Repeated { entry: "ashford/manor", name: "Kestrel", line: "3f9a1c", earlier: "b27e04" }
             .Stub { entry: "ashford/cellar" }
             .DigestDue { entry: "ashford/village", lines: 14 }
@@ -645,11 +645,11 @@ priv fn tidy_report() -> app.wire.TidyReport {
 }
 
 /// A run whose chores partly failed: each failure is offered again.
-pub fn tidy_failed() -> app.wire.TidyReport {
+pub fn tidy_failed() -> clanka.core.wire.TidyReport {
     report([
         section(KESTREL, "Kestrel", [.Compacted { before: 5_976_883, after: 4_718_592 }, .SleepFailed { error: "the model answered 529: overloaded" }])
         section("wren", "Wren", [.Skipped { step: "rebuilding", error: .None }, .FlushFailed { lines: 4, error: "ashford/manor does not parse" }])
-        app.wire.TidySection { head: .Lore { dir: LORE }, chores: [.StruckRepeats { lines: 1 }] }
+        clanka.core.wire.TidySection { head: .Lore { dir: LORE }, chores: [.StruckRepeats { lines: 1 }] }
     ])
 }
 
@@ -660,16 +660,16 @@ const FRONTIER: str = "0193c1f0-5a2e-7b44-8d10-6e2f90ab41c7"
 
 priv fn online(mut a: app.App) {
     a.prefs.half = .Assistants
-    a.online.list = app.Data.ready(app.wire.Assistants { hub: HUB, assistants: [
-        app.wire.Assistant { id: FRONTIER, alias: "frontier", created_at: NOW - 60 * DAY }
-        app.wire.Assistant { id: "0193c1f0-5a2e-7b44-8d10-6e2f90ab41c8", alias: "household", created_at: NOW - 21 * DAY }
+    a.online.list = app.Data.ready(clanka.core.wire.Assistants { hub: HUB, assistants: [
+        clanka.core.wire.Assistant { id: FRONTIER, alias: "frontier", created_at: NOW - 60 * DAY }
+        clanka.core.wire.Assistant { id: "0193c1f0-5a2e-7b44-8d10-6e2f90ab41c8", alias: "household", created_at: NOW - 21 * DAY }
     ] })
 }
 
 priv fn signed_out(mut a: app.App) { a.prefs.half = .Assistants; a.online.signed_out = .Some("Sign in to $HUB to see its assistants.") }
 
-priv fn kept(id: i64, kind: str, by: str, days: i64, text: str, said: str) -> app.wire.AssistantMemory {
-    app.wire.AssistantMemory { id, kind: kind.clone(), text: text.clone(), said: said.clone(), app: by.clone(), created_at: NOW - days * DAY }
+priv fn kept(id: i64, kind: str, by: str, days: i64, text: str, said: str) -> clanka.core.wire.AssistantMemory {
+    clanka.core.wire.AssistantMemory { id, kind: kind.clone(), text: text.clone(), said: said.clone(), app: by.clone(), created_at: NOW - days * DAY }
 }
 
 /// The assistant frontier open on a tab: a memory of each kind, one replaced and one forgotten.
@@ -685,8 +685,8 @@ priv fn frontier(mut a: app.App, tab: app.AssistantTab) {
     asked.sources = ["https://www.example.com/ferries/santa-cruz-de-tenerife/agaete/timetable-and-crossing-time", "the harbour's notice board"]
     asked.open = .Some("Whether the last crossing takes a car in winter.")
     a.assistant[0].kept.loading = .Some(9)
-    a.online_answer(9, .Kept(FRONTIER), .Ok(std.json.encode(app.wire.AssistantKept {
-        assistant: app.wire.Assistant { id: FRONTIER, alias: "frontier", created_at: NOW - 60 * DAY }
+    a.online_answer(9, .Kept(FRONTIER), .Ok(std.json.encode(clanka.core.wire.AssistantKept {
+        assistant: clanka.core.wire.Assistant { id: FRONTIER, alias: "frontier", created_at: NOW - 60 * DAY }
         notes: "Answer in Spanish, and keep it short."
         memories: [
             kept(4, "fact", "claude-ai", 58, "Lives in Santa Cruz de Tenerife.", "I live in Santa Cruz"), move old, move gone
@@ -695,9 +695,9 @@ priv fn frontier(mut a: app.App, tab: app.AssistantTab) {
             kept(29, "decision", "chatgpt", 5, "The kitchen will be done in January, by the second fitter.", "let's go with the second one, in January"), move asked
         ]
         apps: [
-            app.wire.AssistantApp { name: "claude-ai", created_at: NOW - 59 * DAY, last_read_at: .Some(NOW - 3 * HOUR) }
-            app.wire.AssistantApp { name: "chatgpt", created_at: NOW - 31 * DAY, last_read_at: .Some(NOW - 5 * DAY) }
-            app.wire.AssistantApp { name: "old-laptop", created_at: NOW - 55 * DAY }
+            clanka.core.wire.AssistantApp { name: "claude-ai", created_at: NOW - 59 * DAY, last_read_at: .Some(NOW - 3 * HOUR) }
+            clanka.core.wire.AssistantApp { name: "chatgpt", created_at: NOW - 31 * DAY, last_read_at: .Some(NOW - 5 * DAY) }
+            clanka.core.wire.AssistantApp { name: "old-laptop", created_at: NOW - 55 * DAY }
         ]
     })))
 }

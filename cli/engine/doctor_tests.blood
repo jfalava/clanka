@@ -2,7 +2,7 @@ namespace clanka.engine
 
 priv fn open_thread(urgency: clanka.core.words.Urgency, words: str) -> Draft { Draft { urgency: .Some(urgency), ..draft(.OpenThread, words) } }
 
-priv fn mooded(why: str) -> Mood { Mood { valence: 0.1, energy: 0.1, warmth: 0.1, cause: why.clone() } }
+priv fn mooded(why: str) -> clanka.core.wire.Mood { clanka.core.wire.Mood { valence: 0.1, energy: 0.1, warmth: 0.1, cause: why.clone() } }
 
 /// Makes a hot thread weigh less, as sleep does.
 priv fn cool(c: Companion, id: i64) needs { Now, std.sys.Fs } fails { Error } {

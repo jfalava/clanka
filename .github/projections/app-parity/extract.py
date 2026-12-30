@@ -12,7 +12,7 @@ import sys
 
 from projections import request, result
 
-PROTOCOL = "cli/wire.blood"
+PROTOCOL = "core/wire.blood"
 MAIN = "cli/rpc_tests.blood"
 
 if not request.subject_exists(PROTOCOL):

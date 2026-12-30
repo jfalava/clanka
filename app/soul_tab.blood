@@ -31,7 +31,7 @@ priv fn fork(mut v: ui.View<app.view.Msg>, title: str, description: str, button:
     }
 }
 
-priv fn choices(o: app.Open, w: app.wire.Overview, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+priv fn choices(o: app.Open, w: clanka.core.wire.Overview, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
     let busy = o.repair.busy()
     if w.archived {
         jfa_ui.settings_group(mut v, "archived", "A fork that did not finish", t) { mut v =>

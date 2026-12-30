@@ -1,7 +1,8 @@
-namespace app.wire
+namespace clanka.core.wire
 
-// The messages of `clanka rpc`, as `cli/wire.blood` has them: what the app asks and what it is
-// answered. `PROTOCOL` is compared on connect: raise it with any change to a method, there and here.
+// The messages of `clanka rpc`: what the app asks and what cli/rpc.blood answers. The app and the
+// clanka on another machine can be of different releases, so the app compares `PROTOCOL` on
+// connect: raise it with any change to a method.
 
 pub const PROTOCOL: u32 = 6
 
@@ -24,7 +25,7 @@ pub struct RpcError { pub code: i64, pub message: str }
 pub struct Progress { pub id: u64, pub message: str, pub done: Option<u64> = .None, pub total: Option<u64> = .None, pub code: Option<str> = .None, pub url: Option<str> = .None }
 
 @derive(std.Json, Eq)
-pub struct Greeting { pub protocol: u32, pub clanka: str, pub os: str, pub arch: str, pub hermes: bool = false }
+pub struct Hello { pub protocol: u32, pub clanka: str, pub os: str, pub arch: str, pub hermes: bool = false }
 
 @derive(std.Json, Copy, Eq)
 pub struct Empty {}
@@ -98,7 +99,6 @@ pub struct Memory {
     pub updated_at: i64
 }
 
-
 @derive(std.Json, Eq)
 pub struct Detail { pub versions: Vec<MemoryVersion>, pub turns: Vec<SourceTurn> }
 
@@ -121,7 +121,6 @@ pub struct RollbackPlan { pub plan: Rollback, pub seen: i64 }
 
 @derive(std.Json, Eq)
 pub struct Snapshot { pub name: str, pub taken_at: i64, pub reason: str, pub bytes: u64 }
-
 
 @derive(std.Json, Eq)
 pub struct RestorePlan { pub snapshot: Snapshot, pub memories: i64, pub turns: i64, pub writes: i64 }
@@ -274,7 +273,6 @@ pub struct LoreLine {
     pub text: str
 }
 
-
 @derive(std.Json, Eq)
 pub struct Anchored { pub line: LoreLine, pub quote: str }
 
@@ -314,7 +312,6 @@ pub struct LoreNote {
     pub released: Option<str>
     pub created_at: i64
 }
-
 
 /// What a section of tidy's report is about.
 @derive(std.Json, Eq)
@@ -404,12 +401,25 @@ pub struct ModelState { pub setting: str, pub model: str, pub dir: str, pub miss
 @derive(std.Json, Eq)
 pub struct GatewayRestarted { pub restarted: Vec<str> }
 
-// What `cli/engine/` answers with as it is.
+// What the memory engine (cli/engine/) answers with as it is.
 
 @derive(std.Json, Eq)
-pub struct Mood { pub valence: f64, pub energy: f64, pub warmth: f64, pub cause: str }
+pub struct Mood {
+    /// Bad or good, −1 to 1.
+    pub valence: f64
+    /// Tired or lively, −1 to 1.
+    pub energy: f64
+    /// How it feels about the user now, −1 to 1.
+    pub warmth: f64
+    /// One line on why.
+    pub cause: str
+}
+
+/// One version of a section.
 @derive(std.Json, Eq)
 pub struct SectionVersion { pub id: i64, pub content: str, pub persona_hash: str, pub created_at: i64 }
+
+/// How a memory read once, and what changed it.
 @derive(std.Json, Eq)
 pub struct MemoryVersion {
     pub id: i64
@@ -417,14 +427,16 @@ pub struct MemoryVersion {
     pub level: str
     pub persona_hash: str
     pub reason: str
+    /// How far sleep or a dream moved it, when one did.
     pub drift_magnitude: Option<f64> = .None
     pub created_at: i64
 }
+
 @derive(std.Json, Eq)
 pub struct SourceTurn {
     pub id: i64
     pub session: i64
-    /// `user`, `companion`, or the handle of another in a group chat (`@ada`).
+    /// `user`, `companion`, or a peer's handle.
     pub speaker: str
     pub content: str
     pub echo: bool
@@ -432,6 +444,8 @@ pub struct SourceTurn {
     /// Taken out of the conversation by a rewind out of character.
     pub hidden: bool
 }
+
+/// One line of the write log.
 @derive(std.Json, Eq)
 pub struct WriteEntry {
     pub id: i64
@@ -439,30 +453,59 @@ pub struct WriteEntry {
     pub action: str
     pub target: str
     pub target_id: Option<i64> = .None
+    /// JSON.
     @std.Json(raw: true)
     pub payload: str
     pub created_at: i64
 }
+
 @derive(std.Json, Eq)
 pub struct Rollback {
+    /// Written since, now gone.
     pub removed: Vec<i64> = []
+    /// Changed since, now as they were.
     pub restored: Vec<i64> = []
+    /// Threads closed since, open again, and hot ones cooled since, hot again.
     pub reopened: Vec<i64> = []
+    /// Seared ones written or seared since: they never change.
     pub kept_seared: Vec<i64> = []
-    pub state_rows: u64 = 0
+    /// Mood, note, section and pushback rows removed.
+    pub state_rows: i64 = 0
 }
-@derive(std.Json, Eq)
-pub struct Deletion { pub turns: Vec<i64> = [], pub restored: Vec<i64> = [], pub snapshots: Vec<str> = [] }
-@derive(std.Json, Eq)
-pub struct Reembedded { pub model: str, pub memories: u64, pub changed: bool }
 
-// THE ASSISTANTS ONLINE
+/// What the user's delete took, and where a copy of it still is.
+@derive(std.Json, Eq)
+pub struct Deletion {
+    /// Turns only those memories cited.
+    pub turns: Vec<i64> = []
+    /// What they had replaced, current again.
+    pub restored: Vec<i64> = []
+    /// The snapshots taken since the first of what went was written.
+    pub snapshots: Vec<str> = []
+}
+
+@derive(std.Json, Eq)
+pub struct Reembedded {
+    pub model: str
+    pub memories: u64
+    /// Whether another model had made the old vectors: a process still open on
+    /// that one has to be started again.
+    pub changed: bool
+}
+
+// THE ASSISTANTS ONLINE. The hub writes the same with names of its own (admin/src/api.ts), which are
+// the aliases here.
 
 /// By its ID, which never changes, and the name the person gave it.
 @derive(std.Json, Eq)
-pub struct Assistant { pub id: str, pub alias: str, pub created_at: i64 }
+pub struct Assistant {
+    pub id: str
+    pub alias: str
+    @std.Json(alias: "createdAt")
+    pub created_at: i64
+}
 
-/// `hub` is where they are.
+/// `hub` is where they are: an app reaches one at `<hub>/a/<id>`.
 @derive(std.Json, Eq)
 pub struct Assistants { pub hub: str, pub assistants: Vec<Assistant> }
 
@@ -477,13 +520,22 @@ pub struct AssistantMemory {
     pub app: str
     pub sources: Vec<str> = []
     pub open: Option<str> = .None
+    @std.Json(alias: "supersededBy")
     pub superseded_by: Option<i64> = .None
+    @std.Json(alias: "forgottenAt")
     pub forgotten_at: Option<i64> = .None
+    @std.Json(alias: "createdAt")
     pub created_at: i64
 }
 
 @derive(std.Json, Eq)
-pub struct AssistantApp { pub name: str, pub created_at: i64, pub last_read_at: Option<i64> = .None }
+pub struct AssistantApp {
+    pub name: str
+    @std.Json(alias: "createdAt")
+    pub created_at: i64
+    @std.Json(alias: "lastReadAt")
+    pub last_read_at: Option<i64> = .None
+}
 
 /// All an assistant holds, its memories the oldest first.
 @derive(std.Json, Eq)
@@ -501,6 +553,6 @@ pub struct AssistantNotes { pub assistant: str, pub notes: str }
 pub struct OfAssistantMemory { pub assistant: str, pub memory: i64 }
 @derive(std.Json, Eq)
 pub struct OfAssistantApp { pub assistant: str, pub app: str }
-/// What lets an app in: shown this once.
+/// An app let in, and what lets it in: shown this once and kept nowhere.
 @derive(std.Json, Eq)
 pub struct AppToken { pub token: str }

@@ -47,14 +47,14 @@ test "the settings earlier versions kept are read, and kept under the same keys"
 
 test "answers find their request, progress stays with it, and noise is kept aside" {
     let c = app.rpc.Client.new<str>()
-    let first = c.send("list", app.wire.Empty {}, "a")
-    let second = c.send("list", app.wire.Empty {}, "b")
+    let first = c.send("list", clanka.core.wire.Empty {}, "a")
+    let second = c.send("list", clanka.core.wire.Empty {}, "b")
     let events: Vec<app.rpc.Event<str>> = []
     c.take_line("Welcome to pi!", mut events)
     c.take_line("{\"jsonrpc\":\"2.0\",\"method\":\"$$/progress\",\"params\":{\"id\":2,\"message\":\"Opening\",\"done\":1,\"total\":3}}", mut events)
     assert events.is_empty()
     assert c.progress(first) is .None
-    assert (c.progress(second) ?? app.wire.Progress { id: 0, message: "" }).total == .Some(3)
+    assert (c.progress(second) ?? clanka.core.wire.Progress { id: 0, message: "" }).total == .Some(3)
     c.abandon(first)
     c.take_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":[]}", mut events)
     assert events.is_empty()

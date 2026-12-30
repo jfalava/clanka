@@ -66,14 +66,13 @@ jobs:
               - "skills/**"
               - ".github/workflows/**"
             # clanka: what `app` runs on: the Blood app and core/, the files outside it that its tests read (the
-            # CLI's VERSION and PROTOCOL), and the workflows.
+            # CLI's VERSION), and the workflows.
             app:
               - "app/**"
               - "core/**"
               - "workspace.blood"
               - "package.lock"
               - "cli/main.blood"
-              - "cli/wire.blood"
               - ".github/workflows/**"
 
   # clanka: where `macos` and `app` run: the owner's Mac, a self-hosted runner labelled clanka-mac, when

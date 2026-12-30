@@ -236,7 +236,7 @@ pub fn writers(p: app.AssistantPage) -> Vec<str> {
     all
 }
 
-priv fn memories(a: app.App, p: app.AssistantPage, k: app.wire.AssistantKept, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+priv fn memories(a: app.App, p: app.AssistantPage, k: clanka.core.wire.AssistantKept, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
     v.col("memories", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
         let f = p.filters
         jfa_ui.wrap(mut v, "filters", app.view.parts.room(a, mut v), 8.0, [250.0, 118.0, 126.0, 150.0]) { mut v, i =>
@@ -262,7 +262,7 @@ priv fn memories(a: app.App, p: app.AssistantPage, k: app.wire.AssistantKept, mu
     }
 }
 
-priv fn table(p: app.AssistantPage, k: app.wire.AssistantKept, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+priv fn table(p: app.AssistantPage, k: clanka.core.wire.AssistantKept, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
     // With a memory open beside it the table is narrow, and the text keeps the room.
     let narrow = p.opened is .Some(_)
     let columns: Vec<jfa_ui.Column> = [jfa_ui.Column { title: "#", width: .Fixed { pt: 56.0 }, align: .Right }]
@@ -288,7 +288,7 @@ priv fn table(p: app.AssistantPage, k: app.wire.AssistantKept, mut v: ui.View<ap
 /// How wide the memory beside the table is.
 priv const OPENED: f32 = 380.0
 
-priv fn opened(a: app.App, p: app.AssistantPage, m: app.wire.AssistantMemory, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+priv fn opened(a: app.App, p: app.AssistantPage, m: clanka.core.wire.AssistantMemory, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
     let st = v.style(ui.Style { border_w: 1.0, border: .Some(t.border), radius: t.radius, clip_children: true })
     v.col("opened", ui.Box { w: .Fixed(OPENED), h: .Fill, style: st }) { mut v =>
         v.scroll("scroll", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(12.0) }) { mut v =>
@@ -334,7 +334,7 @@ priv fn notes(a: app.App, p: app.AssistantPage, mut v: ui.View<app.view.Msg>, t:
 
 // APPS
 
-priv fn apps(a: app.App, p: app.AssistantPage, k: app.wire.AssistantKept, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+priv fn apps(a: app.App, p: app.AssistantPage, k: clanka.core.wire.AssistantKept, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
     let wide = app.view.parts.room(a, mut v)
     let busy = p.status.busy()
     v.scroll("apps", ui.Box { h: .Fill, gap: 20.0, pad: PAD }) { mut v =>
@@ -369,7 +369,7 @@ priv fn apps(a: app.App, p: app.AssistantPage, k: app.wire.AssistantKept, mut v:
 
 // NAME AND ADDRESS
 
-priv fn details(a: app.App, p: app.AssistantPage, k: app.wire.AssistantKept, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+priv fn details(a: app.App, p: app.AssistantPage, k: clanka.core.wire.AssistantKept, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
     let wide = app.view.parts.room(a, mut v)
     let busy = p.status.busy()
     v.scroll("details", ui.Box { h: .Fill, gap: 20.0, pad: PAD }) { mut v =>
@@ -413,7 +413,7 @@ pub fn asks(a: app.App, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
 }
 
 /// What deleting a memory does to the ones it had replaced.
-pub fn removal(all: [app.wire.AssistantMemory], id: i64) -> str {
+pub fn removal(all: [clanka.core.wire.AssistantMemory], id: i64) -> str {
     let gone = "This can't be undone. Backups keep #$id for up to 90 days."
     let back: Vec<str> = []
     for m in all {

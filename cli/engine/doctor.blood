@@ -6,25 +6,11 @@ namespace clanka.engine
 // meanwhile. Seared memories never change, not even here: a rollback leaves
 // them and says which. Only a delete removes one.
 
-/// One line of the write log.
-@derive(std.Json)
-pub struct WriteEntry {
-    pub id: i64
-    pub actor: str
-    pub action: str
-    pub target: str
-    pub target_id: Option<i64>
-    /// JSON.
-    @std.Json(raw: true)
-    pub payload: str
-    pub created_at: i64
-}
-
 /// Every write at or after `from`, oldest first.
-pub fn Companion.writes(c: Companion, from: i64) -> Vec<WriteEntry> needs { std.sys.Fs } fails { Error } {
-    let out: Vec<WriteEntry> = []
+pub fn Companion.writes(c: Companion, from: i64) -> Vec<clanka.core.wire.WriteEntry> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<clanka.core.wire.WriteEntry> = []
     for r in rows(c.db, "SELECT id, actor, action, target, target_id, payload, created_at FROM write_log WHERE created_at >= ? ORDER BY id", [.Int(from)])? {
-        out.push(WriteEntry { id: int(r, 0)?, actor: text(r, 1)?, action: text(r, 2)?, target: text(r, 3)?, target_id: opt_int(r, 4)?, payload: text(r, 5)?, created_at: int(r, 6)? })
+        out.push(clanka.core.wire.WriteEntry { id: int(r, 0)?, actor: text(r, 1)?, action: text(r, 2)?, target: text(r, 3)?, target_id: opt_int(r, 4)?, payload: text(r, 5)?, created_at: int(r, 6)? })
     }
     out
 }
@@ -67,20 +53,6 @@ pub fn Companion.end_open(mut c: Companion) -> Ended needs { Now, std.sys.Fs } f
     .Conversation
 }
 
-@derive(std.Json)
-pub struct Rollback {
-    /// Written since, now gone.
-    pub removed: Vec<i64> = []
-    /// Changed since, now as they were.
-    pub restored: Vec<i64> = []
-    /// Threads closed since, open again, and hot ones cooled since, hot again.
-    pub reopened: Vec<i64> = []
-    /// Seared ones written or seared since: they never change.
-    pub kept_seared: Vec<i64> = []
-    /// Mood, note, section and pushback rows removed.
-    pub state_rows: i64 = 0
-}
-
 /// A memory from before the point of a rollback that changed after it: its
 /// text and level in its last version from before.
 priv struct Changed { id: i64, was: str, now: str, level: str }
@@ -88,14 +60,14 @@ priv struct Changed { id: i64, was: str, now: str, level: str }
 /// Undoes every write at or after `to`. The transcript and the write log are
 /// never touched. With the `seen` of a plan, nothing may have been written
 /// since that plan.
-pub fn Companion.rollback(c: Companion, to: i64, seen: Option<i64>) -> Rollback needs { Embedder, Now, std.sys.Fs } fails { Error } {
+pub fn Companion.rollback(c: Companion, to: i64, seen: Option<i64>) -> clanka.core.wire.Rollback needs { Embedder, Now, std.sys.Fs } fails { Error } {
     ensure_doctor(c.db)?
     c.undo(to, seen ?? head(c.db)?, true, .None)?
 }
 
 /// What a rollback would undo, and the newest line of the write log it was
 /// worked out against.
-pub struct RollbackPlan { pub undone: Rollback, pub seen: i64 }
+pub struct RollbackPlan { pub undone: clanka.core.wire.Rollback, pub seen: i64 }
 
 /// The rollback itself, taken back before anyone sees it, so the plan can't
 /// differ from what is then done. It needs no freeze.
@@ -106,8 +78,8 @@ pub fn Companion.rollback_plan(c: Companion, to: i64) -> RollbackPlan needs { Em
 
 /// Rolls back to `to`, for good or, without `keep`, only to say what it does.
 /// With a rewind, its exchanges go in the same transaction.
-fn Companion.undo(c: Companion, to: i64, seen: i64, keep: bool, rewind: Option<Vec<Exchange>>) -> Rollback needs { Embedder, Now, std.sys.Fs } fails { Error } {
-    let done = Rollback {}
+fn Companion.undo(c: Companion, to: i64, seen: i64, keep: bool, rewind: Option<Vec<Exchange>>) -> clanka.core.wire.Rollback needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    let done = clanka.core.wire.Rollback {}
     for r in rows(c.db, "SELECT id, level FROM memories WHERE created_at >= ? ORDER BY id DESC", [.Int(to)])? {
         if text(r, 1)? == "seared" { done.kept_seared.push(int(r, 0)?) } else { done.removed.push(int(r, 0)?) }
     }
@@ -172,25 +144,14 @@ priv fn reopen(db: clanka.db.Db, to: i64, now: i64) -> Vec<i64> needs { std.sys.
     out
 }
 
-/// What the user's delete took, and where a copy of it still is.
-@derive(std.Json)
-pub struct Deletion {
-    /// Turns only those memories cited.
-    pub turns: Vec<i64> = []
-    /// What they had replaced, current again.
-    pub restored: Vec<i64> = []
-    /// The snapshots taken since the first of what went was written.
-    pub snapshots: Vec<str> = []
-}
-
 /// Deletes several memories, seared ones too: all of them, or none when one is
 /// not there.
-pub fn Companion.delete_memories(c: Companion, ids: Vec<i64>) -> Deletion needs { Now, std.sys.Fs } fails { Error } { c.take_out(ids, true)? }
+pub fn Companion.delete_memories(c: Companion, ids: Vec<i64>) -> clanka.core.wire.Deletion needs { Now, std.sys.Fs } fails { Error } { c.take_out(ids, true)? }
 
 /// What deleting them would take: the delete itself, taken back.
-pub fn Companion.delete_plan(c: Companion, ids: Vec<i64>) -> Deletion needs { Now, std.sys.Fs } fails { Error } { c.take_out(ids, false)? }
+pub fn Companion.delete_plan(c: Companion, ids: Vec<i64>) -> clanka.core.wire.Deletion needs { Now, std.sys.Fs } fails { Error } { c.take_out(ids, false)? }
 
-priv fn Companion.take_out(c: Companion, ids: Vec<i64>, keep: bool) -> Deletion needs { Now, std.sys.Fs } fails { Error } {
+priv fn Companion.take_out(c: Companion, ids: Vec<i64>, keep: bool) -> clanka.core.wire.Deletion needs { Now, std.sys.Fs } fails { Error } {
     // Newest first, so a memory goes before the one it had replaced.
     let doomed = ids.clone()
     doomed.sort_by({ a, b => b.cmp(a) })
@@ -199,7 +160,7 @@ priv fn Companion.take_out(c: Companion, ids: Vec<i64>, keep: bool) -> Deletion 
     let now = Now.ms()
     begin(c.db)?
     defer c.db.settle()
-    let out = Deletion {}
+    let out = clanka.core.wire.Deletion {}
     let first = now
     for id in ids {
         let .Some(r) = row(c.db, "SELECT created_at FROM memories WHERE id = ?", [.Int(id)])? else { fail Error.NotFound(id) }

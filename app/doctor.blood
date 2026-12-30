@@ -44,19 +44,19 @@ pub fn App.ask(mut a: App, move q: Asking) {
     a.dismiss()
     let companion = key.companion.clone()
     match q.what {
-        .Delete => q.deletion.asked(a.send(key.machine, "doctor.delete_plan", app.wire.OfMemories { companion: companion.clone(), ids: q.ids.clone() }, .DeletePlan(companion)))
+        .Delete => q.deletion.asked(a.send(key.machine, "doctor.delete_plan", clanka.core.wire.OfMemories { companion: companion.clone(), ids: q.ids.clone() }, .DeletePlan(companion)))
         .Rollback => {
             let to = match q.entry { .Some(e) => e.created_at, .None => return }
-            q.rollback.asked(a.send(key.machine, "doctor.rollback_plan", app.wire.RollbackTo { companion: companion.clone(), to }, .RollbackPlan(companion)))
+            q.rollback.asked(a.send(key.machine, "doctor.rollback_plan", clanka.core.wire.RollbackTo { companion: companion.clone(), to }, .RollbackPlan(companion)))
         }
         .Restore => {
             let snapshot = match q.snapshot { .Some(s) => s.name.clone(), .None => return }
-            q.restore.asked(a.send(key.machine, "doctor.restore_plan", app.wire.OfSnapshot { companion: companion.clone(), snapshot }, .RestorePlan(companion)))
+            q.restore.asked(a.send(key.machine, "doctor.restore_plan", clanka.core.wire.OfSnapshot { companion: companion.clone(), snapshot }, .RestorePlan(companion)))
         }
         .StrikeBy => {
             q.period = a.open[0].strike_period
             q.since = q.period.since(a.now) ?? 0
-            q.strike.asked(a.send(key.machine, "lore.strike_by", app.wire.StrikeBy { companion: companion.clone(), since: q.since, dry_run: true }, .StrikePlan(companion)))
+            q.strike.asked(a.send(key.machine, "lore.strike_by", clanka.core.wire.StrikeBy { companion: companion.clone(), since: q.since, dry_run: true }, .StrikePlan(companion)))
         }
         // Whether the model must come first, read again for the question.
         .Reembed => a.load_model(key.machine)
@@ -74,60 +74,60 @@ pub fn App.dismiss(mut a: App) {
 
 pub fn App.freeze(mut a: App, on: bool) {
     if a.open.is_empty() { return }
-    let of = app.wire.Of { companion: a.open[0].key.companion.clone() }
+    let of = clanka.core.wire.Of { companion: a.open[0].key.companion.clone() }
     if on { a.mend("doctor.freeze", of, .Freeze, "Freezing") } else { a.mend("doctor.unfreeze", of, .Unfreeze, "Unfreezing") }
 }
 
 /// Take a snapshot: one by hand, kept until deleted. Needs no question.
 pub fn App.take_snapshot(mut a: App) {
     if a.open.is_empty() { return }
-    a.mend("doctor.snapshot", app.wire.Of { companion: a.open[0].key.companion.clone() }, .Snapshot, "Taking a snapshot")
+    a.mend("doctor.snapshot", clanka.core.wire.Of { companion: a.open[0].key.companion.clone() }, .Snapshot, "Taking a snapshot")
 }
 
 /// Download, on a companion that does not open for want of the model. The button is the question.
-pub fn App.download_model(mut a: App) { a.settle("embedding.download", app.wire.Empty {}, .Download(false), "Downloading the embedding model") }
+pub fn App.download_model(mut a: App) { a.settle("embedding.download", clanka.core.wire.Empty {}, .Download(false), "Downloading the embedding model") }
 
 priv fn App.reembed(mut a: App) {
-    a.settle("doctor.reembed", app.wire.Of { companion: a.open[0].key.companion.clone() }, .Reembed, "Rebuilding the vectors")
+    a.settle("doctor.reembed", clanka.core.wire.Of { companion: a.open[0].key.companion.clone() }, .Reembed, "Rebuilding the vectors")
 }
 
 /// The yes to the question asked: the repair it was about.
 pub fn App.confirm(mut a: App) {
     if !a.confirmable() { return }
     let companion = a.open[0].key.companion.clone()
-    let of = app.wire.Of { companion: companion.clone() }
+    let of = clanka.core.wire.Of { companion: companion.clone() }
     let ids = a.open[0].asking[0].ids.clone()
     let snapshot = a.open[0].asking[0].snapshot.clone()
     match a.open[0].asking[0].what {
         .EndSession => a.mend("doctor.end_session", of, .EndSession, "Ending")
-        .Delete => a.mend("doctor.delete", app.wire.OfMemories { companion, ids: ids.clone() }, .Delete(ids.clone()), "Deleting ${app.text.plural(ids.len(), "memory", "memories")}")
-        .Reread => a.mend("doctor.reinterpret", app.wire.OfMemories { companion, ids: ids.clone() }, .Reread(ids.len()), "Re-reading ${app.text.plural(ids.len(), "memory", "memories")}")
+        .Delete => a.mend("doctor.delete", clanka.core.wire.OfMemories { companion, ids: ids.clone() }, .Delete(ids.clone()), "Deleting ${app.text.plural(ids.len(), "memory", "memories")}")
+        .Reread => a.mend("doctor.reinterpret", clanka.core.wire.OfMemories { companion, ids: ids.clone() }, .Reread(ids.len()), "Re-reading ${app.text.plural(ids.len(), "memory", "memories")}")
         .Rollback => {
             let to = match a.open[0].asking[0].entry { .Some(e) => e.created_at, .None => return }
             let seen = match a.open[0].asking[0].rollback.value { .Some(p) => p.seen, .None => return }
-            a.mend("doctor.rollback", app.wire.RollbackOrder { companion, to, seen }, .Rollback(to), "Rolling back to ${app.text.utc(to)} UTC")
+            a.mend("doctor.rollback", clanka.core.wire.RollbackOrder { companion, to, seen }, .Rollback(to), "Rolling back to ${app.text.utc(to)} UTC")
         }
         .Continue => a.settle("soul.continue", of, .Continue, "Continuing under the new persona")
         .Update => a.settle("soul.update", of, .Update, "Re-reading the memories under the new persona")
         .Fork => a.settle("soul.fork", of, .Fork, "Forking")
         .Forget => {
             let note = match a.open[0].asking[0].note { .Some(n) => n.id, .None => return }
-            a.settle("lore.forget", app.wire.OfNote { companion, note }, .Forget, "Forgetting note $note")
+            a.settle("lore.forget", clanka.core.wire.OfNote { companion, note }, .Forget, "Forgetting note $note")
         }
-        .StrikeBy => a.settle("lore.strike_by", app.wire.StrikeBy { companion, since: a.open[0].asking[0].since }, .StrikeBy, "Striking the lines it added")
+        .StrikeBy => a.settle("lore.strike_by", clanka.core.wire.StrikeBy { companion, since: a.open[0].asking[0].since }, .StrikeBy, "Striking the lines it added")
         .Reembed => {
             let i = a.at(a.open[0].key.machine) ?? return
             if a.machines[i].rebuild_downloads() == .Some(true) {
-                a.settle("embedding.download", app.wire.Empty {}, .Download(true), "Downloading the embedding model")
+                a.settle("embedding.download", clanka.core.wire.Empty {}, .Download(true), "Downloading the embedding model")
             } else { a.reembed() }
         }
         .Restore => {
             let s = snapshot ?? return
-            a.mend("doctor.restore", app.wire.OfSnapshot { companion, snapshot: s.name.clone() }, .Restore, "Restoring the snapshot of ${app.text.utc(s.taken_at)} UTC")
+            a.mend("doctor.restore", clanka.core.wire.OfSnapshot { companion, snapshot: s.name.clone() }, .Restore, "Restoring the snapshot of ${app.text.utc(s.taken_at)} UTC")
         }
         .RemoveSnapshot => {
             let s = snapshot ?? return
-            a.mend("doctor.snapshot_remove", app.wire.OfSnapshot { companion, snapshot: s.name.clone() }, .RemoveSnapshot, "Deleting the snapshot")
+            a.mend("doctor.snapshot_remove", clanka.core.wire.OfSnapshot { companion, snapshot: s.name.clone() }, .RemoveSnapshot, "Deleting the snapshot")
         }
     }
 }
@@ -139,37 +139,37 @@ pub fn App.cancel_repair(mut a: App) {
 }
 
 /// How a repair went, in the words its command prints.
-pub fn repaired(kind: RepairKind, outcome: Result<str, app.wire.RpcError>) -> Repair {
+pub fn repaired(kind: RepairKind, outcome: Result<str, clanka.core.wire.RpcError>) -> Repair {
     match kind {
-        .Freeze | .Unfreeze => told<app.wire.Frozen>(kind, outcome, { f => Repair.done(if f.frozen { "Frozen: nothing writes to this memory until you unfreeze." } else { "Unfrozen: conversations write to this memory again." }, []) })
-        .EndSession => told<app.wire.Ended>(kind, outcome, { e => Repair.done(app.text.ended_summary(e), []) })
-        .Delete(ids) => told<app.wire.Deletion>(kind, outcome, { d =>
+        .Freeze | .Unfreeze => told<clanka.core.wire.Frozen>(kind, outcome, { f => Repair.done(if f.frozen { "Frozen: nothing writes to this memory until you unfreeze." } else { "Unfrozen: conversations write to this memory again." }, []) })
+        .EndSession => told<clanka.core.wire.Ended>(kind, outcome, { e => Repair.done(app.text.ended_summary(e), []) })
+        .Delete(ids) => told<clanka.core.wire.Deletion>(kind, outcome, { d =>
             let (summary, notes) = app.text.deleted_summary(ids.len(), d)
             Repair.done(summary, notes)
         })
-        .Reread(count) => told<app.wire.Reread>(kind, outcome, { r => Repair.done("Re-read ${r.rewritten} of ${app.text.plural(count, "memory", "memories")}.", r.refused) })
-        .Rollback(to) => told<app.wire.Rollback>(kind, outcome, { r =>
+        .Reread(count) => told<clanka.core.wire.Reread>(kind, outcome, { r => Repair.done("Re-read ${r.rewritten} of ${app.text.plural(count, "memory", "memories")}.", r.refused) })
+        .Rollback(to) => told<clanka.core.wire.Rollback>(kind, outcome, { r =>
             let notes: Vec<str> = if r.kept_seared.is_empty() { [] } else { ["Seared memories are never rolled back; left as they are: ${app.text.numbers(r.kept_seared)}."] }
             Repair.done("Rolled back to ${app.text.utc(to)} UTC: ${app.text.rollback_summary(r)}.", notes)
         })
-        .Continue => told<app.wire.Settled>(kind, outcome, { s => Repair.done(if s.changed { "Continued under the new persona: the memories stay as they were felt. Anything that has it open takes up the new persona on its next turn." } else { "The persona had not changed; nothing to do." }, []) })
-        .Update => told<app.wire.Updated>(kind, outcome, { u =>
+        .Continue => told<clanka.core.wire.Settled>(kind, outcome, { s => Repair.done(if s.changed { "Continued under the new persona: the memories stay as they were felt. Anything that has it open takes up the new persona on its next turn." } else { "The persona had not changed; nothing to do." }, []) })
+        .Update => told<clanka.core.wire.Updated>(kind, outcome, { u =>
             let notes: Vec<str> = if u.frozen { ["It is still frozen, as it was before the update."] } else { [] }
             Repair.done(if u.changed { "Updated: ${app.text.plural(u.rewritten, "memory", "memories")} re-read under the new persona in ${app.text.plural(u.model_calls, "model call", "model calls")}." } else { "The persona had not changed; nothing to do." }, notes)
         })
-        .Fork => told<app.wire.Forked>(kind, outcome, { f => Repair.done("Forked: ${f.archived} is archived and read-only, and the soul.md now starts this companion with no memories. Restart anything that has it open.", []) })
-        .Forget => told<app.wire.LoreNote>(kind, outcome, { n =>
+        .Fork => told<clanka.core.wire.Forked>(kind, outcome, { f => Repair.done("Forked: ${f.archived} is archived and read-only, and the soul.md now starts this companion with no memories. Restart anything that has it open.", []) })
+        .Forget => told<clanka.core.wire.LoreNote>(kind, outcome, { n =>
             let notes: Vec<str> = match n.released { .Some(line) => ["It was released: its line [${app.text.short_id(line)}] stays in ${n.entry}'s ledger. Strike it on the machine's Lore page."], .None => [] }
             Repair.done("Forgot note ${n.id} on ${n.entry}: ${n.text}", notes)
         })
-        .StrikeBy => told<app.wire.StruckBy>(kind, outcome, { s => Repair.done("Struck ${app.text.plural(s.struck, "line", "lines")} from the lore. Each stays in its ledger with your strike after it.", []) })
-        .Download(_) => told<app.wire.ModelFetched>(kind, outcome, { m => Repair.done(app.text.fetched(m), []) })
-        .Reembed => told<app.wire.Reembedded>(kind, outcome, { r =>
+        .StrikeBy => told<clanka.core.wire.StruckBy>(kind, outcome, { s => Repair.done("Struck ${app.text.plural(s.struck, "line", "lines")} from the lore. Each stays in its ledger with your strike after it.", []) })
+        .Download(_) => told<clanka.core.wire.ModelFetched>(kind, outcome, { m => Repair.done(app.text.fetched(m), []) })
+        .Reembed => told<clanka.core.wire.Reembedded>(kind, outcome, { r =>
             let notes: Vec<str> = if r.changed { ["Restart anything that has it open, such as a Hermes gateway, `clanka chat` or an MCP server: until then its turns fail."] } else { [] }
             Repair.Done { summary: "Rebuilt the vectors of ${app.text.plural(r.memories, "memory", "memories")} with ${r.model}.", notes, gateway: r.changed }
         })
-        .Snapshot => told<app.wire.Snapshot>(kind, outcome, { s => Repair.done("Took a snapshot of ${app.text.utc(s.taken_at)} UTC (${app.text.megabytes(s.bytes)}). It is kept until you delete it.", []) })
-        .Restore => told<app.wire.Restored>(kind, outcome, { r => Repair.Done {
+        .Snapshot => told<clanka.core.wire.Snapshot>(kind, outcome, { s => Repair.done("Took a snapshot of ${app.text.utc(s.taken_at)} UTC (${app.text.megabytes(s.bytes)}). It is kept until you delete it.", []) })
+        .Restore => told<clanka.core.wire.Restored>(kind, outcome, { r => Repair.Done {
             summary: "Restored the snapshot of ${app.text.utc(r.from.taken_at)} UTC. It stays frozen: unfreeze when you are done."
             notes: [
                 "What it replaced is kept as the snapshot of ${app.text.utc(r.kept.taken_at)} UTC, to go back to."
@@ -177,16 +177,16 @@ pub fn repaired(kind: RepairKind, outcome: Result<str, app.wire.RpcError>) -> Re
             ]
             gateway: true
         } })
-        .RemoveSnapshot => told<app.wire.Empty>(kind, outcome, { _ => Repair.done("Deleted the snapshot.", []) })
+        .RemoveSnapshot => told<clanka.core.wire.Empty>(kind, outcome, { _ => Repair.done("Deleted the snapshot.", []) })
     }
 }
 
-priv fn told<T: std.Json>(kind: RepairKind, outcome: Result<str, app.wire.RpcError>, say: T -> Repair) -> Repair {
+priv fn told<T: std.Json>(kind: RepairKind, outcome: Result<str, clanka.core.wire.RpcError>, say: T -> Repair) -> Repair {
     let read: Result<T, str> = parse(outcome)
     match read { .Ok(v) => say(v), .Err(why) => .Failed { title: kind.failed(), why: why.clone() } }
 }
 
-pub fn App.repair_answer(mut a: App, name: str, c: str, kind: RepairKind, id: u64, outcome: Result<str, app.wire.RpcError>) {
+pub fn App.repair_answer(mut a: App, name: str, c: str, kind: RepairKind, id: u64, outcome: Result<str, clanka.core.wire.RpcError>) {
     if !a.shows(name, c) || a.open[0].repair.running() != .Some(id) { return }
     let i = a.at(name) ?? return
     let went = repaired(kind, outcome)
@@ -201,7 +201,7 @@ pub fn App.repair_answer(mut a: App, name: str, c: str, kind: RepairKind, id: u6
         .Continue | .Unfreeze => if done { a.open[0].update_failed = false }
         .Forget | .StrikeBy => a.lore_written(name)
         .Fork => {
-            let forked: Result<app.wire.Forked, str> = parse(outcome)
+            let forked: Result<clanka.core.wire.Forked, str> = parse(outcome)
             if forked is .Ok(f) { a.forked_to(name, f); return }
         }
         .Download(rebuild) => {
@@ -227,7 +227,7 @@ pub fn App.repair_answer(mut a: App, name: str, c: str, kind: RepairKind, id: u6
 }
 
 /// A fork went through: the soul.md now starts another companion, opened on its Soul tab.
-priv fn App.forked_to(mut a: App, machine: str, forked: app.wire.Forked) {
+priv fn App.forked_to(mut a: App, machine: str, forked: clanka.core.wire.Forked) {
     let name = a.open[0].name.clone()
     let repair = a.open[0].repair.clone()
     // An edit of the soul.md under the archived ID could only be refused now.
@@ -250,7 +250,7 @@ pub fn App.ask_gateway(mut a: App) {
 
 pub fn App.confirm_gateway(mut a: App) {
     if a.gateway.is_empty() || !unread(a.gateway[0].done) { return }
-    let sent = a.send(a.gateway[0].machine.clone(), "hermes.restart", app.wire.Empty {}, .GatewayRestart)
+    let sent = a.send(a.gateway[0].machine.clone(), "hermes.restart", clanka.core.wire.Empty {}, .GatewayRestart)
     a.gateway[0].done.asked(sent)
 }
 

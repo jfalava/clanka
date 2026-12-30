@@ -4,6 +4,7 @@ Package {
     name: "app"
     entry: "app.main"
     deps: [
+        Dep { name: "clanka.core", source: .Path { path: "../core" }, caps: [] }
         Dep { name: "jfa_ui", source: .Git { url: "https://github.com/jfalava/ui", rev: "c7e4116a0066077b19868df6f67543c5b540bbd7", path: "blood" }, allow_ffi: true }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
