@@ -10,6 +10,7 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { Schema } from "effect";
 
+import assistantModule from "./assistant.wasm";
 import { asked } from "./database";
 import type { Asked, Database } from "./database";
 import { Directory } from "./directory";
@@ -19,6 +20,7 @@ import { serve } from "./http";
 import type { Answer } from "./http";
 import { hear } from "./mcp";
 import type { Caller } from "./mcp";
+import { Rules } from "./rules";
 import { Copy, Store } from "./store";
 import type { Memory as Remembered } from "./store";
 
@@ -117,18 +119,21 @@ export class Assistants extends DurableObject<Env> {
 /** What one assistant remembers. */
 export class Memory extends DurableObject<Env> {
   readonly #store: Store;
+  readonly #rules: Rules;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    this.#store = new Store(databaseOf(ctx), {
-      embedding: EMBEDDING,
+    const now = () => Date.now();
+    this.#store = new Store(databaseOf(ctx), { embedding: EMBEDDING, now });
+    this.#rules = new Rules(assistantModule, {
+      store: this.#store,
       timeZone: env.TIME_ZONE,
-      now: () => Date.now(),
+      now,
     });
   }
 
   async hear(caller: Caller, body: string): Promise<Answer> {
-    const answer = await hear(this.#store, embedder(this.env.AI), caller, body);
+    const answer = await hear(this.#rules, embedder(this.env.AI), caller, body);
     return answer === null
       ? { status: 202, body: null }
       : { status: 200, body: JSON.stringify(answer) };

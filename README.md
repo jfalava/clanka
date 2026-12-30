@@ -18,6 +18,7 @@ Documentation: <https://clanka.jfa.dev>
 | `cli`                | The `clanka` command, in Blood: set up companions, move and repair them, and chat, on its own memory engine.       |
 | `core`               | What the `clanka` command and the app share, in Blood.                                                             |
 | `app`                | The macOS app, in Blood: companions here and on other machines over SSH.                                           |
+| `memory/wasm`        | The assistant's rules, in Blood, compiled to WebAssembly for the online memory (`memory/`).                        |
 | `hermes/`            | The Hermes Agent plugin, Python on Hermes's SDK that runs `clanka host`, and its installer.                        |
 | `skills/clanka-soul-writer` | An agent skill that interviews you and writes a soul.md.                                                                              |
 | `docs/`              | The documentation site (Nimbus, Astro), served at `clanka.jfa.dev`.                                                |
@@ -40,11 +41,12 @@ installs it from a clone.
 
 ## Build
 
-The `clanka` command, its memory engine (`cli/`), the macOS app (`app/`) and
-what they share (`core/`) are written in
-[Blood](https://github.com/anomalyco/blood). It needs Clang 16 or newer;
-`cli/blood.sh` and `app/blood.sh` install the Blood that `workspace.blood` pins
-under `~/.blood`.
+The `clanka` command, its memory engine (`cli/`), the macOS app (`app/`),
+what they share (`core/`) and the online memory's rules (`memory/wasm/`) are
+written in [Blood](https://github.com/anomalyco/blood). It needs Clang 16 or
+newer; `cli/blood.sh` and `app/blood.sh` install the Blood that
+`workspace.blood` pins under `~/.blood`. `memory/wasm/build.sh` builds the
+committed module `memory/src/assistant.wasm` and needs `wasm-ld` (`lld`).
 
 ```sh
 cli/blood.sh build --release -o ../target/release/clanka
@@ -137,11 +139,15 @@ cli/blood.sh check
 cli/blood.sh test
 cli/blood.sh build -o ../target/debug/clanka
 cli/smoke.sh target/debug/clanka
+memory/wasm/build.sh
+bun run --cwd memory test
 ```
 
 The tests need no model provider, Hermes or network. CI's `cli` job runs these
-commands on Linux and its `macos` job on macOS. What each system needs to build
-is in the docs' [Building from source](https://clanka.jfa.dev/building/).
+commands on Linux, including the WebAssembly build and the memory tests on it,
+and its `macos` job runs the Blood commands on macOS. What each system needs to
+build is in the docs'
+[Building from source](https://clanka.jfa.dev/building/).
 
 CI runs on pushes to `main` and `stable` and on pull requests into them. A
 release is tagged on `stable`: the version bump lands on `main`, a pull

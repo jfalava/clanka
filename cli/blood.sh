@@ -1,7 +1,8 @@
 #!/bin/sh
 # The Blood that workspace.blood pins, run in cli/: cli/blood.sh check, test, or
 # build --release -o ../target/release/clanka, as the release workflow does.
-# app/blood.sh does the same for app/, through BLOOD_PACKAGE. check, lint and test
+# app/blood.sh does the same for app/, through BLOOD_PACKAGE, and
+# memory/wasm/build.sh builds the Worker's module through it. check, lint and test
 # alone mean the package and core/, not all three: app/ is for macOS.
 #
 # Installs the version workspace.blood names under ~/.blood when it is not there: Blood has no
@@ -9,8 +10,9 @@
 # Clang 16 or newer; on a Mac, macOS 15 and the Xcode Command Line Tools.
 set -eu
 package=${BLOOD_PACKAGE:-cli}
-cd "$(dirname "$0")/../$package"
-version=$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' ../workspace.blood)
+root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+cd "$root/$package"
+version=$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' "$root/workspace.blood")
 blood=$HOME/.blood/toolchains/v$version/blood
 if [ ! -x "$blood" ]; then
   installer=$(mktemp)
@@ -62,8 +64,12 @@ with tarfile.open(fileobj=raw, mode="r|") as tar, open(sys.argv[2], "wb") as out
 fi
 
 # Left alone, Blood builds for the macOS it runs on and for recent CPUs only. 15.0 is
-# the oldest macOS it builds for: asked for an older one, it uses 15.0 anyway.
-export MACOSX_DEPLOYMENT_TARGET=15.0 BLOOD_CPU=generic
+# the oldest macOS it builds for: asked for an older one, it uses 15.0 anyway. A wasm
+# build (memory/wasm/build.sh) sets BLOOD_WASM=1 to keep its target's own features,
+# SIMD128 among them.
+if [ "${BLOOD_WASM-}" != 1 ]; then
+  export MACOSX_DEPLOYMENT_TARGET=15.0 BLOOD_CPU=generic
+fi
 # A run that is stopped leaves its temporary folders behind, so each gets a
 # folder of its own, named for its process, which `exec` keeps. The next run
 # deletes those of every run that is over, however it ended.

@@ -55,12 +55,49 @@ pub layer Store.On(c: Companion): clanka.core.assistant.Store needs { Embedder, 
         [memory_of(m) for m in all]
     }
 
+    fn active(before: Option<i64>, most: u64) -> Vec<clanka.core.assistant.Memory> fails { clanka.core.assistant.Error } {
+        let found = try { rows(c.db, "SELECT id, type, interpretation, facts, occurred_at, created_at FROM memories WHERE status = 'active' AND superseded_by IS NULL AND forgotten_at IS NULL AND id <= coalesce(? - 1, 9223372036854775807) ORDER BY id DESC LIMIT ?", [clanka.db.int_or_null(before), .Int(most.to_i64())])? } catch { e => fail core_failure(e) }
+        let out: Vec<clanka.core.assistant.Memory> = []
+        for r in found {
+            let kind = clanka.core.words.kind(row_text(r, 1)?) ?? .UserFact
+            let facts = std.json.Value.parse(row_text(r, 3)?) ?? std.json.Value.Null
+            let open = ((facts.get("open") ?? std.json.Value.Null).as_str())
+            let sources: Vec<str> = [s.as_str() ?? "" for s in clanka.core.json.items(facts.get("sources") ?? std.json.Value.Null)]
+            let occurred: Option<i64> = try { opt_int(r, 4)? } catch { e => fail core_failure(e) }
+            out.push(clanka.core.assistant.Memory {
+                id: row_int(r, 0)?
+                kind
+                text: row_text(r, 2)?
+                facts: "{}"
+                sources
+                open
+                superseded_by: .None
+                forgotten_at: .None
+                occurred_at: occurred
+                created_at: row_int(r, 5)?
+            })
+        }
+        out
+    }
+
+    fn active_briefs(before: Option<i64>, most: u64) -> Vec<clanka.core.assistant.Brief> fails { clanka.core.assistant.Error } {
+        let found = try { rows(c.db, "SELECT id, type, facts FROM memories WHERE status = 'active' AND superseded_by IS NULL AND forgotten_at IS NULL AND id <= coalesce(? - 1, 9223372036854775807) ORDER BY id DESC LIMIT ?", [clanka.db.int_or_null(before), .Int(most.to_i64())])? } catch { e => fail core_failure(e) }
+        let out: Vec<clanka.core.assistant.Brief> = []
+        for r in found {
+            let kind = clanka.core.words.kind(row_text(r, 1)?) ?? .UserFact
+            let facts = std.json.Value.parse(row_text(r, 2)?) ?? std.json.Value.Null
+            let open = ((facts.get("open") ?? std.json.Value.Null).as_str()) is .Some(_)
+            out.push(clanka.core.assistant.Brief { id: row_int(r, 0)?, kind, open })
+        }
+        out
+    }
+
     fn memory(id: i64) -> clanka.core.assistant.Memory fails { clanka.core.assistant.Error } {
         memory_of(try { c.memory(id)? } catch { e => fail core_failure(e) })
     }
 
-    fn candidates(kind: clanka.core.words.Kind, exclude: Option<i64>) -> Vec<clanka.core.assistant.Candidate> fails { clanka.core.assistant.Error } {
-        let found = try { rows(c.db, "SELECT m.id, m.interpretation, v.embedding FROM memories m JOIN memory_vectors v ON v.memory_id = m.id WHERE m.status = 'active' AND m.type = ? AND m.id IS NOT ?", [clanka.db.text(kind.text()), clanka.db.int_or_null(exclude)])? } catch { e => fail core_failure(e) }
+    fn candidates(kind: clanka.core.words.Kind, exclude: Option<i64>, after: Option<i64>, most: u64) -> Vec<clanka.core.assistant.Candidate> fails { clanka.core.assistant.Error } {
+        let found = try { rows(c.db, "SELECT m.id, m.interpretation, v.embedding FROM memories m JOIN memory_vectors v ON v.memory_id = m.id WHERE m.status = 'active' AND m.type = ? AND m.id IS NOT ? AND m.id > ? ORDER BY m.id LIMIT ?", [clanka.db.text(kind.text()), clanka.db.int_or_null(exclude), .Int(after ?? 0), .Int(most.to_i64())])? } catch { e => fail core_failure(e) }
         let out: Vec<clanka.core.assistant.Candidate> = []
         for r in found {
             out.push(clanka.core.assistant.Candidate { id: row_int(r, 0)?, text: row_text(r, 1)?, vector: floats(r.values[2])? })
@@ -68,8 +105,8 @@ pub layer Store.On(c: Companion): clanka.core.assistant.Store needs { Embedder, 
         out
     }
 
-    fn vectors() -> Vec<clanka.core.assistant.Vector> fails { clanka.core.assistant.Error } {
-        let found = try { rows(c.db, "SELECT m.id, v.embedding FROM memories m JOIN memory_vectors v ON v.memory_id = m.id WHERE m.status = 'active'", [])? } catch { e => fail core_failure(e) }
+    fn vectors(after: Option<i64>, most: u64) -> Vec<clanka.core.assistant.Vector> fails { clanka.core.assistant.Error } {
+        let found = try { rows(c.db, "SELECT m.id, v.embedding FROM memories m JOIN memory_vectors v ON v.memory_id = m.id WHERE m.status = 'active' AND m.id > ? ORDER BY m.id LIMIT ?", [.Int(after ?? 0), .Int(most.to_i64())])? } catch { e => fail core_failure(e) }
         let out: Vec<clanka.core.assistant.Vector> = []
         for r in found { out.push(clanka.core.assistant.Vector { id: row_int(r, 0)?, vector: floats(r.values[1])? }) }
         out
@@ -113,8 +150,8 @@ pub layer Store.On(c: Companion): clanka.core.assistant.Store needs { Embedder, 
 
 /// The core rules' clock, from the engine's.
 pub layer Clock.On: clanka.core.assistant.Clock needs { Now } {
-    fn ms() -> i64 { Now.ms() }
-    fn ahead(ms: i64) -> i64 { Now.ahead(ms) }
+    fn ms() -> i64 fails { clanka.core.assistant.Error } { Now.ms() }
+    fn ahead(ms: i64) -> i64 fails { clanka.core.assistant.Error } { Now.ahead(ms) }
 }
 
 priv fn step_text(step: clanka.core.assistant.Step) -> str {

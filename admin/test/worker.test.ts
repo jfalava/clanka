@@ -263,12 +263,7 @@ function memory() {
   const storeOf = (key: string) => {
     const { id } = directory.assistant(key);
     const store =
-      stores.get(id) ??
-      new Store(database(), {
-        embedding: { model: "none", minRelevance: 0, duplicate: 2 },
-        timeZone: "Europe/Madrid",
-        now: () => NOW,
-      });
+      stores.get(id) ?? new Store(database(), { embedding: { model: "none" }, now: () => NOW });
     stores.set(id, store);
     return store;
   };
@@ -338,7 +333,12 @@ test("the hub changes the assistant it names, and no other", async () => {
     expect(await change("POST", "", { alias })).toMatchObject({ status: 200, body: { alias } });
     storeOf(alias).keep(
       "puck",
-      { kind: "decision", text: `The boat, ${alias}`, said: "el barco" },
+      "el barco",
+      "decision",
+      `The boat, ${alias}`,
+      [],
+      null,
+      null,
       new Float32Array([1]),
     );
   }

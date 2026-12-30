@@ -55,11 +55,17 @@ jobs:
               - "!docs/AGENT.md"
               - "!LICENSES/**"
               - "!REUSE.toml"
-            # clanka: what `cli` and `macos` run on: the Blood CLI and core/, the files outside it that its
-            # tests read (the Hermes plugin and the skill), and the workflows.
+            # clanka: what `cli` and `macos` run on: the Blood CLI and core/, the Worker's Blood module
+            # that `cli` builds and checks, the files outside it that its tests read (the Hermes
+            # plugin and the skill), and the workflows.
             cli:
               - "cli/**"
               - "core/**"
+              - "memory/wasm/**"
+              - "memory/src/assistant.wasm"
+              - "memory/src/assistant.wasm.hash"
+              - "memory/test/parity.test.ts"
+              - "memory/test/wasm.test.ts"
               - "workspace.blood"
               - "package.lock"
               - "hermes/**"
@@ -135,6 +141,13 @@ jobs:
       - run: cli/blood.sh test
       - run: cli/blood.sh build -o ../target/debug/clanka
       - run: cli/smoke.sh target/debug/clanka
+      # The Worker's module, built fresh from core/ and memory/wasm/, and the memory tests run on it.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - run: bun install --frozen-lockfile
+      - run: sudo apt-get update && sudo apt-get install -y lld && wasm-ld --version
+      - run: memory/wasm/build.sh
+      - run: test "$(sed -n 's/^sources //p' memory/src/assistant.wasm.hash)" = "$(git show HEAD:memory/src/assistant.wasm.hash | sed -n 's/^sources //p')"
+      - run: bun run --cwd memory test
 
   # What `cli` runs, on macOS, where `mac` says, and gated as it is. The tests reach no real
   # companion.

@@ -5,10 +5,11 @@ description: What building and testing clanka needs on macOS and Linux, and the 
 
 The `clanka` command, its memory engine and what the app shares with it are
 written in [Blood](https://github.com/anomalyco/blood), in `cli/` and `core/`.
-The macOS app is written in Blood too, in `app/`. `workspace.blood` pins the
-one Blood version all three are built with; `cli/blood.sh` and `app/blood.sh`
-run it and install it under `~/.blood` the first time. clanka does not run on
-Windows.
+The macOS app is written in Blood too, in `app/`, and the online memory's rules
+are Blood compiled to WebAssembly, in `memory/wasm/`. `workspace.blood` pins
+the one Blood version all four are built with; `cli/blood.sh` and
+`app/blood.sh` run it and install it under `~/.blood` the first time. clanka
+does not run on Windows.
 
 ## macOS
 
@@ -38,6 +39,7 @@ Install:
 - Clang 16 or newer.
 - glibc 2.39 and libstdc++ from GCC 14 or newer, as on Ubuntu 24.04 or
   Debian 13.
+- `lld` (`wasm-ld`), to build the online memory's WebAssembly module.
 
 It doesn't build on NixOS: Blood takes the headers in `/nix/store` for files
 outside the system and refuses to compile its AWS-LC package with them. The
@@ -52,10 +54,13 @@ cli/blood.sh check
 cli/blood.sh test
 cli/blood.sh build -o ../target/debug/clanka
 cli/smoke.sh target/debug/clanka
+memory/wasm/build.sh
+bun run --cwd memory test
 ```
 
 The tests need no model provider, Hermes or network. CI also runs the app's,
-above, on macOS.
+above, on macOS. The WebAssembly build and the memory tests run on Linux, where
+`lld` is installed for `wasm-ld`.
 
 The [Hermes plugin](/plugins/hermes/) is tested against that `clanka host` and
 the SDK that Hermes carries. That needs Hermes 1.1.0 or newer, so CI does not

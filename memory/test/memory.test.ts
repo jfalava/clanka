@@ -1,33 +1,41 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { Schema } from "effect";
 import { expect, test } from "vitest";
 
 import { asked } from "../src/database";
 import { Directory } from "../src/directory";
+import { answerVector } from "../src/embed";
 import { serve } from "../src/http";
 import type { Answer } from "../src/http";
 import { hear } from "../src/mcp";
+import { Rules } from "../src/rules";
 import { Copy, Store } from "../src/store";
 import { byWords, database } from "./database";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** 00:30 on Saturday 26 December in Madrid, still the 25th in UTC. */
 const NIGHT = Date.UTC(2026, 11, 25, 23, 30);
+const module = await WebAssembly.compile(
+  readFileSync(join(import.meta.dirname, "../src/assistant.wasm")),
+);
 
 function memory() {
   const db = database();
   const clock = { now: NIGHT };
-  const open = (model = "words") =>
-    new Store(db, {
-      embedding: { model, minRelevance: 0.3, duplicate: 0.92 },
-      timeZone: "Europe/Madrid",
-      now: () => clock.now,
-    });
+  const open = (model = "words") => new Store(db, { embedding: { model }, now: () => clock.now });
   const store = open();
+  const rules = new Rules(module, {
+    store,
+    timeZone: "Europe/Madrid",
+    now: () => clock.now,
+  });
   const embed = byWords();
   /** What a tool tells `app`'s model. */
   const call = async (app: string, name: string, given: object = {}) => {
     const answer = await hear(
-      store,
+      rules,
       embed,
       { app, assistant: "home" },
       JSON.stringify({
@@ -42,7 +50,7 @@ function memory() {
     const { result } = answer as { result: { content: [{ text: string }]; isError: boolean } };
     return `${result.isError ? "refused: " : ""}${result.content[0].text}`;
   };
-  return { db, clock, open, store, embed, call };
+  return { db, clock, open, store, rules, embed, call };
 }
 
 const note = (kind: string, text: string, more: object = {}) => ({
@@ -97,7 +105,10 @@ test("what is refused leaves nothing behind and says why", async () => {
   const before = rows();
   for (const [given, why] of [
     [boat, "Not kept yet: #1 reads much like it: Dad picks the boat"],
-    [note("episode", "Dad called"), "refused: that is not what the tool takes"],
+    [
+      note("episode", "Dad called"),
+      "refused: invalid write: kind is one of fact, preference, instruction, decision, inquiry",
+    ],
     [note("fact", "Laura", { said: " " }), "needs the user's words"],
     [note("fact", " "), "text is empty"],
     [note("fact", "a".repeat(2001)), "text is over 2000 characters"],
@@ -129,7 +140,7 @@ test("a correction takes the old one's place everywhere, once", async () => {
   expect(await call("b", "remember", sells)).toBe("Kept as #2.");
   expect(await call("a", "recall", { query: "dad boat" })).not.toContain("picks");
   expect(await call("a", "context")).not.toContain("picks");
-  expect(await call("a", "remember", sells)).toContain("already replaced by 2");
+  expect(await call("a", "remember", sells)).toContain("memory 1 is already superseded");
   expect(await call("a", "forget", { id: 1 })).toContain("was replaced by 2");
 });
 
@@ -180,13 +191,157 @@ test("what the user deletes is gone, and what it had replaced is left as it was"
 });
 
 test("a name counts for more than its share of the words", async () => {
-  const { store, call } = memory();
+  const { rules, call } = memory();
   await call("a", "remember", note("fact", "one two three four Marisol"));
   await call("a", "remember", note("fact", "one two three four five"));
   // Alike to both by vector; only the first has the name.
   const vector = new Float32Array(256).fill(1, 0, 4);
-  expect(store.search("MARISOL", vector).map(({ id }) => id)).toEqual([1, 2]);
-  expect(store.search('five" OR "x', vector).map(({ id }) => id)).toEqual([2, 1]);
+  const found = async (query: string) => {
+    const answer = await hear(
+      rules,
+      async () => [vector],
+      { app: "a", assistant: "home" },
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "recall", arguments: { query } },
+      }),
+    );
+    // SAFETY: matched by the call above; the answer is one tool result.
+    const { result } = answer as { result: { content: [{ text: string }] } };
+    return [...result.content[0].text.matchAll(/^- #(\d+)/gmu)].map((one) => Number(one[1]));
+  };
+  expect(await found("MARISOL")).toEqual([1, 2]);
+  expect(await found('five" OR "x')).toEqual([2, 1]);
+});
+
+test("forgotten memories don't crowd active ones out of word ranking", () => {
+  const db = database();
+  const now = Date.UTC(2026, 11, 26);
+  const store = new Store(db, { embedding: { model: "words" }, now: () => now });
+  const rules = new Rules(module, { store, timeZone: "UTC", now: () => now });
+  for (let i = 0; i < 64; i++) {
+    const id = store.keep("a", "said", "fact", "asturias", [], null, null, new Float32Array(256));
+    store.forget(id, false);
+  }
+  // 0.39 by vector alone, and word ranking brings it over 0.4.
+  const activeVector = new Float32Array(256);
+  activeVector[0] = 1;
+  activeVector[1] = 2.35;
+  const queryVector = new Float32Array(256);
+  queryVector[0] = 1;
+  const active = store.keep("a", "said", "fact", "asturias region", [], null, null, activeVector);
+  const reply = rules.tools(
+    { name: "recall", arguments: { query: "asturias" } },
+    "a",
+    "home",
+    queryVector,
+  );
+  expect(reply.kind).toBe("result");
+  // SAFETY: matched by the expect above; the result is one tool answer.
+  const result = JSON.parse(reply.kind === "result" ? reply.json : "{}") as {
+    content: [{ text: string }];
+  };
+  expect(result.content[0].text).toContain(`#${active}`);
+});
+
+test("a briefing with a memory too long to show doesn't say nothing is kept", async () => {
+  const { call } = memory();
+  const sources = Array.from(
+    { length: 25 },
+    (_, i) => `https://example.org/${"a".repeat(1900)}${i}`,
+  );
+  expect(await call("a", "remember", note("inquiry", "Long", { sources, open: "still?" }))).toBe(
+    "Kept as #1.",
+  );
+  const told = await call("a", "context");
+  expect(told).not.toContain("Nothing is kept about them yet.");
+  expect(told).toContain("more; recall finds them");
+});
+
+test("a failing clock is a failed tool, not a 1970 date", async () => {
+  const db = database();
+  const broken = () => {
+    throw new Error("the clock broke");
+  };
+  const store = new Store(db, { embedding: { model: "words" }, now: broken });
+  const rules = new Rules(module, { store, timeZone: "Europe/Madrid", now: broken });
+  const answer = await hear(
+    rules,
+    byWords(),
+    { app: "a", assistant: "home" },
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "context", arguments: {} },
+    }),
+  );
+  expect(answer).toMatchObject({ id: 1, result: { isError: true } });
+  expect(JSON.stringify(answer)).not.toContain("1970");
+});
+
+test("a vector of the wrong size is refused", () => {
+  expect(() => answerVector([1, 2, 3])).toThrow("not 1024");
+  expect(() => answerVector([])).toThrow("not 1024");
+  expect(answerVector(Array.from({ length: 1024 }, () => 0.5))).toHaveLength(1024);
+});
+
+test("long inquiries don't blow up the module's memory", () => {
+  const db = database();
+  const now = Date.UTC(2026, 11, 26);
+  const store = new Store(db, { embedding: { model: "words" }, now: () => now });
+  const rules = new Rules(module, { store, timeZone: "UTC", now: () => now });
+  const vector = new Float32Array(1024);
+  vector[0] = 1;
+  const sources = Array.from(
+    { length: 25 },
+    (_, i) => `https://example.org/${"a".repeat(1900)}${i}`,
+  );
+  for (let i = 0; i < 200; i++) {
+    store.keep("a", "said", "inquiry", `Long inquiry ${i}`, sources, "still?", null, vector);
+  }
+  expect(rules.tools({ name: "context", arguments: {} }, "a", "home").kind).toBe("result");
+  expect(rules.memoryBytes()).toBeLessThan(16 * 1024 * 1024);
+  expect(
+    rules.tools({ name: "recall", arguments: { query: "long inquiry" } }, "a", "home", vector).kind,
+  ).toBe("result");
+  expect(rules.memoryBytes()).toBeLessThan(16 * 1024 * 1024);
+});
+
+test("a source URL still counts for word ranking", () => {
+  const db = database();
+  const now = Date.UTC(2026, 11, 26);
+  const store = new Store(db, { embedding: { model: "words" }, now: () => now });
+  const rules = new Rules(module, { store, timeZone: "UTC", now: () => now });
+  const activeVector = new Float32Array(1024);
+  activeVector[0] = 0.3;
+  activeVector[1] = Math.sqrt(1 - 0.09);
+  const queryVector = new Float32Array(1024);
+  queryVector[0] = 1;
+  const active = store.keep(
+    "a",
+    "said",
+    "inquiry",
+    "boat",
+    [`https://a.com/${"é".repeat(250)}`, "https://asturias.example/boat"],
+    "which ferry?",
+    null,
+    activeVector,
+  );
+  const reply = rules.tools(
+    { name: "recall", arguments: { query: "asturias" } },
+    "a",
+    "home",
+    queryVector,
+  );
+  expect(reply.kind).toBe("result");
+  // SAFETY: matched by the expect above; the result is one tool answer.
+  const result = JSON.parse(reply.kind === "result" ? reply.json : "{}") as {
+    content: [{ text: string }];
+  };
+  expect(result.content[0].text).toContain(`#${active}`);
 });
 
 test("a briefing keeps to its limits and says what it left out", async () => {
@@ -248,8 +403,8 @@ test("a memory never changes, and another model's vectors are refused", async ()
 });
 
 test("the protocol's own messages", async () => {
-  const { store, embed } = memory();
-  const say = (body: string) => hear(store, embed, { app: "a", assistant: "home" }, body);
+  const { rules, embed } = memory();
+  const say = (body: string) => hear(rules, embed, { app: "a", assistant: "home" }, body);
   const ask = (method: string, params: object = {}) =>
     say(JSON.stringify({ jsonrpc: "2.0", id: "x", method, params }));
   for (const [asked, spoken] of [

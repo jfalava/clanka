@@ -1,0 +1,12 @@
+/// The assistant rules of core/assistant.blood, compiled to WebAssembly for the
+/// Worker in memory/. The host does the storage, the clock and the embeddings;
+/// this package owns the rules and every word an app reads.
+Package {
+    name: "clanka.wasm"
+    caps: []
+    deps: [Dep { name: "clanka.core", source: .Path { path: "../../core" }, caps: [] }]
+    ffi: Ffi {
+        symbols: ["clanka_host", "clanka_vectors", "clanka_call"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+}

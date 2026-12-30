@@ -2,9 +2,11 @@ namespace clanka.core.assistant
 
 priv layer Store.Empty: Store {
     fn all() -> Vec<Memory> fails { Error } { [] }
+    fn active(before: Option<i64>, most: u64) -> Vec<Memory> fails { Error } { [] }
+    fn active_briefs(before: Option<i64>, most: u64) -> Vec<Brief> fails { Error } { [] }
     fn memory(id: i64) -> Memory fails { Error } { fail Error { message: "memory $id not found", kind: "not_found" } }
-    fn candidates(kind: clanka.core.words.Kind, exclude: Option<i64>) -> Vec<Candidate> fails { Error } { [] }
-    fn vectors() -> Vec<Vector> fails { Error } { [] }
+    fn candidates(kind: clanka.core.words.Kind, exclude: Option<i64>, after: Option<i64>, most: u64) -> Vec<Candidate> fails { Error } { [] }
+    fn vectors(after: Option<i64>, most: u64) -> Vec<Vector> fails { Error } { [] }
     fn keep(app: str, said: str, kind: clanka.core.words.Kind, text: str, sources: Vec<str>, open: Option<str>, replaces: Option<i64>, vector: Vec<f32>) -> i64 fails { Error } { 1 }
     fn forget(id: i64, back: bool) fails { Error } { }
     fn read(app: str, tool: str, ids: Vec<i64>) fails { Error } { }
@@ -12,8 +14,8 @@ priv layer Store.Empty: Store {
 }
 
 priv layer Clock.Fixed: Clock {
-    fn ms() -> i64 { 1_700_000_000_000 }
-    fn ahead(ms: i64) -> i64 { 0 }
+    fn ms() -> i64 fails { Error } { 1_700_000_000_000 }
+    fn ahead(ms: i64) -> i64 fails { Error } { 0 }
 }
 
 priv fn refused_remember(n: Note) -> str needs { Store, Clock } {

@@ -29,6 +29,13 @@ pub const RECENT_MOST: u64 = 10
 pub const BRIEFING_TOKENS: u64 = 16_000
 /// Longest one memory, its quote, its open question or a source may be, in characters.
 pub const LONGEST: u64 = 2000
+/// Most vectors one storage call brings: a page keeps the module's memory small.
+const PAGE_MOST: u64 = 128
+/// Most memories one page of text brings.
+const ACTIVE_MOST: u64 = 64
+/// Most source characters one memory adds to word ranking; sources after these
+/// are not ranked, so long lists stay cheap.
+const SOURCE_WORDS_MOST: u64 = 512
 
 /// The limits the user set on whatever acts for them.
 pub const LIMITS: str = """
@@ -96,6 +103,9 @@ pub struct Memory {
     pub created_at: i64
 }
 
+/// One active memory's place in a briefing, without its text or sources.
+pub struct Brief { pub id: i64, pub kind: clanka.core.words.Kind, pub open: bool }
+
 /// One memory of a kind, with its vector, for the copy check.
 pub struct Candidate { pub id: i64, pub text: str, pub vector: Vec<f32> }
 
@@ -107,21 +117,29 @@ pub struct Said { pub app: str, pub text: str }
 
 /// The time of day. Only timestamps and time away use it.
 pub shareable service Clock {
-    fn ms() -> i64
+    fn ms() -> i64 fails { Error }
     /// How many seconds this machine's clocks are ahead of UTC at `ms`.
-    fn ahead(ms: i64) -> i64
+    fn ahead(ms: i64) -> i64 fails { Error }
 }
 
 /// What the assistant rules ask of storage.
 pub service Store {
     /// Every memory, oldest first, the past and the forgotten ones too.
     fn all() -> Vec<Memory> fails { Error }
+    /// Active memories, newest first, for word ranking: those with id below
+    /// `before` (all when none), at most `most`. Facts may be left out.
+    fn active(before: Option<i64>, most: u64) -> Vec<Memory> fails { Error }
+    /// Active memories' ids, kinds and open questions, newest first, in one
+    /// page: those with id below `before` (all when none), at most `most`.
+    fn active_briefs(before: Option<i64>, most: u64) -> Vec<Brief> fails { Error }
     /// One memory by number.
     fn memory(id: i64) -> Memory fails { Error }
-    /// Active memories of `kind`, with their vectors, leaving out `exclude`.
-    fn candidates(kind: clanka.core.words.Kind, exclude: Option<i64>) -> Vec<Candidate> fails { Error }
-    /// Every active memory's vector.
-    fn vectors() -> Vec<Vector> fails { Error }
+    /// Active memories of `kind` with their vectors, oldest first: those after
+    /// `after` (all when none), at most `most`, leaving out `exclude`.
+    fn candidates(kind: clanka.core.words.Kind, exclude: Option<i64>, after: Option<i64>, most: u64) -> Vec<Candidate> fails { Error }
+    /// Active memories' vectors, oldest first: those after `after` (all when
+    /// none), at most `most`.
+    fn vectors(after: Option<i64>, most: u64) -> Vec<Vector> fails { Error }
     /// Keeps what an app noted, with the user's words it comes from, all of it or nothing.
     fn keep(app: str, said: str, kind: clanka.core.words.Kind, text: str, sources: Vec<str>, open: Option<str>, replaces: Option<i64>, vector: Vec<f32>) -> i64 fails { Error }
     /// Hides a memory, or shows it again.
@@ -266,7 +284,7 @@ pub fn put_away(id: i64, back: bool) -> str needs { Store } fails { Error } {
     if m.superseded_by is .Some(by) { fail invalid("memory $id was replaced by $by") }
     if (m.forgotten_at is .Some(_)) != back { fail invalid(if back { "memory $id is not forgotten" } else { "memory $id is already forgotten" }) }
     Store.forget(id, back)?
-    if back { "Remembered again: #$id ${one_line(m.text)}" } else { "Forgotten: #$id ${one_line(m.text)} It can be undone with undo; only the user can delete it for good, with clanka doctor delete." }
+    if back { "Remembered again: #$id ${one_line(m.text)}" } else { "Forgotten: #$id ${one_line(m.text)} It can be undone with undo; only the user can delete it for good." }
 }
 
 /// What `query` brings up for `app`, with the words each memory comes from.
@@ -276,51 +294,111 @@ pub fn look_up(app: str, query: str, vector: Option<Vec<f32>>) -> Step needs { S
     let found = search(query, values)?
     Store.read(app, "recall", [m.id for m in found])?
     if found.is_empty() { return .Said { text: "Nothing kept comes close to that. Other words, or another language they speak, may find it.", error: false, kind: "" } }
-    let now = Clock.ms()
+    let now = Clock.ms()?
     let out: Vec<str> = []
     for m in found {
-        let line = "${as_line(m, now)} (${name_of(m.kind)})"
+        let line = "${as_line(m, now)?} (${name_of(m.kind)})"
         for s in Store.said(m.id)? { line.push(" They said: ${std.json.encode(s.text)}") }
         out.push(line)
     }
     .Said { text: std.text.join(out, "\n"), error: false, kind: "" }
 }
 
+struct Section { heading: str, ids: Vec<i64>, lines: Vec<(i64, str)>, total: u64, most: u64, checked: bool }
+
+priv fn section_of(kind: clanka.core.words.Kind, open: bool) -> u64 {
+    match kind {
+        .Instruction => 0
+        .UserFact => 1
+        .Preference => 2
+        .Inquiry => if open { 3 } else { 5 }
+        .Decision => 4
+        _ => 6
+    }
+}
+
 /// What `app` starts a chat with: the limits, the user's own notes and what is
 /// kept of them, within the memory budget. A list that is cut says so.
 pub fn briefing(profile: Profile, app: str) -> str needs { Store, Clock } fails { Error } {
-    let now = Clock.ms()
-    let all = Store.all()?
-    let current = all.filter({ m => m.superseded_by is .None && m.forgotten_at is .None })
-    // The newest first.
-    current.sort_by({ a, b => b.id.cmp(a.id) })
-    let out: Vec<str> = ["Today is ${day(now)}. This is their assistant ${std.json.encode(profile.name)}. They may keep others apart from it, which you can't see.", LIMITS.trim()]
+    let now = Clock.ms()?
+    let out: Vec<str> = ["Today is ${day(now)?}. This is their assistant ${std.json.encode(profile.name)}. They may keep others apart from it, which you can't see.", LIMITS.trim()]
     let notes = clanka.core.text.trim(profile.notes)
     if !notes.is_empty() { out.push("## What they wrote for you\n$notes") }
     let budget = Budget { total: BRIEFING_TOKENS, used: tokens(std.text.join(out, "\n\n")) + tokens(REMINDER) }
-    let shown: Vec<i64> = []
-    for (heading, all, most) in [
-        ("What they want of you", current.filter({ m => m.kind == .Instruction }), std.u64.MAX)
-        ("Who they are", current.filter({ m => m.kind == .UserFact }), TOLD_MOST)
-        ("What they prefer", current.filter({ m => m.kind == .Preference }), TOLD_MOST)
-        ("What they are still looking into", current.filter({ m => still_open(m) is .Some(_) }), RECENT_MOST)
-        ("What they decided lately", current.filter({ m => m.kind == .Decision }), RECENT_MOST)
-        ("What they looked into lately", current.filter({ m => m.kind == .Inquiry && still_open(m) is .None }), RECENT_MOST)
-    ] {
-        if all.is_empty() { continue }
-        let lines: Vec<str> = ["## $heading"]
-        for m in all {
-            if lines.len() > most { break }
-            let line = as_line(m, now)
-            if !budget.take(line) { break }
-            lines.push(line)
-            shown.push(m.id)
+    let instructions: Vec<(i64, str)> = []
+    let facts: Vec<i64> = []
+    let preferences: Vec<i64> = []
+    let open_inquiries: Vec<i64> = []
+    let decisions: Vec<i64> = []
+    let closed_inquiries: Vec<i64> = []
+    let total_instructions: u64 = 0
+    let total_facts: u64 = 0
+    let total_preferences: u64 = 0
+    let total_open: u64 = 0
+    let total_decisions: u64 = 0
+    let total_closed: u64 = 0
+    let active_count: u64 = 0
+    let instruction_full = false
+    let before: Option<i64> = .None
+    loop {
+        let page = Store.active_briefs(before, ACTIVE_MOST)?
+        if page.is_empty() { break }
+        let last = page[page.len() - 1].id
+        for b in page {
+            active_count += 1
+            match section_of(b.kind, b.open) {
+                0 => {
+                    total_instructions += 1
+                    if !instruction_full {
+                        let line = as_line(Store.memory(b.id)?, now)?
+                        if budget.take(line) { instructions.push((b.id, line)) } else { instruction_full = true }
+                    }
+                }
+                1 => { total_facts += 1; if facts.len() < TOLD_MOST { facts.push(b.id) } }
+                2 => { total_preferences += 1; if preferences.len() < TOLD_MOST { preferences.push(b.id) } }
+                3 => { total_open += 1; if open_inquiries.len() < RECENT_MOST { open_inquiries.push(b.id) } }
+                4 => { total_decisions += 1; if decisions.len() < RECENT_MOST { decisions.push(b.id) } }
+                5 => { total_closed += 1; if closed_inquiries.len() < RECENT_MOST { closed_inquiries.push(b.id) } }
+                _ => { }
+            }
         }
-        let left = all.len() + 1 - lines.len()
+        before = .Some(last)
+    }
+    let sections: Vec<Section> = [
+        Section { heading: "What they want of you", ids: [], lines: instructions, total: total_instructions, most: std.u64.MAX, checked: true }
+        Section { heading: "Who they are", ids: facts, lines: [], total: total_facts, most: TOLD_MOST, checked: false }
+        Section { heading: "What they prefer", ids: preferences, lines: [], total: total_preferences, most: TOLD_MOST, checked: false }
+        Section { heading: "What they are still looking into", ids: open_inquiries, lines: [], total: total_open, most: RECENT_MOST, checked: false }
+        Section { heading: "What they decided lately", ids: decisions, lines: [], total: total_decisions, most: RECENT_MOST, checked: false }
+        Section { heading: "What they looked into lately", ids: closed_inquiries, lines: [], total: total_closed, most: RECENT_MOST, checked: false }
+    ]
+    let shown: Vec<i64> = []
+    for s in sections {
+        if s.total == 0 { continue }
+        let lines: Vec<str> = ["## ${s.heading}"]
+        let shown_here: u64 = 0
+        if s.checked {
+            for (id, line) in s.lines {
+                if shown_here >= s.most { break }
+                lines.push(line.clone())
+                shown.push(id)
+                shown_here += 1
+            }
+        } else {
+            for id in s.ids {
+                if shown_here >= s.most { break }
+                let line = as_line(Store.memory(id)?, now)?
+                if !budget.take(line) { break }
+                lines.push(line.clone())
+                shown.push(id)
+                shown_here += 1
+            }
+        }
+        let left = s.total - shown_here
         if left > 0 { lines.push("- $left more; recall finds them") }
         out.push(std.text.join(lines, "\n"))
     }
-    if shown.is_empty() { out.push("Nothing is kept about them yet.") }
+    if active_count == 0 { out.push("Nothing is kept about them yet.") }
     out.push(REMINDER.clone())
     Store.read(app, "context", shown)?
     std.text.join(out, "\n\n")
@@ -329,11 +407,11 @@ pub fn briefing(profile: Profile, app: str) -> str needs { Store, Clock } fails 
 /// Every memory for the user to read over, the forgotten ones too, each with
 /// the app it came through and the words that app said they used.
 pub fn kept() -> Vec<str> needs { Store, Clock } fails { Error } {
-    let now = Clock.ms()
+    let now = Clock.ms()?
     let out: Vec<str> = []
     for m in Store.all()? {
         if m.superseded_by is .Some(_) { continue }
-        out.push("${as_line(m, now)} (${name_of(m.kind)}${if m.forgotten_at is .Some(_) { ", forgotten" } else { "" }})")
+        out.push("${as_line(m, now)?} (${name_of(m.kind)}${if m.forgotten_at is .Some(_) { ", forgotten" } else { "" }})")
         for s in Store.said(m.id)? { out.push("    said in ${s.app}: ${std.json.encode(s.text)}") }
     }
     out
@@ -367,18 +445,25 @@ priv fn check_replace(old: i64, kind: clanka.core.words.Kind) needs { Store } fa
     let m = Store.memory(old)?
     if m.superseded_by is .Some(_) { fail invalid("memory $old is already superseded") }
     if m.forgotten_at is .Some(_) { fail invalid("memory $old is already forgotten") }
-    if m.kind != kind { fail invalid("memory $old is a ${m.kind.text()}, not a ${kind.text()}") }
+    if m.kind != kind { fail invalid("memory $old is a ${name_of(m.kind)}, not a ${name_of(kind)}") }
 }
 
 priv fn nearest_copy(kind: clanka.core.words.Kind, vector: Vec<f32>, replaces: Option<i64>) -> (i64, f64, str) needs { Store } fails { Error } {
     let (nearest, closest, text): (i64, f64, str) = (0, -1.0, "")
-    for c in Store.candidates(kind, replaces)? {
-        let like = similarity(c.vector, vector)
-        if like > closest {
-            nearest = c.id
-            closest = like
-            text = c.text.clone()
+    let after: Option<i64> = .None
+    loop {
+        let page = Store.candidates(kind, replaces, after, PAGE_MOST)?
+        if page.is_empty() { break }
+        let last = page[page.len() - 1].id
+        for c in page {
+            let like = similarity(c.vector, vector)
+            if like > closest {
+                nearest = c.id
+                closest = like
+                text = c.text.clone()
+            }
         }
+        after = .Some(last)
     }
     (nearest, closest, text)
 }
@@ -399,24 +484,76 @@ pub fn similarity(a: Vec<f32>, b: Vec<f32>) -> f64 {
     dot.to_f64() / (std.f64.sqrt(xx.to_f64()) * std.f64.sqrt(yy.to_f64()))
 }
 
+priv fn search_text(m: Memory) -> str {
+    let out = m.text.clone()
+    if m.open is .Some(what) { out.push("\n$what") }
+    let room = SOURCE_WORDS_MOST
+    for i in 0..m.sources.len() {
+        if room == 0 { break }
+        let source = m.sources[i]
+        let cut: u64 = 0
+        for (at, c) in source.char_indices() {
+            if room == 0 { break }
+            cut = at + clanka.core.text.width(c)
+            room -= 1
+        }
+        if cut > 0 { out.push("\n${source[..cut]}") }
+    }
+    out
+}
+
 priv fn search(query: str, vector: Vec<f32>) -> Vec<Memory> needs { Store } fails { Error } {
-    let all = Store.all()?
-    let texts: Vec<(i64, str)> = [(m.id, "${m.text}\n${m.facts}") for m in all]
-    let matches = clanka.core.fulltext.best(asked_for(query), texts, 64)
-    let active = all.filter({ m => m.superseded_by is .None && m.forgotten_at is .None })
-    let vectors = Store.vectors()?
+    let wanted = asked_for(query)
+    let matches: Vec<(i64, f64)> = if wanted.is_empty() { [] } else {
+        let holding: Vec<u64> = [0 for _ in wanted]
+        let total: u64 = 0
+        let documents: u64 = 0
+        let found: Vec<(i64, Vec<u64>, u64)> = []
+        let before: Option<i64> = .None
+        loop {
+            let page = Store.active(before, ACTIVE_MOST)?
+            if page.is_empty() { break }
+            let last = page[page.len() - 1].id
+            for m in page {
+                documents += 1
+                let (counts, words) = clanka.core.fulltext.counts(wanted, search_text(m))
+                total += words
+                let any = false
+                for at in 0..counts.len() {
+                    if counts[at] == 0 { continue }
+                    holding[at] += 1
+                    any = true
+                }
+                if any { found.push((m.id, counts, words)) }
+            }
+            before = .Some(last)
+        }
+        let average = if documents == 0 { 0.0 } else { total.to_f64() / documents.to_f64() }
+        let weights = clanka.core.fulltext.weights(holding, documents)
+        let scored: Vec<(i64, f64)> = []
+        for (id, counts, words) in found { scored.push((id, clanka.core.fulltext.score(counts, words, average, weights))) }
+        scored.sort_by({ a, b => if a.1 > b.1 { .Less } else if a.1 < b.1 { .Greater } else { .Equal } })
+        scored.truncate(64)
+        scored
+    }
     let best = 0.0
-    for m in active {
-        if score_of(matches, m.id) is .Some(score) { best = std.num.max(best, score) }
+    let by_id: Map<i64, f64> = Map.new()
+    for (id, score) in matches {
+        by_id.insert(id, score)
+        best = std.num.max(best, score)
     }
     let scored: Vec<(i64, f64)> = []
-    for m in active {
-        let stored: Option<Vec<f32>> = .None
-        for v in vectors { if v.id == m.id { stored = .Some(v.vector.clone()) } }
-        let .Some(values) = stored else { continue }
-        let by_words = if score_of(matches, m.id) is .Some(score) && best > 0.0 { FTS_WEIGHT * score / best } else { 0.0 }
-        let relevance = std.num.max(similarity(values, vector), 0.0) + by_words
-        if relevance >= MIN_RELEVANCE && relevance >= MIN_SCORE { scored.push((m.id, relevance)) }
+    let after: Option<i64> = .None
+    loop {
+        let page = Store.vectors(after, PAGE_MOST)?
+        if page.is_empty() { break }
+        let last = page[page.len() - 1].id
+        for v in page {
+            let by_words = if best > 0.0 { if by_id.lookup(v.id) is .Some(score) { FTS_WEIGHT * score / best } else { 0.0 } } else { 0.0 }
+            let relevance = std.num.max(similarity(v.vector, vector), 0.0) + by_words
+            if relevance >= MIN_RELEVANCE && relevance >= MIN_SCORE { scored.push((v.id, relevance)) }
+        }
+        after = .Some(last)
     }
     scored.sort_by({ a, b => if a.1 > b.1 { .Less } else if a.1 < b.1 { .Greater } else { .Equal } })
     let out: Vec<Memory> = []
@@ -425,11 +562,6 @@ priv fn search(query: str, vector: Vec<f32>) -> Vec<Memory> needs { Store } fail
         out.push(Store.memory(id)?)
     }
     out
-}
-
-priv fn score_of(matches: Vec<(i64, f64)>, id: i64) -> Option<f64> {
-    for (one, score) in matches { if one == id { return .Some(score) } }
-    .None
 }
 
 /// The words of the message to look for. Those under 3 letters are left out.
@@ -445,16 +577,15 @@ priv fn asked_for(message: str) -> Vec<str> {
 
 /// A memory on one line, so nothing kept can pass for a heading or for another
 /// memory. What was found is quoted: it is someone else's text.
-priv fn as_line(m: Memory, now: i64) -> str needs { Clock } {
+priv fn as_line(m: Memory, now: i64) -> str needs { Clock } fails { Error } {
     let words = one_line(m.text)
-    let line = "- #${m.id} (${dated(now, m.occurred_at ?? m.created_at) ?? "today"}) ${if m.kind == .Inquiry { std.json.encode(words) } else { words }}"
+    let when = dated(now, m.occurred_at ?? m.created_at)? ?? "today"
+    let line = "- #${m.id} ($when) ${if m.kind == .Inquiry { std.json.encode(words) } else { words }}"
     if m.kind != .Inquiry { return line }
     line.push(if m.sources.is_empty() { " Found without a source." } else { " Found at ${std.text.join(m.sources, " ")}" })
     if m.open is .Some(what) { line.push(" Still open: ${one_line(what)}") }
     line
 }
-
-priv fn still_open(m: Memory) -> Option<str> { m.open.clone() }
 
 priv fn one_line(s: str) -> str { std.text.join(clanka.core.text.words(s), " ") }
 
@@ -473,24 +604,25 @@ fn Budget.take(mut b: Budget, text: str) -> bool {
 }
 
 /// The day it was here at `ms`: Wednesday 23 December 2026.
-pub fn day(ms: i64) -> str needs { Clock } {
-    let date = std.time.at_offset(std.time.Timestamp { ns: ms * 1_000_000 }, Clock.ahead(ms)).date
+pub fn day(ms: i64) -> str needs { Clock } fails { Error } {
+    let offset = Clock.ahead(ms)?
+    let date = std.time.at_offset(std.time.Timestamp { ns: ms * 1_000_000 }, offset).date
     "${std.time.weekday_long(std.time.weekday(date))} ${date.day.to_u64()} ${std.time.month_long(date.month)} ${date.year}"
 }
 
 /// The day it was at `then` and how long before `now`. Nothing for today.
-pub fn dated(now: i64, then: i64) -> Option<str> needs { Clock } {
-    if age(now, then) is .Some(ago) { .Some("${day(then)}, $ago") } else { .None }
+pub fn dated(now: i64, then: i64) -> Option<str> needs { Clock } fails { Error } {
+    if age(now, then)? is .Some(ago) { .Some("${day(then)?}, $ago") } else { .None }
 }
 
 /// How long ago, as a person would say it: by the calendar, so last night is
 /// yesterday however few hours have passed. Nothing for today.
-pub fn age(now: i64, then: i64) -> Option<str> needs { Clock } {
-    let days = date_number(now) - date_number(then)
+pub fn age(now: i64, then: i64) -> Option<str> needs { Clock } fails { Error } {
+    let days = date_number(now)? - date_number(then)?
     if days < 1 { return .None }
     if days == 1 { return .Some("yesterday") }
     let (n, unit) = if days < 14 { (days, "day") } else if days < 61 { (days / 7, "week") } else if days < 730 { (days * 12 / 365, "month") } else { (days / 365, "year") }
     .Some("$n $unit${if n == 1 { "" } else { "s" }} ago")
 }
 
-priv fn date_number(ms: i64) -> i64 needs { Clock } { (ms + Clock.ahead(ms) * 1000) / 86_400_000 }
+priv fn date_number(ms: i64) -> i64 needs { Clock } fails { Error } { (ms + Clock.ahead(ms)? * 1000) / 86_400_000 }

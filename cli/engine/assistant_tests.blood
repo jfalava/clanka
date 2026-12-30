@@ -82,7 +82,7 @@ test "what is refused leaves nothing behind" {
                 (memo_note("fact", ""), "invalid write")
                 (memo_note("fact", "a".repeat(2001)), "text is over 2000 characters")
                 (clanka.core.assistant.Note { replaces: .Some(9), ..memo_note("decision", "Laura") }, "memory 9 not found")
-                (clanka.core.assistant.Note { replaces: .Some(1), ..memo_note("fact", "Laura") }, "is a decision, not a user_fact")
+                (clanka.core.assistant.Note { replaces: .Some(1), ..memo_note("fact", "Laura") }, "is a decision, not a fact")
             ] { assert heard_back(c, "a", n).contains(why) }
             assert footprint(c)? == before && c.kept()? == turns
             assert heard_back(c, "b", clanka.core.assistant.Note { replaces: .Some(1), ..memo_note("decision", "Dad sells the boat") }) == "Kept as #2."

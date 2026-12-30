@@ -1,0 +1,413 @@
+namespace clanka.wasm
+
+// The assistant's rules for the Worker in memory/. Everything an app reads or
+// is refused comes from here, over the same core/assistant.blood the CLI uses.
+// The host answers storage, the clock and the vectors; the Worker does the
+// embeddings, which are asynchronous, in two calls.
+
+/// The Worker's side: one JSON request in, its JSON answer in `out`, and how
+/// many bytes it wrote, or minus how many it needs. `vectors` answers with the
+/// binary layout `host_binary` reads, or `-1` when storage failed.
+pub shareable extern service Host {
+    fn call(request: [u8], mut out: [u8]) -> i32 = "clanka_host"
+    fn vectors(request: [u8], mut out: [u8]) -> i32 = "clanka_vectors"
+}
+
+@derive(std.Json)
+struct HostError { message: str, kind: str }
+
+@derive(std.Json)
+struct HostMemory {
+    id: i64
+    kind: str
+    text: str
+    facts: str = "{}"
+    sources: Vec<str> = []
+    open: Option<str> = .None
+    superseded_by: Option<i64> = .None
+    forgotten_at: Option<i64> = .None
+    occurred_at: Option<i64> = .None
+    created_at: i64
+}
+
+@derive(std.Json)
+struct HostSaid { app: str, text: str }
+
+@derive(std.Json)
+struct HostBrief { id: i64, kind: str, open: bool }
+
+@derive(std.Json)
+struct AllRequest { op: str }
+
+@derive(std.Json)
+struct ActiveRequest { op: str, before: Option<i64>, most: u64 }
+
+@derive(std.Json)
+struct ActiveBriefsRequest { op: str, before: Option<i64>, most: u64 }
+
+@derive(std.Json)
+struct MemoryRequest { op: str, id: i64 }
+
+@derive(std.Json)
+struct CandidatesRequest { op: str, kind: str, exclude: Option<i64>, after: Option<i64>, most: u64 }
+
+@derive(std.Json)
+struct VectorsRequest { op: str, after: Option<i64>, most: u64 }
+
+@derive(std.Json)
+struct KeepRequest {
+    op: str
+    app: str
+    said: str
+    kind: str
+    text: str
+    sources: Vec<str>
+    open: Option<str>
+    replaces: Option<i64>
+    vector: str
+}
+
+@derive(std.Json)
+struct ForgetRequest { op: str, id: i64, back: bool }
+
+@derive(std.Json)
+struct ReadRequest { op: str, app: str, tool: str, ids: Vec<i64> }
+
+@derive(std.Json)
+struct SaidRequest { op: str, id: i64 }
+
+@derive(std.Json)
+struct NowRequest { op: str }
+
+@derive(std.Json)
+struct AheadRequest { op: str, ms: i64 }
+
+@derive(std.Json)
+struct AllResponse { memories: Vec<HostMemory> = [], error: Option<HostError> = .None }
+
+@derive(std.Json)
+struct BriefsResponse { briefs: Vec<HostBrief> = [], error: Option<HostError> = .None }
+
+@derive(std.Json)
+struct MemoryResponse { memory: Option<HostMemory> = .None, error: Option<HostError> = .None }
+
+@derive(std.Json)
+struct KeepResponse { id: i64 = 0, error: Option<HostError> = .None }
+
+@derive(std.Json)
+struct EmptyResponse { error: Option<HostError> = .None }
+
+@derive(std.Json)
+struct SaidResponse { said: Vec<HostSaid> = [], error: Option<HostError> = .None }
+
+@derive(std.Json)
+struct NowResponse { ms: i64 = 0, error: Option<HostError> = .None }
+
+@derive(std.Json)
+struct AheadResponse { seconds: i64 = 0, error: Option<HostError> = .None }
+
+@derive(std.Json)
+struct OutEmbed { kind: str, text: str }
+
+@derive(std.Json)
+struct OutResult { kind: str, json: str, refusal: str = "" }
+
+@derive(std.Json)
+struct OutError { kind: str, code: i64, message: str }
+
+@derive(std.Json)
+struct OutNone { kind: str }
+
+priv fn failed(why: str) -> clanka.core.assistant.Error { clanka.core.assistant.Error { message: why.clone(), kind: "failed" } }
+
+priv fn check(e: Option<HostError>) fails { clanka.core.assistant.Error } {
+    if e is .Some(h) { fail clanka.core.assistant.Error { message: h.message.clone(), kind: h.kind.clone() } }
+}
+
+/// One call to the host, growing the answer buffer if it needs more room.
+priv fn host(request: str) -> str needs { Host } {
+    let bytes = std.bytes.of_str(request)
+    let cap: u64 = 512
+    let out = std.bytes.Bytes.zeroed(cap)
+    let r = Host.call(bytes.view_of(), mut out.slice_mut(0, cap))
+    if r < 0 {
+        let need = (0 - r).to_u64()
+        let big = std.bytes.Bytes.zeroed(need)
+        let again = Host.call(bytes.view_of(), mut big.slice_mut(0, need))
+        if again < 0 { return "" }
+        return big.to_str_range(0, again.to_u64()) ?? ""
+    }
+    out.to_str_range(0, r.to_u64()) ?? ""
+}
+
+/// One binary vector page: a count, then each id, dimension count and floats,
+/// or for candidates the text's length and bytes after the floats.
+priv fn host_binary(request: str) -> Vec<u8> needs { Host } fails { clanka.core.assistant.Error } {
+    let bytes = std.bytes.of_str(request)
+    let cap: u64 = 4096
+    let out = std.bytes.Bytes.zeroed(cap)
+    let r = Host.vectors(bytes.view_of(), mut out.slice_mut(0, cap))
+    if r == -1 { fail failed("the memory's side failed") }
+    if r < 0 {
+        let need = (0 - r).to_u64()
+        let big = std.bytes.Bytes.zeroed(need)
+        let again = Host.vectors(bytes.view_of(), mut big.slice_mut(0, need))
+        if again < 0 { fail failed("the memory's side failed") }
+        let result = big.into_vec()
+        result.truncate(again.to_u64())
+        return result
+    }
+    let result = out.into_vec()
+    result.truncate(r.to_u64())
+    result
+}
+
+priv fn read_id(view: [u8], mut at: u64) -> i64 fails { clanka.core.assistant.Error } {
+    if at + 8 > view.len { fail failed("the memory's side answered badly") }
+    let id = std.bytes.load_i64_le(view, at)
+    at += 8
+    id
+}
+
+priv fn read_vector(view: [u8], mut at: u64) -> Vec<f32> fails { clanka.core.assistant.Error } {
+    if at + 4 > view.len { fail failed("the memory's side answered badly") }
+    let dims = std.bytes.load_u32_le(view, at).to_u64()
+    at += 4
+    if at + dims * 4 > view.len { fail failed("the memory's side answered badly") }
+    let vector: Vec<f32> = []
+    for i in 0..dims { vector.push(std.f32.from_bits(std.bytes.load_u32_le(view, at + i * 4))) }
+    at += dims * 4
+    vector
+}
+
+priv fn read_vectors(bytes: Vec<u8>) -> Vec<clanka.core.assistant.Vector> fails { clanka.core.assistant.Error } {
+    let view = bytes.view_of()
+    if view.len < 4 { fail failed("the memory's side answered badly") }
+    let count = std.bytes.load_u32_le(view, 0).to_u64()
+    let at: u64 = 4
+    let out: Vec<clanka.core.assistant.Vector> = []
+    for _ in 0..count {
+        let id = read_id(view, mut at)?
+        let vector = read_vector(view, mut at)?
+        out.push(clanka.core.assistant.Vector { id, vector })
+    }
+    if at != view.len { fail failed("the memory's side answered badly") }
+    out
+}
+
+priv fn read_candidates(bytes: Vec<u8>) -> Vec<clanka.core.assistant.Candidate> fails { clanka.core.assistant.Error } {
+    let view = bytes.view_of()
+    if view.len < 4 { fail failed("the memory's side answered badly") }
+    let count = std.bytes.load_u32_le(view, 0).to_u64()
+    let at: u64 = 4
+    let out: Vec<clanka.core.assistant.Candidate> = []
+    for _ in 0..count {
+        let id = read_id(view, mut at)?
+        let vector = read_vector(view, mut at)?
+        if at + 4 > view.len { fail failed("the memory's side answered badly") }
+        let len = std.bytes.load_u32_le(view, at).to_u64()
+        at += 4
+        if at + len > view.len { fail failed("the memory's side answered badly") }
+        let text = try { std.text.from_utf8_slice(view[at..at + len])? } catch { _ => fail failed("the memory's side answered badly") }
+        at += len
+        out.push(clanka.core.assistant.Candidate { id, text, vector })
+    }
+    if at != view.len { fail failed("the memory's side answered badly") }
+    out
+}
+
+priv fn vector_to_text(v: Vec<f32>) -> str {
+    let bytes = std.bytes.Bytes.new()
+    for x in v { bytes.push_u32_le(std.f32.to_bits(x)) }
+    std.enc.base64_str(bytes.view_of(), .Standard)
+}
+
+priv fn vector_from_text(s: str) -> Vec<f32> fails { clanka.core.assistant.Error } {
+    let bytes = try { std.enc.base64_decode_vec(std.bytes.of_str(s).view_of(), .Standard)? } catch { _ => fail failed("a vector is not base64") }
+    let view = bytes.view_of()
+    if view.len % 4 != 0 { fail failed("a vector is not 32-bit numbers") }
+    let out: Vec<f32> = []
+    for i in 0..view.len / 4 { out.push(std.f32.from_bits(std.bytes.load_u32_le(view, i * 4))) }
+    out
+}
+
+priv fn core_memory(m: HostMemory) -> clanka.core.assistant.Memory fails { clanka.core.assistant.Error } {
+    let .Some(kind) = clanka.core.words.kind(m.kind) else { fail failed("the memory has an unknown kind") }
+    clanka.core.assistant.Memory {
+        id: m.id
+        kind
+        text: m.text.clone()
+        facts: m.facts.clone()
+        sources: m.sources.clone()
+        open: m.open.clone()
+        superseded_by: m.superseded_by
+        forgotten_at: m.forgotten_at
+        occurred_at: m.occurred_at
+        created_at: m.created_at
+    }
+}
+
+pub layer Store.On: clanka.core.assistant.Store needs { Host } {
+    fn all() -> Vec<clanka.core.assistant.Memory> fails { clanka.core.assistant.Error } {
+        let raw = host(std.json.encode(AllRequest { op: "all" }))
+        let answer = try { std.json.decode<AllResponse>(raw)? } catch { _ => fail failed("the memory's side answered badly") }
+        check(answer.error)?
+        let out: Vec<clanka.core.assistant.Memory> = []
+        for m in answer.memories { out.push(core_memory(m)?) }
+        out
+    }
+
+    fn active(before: Option<i64>, most: u64) -> Vec<clanka.core.assistant.Memory> fails { clanka.core.assistant.Error } {
+        let raw = host(std.json.encode(ActiveRequest { op: "active", before, most }))
+        let answer = try { std.json.decode<AllResponse>(raw)? } catch { _ => fail failed("the memory's side answered badly") }
+        check(answer.error)?
+        let out: Vec<clanka.core.assistant.Memory> = []
+        for m in answer.memories { out.push(core_memory(m)?) }
+        out
+    }
+
+    fn active_briefs(before: Option<i64>, most: u64) -> Vec<clanka.core.assistant.Brief> fails { clanka.core.assistant.Error } {
+        let raw = host(std.json.encode(ActiveBriefsRequest { op: "active_briefs", before, most }))
+        let answer = try { std.json.decode<BriefsResponse>(raw)? } catch { _ => fail failed("the memory's side answered badly") }
+        check(answer.error)?
+        let out: Vec<clanka.core.assistant.Brief> = []
+        for b in answer.briefs {
+            let .Some(kind) = clanka.core.words.kind(b.kind) else { fail failed("the memory has an unknown kind") }
+            out.push(clanka.core.assistant.Brief { id: b.id, kind, open: b.open })
+        }
+        out
+    }
+
+    fn memory(id: i64) -> clanka.core.assistant.Memory fails { clanka.core.assistant.Error } {
+        let raw = host(std.json.encode(MemoryRequest { op: "memory", id }))
+        let answer = try { std.json.decode<MemoryResponse>(raw)? } catch { _ => fail failed("the memory's side answered badly") }
+        check(answer.error)?
+        let .Some(m) = answer.memory else { fail failed("the memory's side answered without a memory") }
+        core_memory(m)?
+    }
+
+    fn candidates(kind: clanka.core.words.Kind, exclude: Option<i64>, after: Option<i64>, most: u64) -> Vec<clanka.core.assistant.Candidate> fails { clanka.core.assistant.Error } {
+        let raw = host_binary(std.json.encode(CandidatesRequest { op: "candidates", kind: kind.text(), exclude, after, most }))?
+        read_candidates(raw)?
+    }
+
+    fn vectors(after: Option<i64>, most: u64) -> Vec<clanka.core.assistant.Vector> fails { clanka.core.assistant.Error } {
+        let raw = host_binary(std.json.encode(VectorsRequest { op: "vectors", after, most }))?
+        read_vectors(raw)?
+    }
+
+    fn keep(app: str, said: str, kind: clanka.core.words.Kind, text: str, sources: Vec<str>, open: Option<str>, replaces: Option<i64>, vector: Vec<f32>) -> i64 fails { clanka.core.assistant.Error } {
+        let request = KeepRequest {
+            op: "keep"
+            app: app.clone()
+            said: said.clone()
+            kind: kind.text()
+            text: text.clone()
+            sources: sources.clone()
+            open: open.clone()
+            replaces
+            vector: vector_to_text(vector)
+        }
+        let raw = host(std.json.encode(request))
+        let answer = try { std.json.decode<KeepResponse>(raw)? } catch { _ => fail failed("the memory's side answered badly") }
+        check(answer.error)?
+        answer.id
+    }
+
+    fn forget(id: i64, back: bool) fails { clanka.core.assistant.Error } {
+        let raw = host(std.json.encode(ForgetRequest { op: "forget", id, back }))
+        let answer = try { std.json.decode<EmptyResponse>(raw)? } catch { _ => fail failed("the memory's side answered badly") }
+        check(answer.error)?
+    }
+
+    fn read(app: str, tool: str, ids: Vec<i64>) fails { clanka.core.assistant.Error } {
+        let raw = host(std.json.encode(ReadRequest { op: "read", app: app.clone(), tool: tool.clone(), ids: ids.clone() }))
+        let answer = try { std.json.decode<EmptyResponse>(raw)? } catch { _ => fail failed("the memory's side answered badly") }
+        check(answer.error)?
+    }
+
+    fn said(id: i64) -> Vec<clanka.core.assistant.Said> fails { clanka.core.assistant.Error } {
+        let raw = host(std.json.encode(SaidRequest { op: "said", id }))
+        let answer = try { std.json.decode<SaidResponse>(raw)? } catch { _ => fail failed("the memory's side answered badly") }
+        check(answer.error)?
+        let out: Vec<clanka.core.assistant.Said> = []
+        for s in answer.said { out.push(clanka.core.assistant.Said { app: s.app.clone(), text: s.text.clone() }) }
+        out
+    }
+}
+
+pub layer Clock.On: clanka.core.assistant.Clock needs { Host } {
+    fn ms() -> i64 fails { clanka.core.assistant.Error } {
+        let raw = host(std.json.encode(NowRequest { op: "now" }))
+        let answer = try { std.json.decode<NowResponse>(raw)? } catch { _ => fail failed("the memory's side answered badly") }
+        check(answer.error)?
+        answer.ms
+    }
+
+    fn ahead(ms: i64) -> i64 fails { clanka.core.assistant.Error } {
+        let raw = host(std.json.encode(AheadRequest { op: "ahead", ms }))
+        let answer = try { std.json.decode<AheadResponse>(raw)? } catch { _ => fail failed("the memory's side answered badly") }
+        check(answer.error)?
+        answer.seconds
+    }
+}
+
+priv fn write(mut out: [u8], reply: str) -> i32 {
+    let bytes = std.bytes.of_str(reply)
+    if bytes.len() > out.len() { return -(bytes.len().to_i32()) }
+    for i in 0..bytes.len() { out[i] = bytes[i] }
+    bytes.len().to_i32()
+}
+
+priv fn profile_of(v: std.json.Value) -> clanka.core.assistant.Profile {
+    let profile = v.get("profile") ?? std.json.Value.Null
+    clanka.core.assistant.Profile {
+        name: ((profile.get("name") ?? std.json.Value.Null).as_str()) ?? ""
+        notes: ((profile.get("notes") ?? std.json.Value.Null).as_str()) ?? ""
+    }
+}
+
+priv fn server_of(v: std.json.Value) -> clanka.core.assistant.Server {
+    let server = v.get("server") ?? std.json.Value.Null
+    clanka.core.assistant.Server {
+        title: ((server.get("title") ?? std.json.Value.Null).as_str()) ?? ""
+        version: ((server.get("version") ?? std.json.Value.Null).as_str()) ?? ""
+    }
+}
+
+@export("clanka_call")
+pub fn call(request: [u8], mut out: [u8]) -> i32 needs { Host } {
+    let text = try { std.text.from_utf8_slice(request)? } catch { _ => return 0 }
+    let value = try { std.json.Value.parse(text)? } catch { _ => return write(mut out, std.json.encode(OutError { kind: "error", code: clanka.core.assistant.INVALID_PARAMS, message: "the request is not JSON".clone() })) }
+    let op = ((value.get("op") ?? std.json.Value.Null).as_str()) ?? ""
+    if op == "protocol" {
+        let method = ((value.get("method") ?? std.json.Value.Null).as_str()) ?? ""
+        let params = value.get("params") ?? std.json.Value.Null
+        let reply = match clanka.core.assistant.protocol(method, params, server_of(value)) {
+            .Some(.Result { json, .. }) => std.json.encode(OutResult { kind: "result", json })
+            .Some(.Error { code, message }) => std.json.encode(OutError { kind: "error", code, message })
+            .Some(.Embed { text }) => std.json.encode(OutError { kind: "error", code: clanka.core.assistant.INVALID_PARAMS, message: "the protocol asked for a vector".clone() })
+            .None => std.json.encode(OutNone { kind: "none" })
+        }
+        return write(mut out, reply)
+    }
+    if op == "tools" {
+        let params = value.get("params") ?? std.json.Value.Null
+        let app = ((value.get("app") ?? std.json.Value.Null).as_str()) ?? ""
+        let vector: Option<Vec<f32>> = if (value.get("vector") ?? std.json.Value.Null).as_str() is .Some(s) {
+            .Some(try { vector_from_text(s.clone())? } catch { _ => return write(mut out, std.json.encode(OutError { kind: "error", code: clanka.core.assistant.INVALID_PARAMS, message: "the vector is not numbers".clone() })) })
+        } else {
+            .None
+        }
+        let reply = provide { Store.On, Clock.On } {
+            clanka.core.assistant.tools_call(params, profile_of(value), app, vector)
+        }
+        let answer = match reply {
+            .Embed { text } => std.json.encode(OutEmbed { kind: "embed", text })
+            .Result { json, kind } => std.json.encode(OutResult { kind: "result", json, refusal: kind })
+            .Error { code, message } => std.json.encode(OutError { kind: "error", code, message })
+        }
+        return write(mut out, answer)
+    }
+    write(mut out, std.json.encode(OutError { kind: "error", code: clanka.core.assistant.INVALID_PARAMS, message: "there is no such call".clone() }))
+}
