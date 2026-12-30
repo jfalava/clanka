@@ -5,7 +5,7 @@ namespace clanka.wire
 // there too. Those that are types of `clanka.core` are not here. Raise PROTOCOL
 // with any change to a method, here and there.
 
-pub const PROTOCOL: u32 = 5
+pub const PROTOCOL: u32 = 6
 
 /// `hello`, answered.
 @derive(std.Json)
@@ -416,3 +416,67 @@ pub struct ModelState { pub setting: str, pub model: str, pub dir: str, pub miss
 
 @derive(std.Json)
 pub struct GatewayRestarted { pub restarted: Vec<str> }
+
+// THE ASSISTANTS ONLINE. The hub writes the same with names of its own
+// (admin/src/api.ts), which are the aliases here.
+
+/// By its ID, which never changes, and the name the person gave it.
+@derive(std.Json)
+pub struct Assistant {
+    pub id: str
+    pub alias: str
+    @std.Json(alias: "createdAt")
+    pub created_at: i64
+}
+
+/// `hub` is where they are: an app reaches one at `<hub>/a/<id>`.
+@derive(std.Json)
+pub struct Assistants { pub hub: str, pub assistants: Vec<Assistant> }
+
+/// What an app kept, in its words, and `said` in the person's. `sources` and
+/// `open`, what is still unanswered, are an inquiry's.
+@derive(std.Json)
+pub struct AssistantMemory {
+    pub id: i64
+    pub kind: str
+    pub text: str
+    pub said: str
+    pub app: str
+    pub sources: Vec<str>
+    pub open: Option<str>
+    @std.Json(alias: "supersededBy")
+    pub superseded_by: Option<i64>
+    @std.Json(alias: "forgottenAt")
+    pub forgotten_at: Option<i64>
+    @std.Json(alias: "createdAt")
+    pub created_at: i64
+}
+
+@derive(std.Json)
+pub struct AssistantApp {
+    pub name: str
+    @std.Json(alias: "createdAt")
+    pub created_at: i64
+    @std.Json(alias: "lastReadAt")
+    pub last_read_at: Option<i64>
+}
+
+/// All an assistant holds, its memories the oldest first.
+@derive(std.Json)
+pub struct AssistantKept { pub assistant: Assistant, pub notes: str, pub memories: Vec<AssistantMemory>, pub apps: Vec<AssistantApp> }
+
+@derive(std.Json)
+pub struct OfAssistant { pub assistant: str }
+@derive(std.Json)
+pub struct NewAssistant { pub alias: str }
+@derive(std.Json)
+pub struct AssistantName { pub assistant: str, pub alias: str }
+@derive(std.Json)
+pub struct AssistantNotes { pub assistant: str, pub notes: str }
+@derive(std.Json)
+pub struct OfAssistantMemory { pub assistant: str, pub memory: i64 }
+@derive(std.Json)
+pub struct OfAssistantApp { pub assistant: str, pub app: str }
+/// An app let in, and what lets it in: shown this once and kept nowhere.
+@derive(std.Json)
+pub struct AppToken { pub token: str }

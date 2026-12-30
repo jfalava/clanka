@@ -36,6 +36,8 @@ test "the settings earlier versions kept are read, and kept under the same keys"
             app.machines.write(file, "{\"theme\":\"dark\",\"palette\":\"plain\",\"zoom\":1.25,\"check_at_launch\":false,\"chores_at_launch\":true,\"editor\":null,\"collapsed\":[\"pi\"]}")?
             let p = app.prefs.load(file)
             assert p.appearance is .Dark && p.palette is .Plain && !p.check_at_launch && p.collapsed.contains("pi")
+            assert p.half is .RolePlaying && p.only is .None
+            p.only = .Some(.Assistants)
             app.prefs.save(file, p)?
             assert app.prefs.load(file) == p
             assert std.sys.Fs.read_text(file)?.contains("\"theme\"")

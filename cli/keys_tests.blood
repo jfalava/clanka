@@ -7,10 +7,15 @@ const TWO: clanka.sealed.Key = clanka.sealed.Key { bytes: [2; 32] }
 
 /// Keys for tests of what is not about them: each companion has one.
 layer Keys.Same: Keys needs { std.sys.Random } {
+    let signed: std.sync.Mutex<Option<str>> = nobody()
     fn random(n: u64) -> Vec<u8> fails { Error } { drawn(n)? }
     fn find(id: str) -> Option<clanka.sealed.Key> fails { Error } { .Some(same(id)) }
     fn keep(id: str, key: clanka.sealed.Key) -> clanka.sealed.Key fails { Error } { same(id) }
+    fn sign_in() -> Option<str> fails { Error } { signed.with({ mut s => s.clone() }) }
+    fn put_sign_in(text: Option<str>) fails { Error } { signed.with({ mut s => s = text.clone() }) }
 }
+
+priv fn nobody() -> std.sync.Mutex<Option<str>> { std.sync.Mutex.new<Option<str>>(.None) }
 
 fn same(id: str) -> clanka.sealed.Key {
     let bytes: [u8; 32] = [0; 32]
@@ -30,6 +35,19 @@ priv fn keeps() needs { Keys } fails { Error } {
     for bad in ["../$NOVA", "$NOVA -w x", ""] { assert found(bad).ends_with("is not a companion's ID") }
 }
 
+/// Unlike a key, a sign-in gives way to the next, and can be forgotten.
+priv fn keeps_sign_in() needs { Keys } fails { Error } {
+    assert Keys.sign_in()? is .None
+    Keys.put_sign_in(.None)?
+    for text in ["{\"a\":\"é b\"}", "{}"] {
+        Keys.put_sign_in(.Some(text.clone()))?
+        assert Keys.sign_in()? == .Some(text.clone())
+    }
+    Keys.put_sign_in(.None)?
+    assert Keys.sign_in()? is .None
+    Keys.put_sign_in(.Some("secret"))?
+}
+
 test "a key file keeps the first key, for its owner alone" {
     provide { std.sys.Host } {
         std.test.with_temp_dir("clanka") { dir =>
@@ -46,13 +64,15 @@ test "a key file keeps the first key, for its owner alone" {
                 defer std.sys.close_quiet(move file)
                 std.sys.set_file_mode(file, 0o640)?
                 assert found(NOVA) == "$path can be read by others; run `chmod 600` on it"
+                keeps_sign_in()?
+                assert std.sys.Fs.stat("$keys/online.json")?.mode & 0o777 == 0o600
             }
         }?
     }
 }
 
 // A `security` that keeps its items in files, and ends as the real one does.
-const PRETEND: str = "#!/bin/sh\ncd \"$$(dirname \"$$0\")\"\necho \"$$*\" >> argv\nif [ \"$$1\" = -i ]; then\n  [ -f locked ] && { echo 'security: SecKeychainItemCreateFromContent (<default>): User interaction is not allowed.' >&2; exit 0; }\n  read -r _ _ service _ account _ secret\n  [ -f \"$$service.$$account\" ] || echo \"$$secret\" > \"$$service.$$account\"\n  exit 0\nfi\n[ -f \"$$3.$$5\" ] || exit 44\n[ -f locked ] && exit 36\ncat \"$$3.$$5\"\n"
+const PRETEND: str = "#!/bin/sh\ncd \"$$(dirname \"$$0\")\"\necho \"$$*\" >> argv\nif [ \"$$1\" = -i ]; then\n  [ -f locked ] && { echo 'security: SecKeychainItemCreateFromContent (<default>): User interaction is not allowed.' >&2; exit 0; }\n  read -r _ _ service _ account _ secret update\n  [ -f \"$$service.$$account\" ] && [ -z \"$$update\" ] || echo \"$$secret\" > \"$$service.$$account\"\n  exit 0\nfi\n[ -f \"$$3.$$5\" ] || exit 44\n[ -f locked ] && exit 36\n[ \"$$1\" = delete-generic-password ] && exec rm \"$$3.$$5\"\ncat \"$$3.$$5\"\n"
 
 test "the keychain keeps the first key, and one that is locked is not one without it" {
     provide { std.sys.Host } {
@@ -65,14 +85,17 @@ test "the keychain keeps the first key, and one that is locked is not one withou
             }
             provide { Keys.Keychain(program.clone()) } {
                 keeps()?
+                keeps_sign_in()?
                 // Anyone can read a process's arguments.
-                assert !std.sys.Fs.read_text("$dir/argv")?.contains(hex(ONE))
+                let argv = std.sys.Fs.read_text("$dir/argv")?
+                assert !argv.contains(hex(ONE)) && !argv.contains(std.text.to_hex(std.bytes.of_str("secret")))
                 std.sys.write_text("$dir/locked", "")?
                 // A locked one says nothing of the item it has, and has none it lacks.
                 assert found(NOVA) == "the login keychain, which has the key of $NOVA, is locked; run `security unlock-keychain` and try again"
                 assert found(ECHO) == "none"
                 let refused = try { hex(Keys.keep(ECHO, TWO)?) } catch { e => e.message }
                 assert refused == "the login keychain, which would keep the key of $ECHO, is locked; run `security unlock-keychain` and try again"
+                for went in [try { let _ = Keys.sign_in()?; "" } catch { e => e.message }, try { Keys.put_sign_in(.Some("new"))?; "" } catch { e => e.message }] { assert went.contains("the sign-in to the assistants online, is locked") }
             }
         }?
     }

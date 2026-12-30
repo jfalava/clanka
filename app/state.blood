@@ -66,6 +66,7 @@ pub enum Purpose {
     Draft, Init, Export, Import, ExportRemove, Move
     ModelState, TidyReport, TidyRun(Chores), Download, HomeChores
     Tics, Eval, GatewayRestart
+    SignIn, SignOut, Assistants, Kept(str), AssistantChange(str, AssistantChange), NewAssistant
 }
 
 /// Where a machine's connection stands.
@@ -527,6 +528,7 @@ pub enum Menu {
     /// The + on a machine.
     Add(str)
     Kind, Level, Status, Facts, LogPeriod, StrikePeriod, TidyCompanion, ExportTo, EvalMachine, EvalCompanion, Palette
+    Half, KeptStanding, KeptKind, KeptApp
 }
 
 pub struct App {
@@ -546,6 +548,11 @@ pub struct App {
     pub lore: Vec<LorePage> = []
     pub tidy: Vec<TidyPage> = []
     pub tab: Tab = .Overview
+    /// The Assistants half: its list and sign-in, the assistant open, and New assistant….
+    pub online: Online = Online {}
+    pub assistant: Vec<AssistantPage> = []
+    pub assistant_tab: AssistantTab = .Memories
+    pub naming: Vec<Naming> = []
     /// The companions the doctor switch is on for. Off at launch, never saved.
     pub doctor: Vec<Key> = []
     pub adding: Vec<Adding> = []

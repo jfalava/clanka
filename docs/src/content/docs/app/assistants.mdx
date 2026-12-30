@@ -1,0 +1,70 @@
+---
+title: Assistants
+description: Clanka Desktop's Assistants half - sign in to your assistants online, read and delete what they keep, and let apps in and out.
+---
+
+**Assistants**, in the dropdown at the top of the sidebar, shows your
+[assistants online](/assistant/online/): what your apps keep about you, and
+which apps are let in. The hub's web page does the same in a browser.
+Assistants on this Mac, which `clanka mcp` serves, are not in the app.
+
+This Mac's `clanka` asks the hub, so nothing here goes through another
+machine. The hub is the one [`[assistants]
+url`](/configuration/#assistants) names.
+
+## Sign in
+
+**Sign in…** opens your browser on Cloudflare Access and shows a code. Check
+that both show the same code, then approve. The app never sees the sign-in: `clanka` keeps it
+where [`[keys]`](/configuration/#keys) says, in the login keychain unless you
+changed it, and renews it by itself. Once it is over, the app asks again.
+
+**Sign out**, under **All assistants**, ends it and forgets it on this Mac.
+
+Your own hub needs
+[device sign-in turned on](https://github.com/jfalava/clanka/blob/main/iac/README.md#deploying-your-own)
+in its Access application.
+
+## All assistants
+
+Lists them, with **New assistant…**, which is also the **+** beside the hub's
+name. A name is lowercase letters, digits and hyphens. A new assistant opens on
+its Apps tab, since it holds nothing until an app is let in.
+
+## An assistant
+
+### Memories
+
+Newest first, only the current ones unless you pick **Replaced**, **Forgotten** or
+**Everything**. Narrow them by words or `#12`, by kind and by the app that saved
+them. Pick one to see all of it: what you said, its sources and what is still
+open if the app looked it up.
+
+**Delete this memory…** deletes it for good. If it had replaced another, that
+one becomes current again, and the question says which before you agree.
+
+### Notes
+
+What you tell every app of the assistant. Each reads it when it starts a chat.
+**Save notes** sends them; until then a refresh leaves what you typed alone.
+
+### Apps
+
+The apps let in and when each last used its token. **Create token** lets one in:
+name it, then copy the token and the address into the app. The token is shown
+once and kept nowhere, so copy it before you leave the assistant. **Revoke…**
+shuts an app out at once and keeps what it saved.
+
+### Name and address
+
+Rename the assistant, or copy its two addresses. Apps connected at the address
+by name stop working when you rename it; the permanent one never changes.
+
+**Delete …** deletes the assistant with its memories, notes and apps, once you
+type its name. Backups keep what you delete for up to 90 days.
+
+## Show one half only
+
+If you only use one half, pick it under **Show** in
+[Settings › General](/app/settings/#appearance). The other goes, and the
+dropdown with it.

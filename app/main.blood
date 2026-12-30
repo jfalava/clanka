@@ -73,6 +73,10 @@ priv fn areas(mut r: ui.app.Runner<Win, app.view.Msg>, mut a: app.App) needs { u
         changed = a.toolbox[0].reply.sync(mut r, .Main) || changed
         changed = a.toolbox[0].cases.sync(mut r, .Main) || changed
     }
+    if !a.assistant.is_empty() {
+        if a.playing() || !(a.assistant_tab is .Notes) { a.assistant[0].notes.leave() }
+        changed = a.assistant[0].notes.sync(mut r, .Main) || changed
+    }
     if changed { r.invalidate_all() }
 }
 

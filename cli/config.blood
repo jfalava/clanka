@@ -23,9 +23,11 @@ pub struct Config {
     priv logs: bool
     /// `[diagnostics.upload] url`: where the log is sent, or nowhere.
     pub upload: Option<str>
-    /// `[lore]`. Its directory is in the config directory unless it says where.
     /// `[keys] store`.
     keys: clanka.keys.Store
+    /// `[assistants] url`: the hub that has the assistants online.
+    pub hub: str
+    /// `[lore]`. Its directory is in the config directory unless it says where.
     priv lore_dir: str
     priv lore_tokens: u64
 }
@@ -45,6 +47,8 @@ pub struct Model {
 
 priv struct Own { base_url: Option<str>, model: Option<str>, api_key_env: Option<str>, effort: Option<str> }
 
+/// Where the assistants online are, unless `[assistants] url` says elsewhere.
+const HUB: str = "https://clanka.jfa.dev"
 const EFFORTS: [str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 const GLYPHS: [str; 4] = ["auto", "nerd", "unicode", "ascii"]
 const STORES: [str; 2] = ["keychain", "file"]
@@ -123,7 +127,7 @@ pub fn parse(text: str) -> Config fails { Error } {
         toml.Error { line, msg, .. } => fail Error { message: "line ${line + 1}: $msg" }
     }
     let top = Part { name: "", table: .Some(file) }
-    top.only(["model", "companions", "embedding", "recall", "ui", "session", "memory", "lore", "snapshots", "keys", "diagnostics"])?
+    top.only(["model", "companions", "embedding", "recall", "ui", "session", "memory", "lore", "snapshots", "keys", "assistants", "diagnostics"])?
 
     let _ = top.part("ui", ["glyphs"])?.word("glyphs", GLYPHS)?
     let lore = top.part("lore", ["dir", "tokens"])?
@@ -144,6 +148,7 @@ pub fn parse(text: str) -> Config fails { Error } {
         logs: diagnostics.yes("enabled")? ?? true
         upload: upload(diagnostics)?
         keys: if top.part("keys", ["store"])?.word("store", STORES)? is .Some(word) { if word == "file" { clanka.keys.Store.File } else { clanka.keys.Store.Keychain } } else { clanka.keys.Store.Unset }
+        hub: hub(top)?
         lore_dir: lore.text("dir")? ?? "lore"
         lore_tokens: lore.count("tokens")? ?? clanka.core.lore.TOKENS
     }
@@ -222,6 +227,14 @@ priv fn upload(diagnostics: Part) -> Option<str> fails { Error } {
     let url = part.needed("url")?
     if !url.starts_with("https://") && !url.starts_with("http://") { fail part.wrong("url", "an https:// address") }
     .Some(url)
+}
+
+priv fn hub(top: Part) -> str fails { Error } {
+    let part = top.part("assistants", ["url"])?
+    let url = part.text("url")? ?? return HUB
+    while url.ends_with("/") { url = url[..url.len() - 1].clone() }
+    if !clanka.online.private(url) { fail part.wrong("url", "an https:// address") }
+    url
 }
 
 priv fn own(top: Part) -> Map<str, Own> fails { Error } {

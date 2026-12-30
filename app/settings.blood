@@ -53,6 +53,13 @@ priv fn general(a: app.App, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
                 jfa_ui.select(mut v, "select", "Theme", [p.label() for p in app.prefs.PALETTES], .Some(at), a.popup_of(.Palette), false, t, { move e => .Popup { menu: .Palette, event: move e } }, [app.brand.swatch(p, t.dark) for p in app.prefs.PALETTES])
             }
         }
+        jfa_ui.settings_row(mut v, "show", jfa_ui.SettingsRow { title: "Show", description: "One alone hides the other, and the dropdown over the sidebar." }, t) { mut v =>
+            let at: u64 = 0
+            for i in 0..app.prefs.HALVES.len() { if a.prefs.only == .Some(app.prefs.HALVES[i]) { at = i + 1 } }
+            let labels: Vec<str> = ["Both"]
+            for h in app.prefs.HALVES { labels.push(h.label()) }
+            jfa_ui.segments(mut v, "show", "Show", labels, at, t, { i => .Only(if i == 0 { .None } else { .Some(app.prefs.HALVES[i - 1]) }) })
+        }
         jfa_ui.settings_row(mut v, "size", jfa_ui.SettingsRow { title: "Size" }, t) { mut v =>
             let step = app.prefs.zoom_step(a.prefs.zoom)
             app.view.parts.icon(a, mut v, "out", "Smaller", "minus", jfa_ui.ButtonStyle { kind: .Neutral, size: .Small, disabled: step == 0 }, t, .Zoom(-1))
@@ -60,9 +67,13 @@ priv fn general(a: app.App, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
             app.view.parts.icon(a, mut v, "in", "Larger", "plus", jfa_ui.ButtonStyle { kind: .Neutral, size: .Small, disabled: step + 1 >= app.prefs.ZOOMS.len() }, t, .Zoom(1))
         }
     }
-    jfa_ui.settings_group(mut v, "editing", "Editing", t) { mut v =>
-        jfa_ui.settings_row(mut v, "editor", jfa_ui.SettingsRow { title: "Editor", description: "For soul.md files and lore entries, such as zed --wait." }, t) { mut v =>
-            v.col("field", ui.Box { w: .Fixed(200.0) }) { mut v => jfa_ui.text_input(mut v, "editor", jfa_ui.InputSpec { label: "Editor", placeholder: "$$VISUAL" }, a.editor_field, t, { move text => .Typed { what: .Editor, text } }) }
+    // What only companions use goes with them.
+    let playing = a.prefs.only != .Some(.Assistants)
+    if playing {
+        jfa_ui.settings_group(mut v, "editing", "Editing", t) { mut v =>
+            jfa_ui.settings_row(mut v, "editor", jfa_ui.SettingsRow { title: "Editor", description: "For soul.md files and lore entries, such as zed --wait." }, t) { mut v =>
+                v.col("field", ui.Box { w: .Fixed(200.0) }) { mut v => jfa_ui.text_input(mut v, "editor", jfa_ui.InputSpec { label: "Editor", placeholder: "$$VISUAL" }, a.editor_field, t, { move text => .Typed { what: .Editor, text } }) }
+            }
         }
     }
     jfa_ui.settings_group(mut v, "keyboard", "Keyboard", t) { mut v =>
@@ -80,8 +91,10 @@ priv fn general(a: app.App, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
         jfa_ui.settings_row(mut v, "updates", jfa_ui.SettingsRow { title: "Check for updates at launch" }, t) { mut v =>
             jfa_ui.switch(mut v, "on", "Check for updates at launch", jfa_ui.Toggle { on: a.prefs.check_at_launch }, t, .CheckAtLaunch(!a.prefs.check_at_launch))
         }
-        jfa_ui.settings_row(mut v, "chores", jfa_ui.SettingsRow { title: "Look for chores at launch", description: "Makes opening slower on machines with many companions." }, t) { mut v =>
-            jfa_ui.switch(mut v, "on", "Look for chores at launch", jfa_ui.Toggle { on: a.prefs.chores_at_launch }, t, .ChoresAtLaunch(!a.prefs.chores_at_launch))
+        if playing {
+            jfa_ui.settings_row(mut v, "chores", jfa_ui.SettingsRow { title: "Look for chores at launch", description: "Makes opening slower on machines with many companions." }, t) { mut v =>
+                jfa_ui.switch(mut v, "on", "Look for chores at launch", jfa_ui.Toggle { on: a.prefs.chores_at_launch }, t, .ChoresAtLaunch(!a.prefs.chores_at_launch))
+            }
         }
     }
 }

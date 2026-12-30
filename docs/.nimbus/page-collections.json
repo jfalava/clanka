@@ -4,6 +4,7 @@
     "docs"
   ],
   "mdxFiles": [
+    "src/content/docs/app/assistants.mdx",
     "src/content/docs/app/companions.mdx",
     "src/content/docs/app/doctor.mdx",
     "src/content/docs/app/index.mdx",

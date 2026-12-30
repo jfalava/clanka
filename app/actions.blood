@@ -181,6 +181,7 @@ pub fn App.refresh(mut a: App) {
             a.load_model(name)
         } else if a.machines[i].link is .Failed(_) { a.reconnect(name) }
     }
+    if !a.playing() { a.load_assistants(); return }
     a.load_companion()
     a.load_lore()
     // Tidy opens every companion on the machine: only for the page shown.
@@ -194,7 +195,7 @@ priv const LOOK: app.wire.TidyOrder = app.wire.TidyOrder { companion: .None, app
 /// Asks a machine for the report Home lists its chores from: a look, never a run, only while Home
 /// shows and Settings' switch is on, and not beside a run on that machine's Tidy page.
 pub fn App.look_for_chores(mut a: App, name: str) {
-    if !a.prefs.chores_at_launch || !(a.selected is .Home) { return }
+    if !a.prefs.chores_at_launch || !(a.selected is .Home) || !a.playing() { return }
     if !a.tidy.is_empty() && a.tidy[0].machine == name && a.tidy[0].status.busy() { return }
     let i = a.at(name) ?? return
     let sent = a.again(name, a.machines[i].chores.loading, "tidy", LOOK, .HomeChores)
@@ -389,6 +390,7 @@ priv fn App.follow(mut a: App, machine: str) {
     if !a.tidy.is_empty() && a.tidy[0].machine == machine {
         if a.tidy[0].status.running() is .Some(id) { a.tidy[0].status = a.tidy[0].status.with_progress(a.machines[i].client.progress(id)) }
     }
+    if machine == app.machines.THIS_MAC { if a.online.signing is .Some(id) { a.follow_sign_in(a.machines[i].client.progress(id)) } }
 }
 
 /// Whether the companion being looked at is `c` on `machine`.
@@ -440,6 +442,7 @@ pub fn App.answer(mut a: App, name: str, id: u64, purpose: Purpose, outcome: Res
         .TidyRun(_) | .Download => a.tidy_answer(name, id, purpose, outcome)
         .Tics => if !a.toolbox.is_empty() { a.toolbox[0].tics.take(id, outcome) }
         .Eval => if !a.toolbox.is_empty() && a.toolbox[0].machine == name { a.toolbox[0].report.take(id, outcome) }
+        .SignIn | .SignOut | .Assistants | .Kept(_) | .AssistantChange(_, _) | .NewAssistant => a.online_answer(id, purpose, outcome)
         .GatewayRestart => if !a.gateway.is_empty() && a.gateway[0].machine == name { a.gateway[0].done.take(id, outcome) }
     }
 }
@@ -460,6 +463,7 @@ priv fn App.greeted(mut a: App, name: str, i: u64, outcome: Result<str, app.wire
             a.list(name)
             // Home says when the model is missing, without opening anything.
             a.load_model(name)
+            if name == app.machines.THIS_MAC && !a.playing() { a.load_assistants() }
         }
         .Err(why) => {
             a.machines[i].link = .Failed(why.clone())

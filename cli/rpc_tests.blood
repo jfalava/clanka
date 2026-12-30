@@ -432,6 +432,31 @@ test "tics are named, and cases scored over what they recall" {
     }
 }
 
+test "the assistants online are the hub's, in this protocol's names, and a sign-in shows its code" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            std.sys.Fs.make_dir_all("$dir/config")?
+            let ((out, shown, kept), asked) = clanka.online.with_hub({ hub =>
+                let all = clanka.online.opening(hub, "$hub/token")
+                all.push(clanka.online.tokens(1, 90_000_000))
+                all.push(clanka.llm.reply("200 OK", "", "[{\"id\":\"a1\",\"alias\":\"home\",\"createdAt\":5}]"))
+                all.push(clanka.llm.reply("200 OK", "", "{\"assistant\":{\"id\":\"a1\",\"alias\":\"home\",\"createdAt\":5},\"notes\":\"n\",\"memories\":[{\"id\":1,\"kind\":\"fact\",\"text\":\"t\",\"said\":\"s\",\"app\":\"x\",\"sources\":[],\"open\":null,\"supersededBy\":2,\"forgottenAt\":null,\"createdAt\":6}],\"apps\":[{\"name\":\"x\",\"createdAt\":7,\"lastReadAt\":null}]}"))
+                all
+            }, { hub =>
+                let _ = try std.sys.Fs.write("$dir/config/config.toml", std.bytes.of_str("[assistants]\nurl = \"$hub\"\n"))
+                let out = order(dir, "assistants.list", "{}") ?? ""
+                let shown = served(dir, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"assistants.sign_in\"}\n") ?? []
+                (out.replace(hub, "HUB"), shown, [(order(dir, "assistants.list", "{}") ?? "").replace(hub, "HUB"), order(dir, "assistants.look", "{\"assistant\":\"a1\"}") ?? ""])
+            })?
+            assert out.contains("\"code\":-32005,\"message\":\"Sign in to HUB to see its assistants.\"") && !(std.sys.Fs.exists("$dir/data/diagnostics.jsonl") ?? true)
+            assert shown.len() == 2 && shown[0].contains("\"method\":\"$$/progress\",\"params\":{\"id\":1,\"message\":\"Waiting for the approval\",\"code\":\"CDK-GVN\",\"url\":\"http://127.0.0.1:") && shown[1].ends_with("\"result\":{}}")
+            assert kept[0] == "{\"hub\":\"HUB\",\"assistants\":[{\"id\":\"a1\",\"alias\":\"home\",\"created_at\":5}]}"
+            assert kept[1].contains("\"superseded_by\":2,\"forgotten_at\":null,\"created_at\":6}") && kept[1].ends_with("\"apps\":[{\"name\":\"x\",\"created_at\":7,\"last_read_at\":null}]}")
+            assert asked.len() == 8
+        }?
+    }
+}
+
 /// An app that cancels a request it was asked about `after` times.
 layer App.Late(after: u64): App {
     let asked: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
@@ -554,9 +579,11 @@ const IN_THE_APP: [(str, str); 41] = [
 
 /// The methods that are no command's: what the app reads, and what it asks before a repair. The same
 /// extractor reads it.
-const NO_COMMAND: [str; 11] = [
+const NO_COMMAND: [str; 22] = [
     "hello", "overview", "memory", "doctor.delete_plan", "doctor.rollback_plan", "doctor.restore_plan", "soul.read", "soul.write", "lore.strike_by"
     "embedding.state", "export.remove"
+    "assistants.sign_in", "assistants.sign_out", "assistants.list", "assistants.look", "assistants.create", "assistants.rename", "assistants.remove"
+    "assistants.set_notes", "assistants.delete_memory", "assistants.let_in", "assistants.shut_out"
 ]
 
 /// The commands a later release brings to the app, with that release.

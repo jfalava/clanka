@@ -420,6 +420,143 @@ test "directory names are lowercase words" {
     assert app.slug("!!") == "companion"
 }
 
+// THE ASSISTANTS ONLINE
+
+const SIGNED_OUT: str = "\"error\":{\"code\":-32005,\"message\":\"Sign in to https://hub to see its assistants.\"}"
+const ASSISTANTS: str = "{\"hub\":\"https://hub\",\"assistants\":[{\"id\":\"a-1\",\"alias\":\"frontier\",\"created_at\":1},{\"id\":\"a-2\",\"alias\":\"household\",\"created_at\":2}]}"
+
+priv fn kept(notes: str, memories: str) -> str {
+    "{\"assistant\":{\"id\":\"a-1\",\"alias\":\"frontier\",\"created_at\":1},\"notes\":\"$notes\",\"memories\":[$memories],\"apps\":[]}"
+}
+priv fn memory(id: u64, by: str, replaced_by: str) -> str { "{\"id\":$id,\"kind\":\"fact\",\"text\":\"Text $id\",\"said\":\"said $id\",\"app\":\"$by\",\"superseded_by\":$replaced_by,\"forgotten_at\":null,\"created_at\":$id}" }
+
+priv fn methods(asks: [Ask]) -> Vec<str> { [x.method.clone() for x in asks] }
+
+/// The other half chosen, the list in and frontier open with `body`.
+priv fn frontier(body: str) -> app.App fails { std.json.Bad } {
+    let a = kestrel(false)
+    a.set_half(.Assistants)
+    for ask in asked(mut a)? { say(mut a, ask, ok(ASSISTANTS)) }
+    a.open_assistant("a-1")
+    for ask in asked(mut a)? { say(mut a, ask, ok(body)) }
+    a
+}
+
+test "signing in opens the page once with its code, then reads the assistants" {
+    let a = kestrel(false)
+    a.set_half(.Assistants)
+    let first = asked(mut a)?
+    assert methods(first) == ["assistants.list"] && a.todo == [app.Todo.SavePrefs]
+    say(mut a, first[0], SIGNED_OUT)
+    assert a.online.signed_out is .Some(_) && a.online.list.error is .None
+    a.todo = []
+    a.sign_in()
+    a.sign_in()
+    let out = asked(mut a)?
+    assert methods(out) == ["assistants.sign_in"]
+    for _ in 0..2u64 {
+        let events: Vec<app.rpc.Event<app.Purpose>> = []
+        a.machines[0].client.take_line("{\"jsonrpc\":\"2.0\",\"method\":\"$$/progress\",\"params\":{\"id\":${out[0].id},\"message\":\"Approve it\",\"code\":\"ABC-DEF\",\"url\":\"https://team/device\"}}", mut events)
+        a.hear(MAC, move events)
+    }
+    assert a.todo == [app.Todo.OpenUrl("https://team/device")]
+    say(mut a, out[0], ok("{}"))
+    let then = asked(mut a)?
+    assert methods(then) == ["assistants.list"] && a.online.code is .None
+    say(mut a, then[0], ok(ASSISTANTS))
+    assert a.online.signed_out is .None && a.hub_name() == "hub" && a.address("a-1") == "https://hub/a/a-1"
+}
+
+test "a sign-in cancelled says nothing, and one refused says why" {
+    let a = kestrel(false)
+    for (code, why) in [(app.wire.CANCELLED, ""), (-32001i64, "Nobody approved the code in time.")] {
+        a.sign_in()
+        let out = asked(mut a)?
+        say(mut a, out[0], no(code, "Nobody approved the code in time."))
+        assert (a.online.error ?? "") == why && a.online.signing is .None
+    }
+}
+
+test "a sign-in that ends while an assistant is open keeps what was written there" {
+    let a = frontier(kept("", ""))?
+    a.assistant[0].notes = jfa_ui.TextArea.new("Be brief.")
+    a.change_assistant(.Notes("Be brief."))
+    for ask in asked(mut a)? { say(mut a, ask, SIGNED_OUT) }
+    assert a.online.signed_out is .Some(_) && a.assistant[0].notes.text() == "Be brief." && a.assistant[0].status is .Failed { .. }
+    a.sign_in()
+    for ask in asked(mut a)? { say(mut a, ask, ok("{}")) }
+    let again = asked(mut a)?
+    assert methods(again) == ["assistants.list", "assistants.look"]
+    say(mut a, again[1], ok(kept("", "")))
+    assert a.assistant[0].notes_written() && a.assistant[0].notes.text() == "Be brief."
+}
+
+test "a memory is deleted only once that is confirmed, and the page is read again" {
+    let a = frontier(kept("", "${memory(3, "claude-ai", "7")},${memory(7, "chatgpt", "null")}"))?
+    // Newest first, and only what is current.
+    assert a.assistant[0].shown == [1u64]
+    a.assistant[0].opened = .Some(7)
+    a.ask_assistant(.DeleteMemory(7))
+    assert asked(mut a)?.is_empty()
+    a.confirm_assistant()
+    a.confirm_assistant()
+    let out = asked(mut a)?
+    assert methods(out) == ["assistants.delete_memory"] && out[0].params == "{\"assistant\":\"a-1\",\"memory\":7}"
+    say(mut a, out[0], ok("{}"))
+    let again = asked(mut a)?
+    assert methods(again) == ["assistants.list", "assistants.look"]
+    say(mut a, again[1], ok(kept("", memory(3, "claude-ai", "null"))))
+    assert a.assistant[0].opened is .None && a.assistant[0].shown == [0u64]
+}
+
+test "what deleting a memory brings back is said, unless it was itself replaced" {
+    let a = frontier(kept("", "${memory(1, "x", "2")},${memory(2, "x", "3")},${memory(3, "x", "null")}"))?
+    let all = match a.assistant[0].kept.value { .Some(k) => k.memories.clone(), .None => [] }
+    assert app.view.assistants.removal(all, 3).starts_with("This makes #2, which it replaced, current again: “Text 2” Delete that one too")
+    assert app.view.assistants.removal(all, 2) == "This can't be undone. Backups keep #2 for up to 90 days."
+}
+
+test "an app's token stays until it is put away or the app is revoked" {
+    let a = frontier(kept("", ""))?
+    a.change_assistant(.LetIn("chatgpt"))
+    for ask in asked(mut a)? { say(mut a, ask, ok("{\"token\":\"t-1\"}")) }
+    a.change_assistant(.Notes("Be brief."))
+    for ask in asked(mut a)? { if ask.method == "assistants.set_notes" { say(mut a, ask, ok("{}")) } }
+    a.change_assistant(.ShutOut("claude-ai"))
+    for ask in asked(mut a)? { if ask.method == "assistants.shut_out" { say(mut a, ask, ok("{}")) } }
+    assert a.assistant[0].token == .Some(("chatgpt", "t-1"))
+    a.change_assistant(.ShutOut("chatgpt"))
+    for ask in asked(mut a)? { if ask.method == "assistants.shut_out" { say(mut a, ask, ok("{}")) } }
+    assert a.assistant[0].token is .None
+}
+
+test "reading an assistant again leaves the notes and the name being written" {
+    let a = frontier(kept("Old.", ""))?
+    a.assistant[0].notes = jfa_ui.TextArea.new("Mine")
+    a.assistant[0].name = "work"
+    a.refresh()
+    for ask in asked(mut a)? { if ask.method == "assistants.look" { say(mut a, ask, ok(kept("Theirs.", ""))) } }
+    assert a.assistant[0].notes.text() == "Mine" && a.assistant[0].renamed() == .Some("work")
+    // Nothing being written: it takes what is there now.
+    a.assistant[0].notes = jfa_ui.TextArea.new("Theirs.")
+    a.refresh()
+    for ask in asked(mut a)? { if ask.method == "assistants.look" { say(mut a, ask, ok(kept("Newest.", ""))) } }
+    assert a.assistant[0].notes.text() == "Newest."
+}
+
+test "a new assistant opens where apps are let in, and a name refused stays to be changed" {
+    let a = frontier(kept("", ""))?
+    a.naming = [app.Naming { name: " work " }]
+    a.create_assistant()
+    let out = asked(mut a)?
+    assert out[0].params == "{\"alias\":\"work\"}"
+    say(mut a, out[0], no(-32001, "there is an assistant work already"))
+    assert a.naming[0].error == .Some("there is an assistant work already") && a.naming[0].running is .None
+    a.create_assistant()
+    for ask in asked(mut a)? { say(mut a, ask, ok("{\"id\":\"a-3\",\"alias\":\"work\",\"created_at\":3}")) }
+    assert a.naming.is_empty() && a.assistant[0].id == "a-3" && a.assistant[0].name_was == "work" && a.assistant_tab is .Apps
+}
+
 // UPDATE
 
 test "the app has the version of `clanka` and speaks its protocol" {

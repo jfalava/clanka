@@ -28,7 +28,11 @@ const REFUSED: i64 = -32002
 const STALE: i64 = -32003
 /// The vectors are another embedding model's: `doctor.reembed` rebuilds them.
 const REEMBED: i64 = -32004
+/// Nobody is signed in to the assistants online: `assistants.sign_in`.
+const SIGN_IN: i64 = -32005
 
+/// How often a wait looks whether it was cancelled.
+const LOOK_MS: u64 = 200
 /// Memories one `doctor.reinterpret` has re-read, so its answer comes in time.
 const REREAD_AT_MOST: u64 = 20
 
@@ -97,6 +101,22 @@ fn Asked.check(r: Asked) needs { App } fails { Refusal } {
 fn Asked.progress(r: Asked, message: str, at: u64, total: u64) needs { App } {
     let count = if total > 0 { ",\"done\":$at,\"total\":$total" } else { "" }
     App.send("{\"jsonrpc\":\"2.0\",\"method\":\"$$/progress\",\"params\":{\"id\":${r.id},\"message\":${std.json.encode(message)}$count}}")
+}
+
+/// The progress of a sign-in, with the code to approve and where.
+priv fn Asked.show(r: Asked, c: clanka.online.Code) needs { App } {
+    App.send("{\"jsonrpc\":\"2.0\",\"method\":\"$$/progress\",\"params\":{\"id\":${r.id},\"message\":\"Waiting for the approval\",\"code\":${std.json.encode(c.code)},\"url\":${std.json.encode(c.url)}}}")
+}
+
+/// Waits, and says whether the request goes on: not once it was cancelled.
+priv fn Asked.wait(r: Asked, ms: u64) -> bool needs { App, std.sys.Clock } {
+    let left = ms
+    while left > 0 && !App.cancelled(r.id) {
+        let some = std.num.min(left, LOOK_MS)
+        std.time.sleep(std.time.millis(some.to_i64()))
+        left -= some
+    }
+    !App.cancelled(r.id)
 }
 
 priv fn Asked.of<T: std.Json>(r: Asked) -> T fails { Refusal } {
@@ -348,8 +368,84 @@ pub fn answer(r: Asked) -> str needs { Desk } fails { Refusal, clanka.core.Error
             std.json.encode(clanka.wire.GatewayRestarted { restarted: did(try found.restart())? })
         }
         "tidy" => std.json.encode(tidied(r, r.of<clanka.wire.TidyOrder>()?)?)
+        "assistants.sign_in" => signed_in(r)?
+        "assistants.sign_out" => {
+            let at = hub()?
+            r.check()?
+            try { clanka.online.sign_out(at)? } catch { e => fail not_online(at, e) }
+            "{}"
+        }
+        "assistants.list" => std.json.encode(clanka.wire.Assistants { hub: hub()?, assistants: from_hub<Vec<clanka.wire.Assistant>>(online(r, .Get, "", "")?)? })
+        "assistants.look" => {
+            let of = r.of<clanka.wire.OfAssistant>()?
+            let found = from_hub<Option<clanka.wire.AssistantKept>>(online(r, .Get, assistant(of.assistant), "")?)?
+            std.json.encode(found ?? fail Refusal { code: NOT_FOUND, message: "there is no such assistant any more" })
+        }
+        "assistants.create" => std.json.encode(from_hub<clanka.wire.Assistant>(online(r, .Post, "", std.json.encode(r.of<clanka.wire.NewAssistant>()?))?)?)
+        "assistants.rename" => {
+            let of = r.of<clanka.wire.AssistantName>()?
+            changed(r, .Put, "${assistant(of.assistant)}/alias", std.json.encode(clanka.wire.NewAssistant { alias: of.alias.clone() }))?
+        }
+        "assistants.remove" => changed(r, .Delete, assistant(r.of<clanka.wire.OfAssistant>()?.assistant), "")?
+        "assistants.set_notes" => {
+            let of = r.of<clanka.wire.AssistantNotes>()?
+            changed(r, .Put, "${assistant(of.assistant)}/notes", "{\"notes\":${std.json.encode(of.notes)}}")?
+        }
+        "assistants.delete_memory" => {
+            let of = r.of<clanka.wire.OfAssistantMemory>()?
+            changed(r, .Delete, "${assistant(of.assistant)}/memories/${of.memory}", "")?
+        }
+        "assistants.let_in" => {
+            let of = r.of<clanka.wire.OfAssistantApp>()?
+            std.json.encode(from_hub<clanka.wire.AppToken>(online(r, .Post, "${assistant(of.assistant)}/apps", "{\"name\":${std.json.encode(of.app)}}")?)?)
+        }
+        "assistants.shut_out" => {
+            let of = r.of<clanka.wire.OfAssistantApp>()?
+            changed(r, .Delete, "${assistant(of.assistant)}/apps/${clanka.online.segment(of.app)}", "")?
+        }
         method => fail Refusal { code: NO_METHOD, message: "no method \"$method\"" }
     }
+}
+
+// THE ASSISTANTS ONLINE
+
+/// The hub that has them, as config.toml names it now.
+priv fn hub() -> str needs { std.sys.Env, std.sys.Fs } fails { Refusal } { (try { clanka.config.load()? } catch { e => fail internal(e.message) }).hub.clone() }
+
+priv fn assistant(id: str) -> str { "/${clanka.online.segment(id)}" }
+
+priv fn not_online(hub: str, e: clanka.online.Error) -> Refusal {
+    match e {
+        .SignedOut => Refusal { code: SIGN_IN, message: "Sign in to $hub to see its assistants." }
+        .Refused(why) => refused(why)
+        .Cancelled => Refusal { code: CANCELLED, message: "cancelled" }
+        .Failed(why) => internal(why)
+    }
+}
+
+/// What the hub answers, once the request was not cancelled.
+priv fn online(r: Asked, method: http.Method, path: str, body: str) -> str needs { Desk } fails { Refusal } {
+    let at = hub()?
+    r.check()?
+    try { clanka.online.call(at, method, path, body)? } catch { e => fail not_online(at, e) }
+}
+
+/// A change, which the hub answers with nothing.
+priv fn changed(r: Asked, method: http.Method, path: str, body: str) -> str needs { Desk } fails { Refusal } {
+    let _ = online(r, method, path, body)?
+    "{}"
+}
+
+priv fn from_hub<T: std.Json>(text: str) -> T fails { Refusal } {
+    try { std.json.decode<T>(text)? } catch { bad => fail internal("the hub answered something clanka does not read: ${bad.format()}") }
+}
+
+/// Answered once the person approved the code, which goes with the progress.
+priv fn signed_in(r: Asked) -> str needs { Desk } fails { Refusal } {
+    let at = hub()?
+    r.check()?
+    try { clanka.online.sign_in(at, { c => r.show(c) }, { ms => r.wait(ms) })? } catch { e => fail not_online(at, e) }
+    "{}"
 }
 
 /// A command's outcome as an answer's.
@@ -664,7 +760,7 @@ priv fn work(asked: std.sync.Channel<Asked>, env: std.sys.EnvMap) needs { App, c
             let got = provide { clanka.core.Embedder.Local(clanka.config.embedding()) } {
                 try { "{\"jsonrpc\":\"2.0\",\"id\":${r.id},\"result\":${answer(r)?}}" } catch {
                     Refusal { code, message } => {
-                        kind = match code { NOT_FOUND => "not_found", CANCELLED => "cancelled", INVALID_PARAMS => "invalid_params", INTERNAL => "internal", NO_METHOD => "no_method", _ => "refused" }
+                        kind = match code { NOT_FOUND => "not_found", CANCELLED => "cancelled", INVALID_PARAMS => "invalid_params", INTERNAL => "internal", NO_METHOD => "no_method", SIGN_IN => "signed_out", _ => "refused" }
                         failure(r.id, Refusal { code, message })
                     }
                     e => {
@@ -673,8 +769,9 @@ priv fn work(asked: std.sync.Channel<Asked>, env: std.sys.EnvMap) needs { App, c
                     }
                 }
             }
-            // The app asks often, and what went well is of no use here.
-            if !kind.is_empty() && kind != "cancelled" { clanka.core.Log { by: "rpc", ..clanka.config.log() }.write("request", "", [("name", .Word(r.method)), ("ms", clanka.core.since(began)), ("error", .Word(kind))]) }
+            // The app asks often, and what went well is of no use here. Being
+            // signed out is no failure either.
+            if !kind.is_empty() && kind != "cancelled" && kind != "signed_out" { clanka.core.Log { by: "rpc", ..clanka.config.log() }.write("request", "", [("name", .Word(r.method)), ("ms", clanka.core.since(began)), ("error", .Word(kind))]) }
             App.over(r.id)
             App.send(got)
         }

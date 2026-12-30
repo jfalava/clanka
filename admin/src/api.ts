@@ -1,6 +1,7 @@
 // What the hub asks the Worker for. The Worker (src/worker.ts) serves it with HttpApiBuilder
 // and its pages (src/pages/) call it through HttpApiClient, so both ends read the same Schemas.
-// Only the assistants' endpoints change anything.
+// Only the assistants' endpoints change anything. Clanka Desktop calls those too, through
+// cli/online.blood and the shapes in cli/wire.blood: change them together.
 import { Schema } from "effect";
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
 

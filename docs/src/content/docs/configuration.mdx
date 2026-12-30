@@ -345,7 +345,7 @@ can be undone.
 ## `[keys]`
 
 Where the keys that [encrypt each companion's database](/memory/how-memory-works/#encryption)
-are kept.
+are kept, and the sign-in to the [assistants online](/app/assistants/#sign-in).
 
 ```toml
 [keys]
@@ -354,10 +354,12 @@ store = "file"
 
 ### `store`
 
-- `"keychain"`: the macOS login keychain, as items named `clanka-companion`. It
-  has to be unlocked, which it is not in most SSH sessions.
-- `"file"`: `~/.config/clanka/keys/<id>.key`, which only you can read. A backup
-  that holds both the key and the database can be read by whoever has it.
+- `"keychain"`: the macOS login keychain, as items named `clanka-companion`, and
+  `clanka-online` for the sign-in. It has to be unlocked, which it is not in
+  most SSH sessions.
+- `"file"`: `~/.config/clanka/keys/<id>.key`, and `online.json` beside them for
+  the sign-in, which only you can read. A backup that holds both the key and the
+  database can be read by whoever has it.
 
 Changing it moves no key: put each one in the new place yourself, or its
 companion doesn't open. `security find-generic-password -s clanka-companion
@@ -365,6 +367,24 @@ companion doesn't open. `security find-generic-password -s clanka-companion
 
 - Default: `"keychain"` on macOS and `"file"` elsewhere, or wherever
   `CLANKA_HOME` is set
+
+## `[assistants]`
+
+The hub with your [assistants online](/assistant/online/), for
+[Clanka Desktop](/app/assistants/).
+
+```toml
+[assistants]
+url = "https://clanka.example.com"
+```
+
+### `url`
+
+The `https://` address you deployed the hub at. The app signs in there, so a
+hub of your own needs this set. The sign-in is for one hub: change the address
+and the app asks you to sign in again.
+
+- Default: `https://clanka.jfa.dev`
 
 ## `[diagnostics]`
 

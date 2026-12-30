@@ -1,0 +1,358 @@
+namespace app
+
+// The Assistants half: the assistants online, which the hub in this Mac's config.toml has. This
+// Mac's `clanka rpc` signs in there and asks it; the app holds no token of the sign-in.
+
+/// Which memories an assistant's page shows; an empty word shows every one.
+@derive(Eq)
+pub struct KeptFilters { pub standing: str = "current", pub kind: str = "", pub app: str = "" }
+
+/// What the page changes. The first three ask first: none of them can be undone.
+@derive(Eq)
+pub enum AssistantChange { DeleteMemory(i64), ShutOut(str), Remove, LetIn(str), Notes(str), Rename(str) }
+
+/// The words for one at work, one that went through and one that did not.
+pub fn AssistantChange.words(c: AssistantChange) -> (str, str, str) {
+    match c {
+        .DeleteMemory(id) => ("Deleting memory #$id", "Deleted memory #$id.", "The memory was not deleted")
+        .ShutOut(name) => ("Revoking $name", "$name is out. The memories it kept stay.", "The app was not revoked")
+        .Remove => ("Deleting the assistant", "", "The assistant was not deleted")
+        .LetIn(name) => ("Letting $name in", "", "The app was not let in")
+        .Notes(_) => ("Saving the notes", "Saved the notes.", "The notes were not saved")
+        .Rename(name) => ("Renaming it", "Its name is $name now.", "The assistant was not renamed")
+    }
+}
+
+@derive(Copy, Eq)
+pub enum AssistantTab { Memories, Notes, Apps, Details }
+pub const ASSISTANT_TABS: [AssistantTab; 4] = [.Memories, .Notes, .Apps, .Details]
+pub fn AssistantTab.label(t: AssistantTab) -> str { match t { .Memories => "Memories", .Notes => "Notes", .Apps => "Apps", .Details => "Name and address" } }
+
+/// The assistant being looked at.
+pub struct AssistantPage {
+    pub id: str
+    pub kept: Data<app.wire.AssistantKept> = Data.empty<app.wire.AssistantKept>()
+    pub find: str = ""
+    pub filters: KeptFilters = KeptFilters {}
+    /// The memories the table shows, as indices into `kept`'s, newest first.
+    pub shown: Vec<u64> = []
+    pub table: jfa_ui.TableState = jfa_ui.TableState.new()
+    /// The memory shown beside the table.
+    pub opened: Option<i64> = .None
+    /// The notes and the name as they are being written, and as they were read.
+    pub notes: jfa_ui.TextArea = jfa_ui.TextArea.new("")
+    pub notes_were: str = ""
+    pub name: str = ""
+    pub name_was: str = ""
+    /// The app to let in.
+    pub new_app: str = ""
+    /// The app just let in and its token, which is shown this once and kept nowhere.
+    pub token: Option<(str, str)> = .None
+    /// The question asked, and the assistant's name typed out before it is deleted.
+    pub asking: Option<AssistantChange> = .None
+    pub typed: str = ""
+    pub status: Repair = .Idle
+}
+
+/// New assistant…: its name, the request at work and why it was refused.
+pub struct Naming { pub name: str = "", pub running: Option<u64> = .None, pub error: Option<str> = .None }
+
+pub struct Online {
+    pub list: Data<app.wire.Assistants> = Data.empty<app.wire.Assistants>()
+    /// The hub said last that nobody is signed in, and with what words.
+    pub signed_out: Option<str> = .None
+    /// The sign-in or sign-out at work.
+    pub signing: Option<u64> = .None
+    /// What to approve in the browser, once the sign-in has it.
+    pub code: Option<app.wire.Progress> = .None
+    pub error: Option<str> = .None
+}
+
+/// The half the window shows.
+pub fn App.half(a: App) -> app.prefs.Half { a.prefs.only ?? a.prefs.half }
+pub fn App.playing(a: App) -> bool { a.half() is .RolePlaying }
+
+/// The hub's address, as a person says it.
+pub fn App.hub_name(a: App) -> str {
+    let hub = match a.online.list.value { .Some(l) => l.hub.clone(), .None => return "" }
+    (hub.strip_prefix("https://") ?? hub).clone()
+}
+
+/// Where an app reaches the assistant: at its ID, which a new name does not change.
+pub fn App.address(a: App, id: str) -> str { match a.online.list.value { .Some(l) => "${l.hub}/a/$id", .None => "" } }
+
+pub fn AssistantPage.memory(p: AssistantPage, id: i64) -> Option<app.wire.AssistantMemory> {
+    if p.kept.value is .Some(k) { for m in k.memories { if m.id == id { return .Some(m.clone()) } } }
+    .None
+}
+
+/// Whether a memory is what the assistant goes by now, or was replaced or forgotten.
+pub fn standing(m: app.wire.AssistantMemory) -> str { if m.superseded_by is .Some(_) { "replaced" } else if m.forgotten_at is .Some(_) { "forgotten" } else { "current" } }
+
+/// Works out again which memories the table shows.
+pub fn AssistantPage.refilter(mut p: AssistantPage) {
+    let words = [w.clone() for w in std.text.lower(p.find).split(" ") if !w.is_empty()]
+    let shown: Vec<u64> = []
+    if p.kept.value is .Some(k) {
+        for back in 0..k.memories.len() {
+            let i = k.memories.len() - 1 - back
+            let m = k.memories[i]
+            if !p.filters.standing.is_empty() && standing(m) != p.filters.standing { continue }
+            if !p.filters.kind.is_empty() && m.kind != p.filters.kind { continue }
+            if !p.filters.app.is_empty() && m.app != p.filters.app { continue }
+            let text = std.text.lower("#${m.id} ${m.text} ${m.said} ${m.open ?? ""} ${std.text.join(m.sources, " ")}")
+            if words.all({ w => text.contains(w) }) { shown.push(i) }
+        }
+    }
+    p.shown = move shown
+}
+
+/// The apps that kept a memory, by name. One shut out since is still here.
+pub fn AssistantPage.writers(p: AssistantPage) -> Vec<str> {
+    let out: Vec<str> = []
+    if p.kept.value is .Some(k) { for m in k.memories { if !out.contains(m.app) { out.push(m.app.clone()) } } }
+    out.sort()
+    out
+}
+
+pub fn AssistantPage.notes_written(p: AssistantPage) -> bool { p.notes.text() != p.notes_were }
+/// The name typed, when it is another one.
+pub fn AssistantPage.renamed(p: AssistantPage) -> Option<str> { if p.name.trim().is_empty() || p.name.trim() == p.name_was { .None } else { .Some(p.name.trim()) } }
+
+/// Whether the question asked can be answered yes.
+pub fn AssistantPage.confirmable(p: AssistantPage) -> bool {
+    if p.status.busy() { return false }
+    match p.asking { .Some(.Remove) => p.typed.trim() == p.name_was, .Some(_) => true, .None => false }
+}
+
+// CHOOSING
+
+/// The dropdown over the sidebar. Each half keeps the page it was on.
+pub fn App.set_half(mut a: App, half: app.prefs.Half) {
+    a.close_menu()
+    a.show_half({ mut p => p.half = half })
+}
+
+/// Settings' Show. Both goes back to the half the dropdown was on.
+pub fn App.set_only(mut a: App, only: Option<app.prefs.Half>) { a.show_half({ mut p => p.only = only }) }
+
+priv fn App.show_half(mut a: App, change: |mut app.prefs.Prefs| -> ()) {
+    let was = a.half()
+    change(mut a.prefs)
+    a.todo.push(.SavePrefs)
+    if a.half() == was { return }
+    match a.half() {
+        .Assistants => {
+            a.leave_home()
+            if a.online.list.value is .None && a.online.signed_out is .None { a.load_assistants() }
+        }
+        .RolePlaying => {
+            let names = [m.name.clone() for m in a.machines if m.connected()]
+            for name in names { a.look_for_chores(name) }
+        }
+    }
+}
+
+pub fn App.open_assistant(mut a: App, id: str) {
+    if !a.assistant.is_empty() && a.assistant[0].id == id { return }
+    a.close_assistant()
+    let name = ""
+    if a.online.list.value is .Some(l) { for one in l.assistants { if one.id == id { name = one.alias.clone() } } }
+    a.assistant = [AssistantPage { id: id.clone(), name: name.clone(), name_was: name }]
+    a.look()
+}
+
+/// Back to the assistants. The window may still be typing in the notes, so they go to `left`.
+pub fn App.close_assistant(mut a: App) {
+    for p in std.mem.take(mut a.assistant) {
+        a.abandon(app.machines.THIS_MAC, p.kept.loading)
+        a.left.push(p.notes.clone())
+    }
+}
+
+/// Reads the assistants again, and the one open.
+pub fn App.load_assistants(mut a: App) {
+    let sent = a.again(app.machines.THIS_MAC, a.online.list.loading, "assistants.list", app.wire.Empty {}, .Assistants)
+    a.online.list.asked(sent)
+    a.look()
+}
+
+priv fn App.look(mut a: App) {
+    if a.assistant.is_empty() { return }
+    let id = a.assistant[0].id.clone()
+    let sent = a.again(app.machines.THIS_MAC, a.assistant[0].kept.loading, "assistants.look", app.wire.OfAssistant { assistant: id.clone() }, .Kept(id.clone()))
+    a.assistant[0].kept.asked(sent)
+}
+
+// SIGNING IN
+
+pub fn App.sign_in(mut a: App) { a.sign("assistants.sign_in", .SignIn) }
+pub fn App.sign_out(mut a: App) { a.sign("assistants.sign_out", .SignOut) }
+
+priv fn App.sign(mut a: App, method: str, purpose: Purpose) {
+    if a.online.signing is .Some(_) { return }
+    a.online.code = .None
+    match a.send(app.machines.THIS_MAC, method, app.wire.Empty {}, purpose) {
+        .Ok(id) => { a.online.signing = .Some(id); a.online.error = .None }
+        .Err(why) => a.online.error = .Some(why)
+    }
+}
+
+pub fn App.cancel_sign_in(mut a: App) { a.cancel(app.machines.THIS_MAC, a.online.signing) }
+
+/// Opens the page that takes the code, once it is known.
+fn App.follow_sign_in(mut a: App, progress: Option<app.wire.Progress>) {
+    if a.online.signing is .None || a.online.code is .Some(_) { return }
+    let p = progress ?? return
+    let url = p.url ?? return
+    a.todo.push(.OpenUrl(url.clone()))
+    a.online.code = .Some(p.clone())
+}
+
+// CHANGING
+
+pub fn App.ask_assistant(mut a: App, change: AssistantChange) {
+    if a.assistant.is_empty() || a.assistant[0].status.busy() { return }
+    a.assistant[0].asking = .Some(change.clone())
+    a.assistant[0].typed = ""
+}
+
+pub fn App.confirm_assistant(mut a: App) {
+    if a.assistant.is_empty() || !a.assistant[0].confirmable() { return }
+    let change = (a.assistant[0].asking ?? return).clone()
+    a.assistant[0].asking = .None
+    a.change_assistant(change)
+}
+
+pub fn App.change_assistant(mut a: App, change: AssistantChange) {
+    if a.assistant.is_empty() || a.assistant[0].status.busy() { return }
+    let assistant = a.assistant[0].id.clone()
+    let purpose: Purpose = .AssistantChange(assistant.clone(), change.clone())
+    let mac = app.machines.THIS_MAC
+    let sent = match change {
+        .DeleteMemory(memory) => a.send(mac, "assistants.delete_memory", app.wire.OfAssistantMemory { assistant, memory }, purpose)
+        .ShutOut(name) => a.send(mac, "assistants.shut_out", app.wire.OfAssistantApp { assistant, app: name.clone() }, purpose)
+        .Remove => a.send(mac, "assistants.remove", app.wire.OfAssistant { assistant }, purpose)
+        .LetIn(name) => a.send(mac, "assistants.let_in", app.wire.OfAssistantApp { assistant, app: name.clone() }, purpose)
+        .Notes(notes) => a.send(mac, "assistants.set_notes", app.wire.AssistantNotes { assistant, notes: notes.clone() }, purpose)
+        .Rename(alias) => a.send(mac, "assistants.rename", app.wire.AssistantName { assistant, alias: alias.clone() }, purpose)
+    }
+    let (doing, _, failed) = change.words()
+    a.assistant[0].status = Repair.sent(sent, doing, false, failed)
+}
+
+/// Create, in New assistant….
+pub fn App.create_assistant(mut a: App) {
+    if a.naming.is_empty() || a.naming[0].running is .Some(_) || a.naming[0].name.trim().is_empty() { return }
+    match a.send(app.machines.THIS_MAC, "assistants.create", app.wire.NewAssistant { alias: a.naming[0].name.trim() }, .NewAssistant) {
+        .Ok(id) => { a.naming[0].running = .Some(id); a.naming[0].error = .None }
+        .Err(why) => a.naming[0].error = .Some(why)
+    }
+}
+
+// ANSWERS
+
+/// Whether the hub said nobody is signed in, which every answer from it can.
+priv fn App.shut(mut a: App, outcome: Result<str, app.wire.RpcError>) -> bool {
+    match outcome {
+        .Err(e) if e.code == app.wire.SIGN_IN => {
+            a.online.signed_out = .Some(e.message.clone())
+            a.online.list = Data.empty<app.wire.Assistants>()
+            true
+        }
+        _ => false
+    }
+}
+
+pub fn App.online_answer(mut a: App, id: u64, purpose: Purpose, outcome: Result<str, app.wire.RpcError>) {
+    match purpose {
+        .SignIn | .SignOut => {
+            if a.online.signing != .Some(id) { return }
+            a.online.signing = .None
+            a.online.code = .None
+            match outcome {
+                .Err(e) => {
+                    // Cancelled by the person, who knows.
+                    a.online.error = if e.code == app.wire.CANCELLED { .None } else { .Some(e.message.clone()) }
+                    // A sign-out forgets the sign-in here even when the server could not be told.
+                    if purpose is .SignOut { a.load_assistants() }
+                }
+                .Ok(_) => {
+                    a.online.signed_out = .None
+                    if purpose is .SignOut { a.close_assistant() }
+                    a.load_assistants()
+                }
+            }
+        }
+        .Assistants => {
+            if a.online.list.loading != .Some(id) || a.shut(outcome) { return }
+            if outcome is .Ok(_) { a.online.signed_out = .None }
+            a.online.list.take(id, outcome)
+        }
+        .Kept(of) => {
+            if a.assistant.is_empty() || a.assistant[0].id != of || a.assistant[0].kept.loading != .Some(id) { return }
+            let _ = a.shut(outcome)
+            a.assistant[0].kept.take(id, outcome)
+            a.assistant[0].read()
+        }
+        .AssistantChange(of, change) => {
+            if a.assistant.is_empty() || a.assistant[0].id != of || a.assistant[0].status.running() != .Some(id) { return }
+            let _ = a.shut(outcome)
+            a.changed(change, outcome)
+        }
+        .NewAssistant => {
+            if a.naming.is_empty() || a.naming[0].running != .Some(id) { return }
+            a.naming[0].running = .None
+            if a.shut(outcome) { a.naming = []; return }
+            let read: Result<app.wire.Assistant, str> = parse(outcome)
+            match read {
+                .Err(why) => a.naming[0].error = .Some(why.clone())
+                .Ok(made) => {
+                    a.naming = []
+                    a.open_assistant(made.id)
+                    a.assistant[0].name = made.alias.clone()
+                    a.assistant[0].name_was = made.alias.clone()
+                    a.assistant_tab = .Apps
+                    a.load_assistants()
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Takes in what was read, and leaves what the person is writing.
+priv fn AssistantPage.read(mut p: AssistantPage) {
+    if p.kept.value is .Some(k) {
+        if !p.notes_written() && p.notes_were != k.notes { p.notes = jfa_ui.TextArea.new(k.notes.clone()) }
+        if p.renamed() is .None { p.name = k.assistant.alias.clone() }
+        p.notes_were = k.notes.clone()
+        p.name_was = k.assistant.alias.clone()
+    }
+    if p.opened is .Some(id) { if p.memory(id) is .None { p.opened = .None } }
+    if !p.filters.app.is_empty() && !p.writers().contains(p.filters.app) { p.filters.app = "" }
+    p.refilter()
+}
+
+priv fn App.changed(mut a: App, change: AssistantChange, outcome: Result<str, app.wire.RpcError>) {
+    let (_, done, failed) = change.words()
+    if outcome is .Err(e) { a.assistant[0].status = .Failed { title: failed, why: e.message.clone() }; return }
+    a.assistant[0].status = if done.is_empty() { .Idle } else { Repair.done(done, []) }
+    match change {
+        .Remove => a.close_assistant()
+        .LetIn(name) => {
+            let read: Result<app.wire.AppToken, str> = parse(outcome)
+            match read {
+                .Ok(t) => { a.assistant[0].token = .Some((name.clone(), t.token.clone())); a.assistant[0].new_app = "" }
+                .Err(why) => a.assistant[0].status = .Failed { title: failed, why: why.clone() }
+            }
+        }
+        // A token that no longer lets anyone in is not one to copy.
+        .ShutOut(name) => if a.assistant[0].token is .Some((of, _)) { if of == name { a.assistant[0].token = .None } }
+        // What the hub has now is what was sent, so it no longer counts as being written.
+        .Notes(notes) => a.assistant[0].notes_were = notes.clone()
+        .Rename(name) => a.assistant[0].name_was = name.clone()
+        _ => {}
+    }
+    a.load_assistants()
+}

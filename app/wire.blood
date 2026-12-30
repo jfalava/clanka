@@ -3,7 +3,7 @@ namespace app.wire
 // The messages of `clanka rpc`, as `cli/wire.blood` has them: what the app asks and what it is
 // answered. `PROTOCOL` is compared on connect: raise it with any change to a method, there and here.
 
-pub const PROTOCOL: u32 = 5
+pub const PROTOCOL: u32 = 6
 
 /// Cancelled before it changed anything (LSP's code).
 pub const CANCELLED: i64 = -32800
@@ -12,13 +12,16 @@ pub const INTERNAL: i64 = -32603
 pub const STALE: i64 = -32003
 /// The vectors are another embedding model's: `doctor.reembed` rebuilds them.
 pub const REEMBED: i64 = -32004
+/// Nobody is signed in to the assistants online.
+pub const SIGN_IN: i64 = -32005
 
 /// Why a request has no result.
 @derive(std.Json, Eq)
 pub struct RpcError { pub code: i64, pub message: str }
 
+/// `code` and `url` are a sign-in's: what to approve in a browser, and where.
 @derive(std.Json, Eq)
-pub struct Progress { pub id: u64, pub message: str, pub done: Option<u64> = .None, pub total: Option<u64> = .None }
+pub struct Progress { pub id: u64, pub message: str, pub done: Option<u64> = .None, pub total: Option<u64> = .None, pub code: Option<str> = .None, pub url: Option<str> = .None }
 
 @derive(std.Json, Eq)
 pub struct Greeting { pub protocol: u32, pub clanka: str, pub os: str, pub arch: str, pub hermes: bool = false }
@@ -452,3 +455,52 @@ pub struct Rollback {
 pub struct Deletion { pub turns: Vec<i64> = [], pub restored: Vec<i64> = [], pub snapshots: Vec<str> = [] }
 @derive(std.Json, Eq)
 pub struct Reembedded { pub model: str, pub memories: u64, pub changed: bool }
+
+// THE ASSISTANTS ONLINE
+
+/// By its ID, which never changes, and the name the person gave it.
+@derive(std.Json, Eq)
+pub struct Assistant { pub id: str, pub alias: str, pub created_at: i64 }
+
+/// `hub` is where they are.
+@derive(std.Json, Eq)
+pub struct Assistants { pub hub: str, pub assistants: Vec<Assistant> }
+
+/// What an app kept, in its words, and `said` in the person's. `sources` and `open`, what is still
+/// unanswered, are an inquiry's.
+@derive(std.Json, Eq)
+pub struct AssistantMemory {
+    pub id: i64
+    pub kind: str
+    pub text: str
+    pub said: str
+    pub app: str
+    pub sources: Vec<str> = []
+    pub open: Option<str> = .None
+    pub superseded_by: Option<i64> = .None
+    pub forgotten_at: Option<i64> = .None
+    pub created_at: i64
+}
+
+@derive(std.Json, Eq)
+pub struct AssistantApp { pub name: str, pub created_at: i64, pub last_read_at: Option<i64> = .None }
+
+/// All an assistant holds, its memories the oldest first.
+@derive(std.Json, Eq)
+pub struct AssistantKept { pub assistant: Assistant, pub notes: str, pub memories: Vec<AssistantMemory>, pub apps: Vec<AssistantApp> }
+
+@derive(std.Json, Eq)
+pub struct OfAssistant { pub assistant: str }
+@derive(std.Json, Eq)
+pub struct NewAssistant { pub alias: str }
+@derive(std.Json, Eq)
+pub struct AssistantName { pub assistant: str, pub alias: str }
+@derive(std.Json, Eq)
+pub struct AssistantNotes { pub assistant: str, pub notes: str }
+@derive(std.Json, Eq)
+pub struct OfAssistantMemory { pub assistant: str, pub memory: i64 }
+@derive(std.Json, Eq)
+pub struct OfAssistantApp { pub assistant: str, pub app: str }
+/// What lets an app in: shown this once.
+@derive(std.Json, Eq)
+pub struct AppToken { pub token: str }

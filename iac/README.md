@@ -86,6 +86,10 @@ deployment.
 3. For the hub, add one Cloudflare Access self-hosted application with two paths,
    `<domain>/telemetry` and `<domain>/assistants` (Zero Trust → Access → Applications), and put its
    team domain and Application Audience (AUD) tag in `access`. Leave `access` out to skip the hub.
+   For Clanka Desktop to sign in to it, turn on Managed OAuth and its device authorization in that
+   application: through the API, `oauth_configuration` with `enabled`, `device_authorization.enabled`
+   and `dynamic_client_registration.enabled` set to `true`. The Access policy still decides who gets
+   in.
 4. In `iac/`: `bunx alchemy plan`, then `bunx alchemy deploy`. The output's `url` is the router.
 
 Point a clanka install at it with `url = "<url>/ingest/v1/events"` under

@@ -4,7 +4,7 @@ namespace app.scenes
 // companions and Kestrel open, and three machines, one too old for `clanka rpc`, one that cannot
 // be reached and one on another protocol. Nothing here starts a process.
 
-pub const NAMES: [str; 95] = [
+pub const NAMES: [str; 113] = [
     "start", "home", "home-chores", "home-looking", "home-first", "home-model", "home-failed", "overview", "memories", "ooc", "recall", "log"
     "doctor-off", "doctor-on", "doctor-frozen", "snapshots", "ticked", "rereading", "rollback-refused"
     "soul", "soul-changed", "soul-editing", "soul-kept", "soul-refused", "soul-never-opened", "updating", "update-stopped"
@@ -17,6 +17,8 @@ pub const NAMES: [str; 95] = [
     "update-updating", "update-refreshing", "update-done-note", "update-done", "update-failed", "update-details", "settings-general", "settings-machines"
     "settings-machine-open", "settings-licenses", "settings-about", "settings-checked", "settings-theme", "sidebar-closed", "zoomed", "tidy-ask"
     "rebuild-ask", "draft-running", "menu-kind"
+    "assistants", "assistants-none", "assistants-failed", "assistants-offline", "assistants-only", "settings-assistants-only", "menu-half", "sign-in", "sign-in-code", "sign-in-refused"
+    "assistant", "assistant-memory", "assistant-notes", "assistant-apps", "assistant-token", "assistant-details", "assistant-forget", "assistant-remove"
 ]
 
 /// 2026-12-02T09:00:00 UTC.
@@ -270,6 +272,35 @@ pub fn scene(name: str) -> Option<app.App> {
         "settings-about" => settings(mut a, .About)
         "settings-checked" => { settings(mut a, .About); a.checked = .Latest }
         "settings-theme" => { settings(mut a, .General); open_menu(mut a, .Palette, under(["settings", "General", "look", "rows", "on", "theme", "row", "control", "theme", "select"]), [jfa_ui.MenuItem { label: p.label(), swatch: .Some(app.brand.swatch(p, app.view.theme(a).dark)) } for p in app.prefs.PALETTES], 0.0) }
+        "menu-half" => {
+            open_menu(mut a, .Half, under(["split", "sidebar", "side", "half"]), [jfa_ui.MenuItem { label: h.label(), description: h.tagline() } for h in app.prefs.HALVES], 0.0)
+            a.popup.chosen = .Some(1)
+        }
+        "assistants" => online(mut a)
+        "assistants-none" => { online(mut a); a.online.list = app.Data.ready(app.wire.Assistants { hub: HUB, assistants: [] }) }
+        "assistants-failed" => { online(mut a); a.online.list = app.Data.empty<app.wire.Assistants>(); a.online.list.error = .Some("$HUB did not answer: timed out after 30 s") }
+        "assistants-offline" => {
+            a = app.App { now: NOW }
+            a.prefs.half = .Assistants
+            a.machines[0].link = .Mismatch(app.mismatch(app.machines.THIS_MAC, greeting(app.wire.PROTOCOL - 1, "0.24.0")))
+        }
+        "assistants-only" => { online(mut a); a.prefs.only = .Some(.Assistants) }
+        "settings-assistants-only" => { settings(mut a, .General); a.prefs.only = .Some(.Assistants) }
+        "sign-in" => signed_out(mut a)
+        "sign-in-code" => {
+            signed_out(mut a)
+            a.online.signing = .Some(9)
+            a.online.code = .Some(app.wire.Progress { id: 9, message: "Approve the sign-in in your browser", code: .Some("KTR-MWQ"), url: .Some("https://example.cloudflareaccess.com/cdn-cgi/access/oauth/device?user_code=KTR-MWQ") })
+        }
+        "sign-in-refused" => { signed_out(mut a); a.online.error = .Some("Nobody approved the code in time. Sign in again for a new one.") }
+        "assistant" => frontier(mut a, .Memories)
+        "assistant-memory" => { frontier(mut a, .Memories); a.assistant[0].opened = .Some(31) }
+        "assistant-notes" => { frontier(mut a, .Notes); a.assistant[0].notes = jfa_ui.TextArea.new("Answer in Spanish, and keep it short. I work from Tenerife, so times are WET.") }
+        "assistant-apps" => frontier(mut a, .Apps)
+        "assistant-token" => { frontier(mut a, .Apps); a.assistant[0].token = .Some(("chatgpt", "clk_made-up-token-that-lets-nobody-in")) }
+        "assistant-details" => { frontier(mut a, .Details); a.assistant[0].name = "work" }
+        "assistant-forget" => { frontier(mut a, .Memories); a.assistant[0].opened = .Some(27); a.assistant[0].asking = .Some(.DeleteMemory(27)) }
+        "assistant-remove" => { frontier(mut a, .Details); a.assistant[0].asking = .Some(.Remove); a.assistant[0].typed = "front" }
         "sidebar-closed" => a.pane = a.pane.toggled()
         "zoomed" => a.prefs.zoom = 1.25
         "tidy-ask" => { tidy(mut a, tidy_report()); a.tidy[0].asking = .Some(.Apply) }
@@ -620,4 +651,53 @@ pub fn tidy_failed() -> app.wire.TidyReport {
         section("wren", "Wren", [.Skipped { step: "rebuilding", error: .None }, .FlushFailed { lines: 4, error: "ashford/manor does not parse" }])
         app.wire.TidySection { head: .Lore { dir: LORE }, chores: [.StruckRepeats { lines: 1 }] }
     ])
+}
+
+// THE ASSISTANTS ONLINE
+
+const HUB: str = "https://clanka.example"
+const FRONTIER: str = "0193c1f0-5a2e-7b44-8d10-6e2f90ab41c7"
+
+priv fn online(mut a: app.App) {
+    a.prefs.half = .Assistants
+    a.online.list = app.Data.ready(app.wire.Assistants { hub: HUB, assistants: [
+        app.wire.Assistant { id: FRONTIER, alias: "frontier", created_at: NOW - 60 * DAY }
+        app.wire.Assistant { id: "0193c1f0-5a2e-7b44-8d10-6e2f90ab41c8", alias: "household", created_at: NOW - 21 * DAY }
+    ] })
+}
+
+priv fn signed_out(mut a: app.App) { a.prefs.half = .Assistants; a.online.signed_out = .Some("Sign in to $HUB to see its assistants.") }
+
+priv fn kept(id: i64, kind: str, by: str, days: i64, text: str, said: str) -> app.wire.AssistantMemory {
+    app.wire.AssistantMemory { id, kind: kind.clone(), text: text.clone(), said: said.clone(), app: by.clone(), created_at: NOW - days * DAY }
+}
+
+/// The assistant frontier open on a tab: a memory of each kind, one replaced and one forgotten.
+priv fn frontier(mut a: app.App, tab: app.AssistantTab) {
+    online(mut a)
+    a.open_assistant(FRONTIER)
+    a.assistant_tab = tab
+    let old = kept(12, "preference", "claude-ai", 40, "Prefers coffee before ten.", "I need a coffee before ten or I'm useless")
+    old.superseded_by = .Some(27)
+    let gone = kept(18, "fact", "chatgpt", 30, "Has a flight to Madrid on 14 November.", "my flight to Madrid is on the 14th")
+    gone.forgotten_at = .Some(NOW - 12 * DAY)
+    let asked = kept(31, "inquiry", "claude-ai", 2, "The ferry from Santa Cruz to Agaete takes 80 minutes and runs up to eight times a day.", "how long does the ferry to Gran Canaria take?")
+    asked.sources = ["https://www.example.com/ferries/santa-cruz-de-tenerife/agaete/timetable-and-crossing-time", "the harbour's notice board"]
+    asked.open = .Some("Whether the last crossing takes a car in winter.")
+    a.assistant[0].kept.loading = .Some(9)
+    a.online_answer(9, .Kept(FRONTIER), .Ok(std.json.encode(app.wire.AssistantKept {
+        assistant: app.wire.Assistant { id: FRONTIER, alias: "frontier", created_at: NOW - 60 * DAY }
+        notes: "Answer in Spanish, and keep it short."
+        memories: [
+            kept(4, "fact", "claude-ai", 58, "Lives in Santa Cruz de Tenerife.", "I live in Santa Cruz"), move old, move gone
+            kept(22, "instruction", "chatgpt", 25, "Dates are written day first.", "write dates the normal way, day first")
+            kept(27, "preference", "claude-ai", 9, "Drinks tea in the mornings, no longer coffee.", "I've switched to tea in the mornings")
+            kept(29, "decision", "chatgpt", 5, "The kitchen will be done in January, by the second fitter.", "let's go with the second one, in January"), move asked
+        ]
+        apps: [
+            app.wire.AssistantApp { name: "claude-ai", created_at: NOW - 59 * DAY, last_read_at: .Some(NOW - 3 * HOUR) }
+            app.wire.AssistantApp { name: "chatgpt", created_at: NOW - 31 * DAY, last_read_at: .Some(NOW - 5 * DAY) }
+            app.wire.AssistantApp { name: "old-laptop", created_at: NOW - 55 * DAY }
+        ]
+    })))
 }
