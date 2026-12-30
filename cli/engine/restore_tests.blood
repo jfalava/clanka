@@ -191,6 +191,12 @@ layer Embedder.Other: Embedder {
         if text.contains("Xylophone") { fail Error.Embedder("it broke") }
         if text.contains("cello") { [1.0, 0.0] } else { [0.0, 1.0] }
     }
+    fn model_for(assistant: bool) -> str { "other" }
+    fn dimensions_for(assistant: bool) -> u64 { 2 }
+    fn embed_for(assistant: bool, text: str) -> Vec<f32> fails { Error } {
+        if text.contains("Xylophone") { fail Error.Embedder("it broke") }
+        if text.contains("cello") { [1.0, 0.0] } else { [0.0, 1.0] }
+    }
 }
 
 test "every vector is rebuilt by the model there is now, or none" {

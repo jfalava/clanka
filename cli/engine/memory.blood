@@ -263,12 +263,12 @@ pub fn validate(d: Draft) fails { Error } {
 /// nothing. A near-copy of an active memory of its type is refused.
 pub fn Companion.write(c: Companion, actor: clanka.core.words.Actor, d: Draft) -> i64 needs { Embedder, Now, std.sys.Fs } fails { Error } {
     validate(d)?
-    let embedding = vector(c.db, d.interpretation)?
+    let embedding = vector(c.db, d.interpretation, c.soul.traits.assistant)?
     let now = Now.ms()
     begin(c.db)?
     defer c.db.settle()
     ensure_writable(c.db, c.soul.hash, actor)?
-    ensure_embedder(c.db)?
+    ensure_embedder(c.db, c.soul.traits.assistant)?
     let id = add(c, actor, d, embedding, now, .None)?
     commit(c.db)?
     id
@@ -280,12 +280,12 @@ pub fn Companion.write(c: Companion, actor: clanka.core.words.Actor, d: Draft) -
 /// would be recalled in its place.
 pub fn Companion.supersede(c: Companion, actor: clanka.core.words.Actor, old: i64, d: Draft) -> i64 needs { Embedder, Now, std.sys.Fs } fails { Error } {
     validate(d)?
-    let embedding = vector(c.db, d.interpretation)?
+    let embedding = vector(c.db, d.interpretation, c.soul.traits.assistant)?
     let now = Now.ms()
     begin(c.db)?
     defer c.db.settle()
     ensure_writable(c.db, c.soul.hash, actor)?
-    ensure_embedder(c.db)?
+    ensure_embedder(c.db, c.soul.traits.assistant)?
     let new = replace(c, actor, old, d, embedding, now)?
     commit(c.db)?
     new
@@ -309,13 +309,13 @@ priv fn replace(c: Companion, actor: clanka.core.words.Actor, old: i64, d: Draft
 pub fn Companion.keep(c: Companion, app: str, said: str, d: Draft, replaces: Option<i64>, values: Vec<f32>) -> i64 needs { Embedder, Now, std.sys.Fs } fails { Error } {
     if clanka.core.text.is_blank(said) { fail invalid("it needs the user's words it comes from") }
     let session = c.open_session()?
-    ensure_embedder(c.db)?
-    let embedding = vector_of(values)?
+    ensure_embedder(c.db, c.soul.traits.assistant)?
+    let embedding = vector_of(values, c.soul.traits.assistant)?
     let now = Now.ms()
     begin(c.db)?
     defer c.db.settle()
     ensure_writable(c.db, c.soul.hash, .Writer)?
-    ensure_embedder(c.db)?
+    ensure_embedder(c.db, c.soul.traits.assistant)?
     ensure_open(c.db, session)?
     let cited = Draft { turns: [add_turn(c.db, session, .User, said, Place { chat: .Some(app.clone()) }, false, now)?], ..d.clone() }
     validate(cited)?
@@ -405,12 +405,12 @@ pub fn Companion.resolve_thread(c: Companion, actor: clanka.core.words.Actor, id
 pub fn Companion.drift_memory(c: Companion, session: i64, interpretation: str, offer: Offer) needs { Embedder, Now, std.sys.Fs } fails { Error } {
     if clanka.core.text.is_blank(interpretation) { fail invalid("interpretation is empty") }
     let id = offer.id
-    let embedding = vector(c.db, interpretation)?
+    let embedding = vector(c.db, interpretation, c.soul.traits.assistant)?
     let now = Now.ms()
     begin(c.db)?
     defer c.db.settle()
     ensure_writable(c.db, c.soul.hash, .Sleep)?
-    ensure_embedder(c.db)?
+    ensure_embedder(c.db, c.soul.traits.assistant)?
     let .Some(r) = row(c.db, "SELECT level, status FROM memories WHERE id = ?", [.Int(id)])? else { fail Error.NotFound(id) }
     if text(r, 0)? == "seared" { fail Error.Seared(id) }
     if text(r, 1)? == "superseded" { fail invalid("memory $id is superseded") }

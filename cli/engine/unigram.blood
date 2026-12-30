@@ -40,7 +40,8 @@ pub fn read(json: [u8]) -> Vocabulary fails { std.json.Bad } {
         ids.insert(word, scores.len().to_i64())
         scores.push(score)
     }
-    let map = top.field("normalizer")?.field("precompiled_charsmap")?.as_str()?
+    let normalizer = top.field("normalizer")?
+    let map = charsmap(normalizer)?
     let raw = std.bytes.Bytes.zeroed(map.len())
     let coded = std.bytes.of_str(map)
     let len = std.enc.base64_decode_into(coded.view_of(), .Standard, mut raw.slice_mut(0, map.len())) ?? 0
@@ -52,6 +53,18 @@ pub fn read(json: [u8]) -> Vocabulary fails { std.json.Bad } {
         rewrites = raw.to_str_range(end, len) ?? ""
     }
     Vocabulary { ids, scores, unknown_score: least - 10.0, longest, trie, rewrites }
+}
+
+
+/// The normalizer's character map, whether it is the normalizer itself or one
+/// step of a sequence, as bge-m3's tokenizer has it.
+priv fn charsmap(normalizer: std.json.Cursor) -> str fails { std.json.Bad } {
+    if normalizer.opt_str("precompiled_charsmap")? is .Some(map) { return map }
+    let list = normalizer.field("normalizers")?
+    while list.next_elem()? is .Some(step) {
+        if step.opt_str("precompiled_charsmap")? is .Some(map) { return map }
+    }
+    ""
 }
 
 priv fn word_at(raw: [u8], at: u64) -> u32 { raw[at].to_u32() | raw[at + 1].to_u32() << 8 | raw[at + 2].to_u32() << 16 | raw[at + 3].to_u32() << 24 }

@@ -75,7 +75,7 @@ pub fn Companion.search(c: Companion, query: str, ranking: Ranking) -> Vec<Recal
 
 priv fn searched(c: Companion, query: str, ranking: Ranking, skip: Vec<i64>) -> Vec<Recalled> needs { Embedder, std.sys.Fs } fails { Error } {
     ranking.check()?
-    let embedding = vector(c.db, query)?
+    let embedding = vector(c.db, query, c.soul.traits.assistant)?
     let mood: Option<f64> = if c.mood()? is .Some(m) { .Some(m.valence) } else { .None }
     // A dream's fragments come up only in another dream.
     let dreaming = c.dreaming()? is .Some(_)

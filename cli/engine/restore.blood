@@ -113,7 +113,7 @@ pub fn reembed(data: str, soul: clanka.engine.soul.Soul, progress: (u64, u64) ->
     let ready: Map<i64, (str, clanka.db.Value)> = Map.new()
     let before = interpretations(c.db)?
     for (id, words) in before {
-        ready.insert(id, (words.clone(), embedded(words)?))
+        ready.insert(id, (words.clone(), embedded(words, soul.traits.assistant)?))
         if !progress(ready.len(), before.len()) { fail Error.Cancelled }
     }
     let now = Now.ms()
@@ -124,10 +124,10 @@ pub fn reembed(data: str, soul: clanka.engine.soul.Soul, progress: (u64, u64) ->
     let _ = run(c.db, "DELETE FROM memory_vectors", [])?
     for (id, words) in memories {
         // Written or reworded meanwhile: embedded now, under the lock.
-        let vector = if ready.lookup(id) is .Some((was, v)) && was == words { v.clone() } else { embedded(words)? }
+        let vector = if ready.lookup(id) is .Some((was, v)) && was == words { v.clone() } else { embedded(words, soul.traits.assistant)? }
         let _ = run(c.db, "INSERT INTO memory_vectors (memory_id, embedding) VALUES (?, ?)", [.Int(id), vector])?
     }
-    let model = Embedder.model()
+    let model = Embedder.model_for(soul.traits.assistant)
     set_meta(c.db, "embedder_model", model)?
     log(c.db, "doctor", "reembed", "companion", .None, "{\"memories\":${memories.len()},\"model\":${std.json.encode(model)}}", now)?
     commit(c.db)?

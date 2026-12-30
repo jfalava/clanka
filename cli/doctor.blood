@@ -136,9 +136,10 @@ priv fn rebuilt(live: std.sync.Mutex<jfa_cli.Term>, place: clanka.Place, who: cl
     }
 }
 
-pub fn reembed(mut t: jfa_cli.Term, soul: str) needs { clanka.term.Machine, clanka.Memory, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
+pub fn reembed(mut t: jfa_cli.Term, soul: str) needs { clanka.term.Machine, clanka.Memory, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
     let place = clanka.placed(soul)?
     let who = clanka.done(try clanka.engine.soul.load(soul))?
+    if who.traits.assistant { clanka.embedding.sure_choice(mut t, clanka.engine.embed.Choice.BgeM3)? }
     let rebuilt = t.watch { live => rebuilt(live, place, who)? }
     t.summary("Rebuilt the vectors")
     t.success("Rebuilt the vectors of $soul with ${rebuilt.model}.")

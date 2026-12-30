@@ -123,7 +123,9 @@ How hard that model thinks, with the levels of [`[model]`'s `effort`](#effort).
 
 ## `[embedding]`
 
-The local model that turns text into vectors for recall.
+The local model that turns text into vectors for companions' recall. Assistants do
+not use this setting: they always use `bge-m3`, a larger multilingual model
+(about 570 MB, pinned to an int8 build), and their own fixed thresholds.
 
 ```toml
 [embedding]
@@ -159,8 +161,7 @@ until they match. After changing this setting, run
 ### `duplicate_similarity`
 
 How alike a new memory and one already kept must be for the new one to be
-refused as a copy. Above 0, at most 1. An assistant uses the fixed value in
-its core rules, not this setting.
+refused as a copy. Above 0, at most 1. An assistant uses the fixed value `0.87` in its core rules, not this setting.
 
 - Default: `0.92`, or `0.87` with `model = "nomic"`
 
@@ -196,7 +197,7 @@ Most seared memories per turn, so the same moments do not come up forever.
 Below this relevance a memory is never recalled, seared or not.
 
 - Default: `0.25`, or `0.6` with [`[embedding]`](#embedding) `model = "nomic"`.
-  An assistant's `recall` tool uses the fixed value in its core rules.
+  An assistant's `recall` tool uses the fixed value `0.4` in its core rules.
 
 ### `min_score`
 

@@ -52,3 +52,12 @@ test "a word is cut the likeliest way, not into its longest pieces" {
 test "letters no piece holds are one unknown together" {
     assert unigrams("axyzb x")? == [0, 4, 6, 3, 7, 4, 3, 2]
 }
+
+const UNIGRAMS_SEQUENCE: str = r#"{"normalizer": {"type": "Sequence", "normalizers": [{"type": "Replace", "pattern": {"Regex": " {2,}"}, "content": " "}, {"type": "Precompiled", "precompiled_charsmap": ""}]}, "model": {"vocab": [["<s>", 0], ["<pad>", 0], ["</s>", 0], ["<unk>", 0], ["▁", -2], ["▁ab", -5], ["a", -1], ["b", -1], ["▁abc", -9], ["c", -3.5]]}}"#
+
+test "a normalizer that is a sequence is read too" {
+    let raw = std.bytes.of_str(UNIGRAMS_SEQUENCE)
+    let v = clanka.engine.unigram.read(raw.view_of())?
+    let ids = Model { tokens: .Unigram(v), session: 0, dimensions: 0 }.ids("ab abc")
+    assert ids == [0, 4, 6, 7, 4, 6, 7, 9, 2]
+}

@@ -195,6 +195,14 @@ layer Embedder.Interrupted(move path: str): Embedder needs { std.sys.Fs, std.sys
         log(db, "cli", "delete", "memory", .None, "{}", 0)?
         [0.1, 0.1, 0.1, 0.1]
     }
+    fn model_for(assistant: bool) -> str { "keywords" }
+    fn dimensions_for(assistant: bool) -> u64 { 4 }
+    fn embed_for(assistant: bool, text: str) -> Vec<f32> fails { Error } {
+        let db = try { clanka.store.open(path, NOVA)? } catch { e => fail Error.Store(e) }
+        defer clanka.db.Db.close(move db)
+        log(db, "cli", "delete", "memory", .None, "{}", 0)?
+        [0.1, 0.1, 0.1, 0.1]
+    }
 }
 
 test "a rollback changes nothing when something was written while it was worked out" {

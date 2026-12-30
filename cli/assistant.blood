@@ -117,7 +117,7 @@ pub fn run(mut t: jfa_cli.Term, place: clanka.Place, id: str, port: Option<u64>)
         // Whatever keeps it from working is said now, not on the first call.
         let c = clanka.open_at(place)?
         defer clanka.engine.Companion.close(move c)
-        let _ = clanka.done(try clanka.engine.Embedder.embed(place.name))?
+        let _ = clanka.done(try clanka.engine.Embedder.embed_for(true, place.name))?
     }
     let .Some(on) = port else { return attend(place) }
     if on == 0 || on > 65_535 { fail clanka.failed("--http takes a port, 1 to 65535") }

@@ -23,6 +23,11 @@ pub struct Wanted { choice: clanka.engine.embed.Choice, dir: str }
 /// the usual.
 pub fn wanted() -> Wanted needs { std.sys.Env, std.sys.Fs } fails { clanka.engine.Error } {
     let choice = (try { clanka.config.load()? } catch { e => fail failed(e.message) }).embedding
+    wanted_choice(choice)
+}
+
+/// The files of `choice`, wherever config.toml points companions.
+pub fn wanted_choice(choice: clanka.engine.embed.Choice) -> Wanted needs { std.sys.Env } {
     Wanted { choice, dir: std.path.join(clanka.config.models(), choice.id()) }
 }
 
@@ -30,7 +35,7 @@ pub fn wanted() -> Wanted needs { std.sys.Env, std.sys.Fs } fails { clanka.engin
 /// shows as here until a download checks it.
 pub fn Wanted.state(w: Wanted) -> clanka.core.wire.ModelState needs { std.sys.Fs } {
     clanka.core.wire.ModelState {
-        setting: match w.choice { .English => "english", .Multilingual => "multilingual", .Nomic => "nomic" }
+        setting: match w.choice { .English => "english", .Multilingual => "multilingual", .Nomic => "nomic", .BgeM3 => "bge-m3" }
         model: w.choice.id()
         dir: w.dir.clone()
         missing: [f.name.clone() for f in source(w.choice).files if !(std.sys.Fs.exists(std.path.join(w.dir, f.name)) ?? false)]
@@ -80,6 +85,19 @@ pub fn run(mut t: jfa_cli.Term) needs { clanka.term.Machine, clanka.chat.Online,
     let w = clanka.done(try wanted())?
     let got = t.watch { live => shown(live, w)? }
     t.print("The embedding model is ${got.model} in ${got.dir}.")
+    if has_assistant()? && !clanka.config.embedded(clanka.engine.embed.Choice.BgeM3) {
+        let w = wanted_choice(clanka.engine.embed.Choice.BgeM3)
+        let got = t.watch { live => shown(live, w)? }
+        t.print("The assistant embedding model is ${got.model} in ${got.dir}.")
+    }
+}
+
+/// Whether any soul here is an assistant's, which needs bge-m3 too.
+priv fn has_assistant() -> bool needs { std.sys.Env, std.sys.Fs } fails { clanka.Failed } {
+    for path in clanka.memory.souls()? {
+        if (try clanka.engine.soul.load(path)) is .Ok(soul) && soul.traits.assistant { return true }
+    }
+    false
 }
 
 /// `fetch`, for whoever watches a command.
@@ -102,6 +120,12 @@ priv fn shown(live: std.sync.Mutex<jfa_cli.Term>, w: Wanted) -> clanka.core.wire
 /// without.
 pub fn sure(mut t: jfa_cli.Term) needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
     let w = clanka.done(try wanted())?
+    if !clanka.config.embedded(w.choice) { let _ = t.watch { live => shown(live, w)? } }
+}
+
+/// Makes sure of `choice`, which an assistant needs whatever config.toml says.
+pub fn sure_choice(mut t: jfa_cli.Term, choice: clanka.engine.embed.Choice) needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
+    let w = wanted_choice(choice)
     if !clanka.config.embedded(w.choice) { let _ = t.watch { live => shown(live, w)? } }
 }
 
@@ -135,6 +159,16 @@ priv fn source(c: clanka.engine.embed.Choice) -> Source {
                 File { name: "config.json", at: "config.json", sha256: "9ab00bd92cee80a569f708140b7b6c1661a65891ff3765b1519e181ba2f2c92b" }
                 File { name: "special_tokens_map.json", at: "special_tokens_map.json", sha256: "5d5b662e421ea9fac075174bb0688ee0d9431699900b90662acd44b2a350503a" }
                 File { name: "tokenizer_config.json", at: "tokenizer_config.json", sha256: "d7e0000bcc80134debd2222220427e6bf5fa20a669f40a0d0d1409cc18e0a9bc" }
+            ]
+        }
+        .BgeM3 => Source {
+            repo: "https://huggingface.co/Xenova/bge-m3/resolve/main"
+            files: [
+                File { name: "model.onnx", at: "onnx/sentence_transformers_int8.onnx", sha256: "e5b42096865cef734247dd8c7a44e35d305b70ba0c3736758065e1cad50f6453" }
+                File { name: "tokenizer.json", at: "tokenizer.json", sha256: "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790" }
+                File { name: "config.json", at: "config.json", sha256: "734a79bf12d388c1467a4e3ab625f45de7f6906cffcfb93a1eca1787504bed95" }
+                File { name: "special_tokens_map.json", at: "special_tokens_map.json", sha256: "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835" }
+                File { name: "tokenizer_config.json", at: "tokenizer_config.json", sha256: "7e4c1cc848840aeccdd763458c18dd525eb0f795c992e00ebe9c28554e7db2d4" }
             ]
         }
     }

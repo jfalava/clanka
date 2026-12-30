@@ -130,7 +130,7 @@ pub fn Companion.note_down(c: Companion, app: str, n: clanka.core.assistant.Note
         let first = try { clanka.core.assistant.remember(app, n.clone(), .None)? } catch { e => fail from_core(e) }
         match first {
             .Embed { text } => {
-                let vector = Embedder.embed(text)?
+                let vector = Embedder.embed_for(c.soul.traits.assistant, text)?
                 try { clanka.core.assistant.remember(app, n.clone(), .Some(vector))? } catch { e => fail from_core(e) }
             }
             other => other
@@ -153,7 +153,7 @@ pub fn Companion.look_up(c: Companion, app: str, query: str) -> str needs { Embe
         let first = try { clanka.core.assistant.look_up(app, query.clone(), .None)? } catch { e => fail from_core(e) }
         match first {
             .Embed { text } => {
-                let vector = Embedder.embed(text)?
+                let vector = Embedder.embed_for(c.soul.traits.assistant, text)?
                 try { clanka.core.assistant.look_up(app, query.clone(), .Some(vector))? } catch { e => fail from_core(e) }
             }
             other => other
@@ -188,7 +188,7 @@ pub fn Companion.tools_call(c: Companion, params: std.json.Value, app: str) -> c
     provide { Store.On(c), Clock.On } {
         let first = clanka.core.assistant.tools_call(params, profile.clone(), app, .None)
         match first {
-            .Embed { text } => match try { Embedder.embed(text)? } {
+            .Embed { text } => match try { Embedder.embed_for(c.soul.traits.assistant, text)? } {
                 .Ok(vector) => clanka.core.assistant.tools_call(params, profile.clone(), app, .Some(vector)),
                 .Err(e) => clanka.core.assistant.Reply.Result { kind: e.kind(), json: tool_result(e.message(), true) }
             }

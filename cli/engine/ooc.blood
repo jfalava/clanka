@@ -505,12 +505,12 @@ pub fn Companion.mark_applied(c: Companion, p: Proposal, more: Vec<(str, str)>) 
 }
 
 priv fn Companion.reword(c: Companion, id: i64, words: str) needs { Embedder, Now, std.sys.Fs } fails { Error } {
-    let embedding = vector(c.db, words)?
+    let embedding = vector(c.db, words, c.soul.traits.assistant)?
     let now = Now.ms()
     begin(c.db)?
     defer c.db.settle()
     ensure_writable(c.db, c.soul.hash, .Ooc)?
-    ensure_embedder(c.db)?
+    ensure_embedder(c.db, c.soul.traits.assistant)?
     if c.memory(id)?.level == .Seared { fail Error.Seared(id) }
     retell(c, id, words, embedding, "ooc", .None, now)?
     log(c.db, "ooc", "rewrite", "memory", .Some(id), "{}", now)?

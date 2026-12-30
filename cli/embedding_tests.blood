@@ -123,7 +123,7 @@ test "a file longer than one read has the SHA-256 of all of it" {
 }
 
 test "every model has its files, each from a fixed revision" {
-    for choice in [clanka.engine.embed.Choice.English, clanka.engine.embed.Choice.Multilingual, clanka.engine.embed.Choice.Nomic] {
+    for choice in [clanka.engine.embed.Choice.English, clanka.engine.embed.Choice.Multilingual, clanka.engine.embed.Choice.Nomic, clanka.engine.embed.Choice.BgeM3] {
         let from = source(choice)
         assert from.repo.starts_with("https://huggingface.co/") && from.files.len() == 5 && from.files[0].name == "model.onnx"
         assert from.files.all({ f => f.sha256.len() == 64 })

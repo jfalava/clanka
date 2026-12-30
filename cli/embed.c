@@ -1,5 +1,5 @@
-/* ONNX Runtime as cli/engine/embed.blood needs it: one text's tokens in, the mean
-   of their vectors out. */
+/* ONNX Runtime as cli/engine/embed.blood needs it: one text's tokens in, the
+   mean of their vectors out, or the first token's vector for bge-m3. */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -156,6 +156,44 @@ int64_t clanka_embed_mean(uint64_t model, const int64_t *ids, size_t n, float *o
     for (size_t i = 0; i < n; i++) sum += of[i * got + d];
     out[d] = sum / (float)n;
   }
+done:
+  if (info) o->ReleaseTensorTypeAndShapeInfo(info);
+  if (answer) o->ReleaseValue(answer);
+  for (int i = 0; i < 3; i++) if (in[i]) o->ReleaseValue(in[i]);
+  free(mask);
+  free(types);
+  return got;
+}
+
+/* The first token's vector (the [CLS]/<s> token) of what the model says of `n`
+   tokens, into `out`. For bge-m3, whose pooled vector is that token. How many
+   numbers that is, or -1 with the reason in `err`. */
+int64_t clanka_embed_first(uint64_t model, const int64_t *ids, size_t n, float *out, size_t room, char *err, size_t cap) {
+  const OrtApi *o = ort();
+  Model *m = (Model *)(uintptr_t)model;
+  const char *const inputs[] = {"input_ids", "attention_mask", "token_type_ids"};
+  const char *const outputs[] = {"token_embeddings"};
+  const int64_t shape[] = {1, (int64_t)n};
+  int64_t *mask = malloc(n * sizeof *mask), *types = calloc(n, sizeof *types);
+  OrtValue *in[3] = {0}, *answer = NULL;
+  OrtTensorTypeAndShapeInfo *info = NULL;
+  int64_t dims[3] = {0}, got = -1;
+  size_t rank = 0;
+  float *of = NULL;
+  if (!mask || !types) { snprintf(err, cap, "out of memory"); goto done; }
+  for (size_t i = 0; i < n; i++) mask[i] = 1;
+  int64_t *data[] = {(int64_t *)ids, mask, types};
+  for (int i = 0; i < 2 + m->types; i++)
+    if (failed(o->CreateTensorWithDataAsOrtValue(m->memory, data[i], n * sizeof(int64_t), shape, 2, ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64, &in[i]), err, cap)) goto done;
+  if (failed(o->Run(m->session, NULL, inputs, (const OrtValue *const *)in, 2 + m->types, outputs, 1, &answer), err, cap)
+      || failed(o->GetTensorTypeAndShape(answer, &info), err, cap)
+      || failed(o->GetDimensionsCount(info, &rank), err, cap)) goto done;
+  if (rank != 3) { snprintf(err, cap, "the model answers in %zu dimensions, not 3", rank); goto done; }
+  if (failed(o->GetDimensions(info, dims, 3), err, cap)
+      || failed(o->GetTensorMutableData(answer, (void **)&of), err, cap)) goto done;
+  if (dims[0] != 1 || dims[1] != (int64_t)n || dims[2] <= 0 || (size_t)dims[2] > room) { snprintf(err, cap, "the model's answer is of the wrong size"); goto done; }
+  got = dims[2];
+  for (int64_t d = 0; d < got; d++) out[d] = of[d];
 done:
   if (info) o->ReleaseTensorTypeAndShapeInfo(info);
   if (answer) o->ReleaseValue(answer);

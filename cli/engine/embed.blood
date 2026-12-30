@@ -7,11 +7,12 @@ namespace clanka.engine.embed
 pub shareable extern service Onnx {
     priv fn open(path: std.ffi.CStr, mut err: [u8]) -> u64 = "clanka_embed_open"
     priv fn mean(model: u64, ids: [i64], mut out: [f32], mut err: [u8]) -> i64 = "clanka_embed_mean"
+    priv fn first(model: u64, ids: [i64], mut out: [f32], mut err: [u8]) -> i64 = "clanka_embed_first"
 }
 
 /// The models config.toml's `[embedding]` can name.
 @derive(Copy, Eq)
-pub enum Choice { English, Multilingual, Nomic }
+pub enum Choice { English, Multilingual, Nomic, BgeM3 }
 
 pub fn choice(setting: str) -> Option<Choice> {
     match setting { "english" => .Some(.English), "multilingual" => .Some(.Multilingual), "nomic" => .Some(.Nomic), _ => .None }
@@ -19,37 +20,42 @@ pub fn choice(setting: str) -> Option<Choice> {
 
 /// Stored with the vectors, and the name of the model's directory.
 pub fn Choice.id(c: Choice) -> str {
-    match c { .English => "all-MiniLM-L6-v2-q", .Multilingual => "paraphrase-multilingual-MiniLM-L12-v2-q", .Nomic => "nomic-embed-text-v1.5" }
+    match c {
+        .English => "all-MiniLM-L6-v2-q"
+        .Multilingual => "paraphrase-multilingual-MiniLM-L12-v2-q"
+        .Nomic => "nomic-embed-text-v1.5"
+        .BgeM3 => "bge-m3-int8"
+    }
 }
-pub fn Choice.dimensions(c: Choice) -> u64 { if c == .Nomic { 768 } else { 384 } }
+pub fn Choice.dimensions(c: Choice) -> u64 { match c { .Nomic => 768, .BgeM3 => 1024, _ => 384 } }
 
 // Each model spreads its similarities differently: nomic scores unrelated text
 // about as high as MiniLM scores related text.
 
 /// The relevance below which a memory never comes up, when config.toml names none.
-pub fn Choice.min_relevance(c: Choice) -> f64 { if c == .Nomic { 0.6 } else { clanka.engine.Ranking {}.min_relevance } }
+pub fn Choice.min_relevance(c: Choice) -> f64 { match c { .Nomic => 0.6, .BgeM3 => clanka.core.assistant.MIN_RELEVANCE, _ => clanka.engine.Ranking {}.min_relevance } }
 /// The same for an assistant, whose recall is always asked for. A companion's
 /// memories come up unasked, so a stray one costs more than one that stays
 /// away; an app that looks for something is better given the nearest there is.
-pub fn Choice.sought_relevance(c: Choice) -> f64 { if c == .Nomic { 0.45 } else { SOUGHT_RELEVANCE } }
+pub fn Choice.sought_relevance(c: Choice) -> f64 { match c { .Nomic => 0.45, .BgeM3 => clanka.core.assistant.MIN_RELEVANCE, _ => SOUGHT_RELEVANCE } }
 pub const SOUGHT_RELEVANCE: f64 = 0.1
 /// The similarity from which a memory is a copy, when config.toml names none.
-pub fn Choice.duplicate_similarity(c: Choice) -> f64 { if c == .Nomic { 0.87 } else { clanka.engine.DUPLICATE_SIMILARITY } }
+pub fn Choice.duplicate_similarity(c: Choice) -> f64 { match c { .Nomic => 0.87, .BgeM3 => clanka.core.assistant.DUPLICATE_SIMILARITY, _ => clanka.engine.DUPLICATE_SIMILARITY } }
 
 priv enum Tokenizer { Pieces(clanka.engine.wordpiece.Vocabulary), Unigram(clanka.engine.unigram.Vocabulary) }
 
 /// A model whose files are read, ready to run.
-pub struct Model { priv tokens: Tokenizer, priv session: u64, priv dimensions: u64 }
+pub struct Model { priv tokens: Tokenizer, priv session: u64, priv dimensions: u64, priv first: bool = false }
 
 /// Loads `c` from its directory under `models`.
 pub fn load(models: str, c: Choice) -> Model needs { Onnx, std.sys.Fs } fails { clanka.engine.Error } {
     let dir = std.path.join(models, c.id())
     let tokens = try {
         let json = std.sys.Fs.read(std.path.join(dir, "tokenizer.json"))?
-        if c == .Multilingual { Tokenizer.Unigram(clanka.engine.unigram.read(json.view_of())?) } else { Tokenizer.Pieces(clanka.engine.wordpiece.read(json.view_of())?) }
+        if c == .Multilingual || c == .BgeM3 { Tokenizer.Unigram(clanka.engine.unigram.read(json.view_of())?) } else { Tokenizer.Pieces(clanka.engine.wordpiece.read(json.view_of())?) }
     } catch {
         std.json.Bad { .. } => fail clanka.engine.Error.Embedder("$dir/tokenizer.json is no tokenizer")
-        std.sys.IoError { .. } => fail clanka.engine.Error.Embedder("cannot read $dir/tokenizer.json; run `clanka init` to download the model")
+        std.sys.IoError { .. } => fail clanka.engine.Error.Embedder("cannot read $dir/tokenizer.json; run `clanka embedding` to download the model")
     }
     let why = std.bytes.Bytes.zeroed(1024)
     let session = provide { std.mem.Arena } {
@@ -59,7 +65,7 @@ pub fn load(models: str, c: Choice) -> Model needs { Onnx, std.sys.Fs } fails { 
         Onnx.open(path, mut why.slice_mut(0, 1024))
     }
     if session == 0 { fail clanka.engine.Error.Embedder(reason(why)) }
-    Model { tokens, session, dimensions: c.dimensions() }
+    Model { tokens, session, dimensions: c.dimensions(), first: c == .BgeM3 }
 }
 
 priv fn reason(why: std.bytes.Bytes) -> str {
@@ -110,7 +116,7 @@ pub fn Model.embed(m: Model, text: str) -> Vec<f32> needs { Onnx } fails { clank
     let why = std.bytes.Bytes.zeroed(1024)
     let out: Vec<f32> = []
     for _ in 0..m.dimensions { out.push(0.0) }
-    let got = Onnx.mean(m.session, ids, mut out, mut why.slice_mut(0, 1024))
+    let got = if m.first { Onnx.first(m.session, ids, mut out, mut why.slice_mut(0, 1024)) } else { Onnx.mean(m.session, ids, mut out, mut why.slice_mut(0, 1024)) }
     if got < 0 { fail clanka.engine.Error.Embedder(reason(why)) }
     if got.to_u64() != m.dimensions { fail clanka.engine.Error.Embedder("the model answers with $got numbers, not ${m.dimensions}") }
     let squares: f32 = 0.0
@@ -146,4 +152,7 @@ pub layer Embedder.Local(choice: clanka.engine.embed.Choice): Embedder needs { M
     fn model() -> str { choice.id() }
     fn dimensions() -> u64 { choice.dimensions() }
     fn embed(text: str) -> Vec<f32> fails { Error } { Models.embed(choice, text)? }
+    fn model_for(assistant: bool) -> str { if assistant { clanka.engine.embed.Choice.BgeM3.id() } else { choice.id() } }
+    fn dimensions_for(assistant: bool) -> u64 { if assistant { clanka.engine.embed.Choice.BgeM3.dimensions() } else { choice.dimensions() } }
+    fn embed_for(assistant: bool, text: str) -> Vec<f32> fails { Error } { Models.embed(if assistant { clanka.engine.embed.Choice.BgeM3 } else { choice }, text)? }
 }

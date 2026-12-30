@@ -94,7 +94,7 @@ fn Companion.undo(c: Companion, to: i64, seen: i64, keep: bool, rewind: Option<V
         done.restored.push(id)
         let one = Changed { id, was: text(old, 0)?, now: text(r, 2)?, level: text(old, 1)? }
         // Embedded before the write lock, so nobody waits on the model.
-        let embedding: Option<clanka.db.Value> = if !keep || one.was == one.now { .None } else { .Some(vector(c.db, one.was)?) }
+        let embedding: Option<clanka.db.Value> = if !keep || one.was == one.now { .None } else { .Some(vector(c.db, one.was, c.soul.traits.assistant)?) }
         changed.push((one, embedding))
     }
     done.kept_seared.sort()
@@ -104,7 +104,7 @@ fn Companion.undo(c: Companion, to: i64, seen: i64, keep: bool, rewind: Option<V
     defer c.db.settle()
     if keep {
         ensure_doctor(c.db)?
-        ensure_embedder(c.db)?
+        ensure_embedder(c.db, c.soul.traits.assistant)?
     }
     if head(c.db)? != seen { fail Error.Rule { name: "written_since", why: "the memory was written to while the rollback was worked out; run it again" } }
     for id in done.removed { let _ = remove(c.db, id, now)? }
@@ -310,12 +310,12 @@ priv fn Companion.reread(c: Companion, call: Call, some: Vec<i64>, mut done: Vec
     if clanka.core.text.is_blank(words) { fail invalid("interpretation is empty") }
     if done.contains(id) { fail invalid("memory $id is already re-interpreted") }
     c.check_reread(c.memory(id)?, words)?
-    let embedding = vector(c.db, words)?
+    let embedding = vector(c.db, words, c.soul.traits.assistant)?
     let now = Now.ms()
     begin(c.db)?
     defer c.db.settle()
     ensure_doctor(c.db)?
-    ensure_embedder(c.db)?
+    ensure_embedder(c.db, c.soul.traits.assistant)?
     let .Some(r) = row(c.db, "SELECT level FROM memories WHERE id = ?", [.Int(id)])? else { fail Error.NotFound(id) }
     if text(r, 0)? == "seared" { fail Error.Seared(id) }
     retell(c, id, words, embedding, "reinterpreted", .None, now)?

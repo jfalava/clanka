@@ -10,6 +10,10 @@ pub shareable service Embedder {
     fn model() -> str
     fn dimensions() -> u64
     fn embed(text: str) -> Vec<f32> fails { Error }
+    /// The model a companion (false) or an assistant (true) uses.
+    fn model_for(assistant: bool) -> str
+    fn dimensions_for(assistant: bool) -> u64
+    fn embed_for(assistant: bool, text: str) -> Vec<f32> fails { Error }
 }
 
 /// The time of day. Only timestamps and time away use it: what fades does so
@@ -164,8 +168,8 @@ priv fn settle(db: clanka.db.Db, soul: clanka.engine.soul.Soul, searchable: bool
         .None => set_meta(db, "companion_id", soul.traits.id)?
         .Some(stored) => if stored != soul.traits.id { fail Error.CompanionMismatch { stored, soul: soul.traits.id.clone() } }
     }
-    if searchable { ensure_embedder(db)? }
-    if searchable && meta(db, "embedder_model")? is .None { set_meta(db, "embedder_model", Embedder.model())? }
+    if searchable { ensure_embedder(db, soul.traits.assistant)? }
+    if searchable && meta(db, "embedder_model")? is .None { set_meta(db, "embedder_model", Embedder.model_for(soul.traits.assistant))? }
     // One transaction: an accepted hash is never stored without its log line.
     begin(db)?
     defer db.settle()
@@ -296,28 +300,28 @@ pub fn ensure_doctor(db: clanka.db.Db) needs { std.sys.Fs } fails { Error } {
 
 /// Checked in every transaction that writes a vector as well: the doctor may
 /// have re-embedded from another process since this text was embedded.
-pub fn ensure_embedder(db: clanka.db.Db) needs { Embedder, std.sys.Fs } fails { Error } {
+pub fn ensure_embedder(db: clanka.db.Db, assistant: bool) needs { Embedder, std.sys.Fs } fails { Error } {
     if meta(db, "embedder_model")? is .Some(stored) {
-        if stored != Embedder.model() { fail Error.EmbedderChanged { stored, current: Embedder.model() } }
+        if stored != Embedder.model_for(assistant) { fail Error.EmbedderChanged { stored, current: Embedder.model_for(assistant) } }
     }
 }
 
 /// A text's vector as memory_vectors keeps it, little-endian f32s. One of the
 /// wrong size is refused, and one that is all zeros or no number: its cosine
 /// similarity is undefined, and one such row makes every recall fail.
-pub fn vector(db: clanka.db.Db, text: str) -> clanka.db.Value needs { Embedder, std.sys.Fs } fails { Error } {
-    ensure_embedder(db)?
-    embedded(text)?
+pub fn vector(db: clanka.db.Db, text: str, assistant: bool) -> clanka.db.Value needs { Embedder, std.sys.Fs } fails { Error } {
+    ensure_embedder(db, assistant)?
+    embedded(text, assistant)?
 }
 
-fn embedded(text: str) -> clanka.db.Value needs { Embedder } fails { Error } {
-    vector_of(Embedder.embed(text)?)?
+fn embedded(text: str, assistant: bool) -> clanka.db.Value needs { Embedder } fails { Error } {
+    vector_of(Embedder.embed_for(assistant, text)?, assistant)?
 }
 
 /// A vector already made, as memory_vectors keeps it.
-fn vector_of(values: Vec<f32>) -> clanka.db.Value needs { Embedder } fails { Error } {
-    if values.len() != Embedder.dimensions() {
-        fail Error.Embedder("expected a vector of ${Embedder.dimensions()} dimensions, got ${values.len()}")
+fn vector_of(values: Vec<f32>, assistant: bool) -> clanka.db.Value needs { Embedder } fails { Error } {
+    if values.len() != Embedder.dimensions_for(assistant) {
+        fail Error.Embedder("expected a vector of ${Embedder.dimensions_for(assistant)} dimensions, got ${values.len()}")
     }
     let norm: f32 = 0.0
     let raw = std.bytes.Bytes.with_capacity(values.len() * 4)

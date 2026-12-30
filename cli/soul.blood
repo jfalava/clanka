@@ -103,7 +103,7 @@ pub fn init(mut t: jfa_cli.Term, name: str, from: Option<str>, assistant: bool) 
     let body = if from is .Some(file) { if file == "-" { clanka.read_stdin()? } else { clanka.read_file(file)? } } else if assistant { notes() } else { template(name) }
     // Refused before anything is downloaded for it.
     let new = clanka.done(if assistant { try made_assistant(name, body) } else { try made(name, body) })?
-    clanka.embedding.sure(mut t)?
+    if assistant { clanka.embedding.sure_choice(mut t, clanka.engine.embed.Choice.BgeM3)? } else { clanka.embedding.sure(mut t)? }
     let soul = clanka.done(try create(new))?
     t.summary("Created $name")
     t.success("Created $name (${new.id}).")

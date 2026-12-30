@@ -252,7 +252,7 @@ pub fn run(mut t: jfa_cli.Term, soul: str, budget: Option<u64>, session_tokens: 
     let place = clanka.place(config, soul, who.traits.name, budget, session_tokens)?
     place.log.by = "mcp"
     if who.traits.assistant {
-        if !clanka.config.embedded(config.embedding) { fail clanka.Failed { message: clanka.chat.NO_EMBEDDING.clone(), kind: "embedder" } }
+        if !clanka.config.embedded(clanka.engine.embed.Choice.BgeM3) { fail clanka.Failed { message: clanka.chat.NO_EMBEDDING.clone(), kind: "embedder" } }
         return clanka.assistant.run(mut t, place, who.traits.id, http)?
     }
     if http is .Some(_) { fail clanka.failed("--http is for an assistant; $soul is a companion, which is served over stdio alone") }

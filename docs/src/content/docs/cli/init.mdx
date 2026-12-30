@@ -7,7 +7,8 @@ description: Create a new companion or assistant, with a soul.md to edit, and th
 clanka init [--from <file>] [--assistant] <name>
 ```
 
-Downloads the embedding model if it is missing, then writes a `soul.md` template under `~/.config/clanka/souls/` with a fresh ID and
+Downloads the embedding model if it is missing (for an assistant, `bge-m3`),
+then writes a `soul.md` template under `~/.config/clanka/souls/` with a fresh ID and
 doctor token. A download that fails makes nothing, so running it again makes
 no second companion. The database itself is created the first time the companion
 opens.

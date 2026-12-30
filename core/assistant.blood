@@ -12,9 +12,9 @@ namespace clanka.core.assistant
 /// Half-life, in newer memories, of one that never fades.
 pub const UNFADING: f64 = 1e12
 /// The similarity from which a new memory counts as a copy of one of its kind.
-pub const DUPLICATE_SIMILARITY: f64 = 0.92
+pub const DUPLICATE_SIMILARITY: f64 = 0.87
 /// The relevance below which an app's search never brings a memory up.
-pub const MIN_RELEVANCE: f64 = 0.1
+pub const MIN_RELEVANCE: f64 = 0.4
 /// Most memories a search brings up.
 pub const FOUND_MOST: u64 = 8
 /// Added to the cosine for the best match by words, less for weaker ones.

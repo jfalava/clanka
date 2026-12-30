@@ -141,7 +141,7 @@ Every command explains itself: `clanka help <command>`, `clanka <command> help` 
 
 const INIT: str = r##"Create a new companion or assistant: a soul.md to edit, and the embedding model.
 
-Downloads the embedding model if it is missing, then writes a soul.md template under ~/.config/clanka/souls/ with a fresh ID and doctor token. A download that fails makes nothing. The database itself is created the first time the companion opens. Prints the soul.md path that every other command takes.
+Downloads the embedding model if it is missing (for an assistant, bge-m3), then writes a soul.md template under ~/.config/clanka/souls/ with a fresh ID and doctor token. A download that fails makes nothing. The database itself is created the first time the companion opens. Prints the soul.md path that every other command takes.
 
 With --assistant it makes one memory for every AI app you talk to, in place of a companion. Its soul.md has an ID, a name and `kind = "assistant"`, and under them your own notes to those apps, which you can edit at any time. Serve it with `clanka mcp`.
 
@@ -522,9 +522,9 @@ Options:
   -h, --help
           Print help (see a summary with '-h')"##
 
-const DOCTOR_REEMBED: str = r##"Rebuild every memory's vector with the embedding model in config.toml.
+const DOCTOR_REEMBED: str = r##"Rebuild every memory's vector with the embedding model in config.toml for a companion, or with bge-m3 for an assistant.
 
-For after changing `[embedding] model`: the companion refuses to open until its vectors come from the configured model. All vectors are replaced at once or not at all. It can take a while: with nomic on a 4-core ARM server, 570 memories took 9 minutes. A process that had the companion open (a Hermes gateway, `clanka mcp`) still holds the old model; its turns fail until you restart it. Does the work again, harmlessly, if the model did not change.
+For after changing `[embedding] model`: the companion refuses to open until its vectors come from the configured model. An assistant created before bge-m3 also needs it once, after `clanka embedding` has fetched bge-m3. All vectors are replaced at once or not at all. It can take a while: with nomic on a 4-core ARM server, 570 memories took 9 minutes. A process that had the companion open (a Hermes gateway, `clanka mcp`) still holds the old model; its turns fail until you restart it. Does the work again, harmlessly, if the model did not change.
 
 Usage: clanka doctor reembed <SOUL>
 
@@ -901,6 +901,8 @@ const EMBEDDING: str = r##"Download the embedding model config.toml names, if it
 Files already here are checked against the expected checksums, and any that is missing or damaged (an interrupted download) is fetched again.
 
 The model turns text into the vectors recall searches. The default is a small English one (about 23 MB); `[embedding] model = "multilingual"` in config.toml picks a multilingual one (about 250 MB) for companions that talk in other languages, and `model = "nomic"` a larger English one (about 550 MB) that recalls better. A companion keeps the model its vectors were built with: after changing the setting, run this, then `clanka doctor reembed` on each companion.
+
+Assistants use bge-m3 (about 570 MB) whatever this setting says; this command downloads it too when an assistant exists.
 
 `[embedding] duplicate_similarity` (above 0, at most 1; 0.92 unless set, 0.87 with nomic) is how alike a new memory and one already kept must be for the new one to be refused as a copy. Models spread similar texts differently, so it may need changing with the model.
 

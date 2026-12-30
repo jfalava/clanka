@@ -93,7 +93,7 @@ pub fn Place.open(p: Place) -> clanka.engine.Companion needs { Memory, std.sys.F
 /// otherwise find out on the first message. Reads the embedding model's files.
 pub fn ready(c: clanka.engine.Companion) needs { Memory, std.sys.Fs } fails { clanka.engine.Error } {
     c.talkable()?
-    let read = try clanka.engine.Embedder.embed(c.soul.traits.name)
+    let read = try clanka.engine.Embedder.embed_for(c.soul.traits.assistant, c.soul.traits.name)
     if read is .Err(e) { c.note("open", [("error", .Word(e.kind()))]) }
     let _ = read?
 }

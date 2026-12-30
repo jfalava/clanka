@@ -11,6 +11,14 @@ layer Embedder.Keywords: Embedder {
         out.push(0.1)
         out
     }
+    fn model_for(assistant: bool) -> str { "keywords" }
+    fn dimensions_for(assistant: bool) -> u64 { 4 }
+    fn embed_for(assistant: bool, text: str) -> Vec<f32> {
+        let out: Vec<f32> = []
+        for word in ["laura", "concert", "dad"] { out.push(if (std.text.find_fold_from(text, word, 0) ?? text.len()) < text.len() { 1.0 } else { 0.0 }) }
+        out.push(0.1)
+        out
+    }
 }
 
 /// A second later each time it is asked, so every timestamp is its own.

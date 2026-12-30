@@ -289,7 +289,7 @@ priv fn all(first: i64, more: Vec<i64>) -> Vec<i64> {
     ids
 }
 
-priv fn run_doctor(mut t: jfa_cli.Term, command: Doctor) needs { clanka.term.Machine, clanka.Memory, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
+priv fn run_doctor(mut t: jfa_cli.Term, command: Doctor) needs { clanka.term.Machine, clanka.Memory, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
     match command {
         .Freeze(soul) => clanka.doctor.freeze(mut t, soul)?
         .Unfreeze(soul) => clanka.doctor.unfreeze(mut t, soul)?

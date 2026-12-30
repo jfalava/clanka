@@ -32,6 +32,8 @@ struct Subject {
     model: Option<clanka.config.Model>
     /// That model's key, or why it can't be asked.
     key: Result<str, str>
+    /// Whether its embedding model's files are here.
+    embeds: bool
 }
 
 /// What is asked of tidy, with what it takes from this machine's config.toml.
@@ -39,8 +41,6 @@ pub struct Order {
     priv subjects: Vec<Subject>
     priv lore: clanka.engine.lore.Lore
     priv data: str
-    /// Whether the embedding model's files are here.
-    priv embeds: bool
     /// Everyone's chores, and the lore's.
     priv everyone: bool
     priv apply: bool
@@ -56,24 +56,25 @@ pub fn order(soul: Option<str>, apply: bool, sleep: bool, strike: bool) -> Order
     let embeds = clanka.config.embedded(config.embedding)
     let paths: Vec<str> = []
     if soul is .Some(path) { paths.push(path.clone()) } else { paths = clanka.memory.souls()? }
-    Order { subjects: [subject(config, path, embeds) for path in paths], lore: config.lore(), data: clanka.config.data(), embeds, everyone: soul is .None, apply, sleep, strike, log: config.log() }
+    Order { subjects: [subject(config, path, embeds) for path in paths], lore: config.lore(), data: clanka.config.data(), everyone: soul is .None, apply, sleep, strike, log: config.log() }
 }
 
 priv fn subject(config: clanka.config.Config, path: str, embeds: bool) -> Subject needs { std.sys.Env, std.sys.Fs } {
     let read = try clanka.engine.soul.load(path)
     let soul = match read {
         .Ok(soul) => soul.clone()
-        .Err(e) => return Subject { path: path.clone(), soul: .Err(e.message()), place: .Err(e.message()), model: .None, key: .Err("") }
+        .Err(e) => return Subject { path: path.clone(), soul: .Err(e.message()), place: .Err(e.message()), model: .None, key: .Err(""), embeds: false }
     }
     let placed = try clanka.place(config, path, soul.traits.name, .None, .None)
     let place: Result<clanka.Place, str> = match placed { .Ok(place) => .Ok(place.clone()), .Err(e) => .Err(e.message.clone()) }
     let model = config.model_for(soul.traits.id)
+    let embeds = if soul.traits.assistant { clanka.config.embedded(clanka.engine.embed.Choice.BgeM3) } else { embeds }
     let key: Result<str, str> = .Err("")
     if model is .Some(named) {
         let found = try clanka.llm.key(named)
         key = match found { .Ok(key) => if embeds { .Ok(key.clone()) } else { .Err(clanka.chat.NO_EMBEDDING) }, .Err(e) => .Err(e.message()) }
     }
-    Subject { path: path.clone(), soul: .Ok(soul), place, model, key }
+    Subject { path: path.clone(), soul: .Ok(soul), place, model, key, embeds }
 }
 
 /// What doing the chores takes.
@@ -163,7 +164,7 @@ priv fn Found.companion(mut f: Found, o: Order, s: Subject, ids: Vec<str>) needs
     if !f.looked(o, s, place, id)? { return }
     if !o.apply { return f.add(.StaleVectors) }
     // Asked first: each snapshot may push out an older one, for nothing here.
-    if !o.embeds { return f.add(.Skipped { step: "rebuilding", error: .Some(clanka.chat.NO_EMBEDDING) }) }
+    if !s.embeds { return f.add(.Skipped { step: "rebuilding", error: .Some(clanka.chat.NO_EMBEDDING) }) }
     if !f.snapshot(place, id) { return }
     let doing = "Rebuilding the vectors of $name"
     Host.at(doing, 0, 0)
