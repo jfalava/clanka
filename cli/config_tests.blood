@@ -12,7 +12,7 @@ priv fn refusal(text: str) -> str { try { let _ = parse(text)?; "" } catch { e =
 test "every section is optional and what one leaves out keeps its default" {
     let empty = parse("")?
     assert empty.embedding == .English && empty.duplicate_similarity == 0.92 && empty.ranking.min_relevance == 0.25 && empty.sought_relevance == 0.1
-    assert empty.session_tokens == clanka.core.SESSION_TOKENS && empty.memory_tokens == clanka.core.MEMORY_TOKENS
+    assert empty.session_tokens == clanka.engine.SESSION_TOKENS && empty.memory_tokens == clanka.engine.MEMORY_TOKENS
     assert empty.model_for(NAMED) is .None
 
     let set = parse("[embedding]\nmodel = \"multilingual\"\nduplicate_similarity = 0.9\n[recall]\nlimit = 3\nthread_boost = 2\nlevel_weights = [1, 1.5, 2, 3]\n[session]\ntokens = 128000\n[memory]\ntokens = 40000\n")?
@@ -69,8 +69,8 @@ test "a setting misspelt, of the wrong kind or out of its words is refused" {
 
 test "the lore is beside the souls unless config.toml says where" {
     provide { std.sys.SystemEnv } {
-        assert parse("")?.lore() == clanka.core.lore.Lore { dir: std.path.join(dir(), "lore"), tokens: 3_000 }
-        assert parse("[lore]\ndir = \"world\"\ntokens = 50\n")?.lore() == clanka.core.lore.Lore { dir: std.path.join(dir(), "world"), tokens: 50 }
+        assert parse("")?.lore() == clanka.engine.lore.Lore { dir: std.path.join(dir(), "lore"), tokens: 3_000 }
+        assert parse("[lore]\ndir = \"world\"\ntokens = 50\n")?.lore() == clanka.engine.lore.Lore { dir: std.path.join(dir(), "world"), tokens: 50 }
         assert parse("[lore]\ndir = \"/srv/lore\"\n")?.lore().dir == "/srv/lore"
     }
 }

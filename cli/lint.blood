@@ -43,13 +43,13 @@ priv fn voice_lines(body: str) -> (u64, u64) {
 /// note and only a shape that comes back is a warning. Maxims are looked for at
 /// the end of a voice line, which a model recites.
 pub fn tics(body: str) -> (Vec<str>, Vec<str>) {
-    let found = clanka.core.tics.in_prose(body)
+    let found = clanka.engine.tics.in_prose(body)
     for line in body.lines() {
-        if quote(line) is .Some(said) { if clanka.core.tics.closing_maxim(said) is .Some(tic) { found.push(tic) } }
+        if quote(line) is .Some(said) { if clanka.engine.tics.closing_maxim(said) is .Some(tic) { found.push(tic) } }
     }
     let warnings: Vec<str> = []
     let notes: Vec<str> = []
-    for kind in clanka.core.tics.KINDS {
+    for kind in clanka.engine.tics.KINDS {
         let quotes = ["\"${tic.quote}\"" for tic in found if tic.kind == kind]
         if quotes.len() == 1 {
             notes.push("${kind.name()}, once: ${quotes[0]}. Fine once; a shape the persona repeats is one its companion copies")
@@ -90,7 +90,7 @@ pub fn asked_tics(body: str) -> Vec<str> {
         if line.starts_with("#") || quote(line) is .Some(_) { continue }
         let text = clanka.core.text.trim(line)
         while text.starts_with("- ") { text = text[2..].clone() }
-        for sentence in clanka.core.tics.sentences(text) {
+        for sentence in clanka.engine.tics.sentences(text) {
             if asks_for_tic(sentence) {
                 out.push("asks for a tic: \"$sentence\". A rule about manner is followed in every reply; say who the person is and let the manner follow")
             }
@@ -136,7 +136,7 @@ const LONG_PERSONA_TOKENS: u64 = 1000
 
 /// `lint`, and a warning for each lore grant that names no entry here, which may
 /// be on another machine. Lore that can't be read adds none.
-pub fn on_this_machine(soul: clanka.core.soul.Soul) -> clanka.wire.Lint needs { std.sys.Env, std.sys.Fs } {
+pub fn on_this_machine(soul: clanka.engine.soul.Soul) -> clanka.wire.Lint needs { std.sys.Env, std.sys.Fs } {
     let report = lint(soul)
     let config = try clanka.config.load()
     if config is .Ok(c) {
@@ -152,10 +152,10 @@ pub fn on_this_machine(soul: clanka.core.soul.Soul) -> clanka.wire.Lint needs { 
 
 /// What `clanka soul lint` has to say about a soul: the report as text for a
 /// person, and as JSON for a script or a model rewriting the persona.
-pub fn lint(soul: clanka.core.soul.Soul) -> clanka.wire.Lint {
+pub fn lint(soul: clanka.engine.soul.Soul) -> clanka.wire.Lint {
     let warnings = ["still to fill in: \"$line\"" for line in todos(soul.body)]
     // The rest is about a voice, and an assistant's notes have none.
-    if soul.traits.assistant { return clanka.wire.Lint { valid: true, core_values: 0, chat_tokens: clanka.core.tokens(soul.body), memory_tokens: 0, warnings, notes: [] } }
+    if soul.traits.assistant { return clanka.wire.Lint { valid: true, core_values: 0, chat_tokens: clanka.engine.tokens(soul.body), memory_tokens: 0, warnings, notes: [] } }
     if soul.core_values.is_empty() { warnings.push("no core values: nothing is defended against the user") }
     for value in soul.core_values {
         if clanka.core.text.words(value).len() < 3 { warnings.push("core value \"$value\" may be too vague to defend") }
@@ -168,9 +168,9 @@ pub fn lint(soul: clanka.core.soul.Soul) -> clanka.wire.Lint {
     for note in dashes(soul.body) { notes.push(note.clone()) }
     for one in repeated { warnings.push(one.clone()) }
     for one in asked_tics(soul.body) { warnings.push(one.clone()) }
-    let chat_tokens = clanka.core.tokens(soul.persona())
+    let chat_tokens = clanka.engine.tokens(soul.persona())
     if chat_tokens > LONG_PERSONA_TOKENS {
         warnings.push("the persona is about $chat_tokens tokens; it is sent every turn and again for every memory write, so keep it short")
     }
-    clanka.wire.Lint { valid: true, core_values: soul.core_values.len(), chat_tokens, memory_tokens: clanka.core.tokens(clanka.core.reflecting(soul)), warnings, notes }
+    clanka.wire.Lint { valid: true, core_values: soul.core_values.len(), chat_tokens, memory_tokens: clanka.engine.tokens(clanka.engine.reflecting(soul)), warnings, notes }
 }

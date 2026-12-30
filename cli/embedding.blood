@@ -14,14 +14,14 @@ struct File { name: str, at: str, sha256: str }
 /// Where a model's files come from.
 struct Source { repo: str, files: Vec<File> }
 
-priv fn failed(why: str) -> clanka.core.Error { .Embedder(why.clone()) }
+priv fn failed(why: str) -> clanka.engine.Error { .Embedder(why.clone()) }
 
 /// A model, and the directory its files belong in.
-pub struct Wanted { choice: clanka.core.embed.Choice, dir: str }
+pub struct Wanted { choice: clanka.engine.embed.Choice, dir: str }
 
 /// The model config.toml names. One that can't be read may name another than
 /// the usual.
-pub fn wanted() -> Wanted needs { std.sys.Env, std.sys.Fs } fails { clanka.core.Error } {
+pub fn wanted() -> Wanted needs { std.sys.Env, std.sys.Fs } fails { clanka.engine.Error } {
     let choice = (try { clanka.config.load()? } catch { e => fail failed(e.message) }).embedding
     Wanted { choice, dir: std.path.join(clanka.config.models(), choice.id()) }
 }
@@ -39,14 +39,14 @@ pub fn Wanted.state(w: Wanted) -> clanka.wire.ModelState needs { std.sys.Fs } {
 
 /// Fetches each file of the model that is missing or not the expected one, such
 /// as a damaged one. Stopped, it keeps the files that are already whole.
-pub fn Wanted.fetch(w: Wanted, told: |clanka.download.Step| -> bool) -> clanka.wire.ModelFetched needs { clanka.llm.Online, std.os.Libc, std.sys.Clock, std.sys.Fs } fails { clanka.core.Error } {
+pub fn Wanted.fetch(w: Wanted, told: |clanka.download.Step| -> bool) -> clanka.wire.ModelFetched needs { clanka.llm.Online, std.os.Libc, std.sys.Clock, std.sys.Fs } fails { clanka.engine.Error } {
     // Whatever a network's DNS answers with, the checksums say what it is.
     let config = http.StreamConfig { allow_private_ips: true, max_body_bytes: .Some(MAX_FILE) }
     clanka.wire.ModelFetched { model: w.choice.id(), dir: w.dir.clone(), fetched: gather(source(w.choice), w.dir, config, told)? }
 }
 
 /// The files of `from` in `dir`, whole. Returns the names of those it fetched.
-fn gather(from: Source, dir: str, config: http.StreamConfig, told: |clanka.download.Step| -> bool) -> Vec<str> needs { clanka.llm.Online, std.os.Libc, std.sys.Clock, std.sys.Fs } fails { clanka.core.Error } {
+fn gather(from: Source, dir: str, config: http.StreamConfig, told: |clanka.download.Step| -> bool) -> Vec<str> needs { clanka.llm.Online, std.os.Libc, std.sys.Clock, std.sys.Fs } fails { clanka.engine.Error } {
     let turn = try {
         std.sys.Fs.make_dir_all(dir)?
         std.sys.Fs.open(dir, .Read)?
@@ -60,7 +60,7 @@ fn gather(from: Source, dir: str, config: http.StreamConfig, told: |clanka.downl
             std.os.flock(turn, .ExclusiveNonBlocking)?
             break
         } catch { std.os.Errno { code } => if code != std.os.EAGAIN { fail failed("locking $dir: ${std.sys.io_of(code, dir).kind.message()}") } }
-        if !told(clanka.download.Step { said: "Waiting for another download of the model" }) { fail clanka.core.Error.Cancelled }
+        if !told(clanka.download.Step { said: "Waiting for another download of the model" }) { fail clanka.engine.Error.Cancelled }
         std.time.sleep(std.time.millis(TURN_MS))
     }
     let names: Vec<str> = []
@@ -70,7 +70,7 @@ fn gather(from: Source, dir: str, config: http.StreamConfig, told: |clanka.downl
             if (std.sys.Fs.exists(path) ?? false) && clanka.download.sha256_file(path)? == f.sha256 { continue }
             clanka.download.fetch(clanka.download.File { url: "${from.repo}/${f.at}", name: f.name.clone(), sha256: f.sha256.clone() }, path, config, told)?
         } catch { e => fail failed(e.message) }
-        if !whole { fail clanka.core.Error.Cancelled }
+        if !whole { fail clanka.engine.Error.Cancelled }
         names.push(f.name.clone())
     }
     names
@@ -105,7 +105,7 @@ pub fn sure(mut t: jfa_cli.Term) needs { clanka.term.Machine, clanka.chat.Online
     if !clanka.config.embedded(w.choice) { let _ = t.watch { live => shown(live, w)? } }
 }
 
-priv fn source(c: clanka.core.embed.Choice) -> Source {
+priv fn source(c: clanka.engine.embed.Choice) -> Source {
     match c {
         .English => Source {
             repo: "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/751bff37182d3f1213fa05d7196b954e230abad9"

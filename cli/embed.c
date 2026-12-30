@@ -1,4 +1,4 @@
-/* ONNX Runtime as cli/core/embed.blood needs it: one text's tokens in, the mean
+/* ONNX Runtime as cli/engine/embed.blood needs it: one text's tokens in, the mean
    of their vectors out. */
 #include <stdint.h>
 #include <stdio.h>

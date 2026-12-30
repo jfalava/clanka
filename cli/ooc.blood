@@ -2,7 +2,7 @@ namespace clanka.ooc
 
 // `/ooc` in a host that takes commands (the Hermes plugin): stopping the
 // roleplay in one chat, the user's commands there, and the soul.md writes a
-// proposal can make. cli/core/ooc.blood holds the rest.
+// proposal can make. cli/engine/ooc.blood holds the rest.
 //
 // Everything that can't be undone shows its plan first and waits for the same
 // command with `confirm`: a rewind, a discard, a delete and a soul change.
@@ -46,7 +46,7 @@ pub fn help(name: str) -> str {
 
 /// `/ooc <args>` in the host's chat `chat`: alone it stops the roleplay there,
 /// and anything else is a command for the chat that is out of character.
-pub fn run(mut c: clanka.core.Companion, chat: str, args: str) -> Reply needs { clanka.core.Embedder, clanka.core.Now, std.sys.Fs } fails { clanka.Failed } {
+pub fn run(mut c: clanka.engine.Companion, chat: str, args: str) -> Reply needs { clanka.engine.Embedder, clanka.engine.Now, std.sys.Fs } fails { clanka.Failed } {
     clanka.done(try c.refresh())?
     let name = c.soul.traits.name.clone()
     let words = clanka.core.text.words(args)
@@ -100,25 +100,25 @@ priv fn number(word: str) -> i64 fails { clanka.Failed } {
 }
 
 /// What memory is like now that the stretch is over.
-priv fn back(c: clanka.core.Companion, name: str) -> str needs { std.sys.Fs } fails { clanka.Failed } {
+priv fn back(c: clanka.engine.Companion, name: str) -> str needs { std.sys.Fs } fails { clanka.Failed } {
     if clanka.done(try c.is_frozen())? { "The doctor's freeze is still on: `clanka doctor unfreeze` lifts it." } else { "Memory is unfrozen and $name remembers again." }
 }
 
-priv fn proposals(c: clanka.core.Companion) -> str needs { std.sys.Fs } fails { clanka.Failed } {
+priv fn proposals(c: clanka.engine.Companion) -> str needs { std.sys.Fs } fails { clanka.Failed } {
     let all = clanka.done(try c.proposals())?
     if all.is_empty() { return "No proposals yet." }
     std.text.join(["${p.id}: ${p.change.describe()} (${if p.applied { "applied" } else { "not applied" }})\n   why: ${p.reason}" for p in all], "\n")
 }
 
 /// The conversation's last exchanges, numbered as a rewind counts them.
-priv fn last_exchanges(c: clanka.core.Companion) -> str needs { std.sys.Fs } fails { clanka.Failed } {
+priv fn last_exchanges(c: clanka.engine.Companion) -> str needs { std.sys.Fs } fails { clanka.Failed } {
     let all = clanka.done(try c.exchanges())?
     if all.is_empty() { return "No conversation is going on, so there is nothing to rewind." }
     let lines = ["$n: \"${all[all.len() - n].said}\"" for n in 1..=std.num.min(all.len(), 10)]
     "The last exchanges, newest first:\n${std.text.join(lines, "\n")}\n`/ooc rewind <n>` shows what taking out the last n would do."
 }
 
-priv fn planned(plan: clanka.core.Rewind) -> str {
+priv fn planned(plan: clanka.engine.Rewind) -> str {
     let n = plan.exchanges.len()
     if n == 0 { return "Nothing was said in the conversation." }
     let said = ["- \"${e.said}\"" for e in plan.exchanges]
@@ -129,12 +129,12 @@ priv fn planned(plan: clanka.core.Rewind) -> str {
     out
 }
 
-priv fn apply(mut c: clanka.core.Companion, id: i64, rest: Vec<str>) -> Reply needs { clanka.core.Embedder, clanka.core.Now, std.sys.Fs } fails { clanka.Failed } {
+priv fn apply(mut c: clanka.engine.Companion, id: i64, rest: Vec<str>) -> Reply needs { clanka.engine.Embedder, clanka.engine.Now, std.sys.Fs } fails { clanka.Failed } {
     let p = clanka.done(try c.proposal(id))?
     if p.change.is_soul() {
         if rest.is_empty() {
             let path = beside(soul_path(c)?, "proposed.md")
-            clanka.done(try clanka.core.file.replace(path, proposed(soul_path(c)?, p)?))?
+            clanka.done(try clanka.engine.file.replace(path, proposed(soul_path(c)?, p)?))?
             return Reply { text: "Wrote $path: soul.md with proposal $id in it, for you to look over. `/ooc apply $id soul` puts it straight into soul.md instead." }
         }
         if rest[0] == "soul" { return into_soul(mut c, p, rest.slice(1, rest.len()))? }
@@ -152,7 +152,7 @@ priv fn apply(mut c: clanka.core.Companion, id: i64, rest: Vec<str>) -> Reply ne
     Reply { text: clanka.done(try c.apply(id))? }
 }
 
-priv fn soul_path(c: clanka.core.Companion) -> str fails { clanka.Failed } { c.soul_path.clone() ?? fail no("this companion has no soul.md") }
+priv fn soul_path(c: clanka.engine.Companion) -> str fails { clanka.Failed } { c.soul_path.clone() ?? fail no("this companion has no soul.md") }
 
 /// A file next to soul.md, named after it: `nova.md` has `nova.proposed.md`.
 priv fn beside(soul: str, ending: str) -> str { "${soul.strip_suffix(".md") ?? soul.clone()}.$ending" }
@@ -197,10 +197,10 @@ priv fn key(line: str) -> str {
 
 /// soul.md with a proposal in it: a new body or, for a trait, whose value the
 /// user picks, a note under its line.
-priv fn proposed(path: str, p: clanka.core.Proposal) -> str needs { std.sys.Fs } fails { clanka.Failed } {
+priv fn proposed(path: str, p: clanka.engine.Proposal) -> str needs { std.sys.Fs } fails { clanka.Failed } {
     let (front, body) = split(read(path)?)?
     let (name, how) = match p.change {
-        .Persona(edits) => return join(front, clanka.done(try clanka.core.edited(body, edits))?)
+        .Persona(edits) => return join(front, clanka.done(try clanka.engine.edited(body, edits))?)
         .Move { name, up } => (name.clone(), if up { "raise it" } else { "lower it" })
         .Switch { name, on } => (name.clone(), if on { "turn it on" } else { "turn it off" })
         _ => fail no("proposal ${p.id} is not a soul change")
@@ -233,7 +233,7 @@ priv fn with_trait(front: str, name: str, value: str) -> str fails { clanka.Fail
     std.text.join(out, "\n")
 }
 
-priv fn current(t: clanka.core.soul.Traits, name: str) -> str {
+priv fn current(t: clanka.engine.soul.Traits, name: str) -> str {
     match name {
         "contrariness" => clanka.core.text.number(t.contrariness)
         "persistence" => clanka.core.text.number(t.persistence)
@@ -248,13 +248,13 @@ priv fn current(t: clanka.core.soul.Traits, name: str) -> str {
 
 /// `/ooc apply <n> soul [value] [confirm [update]]`: a soul change straight into
 /// soul.md. Without `confirm`, what it would do.
-priv fn into_soul(mut c: clanka.core.Companion, p: clanka.core.Proposal, args: Vec<str>) -> Reply needs { clanka.core.Now, std.sys.Fs } fails { clanka.Failed } {
+priv fn into_soul(mut c: clanka.engine.Companion, p: clanka.engine.Proposal, args: Vec<str>) -> Reply needs { clanka.engine.Now, std.sys.Fs } fails { clanka.Failed } {
     let id = p.id
     let path = soul_path(c)?
     let was = read(path)?
     // A persona edited by hand and not settled would be lost under this one,
     // and its backup would be the only copy.
-    if clanka.done(try clanka.core.soul.parse(was))?.hash != c.soul.hash || c.persona is .Changed { .. } {
+    if clanka.done(try clanka.engine.soul.parse(was))?.hash != c.soul.hash || c.persona is .Changed { .. } {
         fail no("soul.md's persona changed since memory took it up. Settle that first (`clanka soul continue` or `update`), then apply.")
     }
     let old = c.soul.clone()
@@ -272,7 +272,7 @@ priv fn into_soul(mut c: clanka.core.Companion, p: clanka.core.Proposal, args: V
     if update && !whole { fail no("only a new persona has memories to re-read: `$command confirm`") }
     let (text, shown, details): (str, str, Vec<(str, str)>) = match p.change {
         .Persona(edits) => {
-            let new = clanka.done(try clanka.core.edited(body, edits))?
+            let new = clanka.done(try clanka.engine.edited(body, edits))?
             if !value.is_empty() { fail no("a new persona takes no value: `/ooc apply $id soul confirm`") }
             (join(front, new), diff(body, new), [("old_body", clanka.core.text.trim(body))])
         }
@@ -291,7 +291,7 @@ priv fn into_soul(mut c: clanka.core.Companion, p: clanka.core.Proposal, args: V
         }
         _ => fail no("proposal $id is not a soul change")
     }
-    let soul = try { clanka.core.soul.parse(text)? } catch { e => fail no("the new soul.md: ${e.message()}") }
+    let soul = try { clanka.engine.soul.parse(text)? } catch { e => fail no("the new soul.md: ${e.message()}") }
     // Lint reads the persona, never a trait's value: for a trait it would only
     // say again what it says of the soul as it is.
     let warnings = if whole { clanka.lint.lint(soul).warnings } else { [] }
@@ -302,9 +302,9 @@ priv fn into_soul(mut c: clanka.core.Companion, p: clanka.core.Proposal, args: V
     }
     if !warnings.is_empty() { fail no("${checked}Nothing was written.") }
 
-    let backup = beside(path, "${stamp(clanka.core.Now.ms())}.md")
-    clanka.done(try clanka.core.file.replace(backup, was))?
-    clanka.done(try clanka.core.file.replace(path, text))?
+    let backup = beside(path, "${stamp(clanka.engine.Now.ms())}.md")
+    clanka.done(try clanka.engine.file.replace(backup, was))?
+    clanka.done(try clanka.engine.file.replace(path, text))?
     c.soul = soul.clone()
     if whole { clanka.done(try c.continue_with_persona())? }
     details.push(("backup", std.path.file_name(backup) ?? backup.clone()))

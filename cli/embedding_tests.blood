@@ -6,7 +6,7 @@ const NEAR: http.StreamConfig = http.StreamConfig { allow_http: true, allow_priv
 
 /// Two files at the address `repo`, whose words are "one" and "two".
 priv fn pair(repo: str) -> Source {
-    Source { repo: repo.clone(), files: [File { name: "a.bin", at: "deep/a", sha256: clanka.core.soul.sha256("one") }, File { name: "b.json", at: "b", sha256: clanka.core.soul.sha256("two") }] }
+    Source { repo: repo.clone(), files: [File { name: "a.bin", at: "deep/a", sha256: clanka.engine.soul.sha256("one") }, File { name: "b.json", at: "b", sha256: clanka.engine.soul.sha256("two") }] }
 }
 
 /// What came of a download.
@@ -117,13 +117,13 @@ test "a file longer than one read has the SHA-256 of all of it" {
             let text = ""
             for i in 0..5000 { text.push("$i ") }
             std.sys.Fs.write("$dir/long", std.bytes.of_str(text))?
-            assert clanka.download.sha256_file("$dir/long")? == clanka.core.soul.sha256(text)
+            assert clanka.download.sha256_file("$dir/long")? == clanka.engine.soul.sha256(text)
         }?
     }
 }
 
 test "every model has its files, each from a fixed revision" {
-    for choice in [clanka.core.embed.Choice.English, clanka.core.embed.Choice.Multilingual, clanka.core.embed.Choice.Nomic] {
+    for choice in [clanka.engine.embed.Choice.English, clanka.engine.embed.Choice.Multilingual, clanka.engine.embed.Choice.Nomic] {
         let from = source(choice)
         assert from.repo.starts_with("https://huggingface.co/") && from.files.len() == 5 && from.files[0].name == "model.onnx"
         assert from.files.all({ f => f.sha256.len() == 64 })

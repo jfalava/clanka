@@ -1,19 +1,19 @@
 namespace clanka.lore
 
 // `clanka lore`: the user's side of the world's lore. Its files are
-// `clanka.core.lore`'s.
+// `clanka.engine.lore`'s.
 
 /// The grants of a soul that cover none of the entries `ids`.
-pub fn missing(soul: clanka.core.soul.Soul, ids: Vec<str>) -> Vec<str> {
-    [grant.clone() for grant in soul.traits.lore if !ids.any({ id => clanka.core.lore.grants(grant, id) })]
+pub fn missing(soul: clanka.engine.soul.Soul, ids: Vec<str>) -> Vec<str> {
+    [grant.clone() for grant in soul.traits.lore if !ids.any({ id => clanka.engine.lore.grants(grant, id) })]
 }
 
-priv fn here() -> clanka.core.lore.Lore needs { std.sys.Env, std.sys.Fs } fails { clanka.Failed } {
+priv fn here() -> clanka.engine.lore.Lore needs { std.sys.Env, std.sys.Fs } fails { clanka.Failed } {
     (try { clanka.config.load()? } catch { e => fail clanka.failed(e.message) }).lore()
 }
 
 /// Says when a change to these entries went into no commit.
-priv fn kept(mut t: jfa_cli.Term, lore: clanka.core.lore.Lore, ids: Vec<str>) needs { clanka.term.Machine } { if lore.uncommitted(ids) is .Some(why) { t.warning(why) } }
+priv fn kept(mut t: jfa_cli.Term, lore: clanka.engine.lore.Lore, ids: Vec<str>) needs { clanka.term.Machine } { if lore.uncommitted(ids) is .Some(why) { t.warning(why) } }
 
 pub fn start(mut t: jfa_cli.Term, id: str, title: Option<str>) needs { clanka.term.Machine } fails { clanka.Failed } {
     let lore = here()?
@@ -95,7 +95,7 @@ pub fn show(mut t: jfa_cli.Term, id: str) needs { clanka.term.Machine } fails { 
 }
 
 /// Every problem in the lore, and in what the souls here grant of it.
-pub fn checked(lore: clanka.core.lore.Lore) -> clanka.wire.LoreLint needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { clanka.core.Error, clanka.Failed } {
+pub fn checked(lore: clanka.engine.lore.Lore) -> clanka.wire.LoreLint needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { clanka.engine.Error, clanka.Failed } {
     let errors = [p.text.clone() for p in lore.problems()?]
     let warnings: Vec<str> = []
     let ids = lore.ids()?
@@ -105,7 +105,7 @@ pub fn checked(lore: clanka.core.lore.Lore) -> clanka.wire.LoreLint needs { std.
         if read is .Ok(.Some(entry)) { for open in entry.opens { if !ids.contains(open) { warnings.push("$id: opens ${clanka.quoted(open)}, which is no entry") } } }
     }
     for path in clanka.memory.souls()? {
-        let loaded = try clanka.core.soul.load(path)
+        let loaded = try clanka.engine.soul.load(path)
         match loaded {
             .Err(e) => errors.push("$path: ${e.message()}")
             .Ok(soul) => { for grant in missing(soul, ids) { warnings.push("$path: lore grants ${clanka.quoted(grant)}, which names no entry here") } }
@@ -136,7 +136,7 @@ pub fn short(line: str) -> str { if line.len() <= 8 { line.clone() } else { line
 
 pub fn notes(mut t: jfa_cli.Term, soul: str, id: Option<str>) needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
     let c = clanka.opened(soul)?
-    defer clanka.core.Companion.close(move c)
+    defer clanka.engine.Companion.close(move c)
     let notes = clanka.done(try c.lore_notes(id))?
     if notes.is_empty() { t.print("${c.soul.traits.name} keeps no notes on that.") }
     for note in notes {
@@ -149,13 +149,13 @@ pub fn notes(mut t: jfa_cli.Term, soul: str, id: Option<str>) needs { clanka.ter
 
 pub fn forget(mut t: jfa_cli.Term, soul: str, note: i64) needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
     let c = clanka.opened(soul)?
-    defer clanka.core.Companion.close(move c)
+    defer clanka.engine.Companion.close(move c)
     let gone = clanka.done(try c.forget_lore_note(note))?
     t.print("Forgot note $note on ${gone.entry}: ${gone.text}")
     if gone.released is .Some(line) { t.print("It was released; strike it from the ledger too: clanka lore strike ${gone.entry} ${short(line)}") }
 }
 
-pub fn strike(mut t: jfa_cli.Term, id: str, line: str) needs { clanka.term.Machine, clanka.core.Now, clanka.core.Seeds } fails { clanka.Failed } {
+pub fn strike(mut t: jfa_cli.Term, id: str, line: str) needs { clanka.term.Machine, clanka.engine.Now, clanka.engine.Seeds } fails { clanka.Failed } {
     let lore = here()?
     let struck = clanka.done(try lore.strike(id, line))?
     t.print("Struck [${struck.short()}] from $id: ${struck.text}")
@@ -163,25 +163,25 @@ pub fn strike(mut t: jfa_cli.Term, id: str, line: str) needs { clanka.term.Machi
 }
 
 /// Needs only its soul.md: the lines are in the lore, not in its memory.
-pub fn strike_by(mut t: jfa_cli.Term, soul: str, since: str) needs { clanka.term.Machine, clanka.core.Now, clanka.core.Seeds } fails { clanka.Failed } {
+pub fn strike_by(mut t: jfa_cli.Term, soul: str, since: str) needs { clanka.term.Machine, clanka.engine.Now, clanka.engine.Seeds } fails { clanka.Failed } {
     let from = clanka.since(since)?
-    let traits = clanka.done(try clanka.core.soul.load(soul))?.traits
+    let traits = clanka.done(try clanka.engine.soul.load(soul))?.traits
     let lore = here()?
     let struck = clanka.done(try lore.strike_by(traits.id, from, false))?
     t.print("Struck $struck lines ${traits.name} added.")
     if struck > 0 { kept(mut t, lore, clanka.done(try lore.ids())?) }
 }
 
-priv fn folded(live: std.sync.Mutex<jfa_cli.Term>, client: clanka.llm.Client, mut c: clanka.core.Companion, id: str) -> Option<str> needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online } fails { clanka.Failed } {
+priv fn folded(live: std.sync.Mutex<jfa_cli.Term>, client: clanka.llm.Client, mut c: clanka.engine.Companion, id: str) -> Option<str> needs { clanka.term.Machine, clanka.Memory, clanka.engine.Seeds, clanka.chat.Online } fails { clanka.Failed } {
     provide { clanka.chat.Screen.Terminal(live) } {
         clanka.chat.Screen.phase("${client.model.model} is folding $id", 0, 0)
-        provide { clanka.chat.Retries.Told, clanka.core.Llm.Endpoint(client) } { clanka.done(try c.redigest(id))? }
+        provide { clanka.chat.Retries.Told, clanka.engine.Llm.Endpoint(client) } { clanka.done(try c.redigest(id))? }
     }
 }
 
-pub fn redigest(mut t: jfa_cli.Term, soul: str, id: str) needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
+pub fn redigest(mut t: jfa_cli.Term, soul: str, id: str) needs { clanka.term.Machine, clanka.Memory, clanka.engine.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
     let c = clanka.opened(soul)?
-    defer clanka.core.Companion.close(move c)
+    defer clanka.engine.Companion.close(move c)
     let config = try { clanka.config.load()? } catch { e => fail clanka.failed(e.message) }
     let client = clanka.chat.model_of(config, c.soul)?
     let why = t.watch { live => folded(live, client, mut c, id)? }

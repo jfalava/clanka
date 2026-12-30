@@ -33,13 +33,13 @@ priv struct Forgetting { id: i64, undo: Option<bool> }
 priv struct Remembering { kind: str, text: str, said: str, sources: Option<Vec<str>>, open: Option<str>, replaces: Option<i64>, anyway: Option<bool> }
 
 /// What the tool `name` says to the model of `app`.
-priv fn call(c: clanka.core.Companion, app: str, name: str, given: str) -> str needs { Serving } fails { clanka.core.Error, std.json.Bad } {
+priv fn call(c: clanka.engine.Companion, app: str, name: str, given: str) -> str needs { Serving } fails { clanka.engine.Error, std.json.Bad } {
     match name {
         "context" => c.briefing(app)?
         "recall" => c.look_up(app, std.json.decode<Query>(given)?.query)?
         "remember" => {
             let of = std.json.decode<Remembering>(given)?
-            c.note_down(app, clanka.core.Note { kind: of.kind.clone(), text: of.text.clone(), said: of.said.clone(), sources: of.sources ?? [], open: of.open.clone(), replaces: of.replaces, anyway: of.anyway ?? false })?
+            c.note_down(app, clanka.engine.Note { kind: of.kind.clone(), text: of.text.clone(), said: of.said.clone(), sources: of.sources ?? [], open: of.open.clone(), replaces: of.replaces, anyway: of.anyway ?? false })?
         }
         _ => {
             let of = std.json.decode<Forgetting>(given)?
@@ -55,15 +55,15 @@ priv fn called(place: clanka.Place, app: str, params: std.json.Value) -> str nee
     if !NAMES.any({ n => n == name }) { fail clanka.mcp.Refusal { code: jsonrpc.ERR_INVALID_PARAMS.to_i64(), message: "there is no tool ${std.json.encode(name)}" } }
     let arguments = params.get("arguments") ?? std.json.Value.Null
     let given = if arguments.is_object() { arguments.encode() } else { "{}" }
-    let began = clanka.core.Now.ms()
+    let began = clanka.engine.Now.ms()
     let (said, wrong) = try {
         let c = place.open()?
-        defer clanka.core.Companion.close(move c)
+        defer clanka.engine.Companion.close(move c)
         let (said, kind) = try { (call(c, app, name, given)?, "") } catch {
             std.json.Bad { .. } => ("$name was not called as it asks: $given", "invalid")
             e => (e.message(), e.kind())
         }
-        c.note("tool", [("name", .Word(name)), ("ms", clanka.core.since(began)), ("error", .Word(kind.clone()))])
+        c.note("tool", [("name", .Word(name)), ("ms", clanka.engine.since(began)), ("error", .Word(kind.clone()))])
         (said, !kind.is_empty())
     } catch { e => (e.message(), true) }
     "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(said)}}],\"isError\":$wrong}"
@@ -149,8 +149,8 @@ pub fn run(mut t: jfa_cli.Term, place: clanka.Place, id: str, port: Option<u64>)
     {
         // Whatever keeps it from working is said now, not on the first call.
         let c = clanka.open_at(place)?
-        defer clanka.core.Companion.close(move c)
-        let _ = clanka.done(try clanka.core.Embedder.embed(place.name))?
+        defer clanka.engine.Companion.close(move c)
+        let _ = clanka.done(try clanka.engine.Embedder.embed(place.name))?
     }
     let .Some(on) = port else { return attend(place) }
     if on == 0 || on > 65_535 { fail clanka.failed("--http takes a port, 1 to 65535") }

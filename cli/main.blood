@@ -235,7 +235,7 @@ priv fn help_text(words: Vec<str>) -> Option<str> {
 
 /// Runs a command. False is one that worked and found something wrong: its
 /// report is printed and the exit status says the rest.
-priv fn run(mut t: jfa_cli.Term, command: Clanka) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Models, clanka.core.Seeds, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
+priv fn run(mut t: jfa_cli.Term, command: Clanka) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.engine.Models, clanka.engine.Seeds, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
     match command {
         .Init { name, from, assistant } => clanka.soul.init(mut t, name, from, assistant)?
         .Chat { soul, budget, session_tokens } => return clanka.chat.run(mut t, soul, budget, session_tokens)?
@@ -269,7 +269,7 @@ priv fn run(mut t: jfa_cli.Term, command: Clanka) -> bool needs { clanka.term.Ma
     true
 }
 
-priv fn run_soul(mut t: jfa_cli.Term, command: Soul) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
+priv fn run_soul(mut t: jfa_cli.Term, command: Soul) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.engine.Seeds, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
     match command {
         .Lint { soul, json, strict } => return clanka.soul.lint(mut t, soul, json, strict)?
         .Guide => t.print(clanka.core.text.trim(clanka.guide.TEXT))
@@ -308,7 +308,7 @@ priv fn run_doctor(mut t: jfa_cli.Term, command: Doctor) needs { clanka.term.Mac
     }
 }
 
-priv fn run_lore(mut t: jfa_cli.Term, command: Lore) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
+priv fn run_lore(mut t: jfa_cli.Term, command: Lore) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.engine.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
     match command {
         .New { id, title } => clanka.lore.start(mut t, id, title)?
         .Edit(id) => clanka.lore.edit(mut t, id)?
@@ -340,7 +340,7 @@ fn named(args: Vec<str>) -> str {
 
 priv fn note(args: Vec<str>, began: u64, well: bool, kind: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
     let ms = (std.sys.Clock.now() - began) / 1_000_000
-    provide { clanka.core.Now.Live } { clanka.config.log().write("command", "", [("name", .Word(named(args))), ("ms", .Count(ms)), ("found", .Yes(!well && kind.is_empty())), ("error", .Word(kind.clone()))]) }
+    provide { clanka.engine.Now.Live } { clanka.config.log().write("command", "", [("name", .Word(named(args))), ("ms", .Count(ms)), ("found", .Yes(!well && kind.is_empty())), ("error", .Word(kind.clone()))]) }
 }
 
 priv fn first_word(args: Vec<str>) -> str { if args.is_empty() { "" } else { args[0].clone() } }
@@ -371,7 +371,7 @@ pub fn main() -> u8 needs { clanka.term.Machine, std.sys.Dns, std.sys.Net, std.s
     }
     let began = std.sys.Clock.now()
     try {
-        let well = provide { std.tasks.PoolTasks, tls.awslc.Sys, tls.awslc.Live, clanka.core.Now.Live, clanka.core.Seeds.Live, clanka.core.Models.In(clanka.config.models()), clanka.core.Embedder.Local(clanka.config.embedding()), clanka.keys.Keys.In(clanka.config.keys(), clanka.config.key_files()) } { run(mut t, command)? }
+        let well = provide { std.tasks.PoolTasks, tls.awslc.Sys, tls.awslc.Live, clanka.engine.Now.Live, clanka.engine.Seeds.Live, clanka.engine.Models.In(clanka.config.models()), clanka.engine.Embedder.Local(clanka.config.embedding()), clanka.keys.Keys.In(clanka.config.keys(), clanka.config.key_files()) } { run(mut t, command)? }
         t.close(if well { .Done } else { .Error("") })
         note(args, began, well, "")
         if well { 0 } else { 1 }

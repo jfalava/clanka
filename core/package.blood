@@ -1,0 +1,3 @@
+/// What the clanka command, the app and the assistants' Worker (memory/) share. It reaches nothing
+/// outside itself: whoever uses it provides what it asks for.
+Package { name: "clanka.core", caps: [] }

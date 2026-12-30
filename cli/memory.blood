@@ -17,7 +17,7 @@ pub fn souls() -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { clanka.Fail
 pub fn listed(assistants: bool) -> Vec<clanka.wire.Listed> needs { std.sys.Env, std.sys.Fs } fails { clanka.Failed } {
     let out: Vec<clanka.wire.Listed> = []
     for path in souls()? {
-        let loaded = try clanka.core.soul.load(path)
+        let loaded = try clanka.engine.soul.load(path)
         out.push(match loaded {
             .Err(e) => clanka.wire.Listed { soul: path.clone(), error: .Some(e.message()) }
             .Ok(soul) => {
@@ -49,13 +49,13 @@ pub fn list(mut t: jfa_cli.Term) needs { clanka.term.Machine } fails { clanka.Fa
 
 pub fn memories(mut t: jfa_cli.Term, soul: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
     let c = clanka.opened(soul)?
-    defer clanka.core.Companion.close(move c)
+    defer clanka.engine.Companion.close(move c)
     let said = clanka.done(try shown(c))?
     for line in said { t.print(line) }
 }
 
 /// The companion's state and what it remembers, as `clanka memories` prints it.
-pub fn shown(c: clanka.core.Companion) -> Vec<str> needs { clanka.core.Now, std.sys.Fs } fails { clanka.core.Error } {
+pub fn shown(c: clanka.engine.Companion) -> Vec<str> needs { clanka.engine.Now, std.sys.Fs } fails { clanka.engine.Error } {
     if c.soul.traits.assistant {
         let kept = c.kept()?
         return if kept.is_empty() { ["Nothing is kept yet."] } else { kept }
@@ -100,7 +100,7 @@ pub fn shown(c: clanka.core.Companion) -> Vec<str> needs { clanka.core.Now, std.
 /// What a query brings up. Nothing is marked as recalled.
 pub fn recall(mut t: jfa_cli.Term, soul: str, query: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
     let c = clanka.opened(soul)?
-    defer clanka.core.Companion.close(move c)
+    defer clanka.engine.Companion.close(move c)
     let found = clanka.done(try c.search(query, c.ranking))?
     for r in found {
         t.print("${clanka.fixed(r.relevance, 2)} relevance, ${clanka.fixed(r.score, 2)} score  #${r.memory.id} [${r.memory.kind.text()}, ${r.memory.level.text()}] ${r.memory.interpretation}")
@@ -129,5 +129,5 @@ priv struct NamedTic { kind: str, quote: str }
 priv struct ReplyTics { reply: str, tics: Vec<NamedTic> }
 
 priv fn tics_of(reply: str, text: str) -> ReplyTics {
-    ReplyTics { reply: reply.clone(), tics: [NamedTic { kind: tic.kind.name(), quote: tic.quote.clone() } for tic in clanka.core.tics.in_prose(text)] }
+    ReplyTics { reply: reply.clone(), tics: [NamedTic { kind: tic.kind.name(), quote: tic.quote.clone() } for tic in clanka.engine.tics.in_prose(text)] }
 }

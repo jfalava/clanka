@@ -10,13 +10,13 @@ priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError }
 priv fn text(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
 
 /// A clanka that says it is `version`.
-priv fn program(path: str, version: str) needs { std.sys.Fs } fails { std.sys.IoError, clanka.core.Error } {
+priv fn program(path: str, version: str) needs { std.sys.Fs } fails { std.sys.IoError, clanka.engine.Error } {
     std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
     clanka.moving.place_text(path, "#!/bin/sh\necho 'clanka $version'\n", 0o755)?
 }
 
 /// The files of the release 9.0.0 as release.yml packs them.
-priv fn release(files: str, app: bool) needs { std.sys.Fs } fails { std.sys.IoError, clanka.core.Error } {
+priv fn release(files: str, app: bool) needs { std.sys.Fs } fails { std.sys.IoError, clanka.engine.Error } {
     program("$files/clanka", "9.0.0")?
     for file in clanka.profiles.PLUGIN { put("$files/hermes/clanka/$file", "new")? }
     put("$files/skills/soul-writer/SKILL.md", "new")?
@@ -154,7 +154,7 @@ test "only a newer release is fetched, and only one that matches its checksum is
             let archive = text("$dir/a.tar")
             assert !archive.is_empty()
             let latest = clanka.llm.reply("200 OK", "", "{\"tag_name\": \"v9.10.0\"}")
-            let sums = clanka.llm.reply("200 OK", "", "aa  clanka-xx.tgz\n${clanka.core.soul.sha256(archive)} *clanka-x.tgz\n")
+            let sums = clanka.llm.reply("200 OK", "", "aa  clanka-xx.tgz\n${clanka.engine.soul.sha256(archive)} *clanka-x.tgz\n")
             let file = clanka.llm.reply("200 OK", "", archive)
             assert asked("$dir/one", [latest.clone()], "9.10.0")? == "same | /latest"
             assert asked("$dir/one", [latest.clone()], "10.0.0")? == "older 9.10.0 | /latest"

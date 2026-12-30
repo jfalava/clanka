@@ -54,7 +54,7 @@ test "every chore has its words" {
 
 const NOVA: str = "01a2a373-c7cc-777e-9839-af5727d68623"
 
-priv bundle Machine = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Dns.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, tls.Disabled, clanka.core.Now.Ticks, clanka.core.Seeds.Live, Quiet, clanka.keys.Keys.Same }
+priv bundle Machine = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Dns.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, tls.Disabled, clanka.engine.Now.Ticks, clanka.engine.Seeds.Live, Quiet, clanka.keys.Keys.Same }
 
 layer Quiet: clanka.llm.Retries { fn waiting(why: Option<str>) {} }
 
@@ -69,27 +69,27 @@ priv fn vars(dir: str) -> std.sys.EnvMap { std.sys.EnvMap.from([("CLANKA_HOME", 
 
 /// A machine all in `dir`, with Nova's companion made by `Embedder.Keywords`:
 /// a night to sleep on, a lore line that waits and 3 MB of free pages.
-priv fn settle_in(dir: str, settings: str) needs { clanka.core.Now, clanka.core.Seeds, std.sys.Fs, std.sys.Clock, clanka.keys.Keys } fails { std.sys.IoError, clanka.core.Error, clanka.db.Error } {
+priv fn settle_in(dir: str, settings: str) needs { clanka.engine.Now, clanka.engine.Seeds, std.sys.Fs, std.sys.Clock, clanka.keys.Keys } fails { std.sys.IoError, clanka.engine.Error, clanka.db.Error } {
     std.sys.Fs.make_dir_all("$dir/config/souls")?
     std.sys.Fs.make_dir_all("$dir/config/lore")?
-    let models = "$dir/data/models/${clanka.core.embed.Choice.English.id()}"
+    let models = "$dir/data/models/${clanka.engine.embed.Choice.English.id()}"
     std.sys.Fs.make_dir_all(models)?
     for name in ["model.onnx", "tokenizer.json"] { std.sys.Fs.write("$models/$name", std.bytes.of_str("x"))? }
     std.sys.Fs.write("$dir/config/config.toml", std.bytes.of_str(settings))?
     std.sys.Fs.write("$dir/config/souls/nova.md", std.bytes.of_str("+++\nid = \"$NOVA\"\nname = \"Nova\"\ncontrariness = 0.6\npersistence = 0.7\ntime_sense = false\nrecall_window = 2\ndrift = 0.4\ntired_at = 0.7\nsleep_at = 0.9\npushback_window = 20\ndoctor_token = \"5f1c0e2a9b7d4c3e8a6f\"\n+++\nHonest.\n\n## Core values\n- Tell the truth always\n"))?
     let c = begun(dir)?
-    defer clanka.core.Companion.close(move c)
-    provide { clanka.core.Embedder.Keywords } { let _ = c.write(.Writer, clanka.core.Draft { kind: .Episode, level: .Normal, interpretation: "Laura likes jazz" })? }
+    defer clanka.engine.Companion.close(move c)
+    provide { clanka.engine.Embedder.Keywords } { let _ = c.write(.Writer, clanka.engine.Draft { kind: .Episode, level: .Normal, interpretation: "Laura likes jazz" })? }
     c.end_session(c.open_session()?, "sleep")?
-    let line = clanka.core.lore.Line { text: "Silver cured it.", ..clanka.core.lore.line(.Deed, NOVA, "Nova")? }
+    let line = clanka.engine.lore.Line { text: "Silver cured it.", ..clanka.engine.lore.line(.Deed, NOVA, "Nova")? }
     let _ = c.db.insert("INSERT INTO lore_outbox (entry, kind, line, created_at) VALUES ('rot', 'deed', ?, 1)", [clanka.db.text(line.encode())])?
     c.db.exec("CREATE TABLE spare (b BLOB)")?
     let _ = c.db.run("INSERT INTO spare VALUES (zeroblob(3000000))", [])?
     c.db.exec("DROP TABLE spare")?
 }
 
-priv fn begun(dir: str) -> clanka.core.Companion needs { clanka.core.Now, std.sys.Fs, std.sys.Clock, clanka.keys.Keys } fails { clanka.core.Error } {
-    provide { clanka.core.Embedder.Keywords } { clanka.core.open_file("$dir/data", "$dir/config/souls/nova.md")? }
+priv fn begun(dir: str) -> clanka.engine.Companion needs { clanka.engine.Now, std.sys.Fs, std.sys.Clock, clanka.keys.Keys } fails { clanka.engine.Error } {
+    provide { clanka.engine.Embedder.Keywords } { clanka.engine.open_file("$dir/data", "$dir/config/souls/nova.md")? }
 }
 
 /// The chores of each section as their wire names, `|` between sections.
@@ -107,7 +107,7 @@ priv fn name(c: clanka.wire.Chore) -> str {
 }
 
 /// Everyone's chores and the lore's.
-priv fn tidied(dir: str, apply: bool, sleep: bool, strike: bool, unattended: bool) -> str needs { Host, clanka.llm.Retries, clanka.Memory, clanka.core.Seeds, clanka.llm.Online, std.sys.Fs, std.sys.Clock, std.sys.Process, clanka.keys.Keys } fails { clanka.Failed } {
+priv fn tidied(dir: str, apply: bool, sleep: bool, strike: bool, unattended: bool) -> str needs { Host, clanka.llm.Retries, clanka.Memory, clanka.engine.Seeds, clanka.llm.Online, std.sys.Fs, std.sys.Clock, std.sys.Process, clanka.keys.Keys } fails { clanka.Failed } {
     let order = provide { std.sys.Env.Fixed(vars(dir)) } { order(.None, apply, sleep, strike)? }
     order.unattended = unattended
     let found = try order.report()
@@ -118,18 +118,18 @@ priv fn tidied(dir: str, apply: bool, sleep: bool, strike: bool, unattended: boo
     }
 }
 
-priv fn snapshots(dir: str) -> u64 needs { std.sys.Fs } fails { clanka.core.Error } { clanka.core.snapshot.list("$dir/data", NOVA)?.len() }
+priv fn snapshots(dir: str) -> u64 needs { std.sys.Fs } fails { clanka.engine.Error } { clanka.engine.snapshot.list("$dir/data", NOVA)?.len() }
 
 test "tidy only looks unless told to, and unattended does what no host notices" {
     provide { Machine } {
-        provide { Host.Until(999), clanka.core.Embedder.Keywords } {
+        provide { Host.Until(999), clanka.engine.Embedder.Keywords } {
             std.test.with_temp_dir("clanka") { dir =>
                 settle_in(dir, "")?
                 assert tidied(dir, false, false, false, false)? == "unslept queued_lore free_space| 3"
                 assert tidied(dir, false, true, false, false)? == "no_model_to_sleep queued_lore free_space| 3"
                 assert !(std.sys.Fs.exists("$dir/config/lore/rot.ledger.jsonl")?)
                 let c = begun(dir)?
-                defer clanka.core.Companion.close(move c)
+                defer clanka.engine.Companion.close(move c)
                 c.set_frozen(true)?
                 assert tidied(dir, false, false, false, true)?.starts_with("frozen unslept queued_lore ")
                 c.set_frozen(false)?
@@ -138,7 +138,7 @@ test "tidy only looks unless told to, and unattended does what no host notices" 
                 assert std.sys.Fs.read_text("$dir/other/config/lore/rot.ledger.jsonl")?.contains("Silver cured it.")
                 {
                     let small = begun("$dir/other")?
-                    defer clanka.core.Companion.close(move small)
+                    defer clanka.engine.Companion.close(move small)
                     small.db.exec("CREATE TABLE spare (b BLOB)")?
                     let _ = small.db.run("INSERT INTO spare VALUES (zeroblob(500000))", [])?
                     small.db.exec("DROP TABLE spare")?
@@ -157,14 +157,14 @@ test "nothing is slept on or rebuilt without its snapshot, nor a snapshot taken 
         provide { Host.Until(999) } {
             std.test.with_temp_dir("clanka") { dir =>
                 settle_in(dir, "$model\"NOKEY\"\n")?
-                provide { clanka.core.Embedder.Keywords } { assert tidied(dir, false, true, false, false)? == "sleep_failed queued_lore free_space| 3" && snapshots(dir)? == 0 }
+                provide { clanka.engine.Embedder.Keywords } { assert tidied(dir, false, true, false, false)? == "sleep_failed queued_lore free_space| 3" && snapshots(dir)? == 0 }
                 // Another embedding model now.
-                provide { clanka.core.Embedder.Other } {
+                provide { clanka.engine.Embedder.Other } {
                     assert tidied(dir, false, false, false, true)? == "stale_vectors| 1"
                     std.sys.Fs.write("$dir/data/snapshots", std.bytes.of_str("in the way"))?
                     assert tidied(dir, true, false, false, false)? == "snapshotting:true| 1"
                     std.sys.Fs.remove("$dir/data/snapshots")?
-                    let files = "$dir/data/models/${clanka.core.embed.Choice.English.id()}/model.onnx"
+                    let files = "$dir/data/models/${clanka.engine.embed.Choice.English.id()}/model.onnx"
                     std.sys.Fs.remove(files)?
                     assert tidied(dir, true, false, false, false)? == "rebuilding:true| 1" && snapshots(dir)? == 0
                     std.sys.Fs.write(files, std.bytes.of_str("x"))?
@@ -172,7 +172,7 @@ test "nothing is slept on or rebuilt without its snapshot, nor a snapshot taken 
                 }
                 // The way back, keeping none.
                 std.sys.Fs.write("$dir/config/config.toml", std.bytes.of_str("[snapshots]\nkeep = 0\n"))?
-                provide { clanka.core.Embedder.Keywords } { assert tidied(dir, true, false, false, false)? == "rebuilt unslept size| 1" && snapshots(dir)? == 1 }
+                provide { clanka.engine.Embedder.Keywords } { assert tidied(dir, true, false, false, false)? == "rebuilt unslept size| 1" && snapshots(dir)? == 1 }
             }?
         }
     }
@@ -182,7 +182,7 @@ test "a cancel before any chore is told as one, and after shows what was done" {
     provide { Machine } {
         std.test.with_temp_dir("clanka") { dir =>
             settle_in(dir, "[model]\nbase_url = \"http://127.0.0.1:1/v1\"\nmodel = \"tiny\"\napi_key_env = \"KEY\"\n")?
-            provide { clanka.core.Embedder.Keywords } {
+            provide { clanka.engine.Embedder.Keywords } {
                 provide { Host.Until(0) } { assert tidied(dir, true, true, false, false)? == "cancelled" }
                 // Asked again before the model is: the night waits for another try.
                 provide { Host.Until(1) } { assert tidied(dir, false, true, false, false)? == "snapshot unslept stopped 1" }
@@ -190,7 +190,7 @@ test "a cancel before any chore is told as one, and after shows what was done" {
                 // it had queued went out as it began to sleep.
                 provide { Host.Until(1) } { assert tidied(dir, true, false, false, false)? == "unslept compacted stopped 1" }
             }
-            provide { clanka.core.Embedder.Other } {
+            provide { clanka.engine.Embedder.Other } {
                 provide { Host.Until(1) } { assert tidied(dir, true, false, false, false)? == "cancelled" }
             }
             // After another's chores ran, one it stopped at is left out: it
@@ -198,45 +198,45 @@ test "a cancel before any chore is told as one, and after shows what was done" {
             settle_in("$dir/two", "")?
             {
                 let nova = begun("$dir/two")?
-                defer clanka.core.Companion.close(move nova)
+                defer clanka.engine.Companion.close(move nova)
                 nova.db.exec("UPDATE meta SET value = 'other' WHERE key = 'embedder_model'")?
             }
             let wren = std.sys.Fs.read_text("$dir/two/config/souls/nova.md")?.replace("8623", "8624").replace("Nova", "Wren")
             std.sys.Fs.write("$dir/two/config/souls/wren.md", std.bytes.of_str(wren))?
-            provide { clanka.core.Embedder.Keywords } {
-                let c = clanka.core.open_file("$dir/two/data", "$dir/two/config/souls/wren.md")?
-                defer clanka.core.Companion.close(move c)
-                let _ = c.write(.Writer, clanka.core.Draft { kind: .Episode, level: .Normal, interpretation: "Laura likes jazz" })?
+            provide { clanka.engine.Embedder.Keywords } {
+                let c = clanka.engine.open_file("$dir/two/data", "$dir/two/config/souls/wren.md")?
+                defer clanka.engine.Companion.close(move c)
+                let _ = c.write(.Writer, clanka.engine.Draft { kind: .Episode, level: .Normal, interpretation: "Laura likes jazz" })?
             }
-            provide { Host.Until(2), clanka.core.Embedder.Other } { assert tidied("$dir/two", true, false, false, false)? == "unslept flushed compacted stopped 1" }
+            provide { Host.Until(2), clanka.engine.Embedder.Other } { assert tidied("$dir/two", true, false, false, false)? == "unslept flushed compacted stopped 1" }
             // Stopped partway, the vectors are still the old model's.
-            provide { Host.Until(99), clanka.core.Embedder.Keywords } { assert tidied(dir, false, false, false, false)? == "unslept size| 1" }
+            provide { Host.Until(99), clanka.engine.Embedder.Keywords } { assert tidied(dir, false, false, false, false)? == "unslept size| 1" }
             // One snapshot does for the rebuild and the sleep.
-            provide { Host.Until(3), clanka.core.Embedder.Other } { assert tidied(dir, true, true, false, false)? == "snapshot rebuilt unslept stopped 1" }
+            provide { Host.Until(3), clanka.engine.Embedder.Other } { assert tidied(dir, true, true, false, false)? == "snapshot rebuilt unslept stopped 1" }
         }?
     }
 }
 
 test "the lore's chores: repeats are struck once, stubs and strangers told" {
     provide { Machine } {
-        provide { Host.Until(999), clanka.core.Embedder.Keywords } {
+        provide { Host.Until(999), clanka.engine.Embedder.Keywords } {
             std.test.with_temp_dir("clanka") { dir =>
                 settle_in(dir, "")?
-                let all = clanka.core.lore.Lore { dir: "$dir/config/lore", tokens: 900 }
+                let all = clanka.engine.lore.Lore { dir: "$dir/config/lore", tokens: 900 }
                 all.write("mill", "+++\ntitle = \"The Mill\"\n+++\nIt burned.\n")?
-                let first = clanka.core.lore.Line { at: 1, text: "Barges carry grain at dawn.", ..clanka.core.lore.line(.Deed, NOVA, "Nova")? }
-                let again = clanka.core.lore.Line { at: 2, text: "Barges carried grain.", ..clanka.core.lore.line(.Deed, NOVA, "Nova")? }
-                let other = clanka.core.lore.Line { at: 3, text: "Barges carry grain at dawn.", ..clanka.core.lore.line(.Deed, "zed", "Zed")? }
-                let mine = clanka.core.lore.Line { at: 4, text: "Nobody rows there.", ..clanka.core.lore.line(.Note, clanka.core.lore.USER, "")? }
+                let first = clanka.engine.lore.Line { at: 1, text: "Barges carry grain at dawn.", ..clanka.engine.lore.line(.Deed, NOVA, "Nova")? }
+                let again = clanka.engine.lore.Line { at: 2, text: "Barges carried grain.", ..clanka.engine.lore.line(.Deed, NOVA, "Nova")? }
+                let other = clanka.engine.lore.Line { at: 3, text: "Barges carry grain at dawn.", ..clanka.engine.lore.line(.Deed, "zed", "Zed")? }
+                let mine = clanka.engine.lore.Line { at: 4, text: "Nobody rows there.", ..clanka.engine.lore.line(.Note, clanka.engine.lore.USER, "")? }
                 all.append("mill", [first.clone(), again.clone(), other, mine], .None)?
-                all.append("ferry", [clanka.core.lore.Line { text: "The Ferry", ..clanka.core.lore.line(.Stub, NOVA, "Nova")? }], .None)?
+                all.append("ferry", [clanka.engine.lore.Line { text: "The Ferry", ..clanka.engine.lore.line(.Stub, NOVA, "Nova")? }], .None)?
                 assert tidied(dir, false, false, false, false)? == "unslept queued_lore free_space|repeated stub strangers 5"
                 assert tidied(dir, false, false, true, false)?.contains("|struck_repeats stub strangers ")
                 assert tidied(dir, false, false, true, false)?.contains("|stub strangers ")
-                let .Some(entry) = all.entry("mill")? else { fail clanka.core.Error.Cancelled }
+                let .Some(entry) = all.entry("mill")? else { fail clanka.engine.Error.Cancelled }
                 let standing = [l.id.clone() for l in entry.view().lines]
                 assert standing.contains(first.id) && !standing.contains(again.id)
-                for i in 0u64..20 { all.append("mill", [clanka.core.lore.Line { text: "word$i thing$i place$i", ..clanka.core.lore.line(.Note, NOVA, "Nova")? }], .None)? }
+                for i in 0u64..20 { all.append("mill", [clanka.engine.lore.Line { text: "word$i thing$i place$i", ..clanka.engine.lore.line(.Note, NOVA, "Nova")? }], .None)? }
                 assert tidied(dir, false, false, false, false)?.contains(" stub digest_due strangers ")
             }?
         }

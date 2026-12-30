@@ -102,7 +102,6 @@ jobs:
       - uses: anomalyco/blood/.github/actions/setup-blood@635fdfc3b31d20361847ba01d5da6d3fd8193937 # v0.0.27
         if: ${{ matrix.target != 'aarch64-unknown-linux-gnu' && runner.environment == 'github-hosted' }}
         with:
-          working-directory: cli
           cache: "false"
       - name: Build
         run: cli/blood.sh build --release -o ../target/release/clanka

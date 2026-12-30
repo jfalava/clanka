@@ -37,7 +37,7 @@ pub enum Error {
 }
 
 /// What reaching the hub takes.
-pub bundle Reach = { clanka.llm.Online, clanka.keys.Keys, clanka.core.Now, std.sys.Clock }
+pub bundle Reach = { clanka.llm.Online, clanka.keys.Keys, clanka.engine.Now, std.sys.Clock }
 
 /// Who signed in, kept as JSON.
 @derive(std.Json)
@@ -174,7 +174,7 @@ pub fn sign_in(hub: str, show: Code -> (), pause: u64 -> bool) needs { Reach } f
         let got = try { posted(by.token_endpoint, [("client_id", client.clone()), ("grant_type", DEVICE_GRANT), ("device_code", grant.device_code.clone())])? } catch { _ => continue }
         if got.ok() {
             let t = read<Tokens>(by.token_endpoint, got)?
-            return keep(SignIn { hub: hub.clone(), client, token_endpoint: by.token_endpoint, revocation_endpoint: by.revocation_endpoint, access: t.access_token, refresh: t.refresh_token, expires_at: clanka.core.Now.ms() + t.expires_in * 1000 })?
+            return keep(SignIn { hub: hub.clone(), client, token_endpoint: by.token_endpoint, revocation_endpoint: by.revocation_endpoint, access: t.access_token, refresh: t.refresh_token, expires_at: clanka.engine.Now.ms() + t.expires_in * 1000 })?
         }
         match (std.json.decode<Why>(got.body) ?? Why {}).error {
             "authorization_pending" => {}
@@ -223,7 +223,7 @@ priv fn refreshed(old: SignIn) -> SignIn needs { Reach } fails { Error } {
     let got = posted(now.token_endpoint, [("client_id", now.client.clone()), ("grant_type", "refresh_token"), ("refresh_token", now.refresh.clone())])?
     if got.ok() {
         let t = read<Tokens>(now.token_endpoint, got)?
-        let new = SignIn { access: t.access_token, refresh: t.refresh_token, expires_at: clanka.core.Now.ms() + t.expires_in * 1000, ..now }
+        let new = SignIn { access: t.access_token, refresh: t.refresh_token, expires_at: clanka.engine.Now.ms() + t.expires_in * 1000, ..now }
         keep(new)?
         return new
     }
@@ -240,7 +240,7 @@ priv fn refreshed(old: SignIn) -> SignIn needs { Reach } fails { Error } {
 pub fn call(hub: str, method: http.Method, path: str, body: str) -> str needs { Reach } fails { Error } {
     let url = "${api(hub)}$path"
     let s = signed_in(hub)? ?? fail .SignedOut
-    if s.expires_at - clanka.core.Now.ms() < SPARE_MS { s = refreshed(s)? }
+    if s.expires_at - clanka.engine.Now.ms() < SPARE_MS { s = refreshed(s)? }
     let got = sent(method, url, body, s.access)?
     if got.status == 401 { got = sent(method, url, body, refreshed(s)?.access)? }
     if got.ok() { return got.body }

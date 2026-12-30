@@ -404,7 +404,7 @@ pub struct ModelState { pub setting: str, pub model: str, pub dir: str, pub miss
 @derive(std.Json, Eq)
 pub struct GatewayRestarted { pub restarted: Vec<str> }
 
-// What `cli/core/` answers with as it is.
+// What `cli/engine/` answers with as it is.
 
 @derive(std.Json, Eq)
 pub struct Mood { pub valence: f64, pub energy: f64, pub warmth: f64, pub cause: str }

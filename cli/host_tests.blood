@@ -1,11 +1,11 @@
 namespace clanka.host
 
-priv bundle Machine = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Dns.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.TlsRoots.Live, tls.Disabled, std.sys.Random.Live, std.sys.Stdio.Capture, std.tasks.PoolTasks, clanka.core.Embedder.Keywords, clanka.core.Now.Ticks, clanka.core.Seeds.Live, clanka.keys.Keys.Same }
+priv bundle Machine = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Dns.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.TlsRoots.Live, tls.Disabled, std.sys.Random.Live, std.sys.Stdio.Capture, std.tasks.PoolTasks, clanka.engine.Embedder.Keywords, clanka.engine.Now.Ticks, clanka.engine.Seeds.Live, clanka.keys.Keys.Same }
 
 priv fn settle_in(dir: str, persona: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all("$dir/config")?
     std.sys.Fs.write("$dir/nova.md", std.bytes.of_str("+++\nid = \"01a2a373-c7cc-777e-9839-af5727d68623\"\nname = \"Nova\"\ncontrariness = 0.6\npersistence = 0.7\ntime_sense = false\nrecall_window = 2\ndrift = 0.4\ntired_at = 0.7\nsleep_at = 0.9\npushback_window = 20\ndoctor_token = \"5f1c0e2a9b7d4c3e8a6f\"\n+++\n$persona\n"))?
-    let models = "$dir/data/models/${clanka.core.embed.Choice.English.id()}"
+    let models = "$dir/data/models/${clanka.engine.embed.Choice.English.id()}"
     std.sys.Fs.make_dir_all(models)?
     for name in ["model.onnx", "tokenizer.json"] { std.sys.Fs.write("$models/$name", std.bytes.of_str("x"))? }
 }
@@ -18,7 +18,7 @@ priv fn ooc(id: u64, args: str) -> str { call(id, "ooc", "{\"chat\":\"a\",\"args
 priv fn opens(dir: str) -> str { call(1, "open", "{\"soul\":\"$dir/nova.md\"}") }
 
 /// What the host gets back when `lines` is all it ever sends, a message a line.
-priv fn served(dir: str, lines: str) -> Vec<str> needs { clanka.Memory, clanka.llm.Online, clanka.core.Seeds, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks, clanka.keys.Keys } fails { std.Malformed } {
+priv fn served(dir: str, lines: str) -> Vec<str> needs { clanka.Memory, clanka.llm.Online, clanka.engine.Seeds, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks, clanka.keys.Keys } fails { std.Malformed } {
     std.sys.Stdio.Capture.clear_stdout()
     std.sys.Stdio.Capture.feed_text(lines)
     provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("CLANKA_HOME", dir.clone()), ("HOME", dir.clone())]) ?? std.sys.EnvMap.empty()) } { run() }
@@ -42,7 +42,7 @@ test "a companion opens once it can be talked with, and says why it can't" {
             // One that failed is asked for again, on the same pipes.
             let said = served(dir, "${call(1, "recall", "{\"query\":\"x\",\"chat\":\"a\"}")}${call(2, "open", "{\"soul\":\"$dir/gone.md\"}")}not json\n\n${call(3, "open", "{\"soul\":\"$dir/nova.md\",\"session_tokens\":0}")}${call(4, "open", "{\"soul\":\"$dir/nova.md\"}")}${call(5, "open", "{\"soul\":\"$dir/nova.md\"}")}${call(6, "sing", "{}")}${call(7, "recall", "{}")}")?
             assert said.len() == 8 && to(said, 1).contains("no companion is open") && to(said, 2).contains("\"error\"") && to(said, 3).contains("session tokens is 0")
-            assert to(said, 4) == "\"result\":{\"protocol\":$PROTOCOL,\"name\":\"Nova\",\"persona\":${std.json.encode(clanka.core.soul.load("$dir/nova.md")?.persona())}}"
+            assert to(said, 4) == "\"result\":{\"protocol\":$PROTOCOL,\"name\":\"Nova\",\"persona\":${std.json.encode(clanka.engine.soul.load("$dir/nova.md")?.persona())}}"
             assert to(said, 5).contains("open already") && to(said, 6).contains("\"code\":-32601") && to(said, 7).contains("\"code\":-32602")
             assert said.any({ l => l.starts_with("{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700") })
             settle_in(dir, "Kind.")?
@@ -114,7 +114,7 @@ test "a turn is opened, answered and remembered with the host's model" {
         std.test.with_temp_dir("clanka") { dir =>
             settle_in(dir, "Honest.")?
             let said = served(dir, "${opens(dir)}${call(2, "end_turn", "{\"reply\":\"x\",\"chat\":\"a\"}")}${turn(3, "Dad ||left|| called", true, "a")}${call(4, "end_turn", "{\"reply\":\"Oh \u{2014} when?\",\"chat\":\"a\"}")}${call(5, "end_turn", "{\"reply\":\"a notice\",\"chat\":\"a\"}")}${call(6, "without_dashes", "{\"reply\":\"a \u{2014} b\"}")}")?
-            assert to(said, 2) == "\"result\":null" && to(said, 3) == "\"result\":{\"kind\":\"open\",\"context\":${std.json.encode(clanka.core.turn.UNHEARD_HINT)}}"
+            assert to(said, 2) == "\"result\":null" && to(said, 3) == "\"result\":{\"kind\":\"open\",\"context\":${std.json.encode(clanka.engine.turn.UNHEARD_HINT)}}"
             assert to(said, 4) == "\"result\":{\"user\":1,\"companion\":2,\"consolidates\":false}" && to(said, 5) == "\"result\":null" && to(said, 6) == "\"result\":\"a, b\""
 
             // Its model is asked over the same pipes, and what is remembered is

@@ -1,0 +1,6 @@
+Workspace {
+    members: ["core", "cli", "app"]
+    // The Blood that builds them all, for cli/blood.sh and CI.
+    toolchain: "0.0.28"
+    grants: [Grant { source: .Blood, via: ["http", "tls.io"], caps: [.Fs, .Net] }, Grant { source: .Blood, via: ["http", "schedule"], caps: [.Clock] }]
+}

@@ -1,15 +1,16 @@
 #!/bin/sh
-# The Blood that cli/ is built with, run in cli/: cli/blood.sh check, test, or
+# The Blood that workspace.blood pins, run in cli/: cli/blood.sh check, test, or
 # build --release -o ../target/release/clanka, as the release workflow does.
-# app/blood.sh does the same for app/, through BLOOD_PACKAGE.
+# app/blood.sh does the same for app/, through BLOOD_PACKAGE. check, lint and test
+# alone mean the package and core/, not all three: app/ is for macOS.
 #
-# Installs the version package.blood names under ~/.blood when it is not there: Blood has no
+# Installs the version workspace.blood names under ~/.blood when it is not there: Blood has no
 # compatibility before 1.0, so another may not build this. Building needs
 # Clang 16 or newer; on a Mac, macOS 15 and the Xcode Command Line Tools.
 set -eu
 package=${BLOOD_PACKAGE:-cli}
 cd "$(dirname "$0")/../$package"
-version=$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' package.blood)
+version=$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' ../workspace.blood)
 blood=$HOME/.blood/toolchains/v$version/blood
 if [ ! -x "$blood" ]; then
   installer=$(mktemp)
@@ -77,4 +78,5 @@ mkdir -m 700 "$TMPDIR"
 # The packages package.lock pins, which Blood does not fetch by itself. Not
 # before `pkg`, which is what mends a lock that no longer fits.
 [ "${1-}" = pkg ] || "$blood" pkg fetch >/dev/null
+case $# in 1) case $1 in check | lint | test) set -- "$1" . ../core ;; esac ;; esac
 exec "$blood" "$@"

@@ -16,6 +16,7 @@ Documentation: <https://clanka.jfa.dev>
 | Path                 | What it is                                                                                                         |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `cli`                | The `clanka` command, in Blood: set up companions, move and repair them, and chat, on its own memory engine.       |
+| `core`               | What the `clanka` command and the app share, in Blood.                                                             |
 | `app`                | The macOS app, in Blood: companions here and on other machines over SSH.                                           |
 | `hermes/`            | The Hermes Agent plugin, Python on Hermes's SDK that runs `clanka host`, and its installer.                        |
 | `skills/clanka-soul-writer` | An agent skill that interviews you and writes a soul.md.                                                                              |
@@ -39,10 +40,11 @@ installs it from a clone.
 
 ## Build
 
-The `clanka` command, its memory engine (`cli/`) and the macOS app (`app/`) are
-written in [Blood](https://github.com/anomalyco/blood). It needs Clang 16 or
-newer; `cli/blood.sh` and `app/blood.sh` install the Blood each needs under
-`~/.blood`.
+The `clanka` command, its memory engine (`cli/`), the macOS app (`app/`) and
+what they share (`core/`) are written in
+[Blood](https://github.com/anomalyco/blood). It needs Clang 16 or newer;
+`cli/blood.sh` and `app/blood.sh` install the Blood that `workspace.blood` pins
+under `~/.blood`.
 
 ```sh
 cli/blood.sh build --release -o ../target/release/clanka

@@ -55,17 +55,23 @@ jobs:
               - "!docs/AGENT.md"
               - "!LICENSES/**"
               - "!REUSE.toml"
-            # clanka: what `cli` and `macos` run on: the Blood CLI, the files outside it that its
+            # clanka: what `cli` and `macos` run on: the Blood CLI and core/, the files outside it that its
             # tests read (the Hermes plugin and the skill), and the workflows.
             cli:
               - "cli/**"
+              - "core/**"
+              - "workspace.blood"
+              - "package.lock"
               - "hermes/**"
               - "skills/**"
               - ".github/workflows/**"
-            # clanka: what `app` runs on: the Blood app, the files outside it that its tests read (the
+            # clanka: what `app` runs on: the Blood app and core/, the files outside it that its tests read (the
             # CLI's VERSION and PROTOCOL), and the workflows.
             app:
               - "app/**"
+              - "core/**"
+              - "workspace.blood"
+              - "package.lock"
               - "cli/main.blood"
               - "cli/wire.blood"
               - ".github/workflows/**"
@@ -119,15 +125,13 @@ jobs:
         with:
           path: cli/vendor/onnxruntime
           key: onnxruntime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cli/blood.sh') }}
-      # The Blood cli/package.blood pins, where cli/blood.sh looks for it.
+      # The Blood workspace.blood pins, where cli/blood.sh looks for it.
       - uses: anomalyco/blood/.github/actions/setup-blood@635fdfc3b31d20361847ba01d5da6d3fd8193937 # v0.0.27
-        with:
-          working-directory: cli
-      # The packages cli/package.lock pins, which that action looks for in another folder.
+      # The packages package.lock pins, which that action looks for in another folder.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/blood/v1/pkgs
-          key: blood-pkgs-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cli/package.lock') }}
+          key: blood-pkgs-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.lock') }}
       - run: cli/blood.sh check
       - run: cli/blood.sh test
       - run: cli/blood.sh build -o ../target/debug/clanka
@@ -150,13 +154,11 @@ jobs:
       # cache would unpack over the packages he uses. cli/blood.sh installs what is missing there.
       - uses: anomalyco/blood/.github/actions/setup-blood@635fdfc3b31d20361847ba01d5da6d3fd8193937 # v0.0.27
         if: ${{ runner.environment == 'github-hosted' }}
-        with:
-          working-directory: cli
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: ${{ runner.environment == 'github-hosted' }}
         with:
           path: ~/.cache/blood/v1/pkgs
-          key: blood-pkgs-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cli/package.lock') }}
+          key: blood-pkgs-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.lock') }}
       - run: cli/blood.sh check
       - run: cli/blood.sh test
       - run: cli/blood.sh build -o ../target/debug/clanka
@@ -174,16 +176,14 @@ jobs:
         working-directory: app
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The Blood app/package.blood pins. Not on the owner's Mac: the action makes its Blood the one
+      # The Blood workspace.blood pins. Not on the owner's Mac: the action makes its Blood the one
       # he runs everywhere, so there the same version goes beside the others, for this job alone.
       - uses: anomalyco/blood/.github/actions/setup-blood@635fdfc3b31d20361847ba01d5da6d3fd8193937 # v0.0.27
         if: ${{ runner.environment == 'github-hosted' }}
-        with:
-          working-directory: app
       - name: Find or install Blood on the owner's Mac
         if: ${{ runner.environment == 'self-hosted' }}
         run: |
-          version=$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' package.blood)
+          version=$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' ../workspace.blood)
           dir=$HOME/.blood/toolchains/v$version
           if [ ! -x "$dir/blood" ]; then
             curl -fsSL -o "$RUNNER_TEMP/install-blood.sh" "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh"
@@ -191,9 +191,9 @@ jobs:
           fi
           echo "$dir" >> "$GITHUB_PATH"
       - run: blood pkg fetch
-      - run: blood check --all-errors
-      - run: blood lint
-      - run: blood test
+      - run: blood check . ../core --all-errors
+      - run: blood lint . ../core
+      - run: blood test . ../core
       - run: blood build app.main.main -o ../target/clanka-app
       # That the program built draws, in both themes.
       - name: Render a scene

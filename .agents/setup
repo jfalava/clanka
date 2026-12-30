@@ -19,7 +19,7 @@ if ((${#missing[@]})); then
     time sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}"
 fi
 
-# Blood, the packages cli/package.lock pins and ONNX Runtime, which cli/blood.sh would otherwise
+# Blood, the packages package.lock pins and ONNX Runtime, which cli/blood.sh would otherwise
 # download on its first run.
 echo 'Fetching Blood and what cli/ is built with'
 time cli/blood.sh pkg fetch

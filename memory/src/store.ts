@@ -1,5 +1,5 @@
 // What the assistant keeps for one assistant, in a SQLite database of its own. It has the rules of the assistant in
-// cli/core/assistant.blood, and a schema of its own, since a memory here has one
+// cli/engine/assistant.blood, and a schema of its own, since a memory here has one
 // app and one quote.
 //
 // The apps' own models word the memories and nobody here sees their chats, so

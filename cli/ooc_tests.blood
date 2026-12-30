@@ -1,19 +1,19 @@
 namespace clanka.ooc
 
-priv bundle Bench = { std.sys.Host, clanka.core.Embedder.Keywords, clanka.core.Now.Ticks, clanka.keys.Keys.Same }
+priv bundle Bench = { std.sys.Host, clanka.engine.Embedder.Keywords, clanka.engine.Now.Ticks, clanka.keys.Keys.Same }
 
 const BODY: str = "# Nova\n\nYou are soft.\nYou are brief.\n\n## Core values\n- never lies to the user\n"
 
 /// Nova, with her soul.md beside her database.
-priv fn begun(dir: str) -> clanka.core.Companion needs { clanka.core.Embedder, clanka.core.Now, std.sys.Clock, std.sys.Fs, clanka.keys.Keys } fails { clanka.core.Error, std.sys.IoError } {
+priv fn begun(dir: str) -> clanka.engine.Companion needs { clanka.engine.Embedder, clanka.engine.Now, std.sys.Clock, std.sys.Fs, clanka.keys.Keys } fails { clanka.engine.Error, std.sys.IoError } {
     std.sys.Fs.write("$dir/soul.md", std.bytes.of_str("+++\nid = \"01a2a373-c7cc-777e-9839-af5727d68623\"\nname = \"Nova\"\ncontrariness = 0.6\npersistence = 0.5       # 0 forget … 1 chase\ntime_sense = true\nrecall_window = 2\ndrift = 0.4\ntired_at = 0.7\nsleep_at = 0.9\npushback_window = 20\ndoctor_token = \"5f1c0e2a9b7d4c3e8a6f\"\n+++\n$BODY"))?
-    clanka.core.open_file(dir, "$dir/soul.md")?
+    clanka.engine.open_file(dir, "$dir/soul.md")?
 }
 
 /// What `/ooc <args>` in the chat `a` answers, or `no: ` and why not.
-priv fn said(mut c: clanka.core.Companion, args: str) -> str needs { clanka.core.Embedder, clanka.core.Now, std.sys.Fs } { try { run(mut c, "a", args)?.text } catch { e => "no: ${e.message}" } }
+priv fn said(mut c: clanka.engine.Companion, args: str) -> str needs { clanka.engine.Embedder, clanka.engine.Now, std.sys.Fs } { try { run(mut c, "a", args)?.text } catch { e => "no: ${e.message}" } }
 
-priv fn filed(c: clanka.core.Companion, change: clanka.core.Change) -> i64 needs { clanka.core.Now, std.sys.Fs } fails { clanka.core.Error } { c.propose(change, "it let\n+++ go")?.id }
+priv fn filed(c: clanka.engine.Companion, change: clanka.engine.Change) -> i64 needs { clanka.engine.Now, std.sys.Fs } fails { clanka.engine.Error } { c.propose(change, "it let\n+++ go")?.id }
 
 /// The files next to soul.md that are named after it.
 priv fn others(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -26,7 +26,7 @@ test "only the chat that is out of character has the commands, and leaving says 
     provide { Bench } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
-            defer clanka.core.Companion.close(move c)
+            defer clanka.engine.Companion.close(move c)
             assert said(mut c, "help") == help("Nova") && !c.is_frozen()?
             assert said(mut c, "proposals").contains("`/ooc` alone stops the roleplay")
             assert said(mut c, "").starts_with("Out of character. Memory is frozen") && said(mut c, " ") == help("Nova")
@@ -53,15 +53,15 @@ test "what can't be undone shows its plan and waits for confirm" {
     provide { Bench } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
-            defer clanka.core.Companion.close(move c)
-            let walk = c.write(.Writer, clanka.core.Draft { kind: .Episode, level: .Normal, interpretation: "A walk" })?
-            let longer = c.supersede(.Writer, walk, clanka.core.Draft { kind: .Episode, level: .Normal, interpretation: "A long walk" })?
+            defer clanka.engine.Companion.close(move c)
+            let walk = c.write(.Writer, clanka.engine.Draft { kind: .Episode, level: .Normal, interpretation: "A walk" })?
+            let longer = c.supersede(.Writer, walk, clanka.engine.Draft { kind: .Episode, level: .Normal, interpretation: "A long walk" })?
             let s = c.open_session()?
             for (user, reply) in [("Laura left", "When?"), ("Dad knows", "How?")] {
                 let _ = c.record_turn(s, .User, user)?
                 let _ = c.record_turn(s, .Companion, reply)?
             }
-            let burned = c.write(.Writer, clanka.core.Draft { kind: .Episode, level: .Seared, interpretation: "Dad knows" })?
+            let burned = c.write(.Writer, clanka.engine.Draft { kind: .Episode, level: .Seared, interpretation: "Dad knows" })?
             let _ = said(mut c, "")
             assert said(mut c, "rewind").contains("newest first:\n1: \"Dad knows\"\n2: \"Laura left\"\n")
             let plan = said(mut c, "rewind 1")
@@ -69,9 +69,9 @@ test "what can't be undone shows its plan and waits for confirm" {
             assert c.exchanges()?.len() == 2 && said(mut c, "rewind #1 confirm").starts_with("Rewound. 1 exchange comes") && c.exchanges()?.len() == 1
 
             // What a delete brings back, and what still holds what it takes.
-            let snapshot = clanka.core.snapshot.take(dir, c.soul.traits.id, .Manual)?.name
+            let snapshot = clanka.engine.snapshot.take(dir, c.soul.traits.id, .Manual)?.name
             assert said(mut c, "apply ${filed(c, .Delete(longer))?}").contains("transcript, and makes #$walk current again; the snapshots $snapshot still hold it. ")
-            clanka.core.snapshot.remove(dir, c.soul.traits.id, snapshot)?
+            clanka.engine.snapshot.remove(dir, c.soul.traits.id, snapshot)?
 
             let id = filed(c, .Delete(burned))?
             assert said(mut c, "apply $id") == "Deleting memory #$burned can't be undone. It takes 0 turns only it cites out of the transcript. `/ooc apply $id confirm` deletes it." && c.memory(burned)?.id == burned
@@ -92,7 +92,7 @@ test "a discard shows its plan, then ends the conversation with no night" {
     provide { Bench } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
-            defer clanka.core.Companion.close(move c)
+            defer clanka.engine.Companion.close(move c)
             let s = c.open_session()?
             let _ = c.record_turn(s, .User, "Dad knows")?
             let _ = c.record_turn(s, .Companion, "How?")?
@@ -108,7 +108,7 @@ test "a trait goes into soul.md only when confirmed, that line alone, with a bac
     provide { Bench } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
-            defer clanka.core.Companion.close(move c)
+            defer clanka.engine.Companion.close(move c)
             let path = "$dir/soul.md"
             let before = std.sys.Fs.read_text(path)?
             let _ = said(mut c, "")
@@ -141,17 +141,17 @@ test "a new persona is linted, settled as the user says, and never over one edit
     provide { Bench } {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
-            defer clanka.core.Companion.close(move c)
+            defer clanka.engine.Companion.close(move c)
             let path = "$dir/soul.md"
             let before = std.sys.Fs.read_text(path)?
             let _ = said(mut c, "")
-            let bare = filed(c, .Persona([clanka.core.Edit { old: "\n\n## Core values\n- never lies to the user", new: "" }]))?
+            let bare = filed(c, .Persona([clanka.engine.Edit { old: "\n\n## Core values\n- never lies to the user", new: "" }]))?
             assert said(mut c, "apply $bare soul").contains("clanka soul lint warns:\n- ") && said(mut c, "apply $bare soul confirm").ends_with("Nothing was written.")
             assert std.sys.Fs.read_text(path)? == before && others(dir)?.is_empty()
 
-            let id = filed(c, .Persona([clanka.core.Edit { old: "soft", new: "blunt" }]))?
+            let id = filed(c, .Persona([clanka.engine.Edit { old: "soft", new: "blunt" }]))?
             // "You are" stands in it twice, so which one is meant isn't said.
-            assert (try filed(c, .Persona([clanka.core.Edit { old: "You are", new: "Be" }]))) is .Err(_)
+            assert (try filed(c, .Persona([clanka.engine.Edit { old: "You are", new: "Be" }]))) is .Err(_)
             let shown = said(mut c, "apply $id soul")
             assert shown.starts_with("What changes in the persona:\n- You are soft.\n+ You are blunt.\n\nclanka soul lint: no warnings.") && shown.contains("`confirm update` has the companion re-read them")
             assert said(mut c, "apply $id soul 0.7 confirm").starts_with("no: ")
@@ -165,7 +165,7 @@ test "a new persona is linted, settled as the user says, and never over one edit
             assert done.then == .Update && done.persona is .Some((was, now)) && was == old && now.contains("You are blunt.") && !now.contains("soft")
             assert std.sys.Fs.read_text(path)? == before.replace("soft", "blunt") && c.persona is .Unchanged
             // Taken up: what is written now is written under it.
-            assert (try c.write(.Ooc, clanka.core.Draft { kind: .Episode, level: .Normal, interpretation: "A concert" })) is .Ok(_)
+            assert (try c.write(.Ooc, clanka.engine.Draft { kind: .Episode, level: .Normal, interpretation: "A concert" })) is .Ok(_)
             assert c.writes(0)?.any({ w => w.action == "apply" && w.payload.contains("\"old_body\":\"# Nova\\n\\nYou are soft.") && w.payload.contains("\"settled\":\"update\"") })
         }?
     }
