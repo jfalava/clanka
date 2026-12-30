@@ -373,8 +373,8 @@ priv fn Host.connect(mut h: Host, mut a: app.App, name: str) needs { std.sys.Hos
     let cmd = if a.machines[i].remote {
         app.machines.remote_command(name, if h.env.path.is_empty() { .None } else { .Some(h.env.path.clone()) })
     } else {
-        let beside = try { std.path.parent(std.sys.Process.self_path()?)? } catch { std.sys.IoError { .. } => "", NotFound {} => "" }
-        try { app.machines.local_command(if beside.is_empty() { .None } else { .Some(beside) })? } catch { app.Failed { message } => { a.unstarted(name, message); return } }
+        let beside: Option<str> = try { .Some(std.path.parent(std.sys.Process.self_path()?)?) } catch { std.sys.IoError { .. } => .None, NotFound {} => .None }
+        try { app.machines.local_command(beside)? } catch { app.Failed { message } => { a.unstarted(name, message); return } }
     }
     match h.spawn(.Rpc(name.clone()), cmd, std.sys.SpawnOptions.piped()) { .Ok(_) => a.attached(name), .Err(why) => a.unstarted(name, why) }
 }

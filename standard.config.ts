@@ -6,8 +6,8 @@ export default defineStandard({
   toolchains: { docs: "astro" },
   ci: {
     ignoreAdd: ["docs/AGENT.md", "LICENSES/**", "REUSE.toml"],
-    filters: ["rust"],
-    jobs: ["rust", "macos", "mac"],
+    filters: ["rust", "app"],
+    jobs: ["rust", "macos", "mac", "app"],
     branches: ["main", "stable"],
   },
   release: { branch: "stable" },

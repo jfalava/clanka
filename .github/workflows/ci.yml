@@ -33,6 +33,7 @@ jobs:
     outputs:
       code: ${{ steps.filter.outputs.code }}
       rust: ${{ steps.filter.outputs.rust }}
+      app: ${{ steps.filter.outputs.app }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
@@ -64,8 +65,15 @@ jobs:
               - "hermes/**"
               - "skills/**"
               - ".github/workflows/**"
+            # clanka: what `app` runs on: the Blood app, the files outside it that its tests read (the
+            # version in Cargo.toml, PROTOCOL in crates/protocol), and the workflows.
+            app:
+              - "app/**"
+              - "crates/protocol/**"
+              - "Cargo.toml"
+              - ".github/workflows/**"
 
-  # clanka: where `macos` runs: the owner's Mac, a self-hosted runner labelled clanka-mac, when
+  # clanka: where `macos` and `app` run: the owner's Mac, a self-hosted runner labelled clanka-mac, when
   # it is online, else GitHub's macos-15. Seeing a repository's runners needs a token
   # that can read its Administration, the RUNNERS_TOKEN secret; without it, as on a fork's
   # pull request, which gets no secrets, GitHub's. release.yml picks the same way.
@@ -85,7 +93,7 @@ jobs:
             runner=clanka-mac
           fi
           echo "runner=$runner" >> "$GITHUB_OUTPUT"
-          echo "::notice::macos runs on $runner"
+          echo "::notice::macos and app run on $runner"
 
   check:
     needs: changes
@@ -157,3 +165,44 @@ jobs:
       - run: cli/blood.sh test
       - run: cli/blood.sh build -o ../target/debug/clanka
       - run: cli/smoke.sh target/debug/clanka
+
+  # The Blood app (app/), which is macOS only, where `mac` says; skipped only when `changes`
+  # reports `app` as false. The scenes are made-up data: no window opens and no companion is read.
+  app:
+    needs: [changes, mac]
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' }}
+    runs-on: ${{ needs.mac.outputs.runner || 'macos-15' }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The Blood app/package.blood pins. Not on the owner's Mac: the action makes its Blood the one
+      # he runs everywhere, so there the same version goes beside the others, for this job alone.
+      - uses: anomalyco/blood/.github/actions/setup-blood@635fdfc3b31d20361847ba01d5da6d3fd8193937 # v0.0.27
+        if: ${{ runner.environment == 'github-hosted' }}
+        with:
+          working-directory: app
+      - name: Find or install Blood on the owner's Mac
+        if: ${{ runner.environment == 'self-hosted' }}
+        run: |
+          version=$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' package.blood)
+          dir=$HOME/.blood/toolchains/v$version
+          if [ ! -x "$dir/blood" ]; then
+            curl -fsSL -o "$RUNNER_TEMP/install-blood.sh" "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh"
+            sh "$RUNNER_TEMP/install-blood.sh" --version "$version" --no-default
+          fi
+          echo "$dir" >> "$GITHUB_PATH"
+      - run: blood pkg fetch
+      - run: blood check --all-errors
+      - run: blood lint
+      - run: blood test
+      - run: blood build app.main.main -o ../target/clanka-app
+      # That the program built draws, in both themes.
+      - name: Render a scene
+        run: |
+          for theme in light dark; do
+            ../target/clanka-app --scene overview --theme "$theme" --headless-render "../target/overview-$theme.png" --frames 3
+            test -s "../target/overview-$theme.png"
+          done
