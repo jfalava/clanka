@@ -1,0 +1,49 @@
+namespace clanka.core.assistant
+
+priv layer Store.Empty: Store {
+    fn all() -> Vec<Memory> fails { Error } { [] }
+    fn memory(id: i64) -> Memory fails { Error } { fail Error { message: "memory $id not found", kind: "not_found" } }
+    fn candidates(kind: clanka.core.words.Kind, exclude: Option<i64>) -> Vec<Candidate> fails { Error } { [] }
+    fn vectors() -> Vec<Vector> fails { Error } { [] }
+    fn keep(app: str, said: str, kind: clanka.core.words.Kind, text: str, sources: Vec<str>, open: Option<str>, replaces: Option<i64>, vector: Vec<f32>) -> i64 fails { Error } { 1 }
+    fn forget(id: i64, back: bool) fails { Error } { }
+    fn read(app: str, tool: str, ids: Vec<i64>) fails { Error } { }
+    fn said(id: i64) -> Vec<Said> fails { Error } { [] }
+}
+
+priv layer Clock.Fixed: Clock {
+    fn ms() -> i64 { 1_700_000_000_000 }
+    fn ahead(ms: i64) -> i64 { 0 }
+}
+
+priv fn refused_remember(n: Note) -> str needs { Store, Clock } {
+    try { let _ = remember("a", n, .Some([]))?; "" } catch { e => e.message() }
+}
+
+test "an assistant's rules keep what fits and refuse what does not" {
+    provide { Store.Empty, Clock.Fixed } {
+        let long = "🛶".repeat(1500)
+        let kept = remember("a", Note { kind: "fact", text: long.clone(), said: "emoji" }, .Some([]))?
+        assert kept is .Said { text, .. } && text == "Kept as #1."
+        assert refused_remember(Note { kind: "inquiry", text: "Boats", said: "which boat?", open: .Some("x".repeat(2001)) }) == "invalid write: open is over 2000 characters; keep what matters of it"
+        assert refused_remember(Note { kind: "inquiry", text: "Trains", said: "which train?", sources: ["https://example.org/a\tb"] }) == "invalid write: \"https://example.org/a\\tb\" is no web address"
+        assert refused_remember(Note { kind: "inquiry", text: "Planes", said: "which plane?", sources: ["https://"] }) == "invalid write: \"https://\" is no web address"
+    }
+}
+
+test "a briefing says what it has and what it does not" {
+    provide { Store.Empty, Clock.Fixed } {
+        let told = briefing(Profile { name: "Memo", notes: "Answer in Spanish." }, "a")?
+        assert told.contains("This is their assistant \"Memo\"") && told.contains("Nothing is kept about them yet.")
+        assert told.contains("Now look at their message again.")
+    }
+}
+
+test "the protocol offers the tools once" {
+    let server = Server { title: "Memo", version: "1" }
+    let reply = protocol("tools/list", std.json.Value.Null, server) ?? fail Error { message: "no reply", kind: "invalid" }
+    match reply {
+        .Result { json, .. } => assert json.contains("{\"name\":\"context\"") && json.contains("{\"name\":\"forget\"")
+        _ => assert false
+    }
+}

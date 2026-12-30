@@ -311,7 +311,11 @@ pub fn vector(db: clanka.db.Db, text: str) -> clanka.db.Value needs { Embedder, 
 }
 
 fn embedded(text: str) -> clanka.db.Value needs { Embedder } fails { Error } {
-    let values = Embedder.embed(text)?
+    vector_of(Embedder.embed(text)?)?
+}
+
+/// A vector already made, as memory_vectors keeps it.
+fn vector_of(values: Vec<f32>) -> clanka.db.Value needs { Embedder } fails { Error } {
     if values.len() != Embedder.dimensions() {
         fail Error.Embedder("expected a vector of ${Embedder.dimensions()} dimensions, got ${values.len()}")
     }

@@ -1,4 +1,4 @@
-// The assistant in the clanka command (cli/assistant.blood) and this one are one thing in two
+// The assistant in the clanka command (cli/assistant.blood, over core/assistant.blood) and this one are one thing in two
 // places: the same tools, worded the same, and the same answers. cli/assistant_tests.blood makes
 // the calls of cli/assistant_cases.json too.
 import { readFileSync } from "node:fs";
@@ -12,6 +12,7 @@ import { Store } from "../src/store";
 import { byWords, database } from "./database";
 
 const read = (file: string) => readFileSync(join(import.meta.dirname, "../../cli", file), "utf8");
+const core = (file: string) => readFileSync(join(import.meta.dirname, "../../core", file), "utf8");
 const Tools = Schema.fromJsonString(Schema.Array(Schema.Record(Schema.String, Schema.Unknown)));
 const Words = Schema.fromJsonString(Schema.String);
 const Cases = Schema.fromJsonString(
@@ -42,7 +43,7 @@ function assistant() {
 }
 
 test("it offers the tools of the local one, with the same words", async () => {
-  const local = read("assistant.blood");
+  const local = core("assistant.blood");
   const tools = /const TOOLS: str = r##"(.*?)"##/su.exec(local)?.[1] ?? "";
   const instructions = /const INSTRUCTIONS: str = (".*")$/mu.exec(local)?.[1] ?? "";
   const ask = assistant();

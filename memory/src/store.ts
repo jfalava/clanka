@@ -1,5 +1,5 @@
 // What the assistant keeps for one assistant, in a SQLite database of its own. It has the rules of the assistant in
-// cli/engine/assistant.blood, and a schema of its own, since a memory here has one
+// core/assistant.blood, and a schema of its own, since a memory here has one
 // app and one quote.
 //
 // The apps' own models word the memories and nobody here sees their chats, so
@@ -91,6 +91,8 @@ const TOLD_MOST = 40;
 const RECENT_MOST = 10;
 /** Longest one memory, or its quote, may be. A chat pasted whole is no memory. */
 const LONGEST = 2000;
+/** Length in Unicode characters, as the Blood rules count it. */
+const characters = (text: string) => Array.from(text).length;
 /** Longest the user's own notes may be. */
 const NOTES_LONGEST = 20_000;
 /** What the start of a chat may take, in tokens of about three characters. */
@@ -290,7 +292,7 @@ export class Store {
       ["said", said],
       ["open", open],
     ] as const) {
-      if (given.length > LONGEST) {
+      if (characters(given) > LONGEST) {
         throw new Refused(`${name} is over ${LONGEST} characters; keep what matters of it`);
       }
     }
@@ -300,7 +302,7 @@ export class Store {
       );
     }
     for (const source of sources) {
-      if (!/^https?:\/\/\S+$/u.test(source) || source.length > LONGEST) {
+      if (!/^https?:\/\/\S+$/u.test(source) || characters(source) > LONGEST) {
         throw new Refused(`${JSON.stringify(source.slice(0, 100))} is no web address`);
       }
     }

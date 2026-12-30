@@ -67,15 +67,21 @@ pub fn Place.open(p: Place) -> clanka.engine.Companion needs { Memory, std.sys.F
             fail e
         }
     }
-    c.duplicate_similarity = p.duplicate_similarity
     c.ranking = p.ranking.clone()
     if c.soul.traits.assistant {
-        // What it keeps never sinks under what came after it.
-        c.ranking.normal_half_life = clanka.engine.UNFADING
-        c.ranking.min_relevance = p.sought_relevance
+        // Its rules fix what config.toml tunes for companions.
+        c.duplicate_similarity = clanka.core.assistant.DUPLICATE_SIMILARITY
+        c.ranking.normal_half_life = clanka.core.assistant.UNFADING
+        c.ranking.min_relevance = clanka.core.assistant.MIN_RELEVANCE
+        c.ranking.min_score = clanka.core.assistant.MIN_SCORE
+        c.ranking.fts_weight = clanka.core.assistant.FTS_WEIGHT
+        c.ranking.limit = clanka.core.assistant.FOUND_MOST
+        c.memory_tokens = clanka.core.assistant.BRIEFING_TOKENS
+    } else {
+        c.duplicate_similarity = p.duplicate_similarity
+        c.memory_tokens = p.memory_tokens
     }
     c.session_tokens = p.session_tokens
-    c.memory_tokens = p.memory_tokens
     c.lore = .Some(p.lore.clone())
     c.log = p.log.clone()
     // One that had a memory before has lost it.

@@ -20,7 +20,7 @@ Project preference: replace obsolete systems when practical; preserve backwards 
 
 ## Build and test
 
-The `clanka` command is written in [Blood](https://github.com/anomalyco/blood), in `cli/`; its memory engine is `cli/engine/`. The macOS app is written in Blood too, in `app/` (see below). `core/` (`clanka.core`) is the Blood they share, which reaches nothing outside itself (`caps: []`). `workspace.blood` holds the three, on one Blood. `hermes/clanka` is the Hermes plugin, plain Python that runs `clanka host`.
+The `clanka` command is written in [Blood](https://github.com/anomalyco/blood), in `cli/`; its memory engine is `cli/engine/`. The macOS app is written in Blood too, in `app/` (see below). `core/` (`clanka.core`) is the Blood they share, which reaches nothing outside itself (`caps: []`): the assistant's rules, tool texts and MCP replies live there, with storage and the clock as services. `workspace.blood` holds the three, on one Blood. `hermes/clanka` is the Hermes plugin, plain Python that runs `clanka host`.
 
 - Build the CLI: `cli/blood.sh build -o ../target/debug/clanka`
 - Check the Blood CLI: `cli/blood.sh check`, `cli/blood.sh test` and, once built, `cli/smoke.sh target/debug/clanka` (no model provider, Hermes or network needed). `cli/blood.sh` runs the Blood version `workspace.blood` pins as its `toolchain`, installing it when missing, and takes a bare `check`, `lint` or `test` to mean `cli/` and `core/`, not `app/`; Blood breaks between versions, so bump the pin, `package.lock` (`cli/blood.sh pkg lock`) and the code of all three together. Blood's own guide is `~/.blood/toolchains/v<version>/share/skill/SKILL.md`.

@@ -306,10 +306,11 @@ priv fn replace(c: Companion, actor: clanka.core.words.Actor, old: i64, d: Draft
 
 /// What an app has an assistant keep, new or in place of `replaces`, with the
 /// user's words it comes from: both, or neither when one is refused.
-pub fn Companion.keep(c: Companion, app: str, said: str, d: Draft, replaces: Option<i64>) -> i64 needs { Embedder, Now, std.sys.Fs } fails { Error } {
+pub fn Companion.keep(c: Companion, app: str, said: str, d: Draft, replaces: Option<i64>, values: Vec<f32>) -> i64 needs { Embedder, Now, std.sys.Fs } fails { Error } {
     if clanka.core.text.is_blank(said) { fail invalid("it needs the user's words it comes from") }
     let session = c.open_session()?
-    let embedding = vector(c.db, d.interpretation)?
+    ensure_embedder(c.db)?
+    let embedding = vector_of(values)?
     let now = Now.ms()
     begin(c.db)?
     defer c.db.settle()
@@ -321,22 +322,6 @@ pub fn Companion.keep(c: Companion, app: str, said: str, d: Draft, replaces: Opt
     let id = if replaces is .Some(old) { replace(c, .Writer, old, cited, embedding, now)? } else { add(c, .Writer, cited, embedding, now, .None)? }
     commit(c.db)?
     id
-}
-
-/// Hides a memory of an assistant's, or with `back` shows it again.
-pub fn Companion.forget(c: Companion, id: i64, back: bool) -> Memory needs { Now, std.sys.Fs } fails { Error } {
-    let now = Now.ms()
-    begin(c.db)?
-    defer c.db.settle()
-    ensure_writable(c.db, c.soul.hash, .Writer)?
-    let m = c.memory(id)?
-    if m.superseded_by is .Some(by) { fail invalid("memory $id was replaced by $by") }
-    if (m.forgotten_at is .Some(_)) != back { fail invalid(if back { "memory $id is not forgotten" } else { "memory $id is already forgotten" }) }
-    let at: Option<i64> = if back { .None } else { .Some(now) }
-    let _ = run(c.db, "UPDATE memories SET status = ?, forgotten_at = ?, updated_at = ? WHERE id = ?", [clanka.db.text(if back { "active" } else { "forgotten" }), clanka.db.int_or_null(at), .Int(now), .Int(id)])?
-    log(c.db, "writer", if back { "remember_again" } else { "forget" }, "memory", .Some(id), "{}", now)?
-    commit(c.db)?
-    m
 }
 
 /// `replaces` is left out of the copy check: what replaces it is meant to be

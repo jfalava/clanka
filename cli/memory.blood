@@ -55,7 +55,7 @@ pub fn memories(mut t: jfa_cli.Term, soul: str) needs { clanka.term.Machine, cla
 }
 
 /// The companion's state and what it remembers, as `clanka memories` prints it.
-pub fn shown(c: clanka.engine.Companion) -> Vec<str> needs { clanka.engine.Now, std.sys.Fs } fails { clanka.engine.Error } {
+pub fn shown(c: clanka.engine.Companion) -> Vec<str> needs { clanka.engine.Embedder, clanka.engine.Now, std.sys.Fs } fails { clanka.engine.Error } {
     if c.soul.traits.assistant {
         let kept = c.kept()?
         return if kept.is_empty() { ["Nothing is kept yet."] } else { kept }
