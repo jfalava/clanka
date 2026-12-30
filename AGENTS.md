@@ -87,7 +87,7 @@ The Licenses page (`docs/src/content/docs/licenses.mdx`) lists every direct depe
 
 `app/` is that app again in Blood, on Blood's `ui` and the `jfa_ui` components of jfalava/ui's `blood/`. The owner ordered the port on 2026-12-30: parity first, a visible `jfa_ui.placeholder` where `ui` can't do something, and the brand last. `crates/app` stays as the reference until he retires it. `app/` is a package of its own with its own `toolchain`, newer than `cli/`'s, because Blood since 0.0.26 refuses a line of `cli/core/lore_reading.blood`.
 
-- In `app/`, with `~/.blood/toolchains/v0.0.26/blood`: `check`, `test`, `lint`, and `build app.main.main -o <file>`. `pkg lock` after moving a dependency.
+- In `app/`, with `~/.blood/toolchains/v0.0.27/blood`: `check`, `test`, `lint`, and `build app.main.main -o <file>`. `pkg lock` after moving a dependency.
 - A scene headless: `<file> --scene <name> --headless-render <png> --frames 3`, with `--theme light` too. An unknown name lists them all; they match the Rust app's.
 - `app/brand.blood` holds jfa.dev's colors, copied by hand from jfalava/ui's `brand/tokens.json`, and names the fonts by family. `app/fonts/` has them, with their licenses, and reaches the app only through the bundle: outside one, a Mac without those families installed draws the system's.
 - `VERSION` in `app/update.blood` is one more copy of the version to bump, which a test compares with `Cargo.toml`, and a change to `cli/wire.blood` or `crates/protocol` needs `app/wire.blood` too.
