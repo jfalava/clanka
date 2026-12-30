@@ -1,8 +1,8 @@
 namespace clanka.llm
 
 // The companion's model over any OpenAI-compatible `/chat/completions`
-// endpoint, with Blood's own HTTP and TLS. The same client talks and writes
-// memory.
+// endpoint, with Blood's own HTTP over AWS-LC's TLS. The same client talks and
+// writes memory.
 
 /// Most one reply or one round of reflection runs to, a model's thinking
 /// included: at 2048 Haiku 5.5 could think through a whole night's sleep and
@@ -19,8 +19,8 @@ const MAX_BODY: u64 = 16 * 1024 * 1024
 /// none, that it is on its way.
 pub shareable service Retries { fn waiting(why: Option<str>) }
 
-/// What reaching it takes of the machine.
-pub bundle Online = { std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots }
+/// What reaching it takes: the machine, and the TLS `main` picks.
+pub bundle Online = { std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, tls.Tls }
 
 pub struct Client {
     pub model: clanka.config.Model
@@ -304,8 +304,8 @@ priv fn Heard.line(mut h: Heard, ended: str, on_text: str -> ()) fails { clanka.
 namespace clanka.core
 
 /// The companion's model, for writing its memory.
-pub layer Llm.Endpoint(client: clanka.llm.Client): Llm needs { clanka.llm.Retries, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } {
+pub layer Llm.Endpoint(client: clanka.llm.Client): Llm needs { clanka.llm.Retries, clanka.llm.Online, std.sys.Clock, std.sys.Fs } {
     // `http.Tls` can't be shared between tasks, so each request has its own.
-    fn complete(request: Request) -> Response fails { Error } { provide { http.DnsLookup, tls.Unaudited, http.tls.Live } { client.complete(request)? } }
+    fn complete(request: Request) -> Response fails { Error } { provide { http.DnsLookup, http.tls.Live } { client.complete(request)? } }
     fn tool_calls() -> bool { true }
 }

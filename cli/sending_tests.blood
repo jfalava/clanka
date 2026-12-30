@@ -1,6 +1,6 @@
 namespace clanka.diagnostics
 
-priv bundle Wire = { std.sys.Host, std.tasks.PoolTasks }
+priv bundle Wire = { std.sys.Host, std.tasks.PoolTasks, tls.Disabled }
 
 /// What a send came to, what the log calls it if it failed, and the requests it
 /// took, against an endpoint on this machine that answers each with the next of

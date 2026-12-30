@@ -348,7 +348,7 @@ priv fn first_word(args: Vec<str>) -> str { if args.is_empty() { "" } else { arg
 /// The exit status a usage error has.
 const USAGE: u8 = 2
 
-pub fn main() -> u8 needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc } {
+pub fn main() -> u8 needs { clanka.term.Machine, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.ProcSys, std.sys.Random, std.sys.TlsRoots, std.os.Libc } {
     let args = std.os.args()
     let t = jfa_cli.Term.open("clanka", "CLANKA_PROGRAM_STATUS", jfa_cli.GlyphSetting.parse(clanka.config.glyphs()) ?? .Auto)
     let asked = help_asked(args)
@@ -371,7 +371,7 @@ pub fn main() -> u8 needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc
     }
     let began = std.sys.Clock.now()
     try {
-        let well = provide { std.tasks.PoolTasks, clanka.core.Now.Live, clanka.core.Seeds.Live, clanka.core.Models.In(clanka.config.models()), clanka.core.Embedder.Local(clanka.config.embedding()), clanka.keys.Keys.In(clanka.config.keys(), clanka.config.key_files()) } { run(mut t, command)? }
+        let well = provide { std.tasks.PoolTasks, tls.awslc.Sys, tls.awslc.Live, clanka.core.Now.Live, clanka.core.Seeds.Live, clanka.core.Models.In(clanka.config.models()), clanka.core.Embedder.Local(clanka.config.embedding()), clanka.keys.Keys.In(clanka.config.keys(), clanka.config.key_files()) } { run(mut t, command)? }
         t.close(if well { .Done } else { .Error("") })
         note(args, began, well, "")
         if well { 0 } else { 1 }

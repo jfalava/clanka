@@ -7,7 +7,7 @@ layer Models.Lengths: clanka.core.Models {
     fn embed(choice: clanka.core.embed.Choice, text: str) -> Vec<f32> { [if i == text.len() % choice.dimensions() { 1.0 } else { 0.0 } for i in 0..choice.dimensions()] }
 }
 
-priv bundle Machine = { std.os.Libc, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Dns.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.TlsRoots.Live, std.sys.Stdio.Capture, std.tasks.PoolTasks, Models.Lengths, clanka.core.Now.Ticks, std.sys.Random.Live, clanka.core.Seeds.Live, App.Stdout, clanka.keys.Keys.Same }
+priv bundle Machine = { std.os.Libc, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Dns.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.TlsRoots.Live, tls.Disabled, std.sys.Stdio.Capture, std.tasks.PoolTasks, Models.Lengths, clanka.core.Now.Ticks, std.sys.Random.Live, clanka.core.Seeds.Live, App.Stdout, clanka.keys.Keys.Same }
 
 /// The variables of a machine whose clanka is all in `dir`.
 priv fn home(dir: str) -> std.sys.EnvMap { std.sys.EnvMap.from([("KEY", "secret"), ("CLANKA_HOME", dir.clone()), ("HOME", dir.clone())]) ?? std.sys.EnvMap.empty() }
