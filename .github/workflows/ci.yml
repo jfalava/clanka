@@ -32,7 +32,7 @@ jobs:
       pull-requests: read
     outputs:
       code: ${{ steps.filter.outputs.code }}
-      rust: ${{ steps.filter.outputs.rust }}
+      cli: ${{ steps.filter.outputs.cli }}
       app: ${{ steps.filter.outputs.app }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,22 +55,19 @@ jobs:
               - "!docs/AGENT.md"
               - "!LICENSES/**"
               - "!REUSE.toml"
-            # clanka: what `rust` and `macos` run on: the Blood CLI, the files outside it that its
-            # tests read (the version in Cargo.toml, PROTOCOL in crates/protocol, the Hermes plugin
-            # and the skill), and the workflows.
-            rust:
+            # clanka: what `cli` and `macos` run on: the Blood CLI, the files outside it that its
+            # tests read (the Hermes plugin and the skill), and the workflows.
+            cli:
               - "cli/**"
-              - "crates/protocol/**"
-              - "Cargo.toml"
               - "hermes/**"
               - "skills/**"
               - ".github/workflows/**"
             # clanka: what `app` runs on: the Blood app, the files outside it that its tests read (the
-            # version in Cargo.toml, PROTOCOL in crates/protocol), and the workflows.
+            # CLI's VERSION and PROTOCOL), and the workflows.
             app:
               - "app/**"
-              - "crates/protocol/**"
-              - "Cargo.toml"
+              - "cli/main.blood"
+              - "cli/wire.blood"
               - ".github/workflows/**"
 
   # clanka: where `macos` and `app` run: the owner's Mac, a self-hosted runner labelled clanka-mac, when
@@ -106,13 +103,12 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run check
 
-  # The Blood CLI (cli/) on Linux. The name is from when this also linted and tested the Rust
-  # crates; the rulesets of `main` and `stable` require a check called `rust`, so it stays until
-  # they change. No job checks the Rust that is left; AGENTS.md says why. Skipped only when
-  # `changes` reports `rust` as false, which satisfies the rulesets as a skipped `check` does.
-  rust:
+  # The Blood CLI (cli/) on Linux. The rulesets of `main` and `stable` require this check by its
+  # name. Skipped only when `changes` reports `cli` as false, which satisfies them as a skipped
+  # `check` does.
+  cli:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.cli != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -137,11 +133,11 @@ jobs:
       - run: cli/blood.sh build -o ../target/debug/clanka
       - run: cli/smoke.sh target/debug/clanka
 
-  # What `rust` runs, on macOS, where `mac` says, and gated as it is. The tests reach no real
+  # What `cli` runs, on macOS, where `mac` says, and gated as it is. The tests reach no real
   # companion.
   macos:
     needs: [changes, mac]
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.cli != 'false' }}
     runs-on: ${{ needs.mac.outputs.runner || 'macos-15' }}
     timeout-minutes: 45
     steps:

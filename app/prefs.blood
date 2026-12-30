@@ -1,7 +1,7 @@
 namespace app.prefs
 
-// What Settings keeps, as JSON in `settings.json` beside `machines.json`: the file the Rust app
-// wrote, read as it is. One that is not there or does not read keeps the defaults.
+// What Settings keeps, as JSON in `settings.json` beside `machines.json`: the file every version of
+// the app wrote, read as it is. One that is not there or does not read keeps the defaults.
 
 /// Settings' Appearance.
 @derive(std.Json, Copy, Eq)

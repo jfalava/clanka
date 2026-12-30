@@ -1,6 +1,6 @@
 namespace app.scenes
 
-// Made-up data for `--scene NAME`, the Rust app's own so the two draw the same: this Mac with four
+// Made-up data for `--scene NAME`: this Mac with four
 // companions and Kestrel open, and three machines, one too old for `clanka rpc`, one that cannot
 // be reached and one on another protocol. Nothing here starts a process.
 

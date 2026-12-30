@@ -1,8 +1,9 @@
 namespace clanka.wire
 
-// The messages of `clanka rpc`, as crates/protocol/src/model.rs has them: what
-// it takes from the app and answers it with. The app refuses a field it doesn't
-// know. Those that are types of `clanka.core` are not here. Raise PROTOCOL with that crate's.
+// The messages of `clanka rpc`: what it takes from the app and answers it with,
+// as app/wire.blood has them. The app ignores a field it doesn't know, so add one
+// there too. Those that are types of `clanka.core` are not here. Raise PROTOCOL
+// with any change to a method, here and there.
 
 pub const PROTOCOL: u32 = 5
 

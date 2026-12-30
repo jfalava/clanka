@@ -35,7 +35,7 @@ export const workspaceFmt: OxfmtConfig = {
 };
 
 // The root formats only its own files; each workspace formats itself with its own
-// oxfmt.config.ts. The Rust workspace and the Hermes plugin keep their own tooling.
+// oxfmt.config.ts. The Hermes plugin keeps its own tooling.
 export default defineConfig({
   ...fmtBase,
   ignorePatterns: [
@@ -44,11 +44,6 @@ export default defineConfig({
     "iac/**",
     "ingest/**",
     "memory/**",
-    "crates/**",
-    ".cargo/**",
-    "Cargo.toml",
-    "Cargo.lock",
-    "deny.toml",
     "hermes/**",
     "skills/**",
     "target/**",

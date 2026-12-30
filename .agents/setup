@@ -24,23 +24,6 @@ fi
 echo 'Fetching Blood and what cli/ is built with'
 time cli/blood.sh pkg fetch
 
-# Keep the compiler aligned with the workspace MSRV, rather than a moving stable.
-rust_version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["rust-version"])')
-if [[ $rust_version =~ ^[0-9]+\.[0-9]+$ ]]; then
-    rust_version+=.0
-fi
-export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
-echo "Checking Rust $rust_version"
-if ! command -v rustup >/dev/null 2>&1; then
-    time curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$rust_version"
-fi
-if ! rustup run "$rust_version" rustc --version >/dev/null 2>&1; then
-    time rustup toolchain install "$rust_version" --profile minimal
-fi
-# The directory override also applies to subsequent cargo commands in new shells.
-rustup override set "$rust_version"
-rustc --version
-
 # The TypeScript workspaces (admin, docs, iac, ingest). Bun's
 # version is the one in package.json's packageManager. `bun install` runs the
 # root `prepare`, which patches tsrs and oxlint with the Effect builds.
@@ -60,15 +43,5 @@ fi
 echo 'Installing locked Bun dependencies'
 time bun install --frozen-lockfile
 
-echo 'Fetching locked Cargo dependencies'
-time cargo fetch --locked
-# Not the app, which is for macOS.
-echo 'Building the workspace'
-time cargo build --workspace --exclude clanka-app --locked
-echo 'Building test binaries'
-time cargo test --workspace --exclude clanka-app --no-run --locked
-# No release build: it doubled setup time, and its only users, hermes/install.sh
-# and hermes/bench.sh, need a Hermes install that orbs don't have.
-
-# Leave target/ and the dependency/download caches intact for the orb snapshot.
+# Leave the dependency and download caches intact for the orb snapshot.
 echo "Orb setup finished in ${SECONDS}s"

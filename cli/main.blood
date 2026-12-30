@@ -345,7 +345,7 @@ priv fn note(args: Vec<str>, began: u64, well: bool, kind: str) needs { std.sys.
 
 priv fn first_word(args: Vec<str>) -> str { if args.is_empty() { "" } else { args[0].clone() } }
 
-/// The exit status a usage error has, as clap's.
+/// The exit status a usage error has.
 const USAGE: u8 = 2
 
 pub fn main() -> u8 needs { clanka.term.Machine, clanka.chat.Online, std.os.Libc } {

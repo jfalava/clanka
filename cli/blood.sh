@@ -1,12 +1,14 @@
 #!/bin/sh
 # The Blood that cli/ is built with, run in cli/: cli/blood.sh check, test, or
 # build --release -o ../target/release/clanka, as the release workflow does.
+# app/blood.sh does the same for app/, through BLOOD_PACKAGE.
 #
 # Installs the version package.blood names under ~/.blood when it is not there: Blood has no
 # compatibility before 1.0, so another may not build this. Building needs
 # Clang 16 or newer; on a Mac, macOS 15 and the Xcode Command Line Tools.
 set -eu
-cd "$(dirname "$0")"
+package=${BLOOD_PACKAGE:-cli}
+cd "$(dirname "$0")/../$package"
 version=$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' package.blood)
 blood=$HOME/.blood/toolchains/v$version/blood
 if [ ! -x "$blood" ]; then
@@ -29,9 +31,9 @@ fetch() {
   fi
 }
 
-# ONNX Runtime 1.31.0: Microsoft's headers, and the static library that ort, a
+# For cli/, ONNX Runtime 1.31.0: Microsoft's headers, and the static library that ort, a
 # Rust binding, downloads. It comes as a tar in bare LZMA2, which Python reads.
-if [ ! -d vendor/onnxruntime ]; then
+if [ "$package" = cli ] && [ ! -d vendor/onnxruntime ]; then
   case $(uname -sm) in
     "Darwin arm64") target=aarch64-apple-darwin+coreml sum=4033efca0e6c1606bd2ec3870d4cb19d0dba0ad0160dbfb616e66cae969ed68c ;;
     "Linux aarch64") target=aarch64-unknown-linux-gnu sum=380c1b63eedf5671e7b39e4aa0f6c377ecc351c3a7b01ae708a707e73fb54709 ;;

@@ -34,9 +34,8 @@ to install it, what it shows, its repairs, Settings and its updates.
 
 [JSON-RPC 2.0](https://www.jsonrpc.org/specification), one message per
 line in UTF-8, on stdin and stdout. stdout carries nothing else; clanka's
-notes go to stderr. The `clanka-protocol` crate declares every method, its
-parameters and its answer: the app is built from it, and `clanka rpc` sends
-the same shapes.
+notes go to stderr. `cli/wire.blood` declares the shapes `clanka rpc` takes and
+answers with, and `app/wire.blood` the app's side of them.
 
 The first request is `hello`. It answers the protocol version, which the
 app compares with its own and refuses to go on when they differ, the clanka

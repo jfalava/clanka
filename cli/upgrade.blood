@@ -315,7 +315,7 @@ priv fn install(mut t: jfa_cli.Term, target: str, own: str, staging: str) -> Opt
     }
     let has_plugin = place(mut t, std.path.join(staging, "release"), own, places(), latest)?
     let news = "clanka ${clanka.VERSION} is now $latest: $own"
-    // Unmarked in a pipe: the app's update badge reads this line (crates/app/src/update.rs).
+    // Unmarked in a pipe: the app's update badge reads this line (app/update.blood).
     if t.out.marks { t.success(news) } else { t.print(news) }
     t.summary("Upgraded to $latest")
     .Some(has_plugin)

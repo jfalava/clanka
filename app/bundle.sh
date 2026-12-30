@@ -3,7 +3,7 @@
 # build), signed ad hoc: there is no Apple Developer ID to sign it with. The app
 # runs the clanka beside it, so they always speak one protocol.
 #
-#   crates/app/bundle.sh target/release <out>
+#   app/bundle.sh target/release <out>
 #
 # Releases after 0.16.4 don't have the bundle; `hermes/install.sh --source`
 # installs it into ~/Applications.
@@ -14,9 +14,9 @@ version=$("$bin/clanka" --version | cut -d ' ' -f 2)
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin/clanka-app" "$bin/clanka" "$app/Contents/MacOS/"
-# macOS registers these for the app alone (ATSApplicationFontsPath below). The Blood app asks for
-# them by family; the Rust one has its own inside.
-cp -R "$(dirname "$0")/../../app/fonts" "$app/Contents/Resources/Fonts"
+# macOS registers these for the app alone (ATSApplicationFontsPath below), which asks for them by
+# family.
+cp -R "$(dirname "$0")/fonts" "$app/Contents/Resources/Fonts"
 cat >"$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

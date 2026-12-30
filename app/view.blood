@@ -331,7 +331,7 @@ priv fn badge(a: app.App, mut v: ui.View<Msg>, t: jfa_ui.Theme) {
     jfa_ui.update_badge(mut v, "update", jfa_ui.UpdateBadge { state, app: "clanka", title, help, inset: 24.0 }, app.brand.action(t), { what => .Badge(what) })
 }
 
-/// The keys the menu bar held in the Rust app: `ui` has no menu items of the app's own.
+/// The app's keys, here because `ui` has no menu items of the app's own.
 priv fn keys(a: app.App, mut v: ui.View<Msg>) {
     let cmd = ui.Mods { cmd: true }
     v.key(.Char { ch: ',' }, cmd, .Settings(.General))

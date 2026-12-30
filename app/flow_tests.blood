@@ -422,10 +422,10 @@ test "directory names are lowercase words" {
 
 // UPDATE
 
-test "the app has the workspace's version and speaks its protocol" {
+test "the app has the version of `clanka` and speaks its protocol" {
     provide { std.sys.Host } {
-        assert std.sys.Fs.read_text("../Cargo.toml")?.contains("\nversion = \"${app.VERSION}\"\n")
-        assert std.sys.Fs.read_text("../crates/protocol/src/lib.rs")?.contains("\npub const PROTOCOL: u32 = ${app.wire.PROTOCOL};\n")
+        assert std.sys.Fs.read_text("../cli/main.blood")?.contains("\npub const VERSION: str = \"${app.VERSION}\"\n")
+        assert std.sys.Fs.read_text("../cli/wire.blood")?.contains("\npub const PROTOCOL: u32 = ${app.wire.PROTOCOL}\n")
     }
 }
 
