@@ -96,6 +96,14 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Not on arm64 Linux, which the action doesn't have, nor on the owner's Mac, where it would
+      # change the Blood he runs everywhere: cli/blood.sh installs what is missing there. No cache,
+      # so that a release downloads and checks everything.
+      - uses: anomalyco/blood/.github/actions/setup-blood@635fdfc3b31d20361847ba01d5da6d3fd8193937 # v0.0.27
+        if: ${{ matrix.target != 'aarch64-unknown-linux-gnu' && runner.environment == 'github-hosted' }}
+        with:
+          working-directory: cli
+          cache: "false"
       - name: Build
         run: cli/blood.sh build --release -o ../target/release/clanka
       - name: Package

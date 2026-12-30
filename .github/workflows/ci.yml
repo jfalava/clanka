@@ -115,13 +115,15 @@ jobs:
         with:
           path: cli/vendor/onnxruntime
           key: onnxruntime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cli/blood.sh') }}
-      # Blood and the packages cli/package.lock pins, for the same reason and with the same check.
+      # The Blood cli/package.blood pins, where cli/blood.sh looks for it.
+      - uses: anomalyco/blood/.github/actions/setup-blood@635fdfc3b31d20361847ba01d5da6d3fd8193937 # v0.0.27
+        with:
+          working-directory: cli
+      # The packages cli/package.lock pins, which that action looks for in another folder.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.blood/toolchains
-            ~/.cache/blood/v1/pkgs
-          key: blood-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cli/blood.sh', 'cli/package.lock') }}
+          path: ~/.cache/blood/v1/pkgs
+          key: blood-pkgs-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cli/package.lock') }}
       - run: cli/blood.sh check
       - run: cli/blood.sh test
       - run: cli/blood.sh build -o ../target/debug/clanka
@@ -140,14 +142,17 @@ jobs:
         with:
           path: cli/vendor/onnxruntime
           key: onnxruntime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cli/blood.sh') }}
-      # Not on the owner's Mac: it has them, and this would unpack over the ones he uses.
+      # Neither on the owner's Mac: the action makes its Blood the one he runs everywhere, and the
+      # cache would unpack over the packages he uses. cli/blood.sh installs what is missing there.
+      - uses: anomalyco/blood/.github/actions/setup-blood@635fdfc3b31d20361847ba01d5da6d3fd8193937 # v0.0.27
+        if: ${{ runner.environment == 'github-hosted' }}
+        with:
+          working-directory: cli
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: ${{ runner.environment == 'github-hosted' }}
         with:
-          path: |
-            ~/.blood/toolchains
-            ~/.cache/blood/v1/pkgs
-          key: blood-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cli/blood.sh', 'cli/package.lock') }}
+          path: ~/.cache/blood/v1/pkgs
+          key: blood-pkgs-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cli/package.lock') }}
       - run: cli/blood.sh check
       - run: cli/blood.sh test
       - run: cli/blood.sh build -o ../target/debug/clanka
