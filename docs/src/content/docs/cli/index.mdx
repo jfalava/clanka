@@ -92,7 +92,7 @@ spinner.
 [`[ui] glyphs`](/configuration/#glyphs) says which symbols clanka uses.
 
 clanka draws the row only when stderr is a terminal and `TERM` is not `dumb`.
-Piped or redirected, it writes the same lines as before.
+Piped or redirected, it writes the lines alone.
 `CLANKA_PROGRAM_STATUS=0` does not turn the row off.
 
 ## Marks and colors
@@ -117,8 +117,9 @@ with `✗` and an unwanted one with a warning mark, in place of the `ok`, `MISS`
 and `NOISE` it prints when piped.
 
 Each stream is judged alone. Stdout piped into a file or another command
-gets plain lines even when stderr is a terminal, so scripts read what they
-read before. [`NO_COLOR`](/configuration/#no_color) turns the colors off and
+gets plain ASCII marks and no colors, even when stderr is a terminal: what a
+command did starts with `+` there. The one exception is the line in which
+`upgrade` names the new version, which has no mark. [`NO_COLOR`](/configuration/#no_color) turns the colors off and
 keeps the marks. The output of `--json`, `memories`, `recall`, `tics`,
 `soul persona`, `soul guide` and `doctor log` is data and is never marked or
 colored.

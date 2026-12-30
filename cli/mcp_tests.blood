@@ -26,12 +26,7 @@ layer Llm.Waking: clanka.core.Llm needs { Asked } {
     }
 }
 
-priv bundle Bench = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, std.tasks.PoolTasks, clanka.core.Embedder.Keywords, clanka.core.Now.Ticks, clanka.core.Seeds.Live, Asked.Kept, clanka.keys.Keys.Same }
-
-priv fn plain() -> clanka.term.Term {
-    let paint = clanka.term.Paint { marks: false, color: false }
-    clanka.term.Term { out: paint, err: paint, setting: "ascii", reports: false }
-}
+priv bundle Bench = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.Tty.Live, jfa_cli.Cleanup.None, std.tasks.PoolTasks, clanka.core.Embedder.Keywords, clanka.core.Now.Ticks, clanka.core.Seeds.Live, Asked.Kept, clanka.keys.Keys.Same }
 
 priv fn nova(dir: str) -> clanka.Place needs { std.sys.Fs } fails { std.sys.IoError } {
     let soul = std.path.join(dir, "soul.md")
@@ -48,19 +43,24 @@ const SLEEP: str = "{\"jsonrpc\":\"2.0\",\"id\":90,\"method\":\"tools/call\",\"p
 
 /// What the host gets back when `lines` is all it ever sends, with a model
 /// behind the companion or none.
-priv fn served(place: clanka.Place, lines: str, writes: bool) -> str needs { Talking, Asked, std.sys.Clock, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks } fails { clanka.core.Error, std.Malformed } {
+priv fn served(place: clanka.Place, lines: str, writes: bool) -> str needs { Talking, Asked, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.sys.Tty, jfa_cli.Cleanup, std.tasks.Tasks } fails { clanka.core.Error, std.Malformed } {
     std.sys.Stdio.Capture.clear_stdout()
     std.sys.Stdio.Capture.feed_text(lines)
     let c = place.open()?
     defer clanka.core.Companion.close(move c)
     if writes {
-        provide { clanka.chat.Screen.Terminal(plain()) } { provide { Llm.Waking } { attend_writing(mut c, place)? } }
+        let t = clanka.term.piped()
+        t.watch { live => written(live, mut c, place)? }
     } else {
         let jobs = std.sync.Channel.unbounded<clanka.chat.Job>()
         defer std.sync.Channel.release(move jobs)
         attend(mut c, jobs, false)?
     }
     std.sys.Stdio.Capture.stdout_text()?
+}
+
+priv fn written(live: std.sync.Mutex<jfa_cli.Term>, mut c: clanka.core.Companion, place: clanka.Place) needs { Talking, Asked, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { clanka.core.Error } {
+    provide { clanka.chat.Screen.Terminal(live), Llm.Waking } { attend_writing(mut c, place)? }
 }
 
 /// What the tool called as `id` said, and whether it refused.

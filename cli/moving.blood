@@ -20,7 +20,7 @@ pub fn exported(soul: str, to: str) -> clanka.wire.Exported needs { clanka.keys.
     clanka.wire.Exported { dir: to.clone(), name: traits.name.clone(), id: traits.id.clone(), lore: traits.lore.clone(), lore_dir: lore.dir.clone() }
 }
 
-pub fn export(mut t: clanka.term.Term, soul: str, dir: str) needs { clanka.term.Machine, clanka.keys.Keys } fails { clanka.Failed } {
+pub fn export(mut t: jfa_cli.Term, soul: str, dir: str) needs { clanka.term.Machine, clanka.keys.Keys } fails { clanka.Failed } {
     let done = exported(soul, clanka.absolute(dir)?)?
     t.success("Exported ${done.name} (${done.id}) to $dir.\nThe database in it is not encrypted, unlike the one here: anyone who gets the directory can read every memory. Move it over a channel you trust, `clanka import` it there, then delete it.")
     if !done.lore.is_empty() {
@@ -95,7 +95,7 @@ pub fn brought(from: str, told: str -> ()) -> clanka.wire.Imported needs { clank
     clanka.wire.Imported { soul, name: traits.name.clone(), id: traits.id.clone(), check, missing_lore: missing, lore_dir: lore.dir.clone() }
 }
 
-pub fn bring(mut t: clanka.term.Term, dir: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
+pub fn bring(mut t: jfa_cli.Term, dir: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
     let done = brought(clanka.absolute(dir)?, { _ => })?
     let note = match done.check {
         .Opened => ""

@@ -129,12 +129,12 @@ layer App.Behind(place: clanka.Place, id: str): http.App needs { Serving } {
 
 priv fn unserved(port: u16, why: str) -> clanka.Failed { clanka.failed("serving on port $port: $why") }
 
-priv fn listen(mut t: clanka.term.Term, place: clanka.Place, id: str, port: u16) needs { clanka.term.Machine, clanka.Memory, clanka.chat.Online } fails { clanka.Failed } {
+priv fn listen(mut t: jfa_cli.Term, place: clanka.Place, id: str, port: u16) needs { clanka.term.Machine, clanka.Memory, clanka.chat.Online } fails { clanka.Failed } {
     let listener = try { http.listen(port)? } catch { e => fail unserved(port, e.kind.message()) }
     defer std.sys.Net.close_quiet(move listener)
     let signals = try { std.sys.Signals.open([.Int, .Term])? } catch { e => fail unserved(port, e.kind.message()) }
     defer std.sys.Signals.close(move signals) ?? ()
-    t.note("clanka: ${place.name} is at http://127.0.0.1:$port/mcp, for ${clanka.access.apps(id)?.len()} apps. A proxy with TLS puts it on the internet.")
+    clanka.term.aside(mut t, "clanka: ${place.name} is at http://127.0.0.1:$port/mcp, for ${clanka.access.apps(id)?.len()} apps. A proxy with TLS puts it on the internet.")
     provide { App.Behind(place, id) } {
         try { http.serve_on_signals(listener, signals, http.ServeOptions { config: http.Config { max_body: BODY_MOST } }, { _ => .Continue })? } catch {
             std.sys.IoError { kind, .. } => fail unserved(port, kind.message())
@@ -145,7 +145,7 @@ priv fn listen(mut t: clanka.term.Term, place: clanka.Place, id: str, port: u16)
 
 /// Serves the assistant `id` until its host is gone or, over HTTP, until it is
 /// stopped.
-pub fn run(mut t: clanka.term.Term, place: clanka.Place, id: str, port: Option<u64>) needs { clanka.term.Machine, clanka.Memory, clanka.chat.Online } fails { clanka.Failed } {
+pub fn run(mut t: jfa_cli.Term, place: clanka.Place, id: str, port: Option<u64>) needs { clanka.term.Machine, clanka.Memory, clanka.chat.Online } fails { clanka.Failed } {
     {
         // Whatever keeps it from working is said now, not on the first call.
         let c = clanka.open_at(place)?

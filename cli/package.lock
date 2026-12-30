@@ -41,6 +41,16 @@ Lock {
       caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     }
     LockedDep {
+      name: "jfa_cli"
+      url: "https://github.com/jfalava/ui"
+      version: "0.1.0"
+      commit: "77267880647e80dcaa90c0f15c0ad3607a3b3ee6"
+      hash: "blake3:3173280e24dacf770b2330490ecc58ca465c523bda78116e885b07efce32e41b"
+      path: "blood-cli"
+      caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio, .Tty]
+      allow_ffi: true
+    }
+    LockedDep {
       name: "jsonrpc"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"

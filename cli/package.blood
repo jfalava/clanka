@@ -3,7 +3,7 @@ Package {
     entry: "clanka.main"
     // The Blood that builds this, for cli/blood.sh and CI.
     toolchain: "0.0.28"
-    deps: [Dep { name: "toml", source: .Blood }, Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }, Dep { name: "jsonrpc", source: .Blood }, Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }, Dep { name: "http.tls", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }, Dep { name: "tls", source: .Blood, caps: [.Fs] }]
+    deps: [Dep { name: "toml", source: .Blood }, Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }, Dep { name: "jsonrpc", source: .Blood }, Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }, Dep { name: "http.tls", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }, Dep { name: "tls", source: .Blood, caps: [.Fs] }, Dep { name: "jfa_cli", source: .Git { url: "https://github.com/jfalava/ui", rev: "77267880647e80dcaa90c0f15c0ad3607a3b3ee6", path: "blood-cli" }, caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio, .Tty], allow_ffi: true }]
     grants: [Grant { source: .Blood, via: ["http", "tls.io"], caps: [.Fs, .Net] }, Grant { source: .Blood, via: ["http", "schedule"], caps: [.Clock] }]
     // ONNX Runtime, which cli/blood.sh puts in vendor/.
     ffi: Ffi {

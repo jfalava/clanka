@@ -418,20 +418,20 @@ pub fn lines(report: clanka.wire.TidyReport) -> Vec<str> {
 /// The report's closing line.
 priv fn summary(left: u64) -> str { if left == 0 { "Nothing left to do." } else { "$left things left for you." } }
 
+priv fn looked(live: std.sync.Mutex<jfa_cli.Term>, asked: Order) -> clanka.wire.TidyReport needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online } fails { clanka.Failed } {
+    provide { clanka.chat.Screen.Terminal(live) } {
+        clanka.chat.Screen.phase("Looking over the companions", 0, 0)
+        provide { Host.Watched, clanka.chat.Retries.Told } { clanka.done(try asked.report())? }
+    }
+}
+
 /// False while something is left for the owner. `unattended` writes the report
 /// to `tidy.log` instead, for a scheduler, and is always true: a finding is no
 /// failure of the run.
-pub fn run(mut t: clanka.term.Term, soul: Option<str>, apply: bool, sleep: bool, strike: bool, unattended: bool) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
+pub fn run(mut t: jfa_cli.Term, soul: Option<str>, apply: bool, sleep: bool, strike: bool, unattended: bool) -> bool needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
     let asked = order(soul, apply, sleep, strike)?
     asked.unattended = unattended
-    if t.err.marks { let _ = t.set() }
-    t.working("Looking over the companions", 0, 0, false)
-    let report = provide { clanka.chat.Screen.Terminal(t) } {
-        provide { Host.Watched, clanka.chat.Retries.Told } {
-            clanka.chat.watched({ => try asked.report() })?
-        }
-    }
-    t.quiet()
+    let report = t.watch { live => looked(live, asked)? }
     if unattended {
         let file = std.path.join(clanka.config.data(), "tidy.log")
         let text = "clanka tidy --unattended, ${clanka.when.date_time(clanka.now_ms())} UTC\n${std.text.join(lines(report), "\n")}\n${summary(report.left)}\n"
