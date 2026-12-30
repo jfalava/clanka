@@ -67,7 +67,7 @@ fn first_field(a: app.App) -> Option<ui.Id> {
 }
 
 /// The field of `app.view.make`'s `place`, which stands in a row with Choose….
-priv fn place(dialog: ui.Id) -> ui.Id { dialog.child("middle").child("panel").child("scroll").child("place").child("field").child("dir").child("field") }
+priv fn place(dialog: ui.Id) -> ui.Id { dialog.child("middle").child("panel").child("scroll").child("place").child("field").child("dir").child("box").child("field") }
 
 priv fn act(mut a: app.App, move msg: Msg) {
     match move msg {
@@ -441,25 +441,31 @@ priv fn nav(mut v: ui.View<Msg>, key: str, symbol: str, name: str, detail: str, 
         hover_bg: .Some(if on || filled { t.selected } else { t.text.with_alpha(0.06) })
         pressed_bg: .Some(t.selected)
         radius: t.radius
-        pad: ui.Insets.xy(10.0, 0.0)
+        border_w: if t.bevel && (on || filled) { 1.0 } else { 0.0 }
+        border: .Some(t.border)
         focus_for: v.scope_id().child(key)
     })
-    v.row(key, ui.Box { h: .Fixed(32.0), gap: 8.0, align: .Center, style: st }) { mut v =>
+    v.stack(key, ui.Box { h: .Fixed(32.0), style: st }) { mut v =>
         v.on_click(move msg)
         v.describe_label(name)
         v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { 0 }, std.text.join([w.clone() for w in [detail.clone(), if doctor { "doctor" } else { "" }] if !w.is_empty()], ", "))
-        v.system_symbol("icon", symbol, 16.0, 13.0, 1, .Color(if on { t.text } else { t.muted }))
-        v.decorative()
-        let font = jfa_ui.Text.Strong.font(t)
-        // Companions in the serif, as their pages head them.
-        v.text_box("name", name, .Fill, .Fixed(font.line_height), v.style(ui.Style { font: if symbol == "person" { ui.Font { face: t.faces.display, ..font } } else { font }, color: .Some(t.text), text_trim: .Cap }))
-        v.decorative()
-        if !detail.is_empty() {
-            v.text("detail", detail, v.style(jfa_ui.Text.Meta.style(t)))
+        // The page you are on is pressed into the sidebar.
+        if on { jfa_ui.sunken(mut v, "relief", t.selected, t.radius, t) }
+        else if filled { jfa_ui.raised(mut v, "relief", jfa_ui.Relief { bg: t.fill, radius: t.radius, live: .Some((t.selected, t.selected)) }, t) }
+        v.row("on", ui.Box { h: .Fill, gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            v.system_symbol("icon", symbol, 16.0, 13.0, 1, .Color(if on { t.text } else { t.muted }))
             v.decorative()
+            let font = jfa_ui.Text.Strong.font(t)
+            // Companions in the serif, as their pages head them.
+            v.text_box("name", name, .Fill, .Fixed(font.line_height), v.style(ui.Style { font: if symbol == "person" { ui.Font { face: t.faces.display, ..font } } else { font }, color: .Some(t.text), text_trim: .Cap }))
+            v.decorative()
+            if !detail.is_empty() {
+                v.text("detail", detail, v.style(jfa_ui.Text.Meta.style(t)))
+                v.decorative()
+            }
+            if doctor { v.row("doctor", ui.Box { w: .Hug }) { mut v => jfa_ui.mark(mut v, "mark", "doctor", .Neutral, t) } }
+            if !keys.is_empty() { jfa_ui.kbd(mut v, "keys", keys, t) }
         }
-        if doctor { v.row("doctor", ui.Box { w: .Hug }) { mut v => jfa_ui.mark(mut v, "mark", "doctor", .Neutral, t) } }
-        if !keys.is_empty() { jfa_ui.kbd(mut v, "keys", keys, t) }
     }
 }
 
@@ -487,11 +493,14 @@ priv fn toolbar(a: app.App, mut v: ui.View<Msg>, t: jfa_ui.Theme) {
         v.spacer("gap", .Fill, .Fixed(1.0))
         if a.selected is .Companion(_) && !a.open.is_empty() {
             jfa_ui.button(mut v, "export", "Export…", jfa_ui.ButtonStyle { kind: .Neutral }, t, .Export)
-            let pill = v.style(ui.Style { bg: .Some(t.fill), radius: t.radius, pad: ui.Insets { left: 10.0, top: 0.0, right: 6.0, bottom: 0.0 } })
-            v.row("doctor", ui.Box { w: .Hug, h: .Fixed(28.0), gap: 8.0, align: .Center, style: pill }) { mut v =>
-                v.text("label", "Doctor", v.style(jfa_ui.Text.Strong.style(t)))
-                v.decorative()
-                jfa_ui.switch(mut v, "switch", "Doctor", jfa_ui.Toggle { on: a.doctor_on() }, t, .Doctor)
+            let pill = v.style(ui.Style { bg: .Some(t.fill), radius: t.radius, border_w: if t.bevel { 1.0 } else { 0.0 }, border: .Some(t.border) })
+            v.stack("doctor", ui.Box { w: .Hug, h: .Fixed(28.0), style: pill }) { mut v =>
+                jfa_ui.raised(mut v, "relief", jfa_ui.Relief { bg: t.fill, radius: t.radius }, t)
+                v.row("on", ui.Box { w: .Hug, h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets { left: 10.0, top: 0.0, right: 6.0, bottom: 0.0 } }) { mut v =>
+                    v.text("label", "Doctor", v.style(jfa_ui.Text.Strong.style(t)))
+                    v.decorative()
+                    jfa_ui.switch(mut v, "switch", "Doctor", jfa_ui.Toggle { on: a.doctor_on() }, t, .Doctor)
+                }
             }
         }
         app.view.parts.icon(a, mut v, "refresh", "Refresh", "arrow.clockwise", jfa_ui.ButtonStyle { kind: .Neutral }, t, .Refresh)

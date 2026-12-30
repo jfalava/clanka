@@ -28,8 +28,8 @@ Lock {
       name: "jfa_ui"
       url: "https://github.com/jfalava/ui"
       version: "0.1.0"
-      commit: "57a9d6b03b1023bb5792e9a5cc0269561b0d180f"
-      hash: "blake3:dce680882be9e48c1d13b98503b41a8de30b2a325d28a13345872897fe3f3d56"
+      commit: "c7e4116a0066077b19868df6f67543c5b540bbd7"
+      hash: "blake3:3c4e8a64f038fbc7cda8245083a0f3609139859b5618381d87cdc80f4009c49e"
       path: "blood"
       deps: ["motion", "ui", "ui.app", "ui.doc", "ui.tokens"]
       allow_ffi: true

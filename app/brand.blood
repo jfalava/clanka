@@ -1,8 +1,9 @@
 namespace app.brand
 
-// jfa.dev's look: the colors of jfalava/ui's `brand/tokens.json` by the names it gives them, its
-// fonts, and the accent's drift. The Plain theme is neutral grays, with the text's own color as
-// the accent, and sets everything but code in macOS's own fonts.
+// The app's look: its own violet and gold, in the roles jfalava/ui's brand gives purple and gold,
+// jfa.dev's fonts, and the accent's drift, with controls beveled as if lit from above. The Plain
+// theme is flat neutral grays, with the text's own color as the accent, and sets everything but
+// code in macOS's own fonts.
 
 const SANS: u8 = ui.FACE_USER
 const SANS_MEDIUM: u8 = ui.FACE_USER + 1
@@ -41,10 +42,10 @@ priv fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
 /// How long each step of the drift is shown.
 const STEP_MS: u64 = 2500
 
-/// The accent's drift, from the brand's own purple toward a bluer shade: OKLCH at the purple's
+/// The accent's drift, from its violet toward a bluer shade: OKLCH at the violet's
 /// lightness, its hue turned by 19 degrees and its chroma eased to what sRGB holds there.
-const LIGHT: [u32; 12] = [0x762092, 0x742194, 0x722296, 0x702498, 0x6e259a, 0x6c269c, 0x6a279e, 0x6828a0, 0x6629a1, 0x642ba3, 0x622ca5, 0x5f2da6]
-const DARK: [u32; 12] = [0xf9bcff, 0xf6beff, 0xf3bfff, 0xf0c1ff, 0xeec2ff, 0xecc3ff, 0xeac4ff, 0xe7c5ff, 0xe5c6ff, 0xe4c7ff, 0xe2c8ff, 0xe0c9ff]
+const LIGHT: [u32; 12] = [0x6429c4, 0x612bc5, 0x5e2cc7, 0x5b2ec8, 0x5830c9, 0x5431cb, 0x5133cc, 0x4d35cc, 0x4937cd, 0x4538ce, 0x413acf, 0x3c3ccf]
+const DARK: [u32; 12] = [0xb99aff, 0xb69bff, 0xb49dff, 0xb19eff, 0xae9fff, 0xaca0ff, 0xa9a1ff, 0xa7a2ff, 0xa4a3ff, 0xa1a4ff, 0x9fa5ff, 0x9ca6ff]
 
 /// The step shown `ms` after the start: out to the bluest and back, in about a minute.
 pub fn step_at(ms: u64) -> u64 {
@@ -113,41 +114,43 @@ pub fn theme(palette: app.prefs.Palette, dark: bool, step: u64) -> jfa_ui.Theme 
     if dark {
         jfa_ui.Theme {
             dark
-            page: rgb(0x1b1924)
-            sidebar: rgb(0x0e0a13)
-            surface: rgb(0x231f2c)
-            fill: rgb(0x302836)
-            selected: rgb(0x391551)
-            border: rgb(0x724329)
-            text: rgb(0xf7d695)
-            muted: rgb(0xf4a35e)
+            page: rgb(0x15121e)
+            sidebar: rgb(0x0e0b16)
+            surface: rgb(0x1b1727)
+            fill: rgb(0x2a2440)
+            selected: rgb(0x3e2a69)
+            border: rgb(0x362e4c)
+            text: rgb(0xece7f7)
+            muted: rgb(0xb3aaca)
             accent: ink
-            on_accent: rgb(0x331044)
+            on_accent: rgb(0x1c0b3d)
             link: ink
             success: rgb(0x77dfb9)
-            warning: rgb(0xffc455)
-            danger: rgb(0xff8185)
+            warning: rgb(0xff8f5e)
+            danger: rgb(0xff7b8b)
             radius: 6.4
+            bevel: true
             faces
         }
     } else {
         jfa_ui.Theme {
             dark
-            page: rgb(0xfaf2e2)
-            sidebar: rgb(0xfff5e2)
-            surface: rgb(0xfffaf0)
-            fill: rgb(0xf3e3d0)
-            selected: rgb(0xf1def8)
-            border: rgb(0xd9b68f)
-            text: rgb(0x382132)
-            muted: rgb(0x894019)
+            page: rgb(0xf8f7fb)
+            sidebar: rgb(0xf3f1f8)
+            surface: rgb(0xfefeff)
+            fill: rgb(0xebe8f2)
+            selected: rgb(0xe4d9f9)
+            border: rgb(0xdad5e5)
+            text: rgb(0x231b33)
+            muted: rgb(0x5a5070)
             accent: ink
-            on_accent: rgb(0xfff3ff)
+            on_accent: rgb(0xffffff)
             link: ink
             success: rgb(0x11654b)
-            warning: rgb(0x883f00)
+            warning: rgb(0xa34400)
             danger: rgb(0xac2136)
             radius: 6.4
+            bevel: true
             faces
         }
     }
@@ -156,14 +159,14 @@ pub fn theme(palette: app.prefs.Palette, dark: bool, step: u64) -> jfa_ui.Theme 
 /// Whether `t` is the brand's own theme and not Plain, whose faces are macOS's.
 priv fn branded(t: jfa_ui.Theme) -> bool { t.faces.regular == SANS }
 
-/// `t` for the button to press on a page or a dialog: purple marks where you are, gold what you press.
+/// `t` for the button to press on a page or a dialog: violet marks where you are, gold what you press.
 pub fn action(t: jfa_ui.Theme) -> jfa_ui.Theme {
     if !branded(t) { return jfa_ui.Theme { ..t } }
-    jfa_ui.Theme { accent: rgb(if t.dark { 0xf08b3e } else { 0xf4d4a9 }), on_accent: rgb(if t.dark { 0x1d0d03 } else { 0x642e0c }), ..t }
+    jfa_ui.Theme { accent: rgb(if t.dark { 0xffc954 } else { 0xf7b52c }), on_accent: rgb(if t.dark { 0x261900 } else { 0x2b1a00 }), ..t }
 }
 
 /// The ink of a page's title.
-pub fn heading(t: jfa_ui.Theme) -> ui.Color { if !branded(t) { t.text } else { rgb(if t.dark { 0xffedb6 } else { 0x361448 }) } }
+pub fn heading(t: jfa_ui.Theme) -> ui.Color { if !branded(t) { t.text } else { rgb(if t.dark { 0xf6f0ff } else { 0x2f1266 }) } }
 
 /// `palette`'s colors in little, in light or dark: its accent as it is before it drifts.
 pub fn swatch(palette: app.prefs.Palette, dark: bool) -> jfa_ui.Swatch {

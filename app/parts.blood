@@ -143,5 +143,8 @@ pub fn working(mut v: ui.View<app.view.Msg>, key: str, words: str, t: jfa_ui.The
 /// The border a table stands in.
 pub fn frame(mut v: ui.View<app.view.Msg>, key: str, t: jfa_ui.Theme, body: |mut ui.View<app.view.Msg>| -> ()) {
     let st = v.style(ui.Style { border_w: 1.0, border: .Some(t.border), radius: t.radius, clip_children: true })
-    v.col(key, ui.Box { h: .Fill, style: st }) { mut v => body(mut v) }
+    v.stack(key, ui.Box { h: .Fill, style: st }) { mut v =>
+        jfa_ui.raised(mut v, "relief", jfa_ui.Relief { bg: t.surface, radius: t.radius }, t)
+        v.col("on", ui.Box { h: .Fill }) { mut v => body(mut v) }
+    }
 }

@@ -6,7 +6,7 @@ Package {
     entry: "app.main"
     toolchain: "0.0.27"
     deps: [
-        Dep { name: "jfa_ui", source: .Git { url: "https://github.com/jfalava/ui", rev: "57a9d6b03b1023bb5792e9a5cc0269561b0d180f", path: "blood" }, allow_ffi: true }
+        Dep { name: "jfa_ui", source: .Git { url: "https://github.com/jfalava/ui", rev: "c7e4116a0066077b19868df6f67543c5b540bbd7", path: "blood" }, allow_ffi: true }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
         Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }

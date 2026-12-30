@@ -93,7 +93,7 @@ test "a rollback goes ahead only with the companion's name typed" {
     let go = dialog("ask").child("buttons").child("confirm")
     r.press(go)
     assert r.a.open[0].asking.len() == 1 && !r.a.open[0].repair.busy()
-    r.press(dialog("ask").child("typed").child("field"))
+    r.press(dialog("ask").child("typed").child("box").child("field"))
     r.type_in("Kestre")
     r.send(.Key { key: .Enter })
     assert !r.a.open[0].repair.busy()
@@ -150,14 +150,14 @@ test "Return in Recall's field searches" {
     let r = Rig.open("recall")
     r.a.open[0].query = "his father"
     r.step()
-    r.press(body().child("companion").child("recall").child("ask").child("query").child("query").child("field"))
+    r.press(body().child("companion").child("recall").child("ask").child("query").child("query").child("box").child("field"))
     r.send(.Key { key: .Enter })
     assert r.a.open[0].asked == "his father"
 }
 
 test "Return on a dialog's Cancel cancels, whatever is typed" {
     let r = Rig.open("rollback")
-    r.press(dialog("ask").child("typed").child("field"))
+    r.press(dialog("ask").child("typed").child("box").child("field"))
     r.type_in("Kestrel")
     let cancel = dialog("ask").child("buttons").child("dismiss")
     for _ in 0..8u64 { if r.w.focused() != cancel { r.send(.Key { key: .Tab }) } }
@@ -174,7 +174,7 @@ test "the Log keeps its rows when a dialog opens over the pointer" {
     for _ in 0..8u64 { for e in all { many.push(e.clone()) } }
     r.a.open[0].log.value = .Some(move many)
     r.send(.Key { key: .Escape })
-    let rows = body().child("companion").child("log").child("frame").child("table").child("body").child("rows")
+    let rows = body().child("companion").child("log").child("frame").child("on").child("table").child("body").child("rows")
     assert r.w.rect_of(rows.index(9)) is .Some(_)
     r.press(rows.index(1).index(4).child("roll"))
     assert r.a.open[0].asking.len() == 1
