@@ -198,7 +198,7 @@ pub fn recall(o: app.Open, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
                 jfa_ui.text_input(mut v, "query", jfa_ui.InputSpec { label: "What you would say", placeholder: "What you would say, such as: how was the concert" }, o.query, t, { move text => .Typed { what: .Query, text } }, if ready { .Some(.Do(.Recall)) } else { .None })
             }
             // A newer query replaces one still running.
-            jfa_ui.button(mut v, "recall", "Recall", jfa_ui.ButtonStyle { kind: .Contrast, disabled: !ready }, t, .Do(.Recall))
+            jfa_ui.button(mut v, "recall", "Recall", jfa_ui.ButtonStyle { kind: .Contrast, disabled: !ready }, app.brand.action(t), .Do(.Recall))
         }
         if o.found.error is .Some(e) { jfa_ui.text(mut v, "error", "Memory could not be searched: $e", .Meta, t) }
         if busy { jfa_ui.text(mut v, "reading", "Reading…", .Meta, t) }

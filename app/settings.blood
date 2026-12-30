@@ -50,7 +50,7 @@ priv fn general(a: app.App, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
             let at: u64 = 0
             for i in 0..app.prefs.PALETTES.len() { if app.prefs.PALETTES[i] == a.prefs.palette { at = i } }
             v.col("theme", ui.Box { w: .Fixed(150.0) }) { mut v =>
-                jfa_ui.select(mut v, "select", "Theme", [p.label() for p in app.prefs.PALETTES], .Some(at), a.popup_of(.Palette), false, t, { move e => .Popup { menu: .Palette, event: move e } }, [app.brand.swatch(p, t) for p in app.prefs.PALETTES])
+                jfa_ui.select(mut v, "select", "Theme", [p.label() for p in app.prefs.PALETTES], .Some(at), a.popup_of(.Palette), false, t, { move e => .Popup { menu: .Palette, event: move e } }, [app.brand.swatch(p, t.dark) for p in app.prefs.PALETTES])
             }
         }
         jfa_ui.settings_row(mut v, "size", jfa_ui.SettingsRow { title: "Size" }, t) { mut v =>

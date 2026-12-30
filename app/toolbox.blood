@@ -34,7 +34,7 @@ priv fn tics(b: app.Toolbox, wide: f32, mut v: ui.View<app.view.Msg>, t: jfa_ui.
     jfa_ui.text_area(mut v, "reply", jfa_ui.InputSpec { label: "A reply", placeholder: "Paste one reply a model wrote." }, b.reply, wide, 140.0, t, { move e => .Area { of: .Reply, event: move e } })
     let busy = b.tics.loading is .Some(_)
     jfa_ui.dialog_buttons(mut v, "buttons") { mut v =>
-        jfa_ui.button(mut v, "find", "Find tics", jfa_ui.ButtonStyle { kind: .Contrast, disabled: busy || b.reply.text().trim().is_empty() }, t, .Do(.FindTics))
+        jfa_ui.button(mut v, "find", "Find tics", jfa_ui.ButtonStyle { kind: .Contrast, disabled: busy || b.reply.text().trim().is_empty() }, app.brand.action(t), .Do(.FindTics))
     }
     if busy { app.view.parts.working(mut v, "found", "Reading…", t); return }
     if b.tics.error is .Some(why) { app.view.parts.said(mut v, "found", .Danger, "It could not be read: $why", wide, t); return }
@@ -76,7 +76,7 @@ priv fn recall(a: app.App, b: app.Toolbox, wide: f32, mut v: ui.View<app.view.Ms
     jfa_ui.dialog_buttons(mut v, "buttons") { mut v =>
         jfa_ui.button(mut v, "choose", "Choose…", jfa_ui.ButtonStyle { kind: .Outline, disabled: running }, t, .Do(.ChooseCases))
         if running { jfa_ui.button(mut v, "stop", "Stop", jfa_ui.ButtonStyle { kind: .Ghost }, t, .Do(.StopCheck)) }
-        jfa_ui.button(mut v, "check", "Check recall", jfa_ui.ButtonStyle { kind: .Contrast, disabled: running || b.companion is .None || b.cases.text().trim().is_empty() }, t, .Do(.CheckRecall))
+        jfa_ui.button(mut v, "check", "Check recall", jfa_ui.ButtonStyle { kind: .Contrast, disabled: running || b.companion is .None || b.cases.text().trim().is_empty() }, app.brand.action(t), .Do(.CheckRecall))
     }
     if b.error is .Some(why) { app.view.parts.said(mut v, "error", .Danger, why, wide, t) }
     if b.report.loading is .Some(id) { app.view.make.at_work(a, b.machine, id, "Recalling…", mut v, t); return }

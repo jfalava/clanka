@@ -36,7 +36,7 @@ priv fn question(words: Words, ready: bool, close: app.view.Act, yes: app.view.A
         body(mut v)
         jfa_ui.dialog_buttons(mut v, "buttons") { mut v =>
             jfa_ui.button(mut v, "dismiss", "Cancel", jfa_ui.ButtonStyle { kind: .Ghost }, t, .Do(close))
-            jfa_ui.button(mut v, "confirm", words.action, jfa_ui.ButtonStyle { kind: if words.danger { .Danger } else { .Contrast }, disabled: !ready }, t, .Do(yes))
+            jfa_ui.button(mut v, "confirm", words.action, jfa_ui.ButtonStyle { kind: if words.danger { .Danger } else { .Contrast }, disabled: !ready }, app.brand.action(t), .Do(yes))
         }
     }
 }
@@ -351,7 +351,7 @@ priv fn draft(a: app.App, d: app.Drafting, mut v: ui.View<app.view.Msg>, t: jfa_
         if d.error is .Some(why) { app.view.parts.said(mut v, "error", .Danger, "No companion was made: $why", FORM_IN, t) }
         jfa_ui.dialog_buttons(mut v, "buttons") { mut v =>
             jfa_ui.button(mut v, "cancel", if running { "Stop" } else { "Cancel" }, jfa_ui.ButtonStyle { kind: .Ghost }, t, .Do(.CancelDraft))
-            jfa_ui.button(mut v, "draft", "Draft", jfa_ui.ButtonStyle { kind: .Contrast, disabled: !d.ready() }, t, .Do(.StartDraft))
+            jfa_ui.button(mut v, "draft", "Draft", jfa_ui.ButtonStyle { kind: .Contrast, disabled: !d.ready() }, app.brand.action(t), .Do(.StartDraft))
         }
     }
 }
@@ -371,7 +371,7 @@ pub fn add_machine(a: app.App, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
         }
         jfa_ui.dialog_buttons(mut v, "buttons") { mut v =>
             jfa_ui.button(mut v, "cancel", "Cancel", jfa_ui.ButtonStyle { kind: .Ghost }, t, .Do(.CloseAdding))
-            jfa_ui.button(mut v, "add", "Add", jfa_ui.ButtonStyle { kind: .Contrast, disabled: !ready }, t, .Do(.AddTarget))
+            jfa_ui.button(mut v, "add", "Add", jfa_ui.ButtonStyle { kind: .Contrast, disabled: !ready }, app.brand.action(t), .Do(.AddTarget))
         }
     }
 }

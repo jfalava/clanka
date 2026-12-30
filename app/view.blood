@@ -328,7 +328,7 @@ priv fn badge(a: app.App, mut v: ui.View<Msg>, t: jfa_ui.Theme) {
         .Done { latest, note } => (.Done { version: latest.clone() }, "", match note { .Some(n) => "Updated, but clanka upgrade did not finish everything after the install:\n$n", .None => "" })
         .Failed { .. } => (.Failed, "", restarts)
     }
-    jfa_ui.update_badge(mut v, "update", jfa_ui.UpdateBadge { state, app: "clanka", title, help, inset: 24.0 }, t, { what => .Badge(what) })
+    jfa_ui.update_badge(mut v, "update", jfa_ui.UpdateBadge { state, app: "clanka", title, help, inset: 24.0 }, app.brand.action(t), { what => .Badge(what) })
 }
 
 /// The keys the menu bar held in the Rust app: `ui` has no menu items of the app's own.

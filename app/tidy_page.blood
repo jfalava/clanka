@@ -83,7 +83,7 @@ priv fn model(a: app.App, p: app.TidyPage, mut v: ui.View<app.view.Msg>, t: jfa_
     let here = if n == 0 { "Its files are in ${m.dir}." } else { "$n of its files ${if n == 1 { "is" } else { "are" }} not in ${m.dir}: ${std.text.join(m.missing, ", ")}. No companion opens without them." }
     let setting = if m.setting.is_empty() || m.setting.byte(0) >= 128 { m.setting.clone() } else { "${std.text.upper(m.setting[..1])}${m.setting[1..]}" }
     jfa_ui.settings_row(mut v, "row", jfa_ui.SettingsRow { title: "$setting: ${m.model}", description: here }, t) { mut v =>
-        jfa_ui.button(mut v, "download", if n == 0 { "Check its files" } else { "Download" }, jfa_ui.ButtonStyle { kind: if n == 0 { .Outline } else { .Contrast }, disabled: p.status.busy() }, t, .TidyDownload)
+        jfa_ui.button(mut v, "download", if n == 0 { "Check its files" } else { "Download" }, jfa_ui.ButtonStyle { kind: if n == 0 { .Outline } else { .Contrast }, disabled: p.status.busy() }, app.brand.action(t), .TidyDownload)
     }
 }
 

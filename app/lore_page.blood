@@ -100,7 +100,7 @@ priv fn entry(a: app.App, p: app.LorePage, e: app.wire.LoreEntry, mut v: ui.View
         app.view.soul.session(a.editing[0], true, mut v, t)
     } else {
         v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
-            jfa_ui.button(mut v, "edit", "Edit…", jfa_ui.ButtonStyle { kind: .Contrast, disabled: editing }, t, .EditLore)
+            jfa_ui.button(mut v, "edit", "Edit…", jfa_ui.ButtonStyle { kind: .Contrast, disabled: editing }, app.brand.action(t), .EditLore)
             jfa_ui.button(mut v, "redigest", "Redigest…", jfa_ui.ButtonStyle { disabled: busy || e.sealed || e.digest is .None && e.lines.is_empty() }, t, .Redigest(e.id.clone()))
         }
         if editing { jfa_ui.text(mut v, "first", "Finish editing ${a.editing[0].name} first.", .Meta, t) }

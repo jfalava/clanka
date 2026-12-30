@@ -30,7 +30,7 @@ pub fn period(a: app.App, mut v: ui.View<app.view.Msg>, label: str, now: app.Per
 /// so every page's head is as tall. The serif is for what people wrote.
 pub fn title(mut v: ui.View<app.view.Msg>, words: str, t: jfa_ui.Theme) {
     let name = jfa_ui.Text.Display.font(t)
-    v.text("title", std.text.upper(words), v.style(ui.Style { font: ui.Font { face: t.faces.semibold, ..name }, color: .Some(t.text) }))
+    v.text("title", std.text.upper(words), v.style(ui.Style { font: ui.Font { face: t.faces.semibold, ..name }, color: .Some(app.brand.heading(t)) }))
     v.describe_heading()
 }
 

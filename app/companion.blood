@@ -30,7 +30,7 @@ pub fn page(a: app.App, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
 priv fn head(a: app.App, o: app.Open, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
     v.col("head", ui.Box { gap: 2.0 }) { mut v =>
         app.view.parts.machine(mut v, o.key.machine, t)
-        jfa_ui.text(mut v, "name", o.name, .Display, t)
+        jfa_ui.text_in(mut v, "name", o.name, .Display, app.brand.heading(t), t)
         if o.overview.value is .Some(w) {
             let session = match w.session { "dream" => "in a dream", "conversation" => "in a conversation", _ => "no conversation open" }
             let nights = match w.nights_waiting { 0 => "", 1 => " · 1 night waits to be slept on", n => " · $n nights wait to be slept on" }

@@ -73,7 +73,7 @@ priv fn new(a: app.App, c: app.Creating, mut v: ui.View<app.view.Msg>, t: jfa_ui
         if c.error is .Some(why) { failed(mut v, "No companion was made: $why", t) }
         jfa_ui.dialog_buttons(mut v, "buttons") { mut v =>
             jfa_ui.button(mut v, "cancel", if running { "Stop" } else { "Cancel" }, jfa_ui.ButtonStyle { kind: .Ghost }, t, .Do(.CancelCreate))
-            jfa_ui.button(mut v, "create", "Create", jfa_ui.ButtonStyle { kind: .Contrast, disabled: !c.ready() }, t, .Do(.Create))
+            jfa_ui.button(mut v, "create", "Create", jfa_ui.ButtonStyle { kind: .Contrast, disabled: !c.ready() }, app.brand.action(t), .Do(.Create))
         }
     }
 }
@@ -114,7 +114,7 @@ priv fn export_ask(a: app.App, e: app.Exporting, mut v: ui.View<app.view.Msg>, t
     if e.error is .Some(why) { failed(mut v, "Nothing was exported: $why", t) }
     jfa_ui.dialog_buttons(mut v, "buttons") { mut v =>
         jfa_ui.button(mut v, "cancel", "Cancel", jfa_ui.ButtonStyle { kind: .Ghost, disabled: running }, t, .Do(.CloseExport))
-        jfa_ui.button(mut v, "export", "Export", jfa_ui.ButtonStyle { kind: .Contrast, disabled: !ready }, t, .Do(.Export))
+        jfa_ui.button(mut v, "export", "Export", jfa_ui.ButtonStyle { kind: .Contrast, disabled: !ready }, app.brand.action(t), .Do(.Export))
     }
 }
 
@@ -171,7 +171,7 @@ priv fn move_ask(a: app.App, e: app.Exporting, to: str, mut v: ui.View<app.view.
     }
     jfa_ui.dialog_buttons(mut v, "buttons") { mut v =>
         jfa_ui.button(mut v, "cancel", "Cancel", jfa_ui.ButtonStyle { kind: .Ghost }, t, .Do(.CloseExport))
-        jfa_ui.button(mut v, "move", "Move", jfa_ui.ButtonStyle { kind: .Contrast, disabled: !ready }, t, .Do(.StartMove))
+        jfa_ui.button(mut v, "move", "Move", jfa_ui.ButtonStyle { kind: .Contrast, disabled: !ready }, app.brand.action(t), .Do(.StartMove))
     }
 }
 
@@ -195,7 +195,7 @@ priv fn moving(a: app.App, m: app.Moving, mut v: ui.View<app.view.Msg>, t: jfa_u
             if !over { jfa_ui.button(mut v, "stop", if m.cancelled { "Stopping…" } else { "Stop" }, jfa_ui.ButtonStyle { kind: .Ghost, disabled: !m.cancellable() }, t, .Do(.CancelMove)); return }
             if m.offers_cleanup() && !m.asking_leftovers { jfa_ui.button(mut v, "ask", "Delete what it left…", jfa_ui.ButtonStyle { kind: .Outline }, t, .Do(.AskLeftovers)) }
             jfa_ui.button(mut v, "close", "Close", jfa_ui.ButtonStyle { kind: .Ghost, disabled: !m.deleting.is_empty() }, t, .Do(.CloseMove))
-            if m.failed is .None && m.imported is .Some(_) { jfa_ui.button(mut v, "open", "Open ${m.name} on ${m.to}", jfa_ui.ButtonStyle { kind: .Contrast }, t, .Do(.OpenMoved)) }
+            if m.failed is .None && m.imported is .Some(_) { jfa_ui.button(mut v, "open", "Open ${m.name} on ${m.to}", jfa_ui.ButtonStyle { kind: .Contrast }, app.brand.action(t), .Do(.OpenMoved)) }
         }
     }
 }
@@ -290,7 +290,7 @@ priv fn import(a: app.App, i: app.Importing, mut v: ui.View<app.view.Msg>, t: jf
         if i.error is .Some(why) { failed(mut v, "Nothing was imported: $why", t) }
         jfa_ui.dialog_buttons(mut v, "buttons") { mut v =>
             jfa_ui.button(mut v, "cancel", if running { "Stop" } else { "Cancel" }, jfa_ui.ButtonStyle { kind: .Ghost }, t, .Do(.CancelImport))
-            jfa_ui.button(mut v, "import", "Import", jfa_ui.ButtonStyle { kind: .Contrast, disabled: !ready }, t, .Do(.Import))
+            jfa_ui.button(mut v, "import", "Import", jfa_ui.ButtonStyle { kind: .Contrast, disabled: !ready }, app.brand.action(t), .Do(.Import))
         }
     }
 }
@@ -333,6 +333,6 @@ priv fn imported(a: app.App, i: app.Importing, done: app.wire.Imported, mut v: u
     jfa_ui.dialog_buttons(mut v, "buttons") { mut v =>
         if i.removal is .None && done.check is .Opened { jfa_ui.button(mut v, "remove", "Delete the export…", jfa_ui.ButtonStyle { kind: .Outline }, t, .Do(.AskRemove)) }
         jfa_ui.button(mut v, "close", "Close", jfa_ui.ButtonStyle { kind: .Ghost, disabled: busy }, t, .Do(.CloseImport))
-        jfa_ui.button(mut v, "open", "Open $name", jfa_ui.ButtonStyle { kind: .Contrast, disabled: busy }, t, .Do(.OpenImported))
+        jfa_ui.button(mut v, "open", "Open $name", jfa_ui.ButtonStyle { kind: .Contrast, disabled: busy }, app.brand.action(t), .Do(.OpenImported))
     }
 }

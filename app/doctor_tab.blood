@@ -32,7 +32,7 @@ priv fn repairs(a: app.App, o: app.Open, w: app.wire.Overview, mut v: ui.View<ap
             title: if w.frozen { "Frozen" } else { "Not frozen" }
             description: if w.frozen { "Nothing writes to this memory, in any process that has the companion open, and nothing said meanwhile is recorded. Rolling back and re-reading work only now. Unfreeze when you are done." } else { "Freezing stops every write to this memory, in every process that has the companion open, until you unfreeze. Nothing said meanwhile is recorded. Rolling back and re-reading need it." }
         }, t) { mut v =>
-            if w.frozen { jfa_ui.button(mut v, "unfreeze", "Unfreeze", jfa_ui.ButtonStyle { disabled: busy }, t, .Freeze(false)) } else { jfa_ui.button(mut v, "freeze", "Freeze", jfa_ui.ButtonStyle { kind: .Contrast, disabled: busy }, t, .Freeze(true)) }
+            if w.frozen { jfa_ui.button(mut v, "unfreeze", "Unfreeze", jfa_ui.ButtonStyle { disabled: busy }, t, .Freeze(false)) } else { jfa_ui.button(mut v, "freeze", "Freeze", jfa_ui.ButtonStyle { kind: .Contrast, disabled: busy }, app.brand.action(t), .Freeze(true)) }
         }
         jfa_ui.settings_row(mut v, "session", jfa_ui.SettingsRow {
             title: match w.session { "dream" => "A dream is open", "conversation" => "A conversation is open", _ => "No conversation is open" }

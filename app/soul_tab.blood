@@ -43,7 +43,7 @@ priv fn choices(o: app.Open, w: app.wire.Overview, mut v: ui.View<app.view.Msg>,
     jfa_ui.settings_group(mut v, "choices", if w.persona_changed { "The persona changed" } else { "The update stopped partway" }, t) { mut v =>
         if w.persona_changed {
             jfa_ui.settings_row(mut v, "continue", jfa_ui.SettingsRow { title: "Continue", description: "Keep every memory as it was felt, and write new ones under the new persona. Instant." }, t) { mut v =>
-                jfa_ui.button(mut v, "ask", "Continue…", jfa_ui.ButtonStyle { kind: .Contrast, disabled: busy }, t, .Ask(.Continue))
+                jfa_ui.button(mut v, "ask", "Continue…", jfa_ui.ButtonStyle { kind: .Contrast, disabled: busy }, app.brand.action(t), .Ask(.Continue))
             }
         }
         let how = match w.model {
@@ -66,7 +66,7 @@ priv fn editing(a: app.App, o: app.Open, mut v: ui.View<app.view.Msg>, t: jfa_ui
     }
     v.col("edit", ui.Box { gap: 8.0 }) { mut v =>
         v.row("buttons", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            jfa_ui.button(mut v, "edit", "Edit soul.md…", jfa_ui.ButtonStyle { kind: .Contrast, disabled: at_work }, t, .EditSoul)
+            jfa_ui.button(mut v, "edit", "Edit soul.md…", jfa_ui.ButtonStyle { kind: .Contrast, disabled: at_work }, app.brand.action(t), .EditSoul)
             jfa_ui.button(mut v, "guide", "Guide", jfa_ui.ButtonStyle { kind: .Ghost }, t, .Guide)
         }
         if at_work { jfa_ui.text(mut v, "first", "Finish editing ${a.editing[0].name} first.", .Meta, t) }

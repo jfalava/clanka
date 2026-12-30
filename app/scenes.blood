@@ -269,7 +269,7 @@ pub fn scene(name: str) -> Option<app.App> {
         "settings-licenses" => { settings(mut a, .Licenses); a.license_open = "Blood" }
         "settings-about" => settings(mut a, .About)
         "settings-checked" => { settings(mut a, .About); a.checked = .Latest }
-        "settings-theme" => { settings(mut a, .General); open_menu(mut a, .Palette, under(["settings", "General", "look", "rows", "theme", "row", "control", "theme", "select"]), [jfa_ui.MenuItem { label: p.label(), swatch: .Some(app.brand.swatch(p, app.view.theme(a))) } for p in app.prefs.PALETTES], 0.0) }
+        "settings-theme" => { settings(mut a, .General); open_menu(mut a, .Palette, under(["settings", "General", "look", "rows", "theme", "row", "control", "theme", "select"]), [jfa_ui.MenuItem { label: p.label(), swatch: .Some(app.brand.swatch(p, app.view.theme(a).dark)) } for p in app.prefs.PALETTES], 0.0) }
         "sidebar-closed" => a.pane = a.pane.toggled()
         "zoomed" => a.prefs.zoom = 1.25
         "tidy-ask" => { tidy(mut a, tidy_report()); a.tidy[0].asking = .Some(.Apply) }
