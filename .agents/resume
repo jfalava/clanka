@@ -10,9 +10,9 @@ missing() {
     exit 1
 }
 
-# The versions setup reads: packageManager in package.json, and version in cli/blood.sh.
+# The versions setup reads: packageManager in package.json, and toolchain in cli/package.blood.
 bun_version=$(sed -n 's/.*"packageManager": "bun@\([^"]*\)".*/\1/p' package.json)
-blood=$HOME/.blood/toolchains/v$(sed -n 's/^version=//p' cli/blood.sh)/blood
+blood=$HOME/.blood/toolchains/v$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' cli/package.blood)/blood
 
 command -v clang >/dev/null || missing "clang is missing"
 # Not cli/blood.sh, which downloads what is missing.
