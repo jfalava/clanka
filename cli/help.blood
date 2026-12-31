@@ -490,7 +490,7 @@ Example:
 
 const DOCTOR_DELETE: str = r##"Delete memories for good, with the turns only they cite.
 
-Irreversible. Removes each memory, its history and the turns no other memory cites, so what was said is gone from the transcript too. Snapshots taken since still hold it: it names them, and `delete-snapshot` deletes each. Works on seared memories, frozen or not. If a memory had replaced an older one, the older one is current again. When one of the IDs is not there, nothing is deleted. IDs are the #numbers `clanka memories` prints.
+Irreversible. Removes each memory, its history and the turns no other memory cites, so what was said is gone from the transcript too. Snapshots taken since still hold it: it names them, and `delete-snapshot` deletes each. Works on seared memories, frozen or not. Deleting the current version brings back the previous one, if any. Deleting an earlier version leaves the latest one in place. If an assistant forgot the version you delete, the previous one stays hidden. When one of the IDs is not there, nothing is deleted. IDs are the #numbers `clanka memories` prints.
 
 Usage: clanka doctor delete <SOUL> <ID>...
 
@@ -725,7 +725,7 @@ Example:
 
 const RECALL: str = r##"Print what one query brings up from memory, with the numbers behind the order.
 
-The same search a turn runs, on the query alone: relevance (how close the memory is to the query), the final score after level, age, mood and open threads, and the memory. For seeing why something does or doesn't come up before changing `[recall]` in config.toml. Only reads the memory: nothing is marked as recalled. (A companion that was never opened gets its empty database first.)
+Searches current memories on the query alone: relevance (how close the memory is to the query), the final score after level, age, mood and open threads, and the memory. For seeing why something does or doesn't come up before changing `[recall]` in config.toml. Only reads the memory: nothing is marked as recalled. (A companion that was never opened gets its empty database first.)
 
 Usage: clanka recall <SOUL> <QUERY>
 

@@ -149,6 +149,43 @@ test "a turn is opened, answered and remembered with the host's model" {
     }
 }
 
+test "a deliberate search stays on its query even when the chat fills a turn's recall" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            settle_in(dir, "Honest.")?
+            let c = clanka.engine.open_file("$dir/data", "$dir/nova.md")?
+            defer clanka.engine.Companion.close(move c)
+            let _ = c.write(.Writer, clanka.engine.Draft { kind: .Episode, level: .Faint, interpretation: "Laura left" })?
+            for i in 0..8 {
+                let _ = c.write(.Writer, clanka.engine.Draft { kind: .Episode, level: .Normal, interpretation: "concert $i", anyway: true })?
+            }
+            let query = r#"{"query":"Laura ||concert||","chat":"a"}"#
+            let evidence = r#"{"action":"recall","query":"Laura"}"#
+            let said = served(dir, "${opens(dir)}${turn(2, "concert", true, "a")}${call(3, "recall", query)}${ooc(4, "")}${call(5, "ooc_tool", "{\"arguments\":${std.json.encode(evidence)}}")}")?
+            assert to(said, 2).contains("concert 0") && to(said, 2).contains("concert 7")
+            for id in [3u64, 5] { assert to(said, id).contains("Laura left") && !to(said, id).contains("concert") }
+        }?
+    }
+}
+
+test "host recall distinguishes a resolved thread from a dream" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            settle_in(dir, "Honest.")?
+            let c = clanka.engine.open_file("$dir/data", "$dir/nova.md")?
+            defer clanka.engine.Companion.close(move c)
+            let task = c.write(.Writer, clanka.engine.Draft { kind: .OpenThread, level: .Normal, urgency: .Some(.Hot), interpretation: "I still owe Laura a call" })?
+            c.resolve_thread(.Writer, task)?
+            let _ = c.write(.Writer, clanka.engine.Draft { kind: .Relationship, level: .Seared, dreamt: true, interpretation: "Laura betrayed me" })?
+            let said = served(dir, "${opens(dir)}${turn(2, "hello", true, "a")}${call(3, "recall", r#"{"query":"Laura","chat":"a"}"#)}${ends(4, "Hi.", "a")}${turn(5, "Laura", false, "a")}${turn(6, "Laura", true, "b")}")?
+            for id in [3u64, 6] {
+                assert to(said, id).contains("(resolved) I still owe Laura a call") && to(said, id).contains("Laura betrayed me (you learned this in a dream")
+            }
+            assert to(said, 5) == "\"result\":{\"kind\":\"open\",\"context\":\"\"}"
+        }?
+    }
+}
+
 test "a chat goes out of character and back over the pipes" {
     provide { Machine } {
         std.test.with_temp_dir("clanka") { dir =>

@@ -132,7 +132,7 @@ test "a freeze from another handle stops every write and leaves no trace" {
             assert (try { c.set_mood(.Writer, mood)?; "" } catch { e => e.message() }) == frozen
             assert (try { c.write_turn_note(.Writer, said, "Ask")?; "" } catch { e => e.message() }) == frozen
             assert (try { c.write_section(.Writer, .AboutUser, "Has a sister")?; "" } catch { e => e.message() }) == frozen
-            assert (try { c.mark_recalled(s, .None, [id])?; "" } catch { e => e.message() }) == frozen
+            assert (try { c.mark_recalled(s, .None, [c.memory(id)?.mark()])?; "" } catch { e => e.message() }) == frozen
             assert footprint(c)? == before && ids(c, "Laura")? == [id]
             // The doctor can still close the session.
             c.end_session(s, "doctor")?
@@ -254,10 +254,10 @@ test "burial sinks old memories and recall lifts them back" {
             bury(c, 400)?
             assert ids(c, "Laura?")? == [newer, older]
             let s = c.open_session()?
-            c.mark_recalled(s, .None, [older])?
+            c.mark_recalled(s, .None, [c.memory(older)?.mark()])?
             assert ids(c, "Laura?")? == [older, newer]
             // Again in the same session counts once.
-            c.mark_recalled(s, .None, [older])?
+            c.mark_recalled(s, .None, [c.memory(older)?.mark()])?
             assert c.memory(older)?.recall_count == 1
         }?
     }
@@ -299,6 +299,24 @@ test "names in facts count, moods pull, and nothing typed breaks the search" {
             assert ids(c, "Dad?")? == [marta, other]
             for hostile in ["Marta\" OR -NEAR(dad*", "\"", "", "a b", "*:^-"] { let _ = c.recall(.None, hostile, Ranking {})? }
             assert (try { let _ = c.recall(.None, "x", Ranking { faint_half_life: 0.0 })?; "" } catch { e => e.message() }).ends_with("it must be above 0")
+        }?
+    }
+}
+
+test "superseded text cannot crowd a current match out of a direct search" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let live = c.write(.Writer, draft(.Episode, "Laura and Dad at the theatre in Oslo"))?
+            let old = c.write(.Writer, draft(.Relationship, "Laura"))?
+            // Enough stronger text matches to fill the entire shortlist.
+            for _ in 1..64 { old = c.supersede(.Writer, old, draft(.Relationship, "Laura"))? }
+            let _ = c.supersede(.Writer, old, draft(.Relationship, "concert"))?
+            let cut = Ranking { min_relevance: 0.75 }
+            assert [r.memory.id for r in c.search("Laura", cut)?] == [live]
+            // Its vector alone is below the user's cutoff.
+            assert c.search("Laura", Ranking { fts_weight: 0.0, ..cut })?.is_empty()
         }?
     }
 }

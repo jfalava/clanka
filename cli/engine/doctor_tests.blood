@@ -48,6 +48,8 @@ test "a rollback puts memory back as it was and leaves what is seared" {
             assert ids(c, "dad")?.contains(raised)
             let history = c.memory_versions(raised)?
             assert history.len() == 4 && history[0].level == "faint" && history[3].interpretation == "Sam hates the hall, like dad"
+            c.mark_recalled(s, .None, [c.memory(raised)?.mark()])?
+            assert !replayed(c)?.render().contains("Sam hates the hall")
 
             assert (try { let _ = c.rollback(to, .None)?; "" } catch { e => e.message() }) == Error.NotFrozen.message()
             c.set_frozen(true)?
@@ -60,6 +62,7 @@ test "a rollback puts memory back as it was and leaves what is seared" {
             assert was.superseded_by is .None
             let hall = c.memory(raised)?
             assert hall.level == .Normal && hall.interpretation == "Sam likes the concert hall"
+            assert replayed(c)?.render().contains("Sam likes the concert hall")
             // Its old vector is back too.
             assert !ids(c, "dad")?.contains(raised) && ids(c, "concert")?.contains(raised)
             assert c.memory(feared)?.level == .Seared && c.memory(born)?.id == born
@@ -384,7 +387,7 @@ test "delete-all leaves nothing of what was lived, in the tables or in the file"
             let new = c.supersede(.Writer, old, fact("{}", "Laura left Zanzibar", [said]))?
             let born = c.write(.Writer, Draft { level: .Seared, ..draft(.Relationship, "Zanzibar, forever") })?
             c.drift_memory(s, "Laura misses Zanzibar", Offer { id: new, seed: 7, magnitude: 0.5 })?
-            c.mark_recalled(s, .None, [new, born])?
+            c.mark_recalled(s, .None, [c.memory(new)?.mark(), c.memory(born)?.mark()])?
             c.set_mood(.Writer, mooded("Zanzibar"))?
             c.write_section(.Writer, .AboutUser, "Has seen Zanzibar")?
             c.record_pushback(.Writer, replied, false, "Zanzibar")?

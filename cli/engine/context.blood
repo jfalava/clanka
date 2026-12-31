@@ -143,7 +143,7 @@ priv fn built(c: Companion, chat: Option<str>, message: str, budget: u64, rankin
     let left = Budget { total: budget, used: tokens(persona) + tokens(message) + tokens(dream.clone() ?? "") }
 
     // A dream has no time in it: no time away, no ages.
-    let today: Option<i64> = if dreaming { .None } else { c.today() }
+    let today = c.today(dreaming)
     let sections: Vec<(clanka.core.words.Section, str, Option<str>)> = []
     for section in [clanka.core.words.Section.AboutUser, clanka.core.words.Section.Relationship] {
         let content = c.section(section)? ?? ""
@@ -248,11 +248,11 @@ priv fn built(c: Companion, chat: Option<str>, message: str, budget: u64, rankin
     }
 }
 
-/// Every memory it shows.
-pub fn Context.shown(x: Context) -> Vec<i64> {
-    let out = [m.id for m in x.told]
-    for m in x.hot_threads { out.push(m.id) }
-    for r in x.memories { out.push(r.memory.id) }
+/// Every memory as it was shown on this turn.
+pub fn Context.shown(x: Context) -> Vec<RecallMark> {
+    let out = [m.mark() for m in x.told]
+    for m in x.hot_threads { out.push(m.mark()) }
+    for r in x.memories { out.push(r.memory.mark()) }
     out
 }
 
@@ -319,7 +319,16 @@ priv fn shown_mood(m: clanka.core.wire.Mood) -> str { "Your mood: valence ${sign
 
 priv fn shown_note(note: str) -> str { "Your note from last turn: $note" }
 
-priv fn shown(m: Memory, today: Option<i64>) -> str needs { Now } {
+/// A deliberate search uses only the query, with the same labels as a turn.
+pub fn Companion.recall_for_host(c: Companion, query: str) -> Vec<(RecallMark, str)> needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    let found = c.search(heard(query), c.ranking)?
+    let today = c.today(c.dreaming()? is .Some(_))
+    [(r.memory.mark(), remembered(r.memory, today)) for r in found]
+}
+
+priv fn shown(m: Memory, today: Option<i64>) -> str needs { Now } { "- ${remembered(m, today)}" }
+
+priv fn remembered(m: Memory, today: Option<i64>) -> str needs { Now } {
     let from = if today is .Some(now) { if m.from(now) is .Some(d) { "($d) " } else { "" } } else { "" }
     let burned = if m.level != .Seared { "" } else if m.dreamt { " (you learned this in a dream, and it is burned into you)" } else { " (this one is burned into you)" }
     let facts = ""
@@ -328,12 +337,12 @@ priv fn shown(m: Memory, today: Option<i64>) -> str needs { Now } {
         facts = " [${std.text.join(["$key: ${value.as_str() ?? clanka.core.json.encode(value)}" for (key, value) in clanka.core.json.fields(object)], ", ")}]"
     }
     let about = if m.about is .Some(who) { "(about $who) " } else { "" }
-    "- $from$about${m.interpretation}$burned$facts"
+    let status = if m.resolved_at is .Some(_) { "(resolved) " } else if m.kind == .OpenThread { "(unresolved) " } else { "" }
+    "$from$about$status${m.interpretation}$burned$facts"
 }
 
-/// Now, for a soul with a sense of time: it also knows how long ago it kept
-/// something.
-pub fn Companion.today(c: Companion) -> Option<i64> needs { Now } { if c.soul.traits.time_sense { .Some(Now.ms()) } else { .None } }
+/// Only a waking soul with a sense of time knows how long ago it kept something.
+priv fn Companion.today(c: Companion, dreaming: bool) -> Option<i64> needs { Now } { if !dreaming && c.soul.traits.time_sense { .Some(Now.ms()) } else { .None } }
 
 /// What the user told the companion about themselves, on every turn because
 /// recall would bury it: who they are rarely matches what is being said. The
