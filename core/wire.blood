@@ -4,7 +4,7 @@ namespace clanka.core.wire
 // clanka on another machine can be of different releases, so the app compares `PROTOCOL` on
 // connect: raise it with any change to a method.
 
-pub const PROTOCOL: u32 = 6
+pub const PROTOCOL: u32 = 7
 
 /// Cancelled before it changed anything (LSP's code).
 pub const CANCELLED: i64 = -32800
@@ -83,6 +83,7 @@ pub struct Memory {
     @std.Json(raw: true)
     pub facts: str
     pub interpretation: str
+    pub about: Option<str>
     pub status: str
     pub superseded_by: Option<i64>
     pub occurred_at: Option<i64>

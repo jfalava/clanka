@@ -93,7 +93,7 @@ priv fn table(a: app.App, o: app.Open, all: Vec<clanka.core.wire.Memory>, mut v:
             .Kind => jfa_ui.line(mut v, "kind", app.text.words(m.kind), .Body, ink, t)
             .Level => app.view.parts.level(mut v, m.level, t)
             .Written => jfa_ui.line(mut v, "written", app.text.day(m.created_at), .Body, ink, t)
-            .Text => jfa_ui.line(mut v, "text", m.interpretation, .Body, ink, t)
+            .Text => jfa_ui.line(mut v, "text", app.text.memory(m), .Body, ink, t)
         }
     }
 }
@@ -109,6 +109,7 @@ priv fn opened(a: app.App, o: app.Open, m: clanka.core.wire.Memory, mut v: ui.Vi
                 v.spacer("gap", .Fill, .Fixed(1.0))
                 app.view.parts.icon(a, mut v, "close", "Close the memory", "xmark", jfa_ui.ButtonStyle { kind: .Ghost, size: .Small }, t, .CloseMemory)
             }
+            if m.about is .Some(who) { jfa_ui.text(mut v, "subject", "About $who", .Strong, t) }
             jfa_ui.text(mut v, "text", m.interpretation, .Body, t)
             app.view.parts.marks(mut v, m, o.unsaid(m.id), t)
             app.view.parts.section(mut v, "facts", "Facts", t) { mut v => facts(o, m, mut v, t) }
@@ -209,17 +210,24 @@ pub fn recall(o: app.Open, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
         jfa_ui.text(mut v, "for", "For “${o.asked}”", .Strong, t)
         if f.found.is_empty() { jfa_ui.text(mut v, "nothing", "Nothing comes up for this.", .Meta, t) } else {
             app.view.parts.frame(mut v, "frame", t) { mut v =>
-                let columns = [number("Relevance", 100.0), number("Score", 64.0), number("#", 56.0), fixed("Type", 110.0), fixed("Level", FIXED), wide("Memory")]
+                let open = jfa_ui.ButtonStyle { kind: .Ghost, size: .Small }
+                let width: f32 = 56.0
+                for one in f.found {
+                    // Allow for the table cell's padding on both sides of the button.
+                    let needed = jfa_ui.button_width(mut v, "#${one.memory.id}", open, t) + 16.0
+                    if needed > width { width = needed }
+                }
+                let columns = [number("Relevance", 100.0), number("Score", 64.0), number("#", width), fixed("Type", 110.0), fixed("Level", FIXED), wide("Memory")]
                 jfa_ui.table(mut v, "table", jfa_ui.TableSpec { label: "Found", rows: f.found.len(), selected: o.found_at }, columns, o.found_table, t, { e => .FoundTable(e) }) { mut v, r, c =>
                     let one = f.found[r]
                     match c {
                         0 => jfa_ui.line_aligned(mut v, "relevance", app.text.hundredth(one.relevance), .Mono, t.text, .Right, t)
                         1 => jfa_ui.line_aligned(mut v, "score", app.text.hundredth(one.score), .Mono, t.text, .Right, t)
                         // A memory found opens in Memories, with its facts and history.
-                        2 => jfa_ui.button(mut v, "open", "#${one.memory.id}", jfa_ui.ButtonStyle { kind: .Ghost, size: .Small }, t, .Memory(one.memory.id))
+                        2 => jfa_ui.button(mut v, "open", "#${one.memory.id}", open, t, .Memory(one.memory.id))
                         3 => jfa_ui.line(mut v, "kind", app.text.words(one.memory.kind), .Body, t.text, t)
                         4 => app.view.parts.level(mut v, one.memory.level, t)
-                        _ => jfa_ui.line(mut v, "text", one.memory.interpretation, .Body, t.text, t)
+                        _ => jfa_ui.line(mut v, "text", app.text.memory(one.memory), .Body, t.text, t)
                     }
                 }
             }

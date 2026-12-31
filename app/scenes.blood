@@ -417,7 +417,7 @@ priv fn overview(frozen: bool) -> clanka.core.wire.Overview {
 
 priv fn memory(id: i64, kind: str, level: str, text: str, facts: str, days: i64) -> clanka.core.wire.Memory {
     clanka.core.wire.Memory {
-        id, kind: kind.clone(), level: level.clone(), facts: facts.clone(), interpretation: text.clone(), status: "active", superseded_by: .None, occurred_at: .None
+        id, kind: kind.clone(), level: level.clone(), facts: facts.clone(), interpretation: text.clone(), about: .None, status: "active", superseded_by: .None, occurred_at: .None
         persona_hash: "9f2c41d0aa", strength: .Some(0.62), urgency: .None, resolved_at: .None, valence: .Some(0.3), dreamt: false, recall_count: 3
         last_recalled_session: .Some(40), source_turns: [id * 10, id * 10 + 1], created_at: NOW - days * DAY, updated_at: NOW - days * DAY
     }
@@ -437,15 +437,18 @@ priv fn memories() -> Vec<clanka.core.wire.Memory> {
         memory(10, "user_fact", "normal", "They are moving to Lisbon in January.", "{\"city\":\"Lisbon\",\"month\":\"January\"}", 3),
         memory(11, "persona_note", "faint", "I should ask fewer questions in a row.", "{}", 5),
         memory(12, "open_thread", "vivid", "How the new job's first week goes.", "{}", 1),
+        memory(13, "open_thread", "normal", "Ask how the concert went.", "{}", 6),
     ]
     all[3].status = "superseded"
     all[3].superseded_by = .Some(10)
+    all[6].about = .Some("@ada")
     all[6].occurred_at = .Some(NOW - 4 * DAY)
     all[6].updated_at = NOW - DAY
     all[6].recall_count = 5
     all[10].source_turns = []
     all[7].urgency = .Some("hot")
     all[11].urgency = .Some("simmering")
+    all[12].resolved_at = .Some(NOW - 3 * DAY)
     all[8].dreamt = true
     [m.clone() for m in all]
 }
@@ -484,9 +487,9 @@ priv fn detail(rewound: bool) -> clanka.core.wire.Detail {
             clanka.core.wire.MemoryVersion { id: 32, interpretation: "The concert on Saturday went well: the slow movement held together and their sister came.", level: "vivid", persona_hash: "9f2c41d0aa", reason: "drift", drift_magnitude: .Some(0.18), created_at: NOW - DAY }
         ]
         turns: [
-            turn(70, "user", "The concert was on Saturday! The slow movement actually held together.", 2, false)
+            turn(70, "@ada", "The concert was on Saturday! The slow movement actually held together.", 2, false)
             turn(71, "companion", "That's the part you were worried about. Who came?", 2, false)
-            turn(72, "user", "My sister came, she sat right at the front.", 1, rewound)
+            turn(72, "@ada", "My sister came, she sat right at the front.", 1, rewound)
         ]
     }
 }
@@ -496,8 +499,10 @@ priv fn found() -> clanka.core.wire.Found {
     clanka.core.wire.Found {
         found: [
             clanka.core.wire.Recalled { memory: all[6].clone(), relevance: 0.82, score: 1.21 }
+            clanka.core.wire.Recalled { memory: all[12].clone(), relevance: 0.77, score: 0.98 }
             clanka.core.wire.Recalled { memory: all[2].clone(), relevance: 0.64, score: 0.88 }
             clanka.core.wire.Recalled { memory: all[0].clone(), relevance: 0.51, score: 0.79 }
+            clanka.core.wire.Recalled { memory: all[8].clone(), relevance: 0.38, score: 0.51 }
         ]
         limit: 8, min_relevance: 0.35, min_score: 0.5
     }

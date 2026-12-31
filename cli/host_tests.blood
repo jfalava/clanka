@@ -192,6 +192,34 @@ test "host recall distinguishes a resolved thread from a dream" {
     }
 }
 
+test "diagnostic recall and memories keep subjects, facts, dreams and thread status" {
+    provide { Machine, std.sys.Signals.Live, std.sys.Tty.Live, jfa_cli.Cleanup.None } {
+        std.test.with_temp_dir("clanka") { dir =>
+            settle_in(dir, "Honest.")?
+            let c = clanka.engine.open_file("$dir/data", "$dir/nova.md")?
+            defer clanka.engine.Companion.close(move c)
+            let turn = c.record_said(c.open_session()?, [(.Peer("@ada"), "I met Laura in Oslo")], clanka.engine.Place { chat: .Some("room"), grouped: true }, false)?
+            let _ = c.write(.Writer, clanka.engine.Draft { kind: .UserFact, level: .Normal, interpretation: "They met Laura", facts: r#"{"city":"Oslo"}"#, about: .Some("@ada"), turns: [turn] })?
+            let _ = c.write(.Writer, clanka.engine.Draft { kind: .Relationship, level: .Seared, dreamt: true, interpretation: "Laura betrayed me" })?
+            let task = c.write(.Writer, clanka.engine.Draft { kind: .OpenThread, level: .Normal, urgency: .Some(.Hot), interpretation: "I still owe Laura a call" })?
+            c.resolve_thread(.Writer, task)?
+            let _ = c.write(.Writer, clanka.engine.Draft { kind: .OpenThread, level: .Normal, urgency: .Some(.Hot), interpretation: "Laura's new job", facts: r#"{"city":"Oslo"}"#, about: .Some("@ada"), turns: [turn], anyway: true })?
+            std.sys.Stdio.Capture.clear_stdout()
+            provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("CLANKA_HOME", dir.clone()), ("HOME", dir.clone())]) ?? std.sys.EnvMap.empty()) } {
+                let term = clanka.term.piped()
+                clanka.memory.recall(mut term, "$dir/nova.md", "Laura")?
+            }
+            let found = std.sys.Stdio.Capture.stdout_text()?
+            assert found.contains("[open_thread, open, normal]") && c.memory(task)?.recall_count == 0
+            for text in [found, std.text.join(clanka.memory.shown(c)?, "\n")] {
+                assert text.contains("(about @ada) They met Laura facts {\"city\":\"Oslo\"}")
+                assert text.contains("(about @ada) Laura's new job facts {\"city\":\"Oslo\"}")
+                assert text.contains("[relationship, dreamt, seared") && text.contains("[open_thread, closed, normal")
+            }
+        }?
+    }
+}
+
 test "a chat goes out of character and back over the pipes" {
     provide { Machine } {
         std.test.with_temp_dir("clanka") { dir =>
