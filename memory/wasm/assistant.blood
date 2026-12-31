@@ -361,9 +361,11 @@ priv fn write(mut out: [u8], reply: str) -> i32 {
 
 priv fn profile_of(v: std.json.Value) -> clanka.core.assistant.Profile {
     let profile = v.get("profile") ?? std.json.Value.Null
+    let raw = ((profile.get("notes") ?? std.json.Value.Null).as_str()) ?? ""
+    let (notes, _) = clanka.core.text.without_comments(raw.replace("\r\n", "\n"))
     clanka.core.assistant.Profile {
         name: ((profile.get("name") ?? std.json.Value.Null).as_str()) ?? ""
-        notes: ((profile.get("notes") ?? std.json.Value.Null).as_str()) ?? ""
+        notes
     }
 }
 
