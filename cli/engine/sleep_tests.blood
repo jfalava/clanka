@@ -97,13 +97,13 @@ test "a correction reaches what was kept tonight and what is unresolved, and not
             Hands.pass(DAY)
             let s = c.open_session()?
             let _ = exchange(c, "Laura moved to Madrid, I got it wrong", "Madrid, then.")?
-            let view = c.write(.Writer, Draft { strength: .Some(0.3), ..at(.Opinion, .Faint, "Lisbon suits Laura") })?
+            let view = c.write(.Writer, Draft { strength: .Some(0.3), valence: .Some(0.5), ..at(.Opinion, .Faint, "Lisbon suits Laura") })?
             let evening = c.write(.Writer, at(.Episode, .Normal, "We talked of Lisbon"))?
             Desk.put([round([
                 EPISODE
                 settled("Easy")
                 ("supersede", "{\"memory_id\":$waiting,\"interpretation\":\"Will Laura like Madrid?\"}")
-                ("supersede", "{\"memory_id\":$view,\"interpretation\":\"Madrid suits Laura\"}")
+                ("supersede", "{\"memory_id\":$view,\"interpretation\":\"Madrid suits Laura\",\"valence\":-0.75}")
                 ("supersede", "{\"memory_id\":$over,\"interpretation\":\"Is dad in Madrid?\"}")
                 ("supersede", "{\"memory_id\":$feeling,\"interpretation\":\"Sam misses Madrid\"}")
                 ("supersede", "{\"memory_id\":$evening,\"interpretation\":\"We talked of Madrid\"}")
@@ -114,7 +114,9 @@ test "a correction reaches what was kept tonight and what is unresolved, and not
             assert prompt.contains("Unresolved from before:\n#$waiting [") && !prompt.contains("Is dad in Lisbon?")
             assert c.memory(waiting)?.superseded_by is .Some(asked) && c.memory(asked)?.urgency == .Some(.Hot) && c.memory(asked)?.interpretation == "Will Laura like Madrid?"
             let held = c.memory(c.memory(view)?.superseded_by ?? 0)?
+            assert held.interpretation == "Madrid suits Laura"
             assert held.strength == .Some(0.3) && held.level == .Faint
+            assert held.valence == .Some(0.5)
             for id in [over, feeling, evening] { assert c.memory(id)?.superseded_by is .None }
         }?
     }
