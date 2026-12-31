@@ -292,7 +292,7 @@ priv fn Companion.supersede_tonight(c: Companion, call: Call, session: i64, rumo
     draft.about = old.about.clone()
     draft.urgency = old.urgency
     draft.strength = old.strength
-    if m.valence is .None { draft.valence = old.valence }
+    draft.valence = old.valence
     "memory ${c.supersede(.Sleep, old.id, draft)?} replaces ${old.id}$note"
 }
 
