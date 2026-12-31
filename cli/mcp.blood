@@ -100,13 +100,13 @@ priv fn call(mut c: clanka.engine.Companion, mut talk: Talk, jobs: std.sync.Chan
         }
         "recall" => {
             c.refresh()?
-            let found = c.recall(.Some(talk.chat.clone()), given, c.ranking)?
+            let found = c.recall_for_host(talk.chat, given)?
             if talk.waiting.clone() is .Some(t) {
-                for one in found { t.recalled.push(one.memory.id) }
+                for (id, resolved, _) in found { t.recalled.push((id, resolved)) }
                 talk.waiting = .Some(t)
             }
             if found.is_empty() { return "Nothing comes to mind." }
-            std.text.join(["- ${one.memory.interpretation}" for one in found], "\n")
+            std.text.join(["- $text" for (_, _, text) in found], "\n")
         }
         "read_lore" => c.read_lore(given, .Some(talk.chat.clone()))?
         "wake_up" => {

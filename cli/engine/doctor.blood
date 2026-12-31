@@ -132,6 +132,7 @@ priv fn reopen(db: clanka.db.Db, to: i64, now: i64) -> Vec<i64> needs { std.sys.
     let out: Vec<i64> = []
     for r in rows(db, "SELECT id FROM memories WHERE resolved_at >= ?", [.Int(to)])? { out.push(int(r, 0)?) }
     let _ = run(db, "UPDATE memories SET resolved_at = NULL, updated_at = ? WHERE resolved_at >= ?", [.Int(now), .Int(to)])?
+    for id in out { thread_changed(db, id)? }
     // Cooling is logged and has no version, so the log says which. A removed
     // memory's ID may be a newer one's now: only a thread that was there when
     // it was cooled counts.

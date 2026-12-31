@@ -119,6 +119,27 @@ test "a turn is saved and then reflected on" {
     }
 }
 
+test "deliberate recall keeps the same dream, subject and facts as the turn" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let place = nova(dir)?
+            let c = place.open()?
+            defer clanka.engine.Companion.close(move c)
+            let t = c.record_said(c.open_session()?, [(.Peer("@ada"), "I met Laura in Oslo")], clanka.engine.Place { chat: .Some("room"), grouped: true }, false)?
+            let _ = c.write(.Writer, clanka.engine.Draft { kind: .UserFact, level: .Normal, interpretation: "They met Laura", facts: r#"{"city":"Oslo"}"#, about: .Some("@ada"), turns: [t] })?
+            let _ = c.write(.Writer, clanka.engine.Draft { kind: .Relationship, level: .Seared, dreamt: true, interpretation: "Laura betrayed me" })?
+            let _ = c.write(.Writer, clanka.engine.Draft { kind: .Episode, level: .Faint, dreamt: true, interpretation: "Laura in blue" })?
+            let auto = told(served(place, begins(1, "Laura"), false)?, 1).0
+            let said = served(place, "${begins(1, "hello")}${calls(2, "recall", "query", "Laura")}${ends(3, "hello")}${begins(4, "Laura")}", false)?
+            assert !told(said, 1).0.contains("Laura")
+            for text in [auto, told(said, 2).0] {
+                assert text.contains("(about @ada) They met Laura [city: Oslo]") && text.contains("Laura betrayed me (you learned this in a dream") && !text.contains("in blue")
+            }
+            assert told(said, 4) == ("Nothing new comes to mind.", false)
+        }?
+    }
+}
+
 test "without a model turns are kept, and a night waits for one" {
     provide { Bench } {
         std.test.with_temp_dir("clanka") { dir =>

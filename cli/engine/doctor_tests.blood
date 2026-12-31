@@ -384,7 +384,7 @@ test "delete-all leaves nothing of what was lived, in the tables or in the file"
             let new = c.supersede(.Writer, old, fact("{}", "Laura left Zanzibar", [said]))?
             let born = c.write(.Writer, Draft { level: .Seared, ..draft(.Relationship, "Zanzibar, forever") })?
             c.drift_memory(s, "Laura misses Zanzibar", Offer { id: new, seed: 7, magnitude: 0.5 })?
-            c.mark_recalled(s, .None, [new, born])?
+            c.mark_recalled(s, .None, [(new, .None), (born, .None)])?
             c.set_mood(.Writer, mooded("Zanzibar"))?
             c.write_section(.Writer, .AboutUser, "Has seen Zanzibar")?
             c.record_pushback(.Writer, replied, false, "Zanzibar")?

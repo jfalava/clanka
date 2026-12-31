@@ -524,6 +524,7 @@ priv fn Companion.reopen_thread(c: Companion, id: i64) needs { Now, std.sys.Fs }
     ensure_writable(c.db, c.soul.hash, .Ooc)?
     if !c.thread(id)? { fail invalid("thread $id is open already") }
     let _ = run(c.db, "UPDATE memories SET resolved_at = NULL, updated_at = ? WHERE id = ?", [.Int(now), .Int(id)])?
+    thread_changed(c.db, id)?
     log(c.db, "ooc", "reopen_thread", "memory", .Some(id), "{}", now)?
     commit(c.db)?
 }

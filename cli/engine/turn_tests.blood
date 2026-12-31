@@ -58,7 +58,7 @@ test "a turn has the conversation before its message, and ends with the reply" {
             defer Companion.close(move c)
             let id = c.write(.Writer, draft(.Episode, "Laura visited"))?
             let first = opened(mut c, "Laura called")?
-            assert first.context.turns.is_empty() && first.context.render().contains("Honest.") && first.recalled == [id]
+            assert first.context.turns.is_empty() && first.context.render().contains("Honest.") && first.recalled == [(id, .None)]
             let session = first.session
             let first_said = first.user_turn
             assert c.end_turn(first, "Oh \u{2014} what did she want?")? == 2
@@ -70,7 +70,7 @@ test "a turn has the conversation before its message, and ends with the reply" {
             let second = opened(mut c, ">>3 ||she lied|| and then?")?
             assert [t.content.clone() for t in second.context.turns] == ["Laura called", "Oh, what did she want?"] && second.message == "||she lied|| and then?"
             assert second.hints() == [clanka.engine.turn.UNHEARD_HINT, clanka.engine.turn.stretch_hint(3)]
-            assert second.recalled.contains(told) && second.recalled.contains(hot)
+            assert second.recalled.contains((told, .None)) && second.recalled.contains((hot, .None))
             let _ = c.end_turn(second, "Then nothing.")?
             // The model still sees those words, so it is still told about them.
             assert opened(mut c, "go on")?.hints() == [clanka.engine.turn.UNHEARD_HINT]
@@ -165,6 +165,32 @@ test "a host's chat is given everything once, then only what is new" {
     }
 }
 
+test "a replayed chat hears a thread's changed status once, even if a reply was pending" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let task = c.write(.Writer, open_thread(.Hot, "I still owe Laura a call"))?
+            let first = hosted(mut c, "hello", true, "a")?
+            assert first.for_host().contains("Unresolved, and it matters")
+            let _ = c.end_turn(first, "Hi.")?
+            let pending = hosted(mut c, "hello", true, "b")?
+            c.resolve_thread(.Writer, task)?
+            let _ = c.end_turn(pending, "Hi.")?
+            for chat in ["a", "b"] {
+                let next = hosted(mut c, "Laura", false, chat)?
+                assert next.for_host().contains("(resolved) I still owe Laura a call") && !next.for_host().contains("Unresolved")
+                let _ = c.end_turn(next, "Yes.")?
+                assert hosted(mut c, "Laura", false, chat)?.for_host().is_empty()
+            }
+            c.enter("edit")?
+            let _ = c.apply(filed(c, "{\"kind\":\"reopen_thread\",\"memory\":$task}")?)?
+            let _ = c.leave(.Resume)?
+            assert hosted(mut c, "hello", false, "a")?.for_host().contains("Unresolved, and it matters")
+        }?
+    }
+}
+
 test "what one chat was told, another that goes on beside it still hears" {
     provide { Bench } {
         std.test.with_temp_dir("clanka") { dir =>
@@ -175,10 +201,10 @@ test "what one chat was told, another that goes on beside it still hears" {
             let kept = c.write(.Writer, draft(.Episode, "Laura visited"))?
             c.write_section(.Writer, .AboutUser, "Has a sister")?
             let other = hosted(mut c, "Laura saw the mill", false, "b")?
-            assert other.recalled == [kept] && other.for_host().contains("Has a sister") && other.for_host().contains("It grinds.")
+            assert other.recalled == [(kept, .None)] && other.for_host().contains("Has a sister") && other.for_host().contains("It grinds.")
             let _ = c.end_turn(other, "When?")?
             let here = hosted(mut c, "Laura?", false, "a")?
-            assert here.recalled == [kept] && here.for_host().contains("Has a sister") && here.for_host().contains("It grinds.")
+            assert here.recalled == [(kept, .None)] && here.for_host().contains("Has a sister") && here.for_host().contains("It grinds.")
             let _ = c.end_turn(here, "Laura.")?
             for chat in ["a", "b"] {
                 let again = hosted(mut c, "Laura?", false, chat)?
@@ -211,7 +237,7 @@ test "what is said in one chat brings nothing up in another" {
             let _ = c.end_turn(hosted(mut c, "nothing much", true, "a")?, "Hm.")?
             let _ = c.end_turn(hosted(mut c, "Laura called", true, "b")?, "When?")?
             // On its first turn, a later one and a search of its own.
-            assert !hosted(mut c, "And then?", true, "c")?.recalled.contains(kept) && !hosted(mut c, "And then?", false, "a")?.recalled.contains(kept)
+            assert !hosted(mut c, "And then?", true, "c")?.recalled.contains((kept, .None)) && !hosted(mut c, "And then?", false, "a")?.recalled.contains((kept, .None))
             assert c.recall(.Some("a"), "And then?", Ranking {})?.is_empty()
             // The chat itself still goes on from what was said in it, and so
             // does a front end that shows every chat's words.

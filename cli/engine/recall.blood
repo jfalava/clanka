@@ -132,18 +132,27 @@ priv fn burial(level: clanka.core.words.Level, age: f64, r: Ranking) -> f64 {
 
 /// Records that these came up in a session. Each session one comes up in
 /// slows its burial, however many turns of it, and sleep drifts only those.
-/// `chat` was shown them, and `assemble_new` leaves them out there from now on.
-pub fn Companion.mark_recalled(c: Companion, session: i64, chat: Option<str>, ids: Vec<i64>) needs { Now, std.sys.Fs } fails { Error } {
+/// `assemble_new` leaves them out in this chat until their resolution changes.
+pub fn Companion.mark_recalled(c: Companion, session: i64, chat: Option<str>, shown: Vec<(i64, Option<i64>)>) needs { Now, std.sys.Fs } fails { Error } {
     let now = Now.ms()
     begin(c.db)?
     defer c.db.settle()
     ensure_writable(c.db, c.soul.hash, .Writer)?
-    for id in ids {
+    let ids: Vec<i64> = []
+    for (id, resolved) in shown {
+        ids.push(id)
         let _ = run(c.db, "UPDATE memories SET recall_count = recall_count + (last_recalled_session IS NOT ?1), last_recalled_session = ?1 WHERE id = ?2", [.Int(session), .Int(id)])?
-        let _ = run(c.db, "INSERT OR IGNORE INTO memories_shown (session_id, chat, memory_id) VALUES (?, ?, ?)", [.Int(session), clanka.db.text(chat ?? ""), .Int(id)])?
+        // A reflection can close a thread while the model is still answering.
+        let _ = run(c.db, "INSERT OR IGNORE INTO memories_shown (session_id, chat, memory_id) SELECT ?, ?, id FROM memories WHERE id = ? AND resolved_at IS ?", [.Int(session), clanka.db.text(chat ?? ""), .Int(id), clanka.db.int_or_null(resolved)])?
     }
     log(c.db, "writer", "recalled", "memory", .None, "{\"ids\":${std.json.encode(ids)}}", now)?
     commit(c.db)?
+}
+
+/// A chat shown the old status hasn't seen the new one. Run in the same
+/// transaction that closes or reopens the thread.
+priv fn thread_changed(db: clanka.db.Db, id: i64) needs { std.sys.Fs } fails { Error } {
+    let _ = run(db, "DELETE FROM memories_shown WHERE session_id IN (SELECT id FROM sessions WHERE ended_at IS NULL) AND memory_id = ?", [.Int(id)])?
 }
 
 /// The words of the message to look for. Those under 3 letters are left out.

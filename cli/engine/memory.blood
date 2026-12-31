@@ -395,6 +395,7 @@ pub fn Companion.resolve_thread(c: Companion, actor: clanka.core.words.Actor, id
     if kind != "open_thread" { fail invalid("memory $id is a $kind, not an open thread") }
     if text(r, 1)? == "superseded" || !r.is_null(2) { fail invalid("thread $id is already closed or superseded") }
     let _ = run(c.db, "UPDATE memories SET resolved_at = ?, updated_at = ? WHERE id = ?", [.Int(now), .Int(now), .Int(id)])?
+    thread_changed(c.db, id)?
     log(c.db, actor.text(), "resolve_thread", "memory", .Some(id), "{}", now)?
     commit(c.db)?
 }
