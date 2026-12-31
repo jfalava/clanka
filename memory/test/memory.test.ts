@@ -389,9 +389,25 @@ test("a copy goes back whole into an empty memory, without the tokens", async ()
   }
   // The numbers go on from where they were.
   expect(await other.call("a", "remember", note("fact", "New"))).toBe("Kept as #5.");
+  store.setNotes("");
   expect(() => {
     store.restore(copy, vectors);
   }).toThrow("into an empty memory");
+});
+
+test("a copy cannot overwrite notes even when there are no memories", () => {
+  const { store } = memory();
+  store.setNotes("Older notes");
+  const copy = store.copy();
+  store.setNotes("Fresh instructions");
+  expect(() => {
+    store.restore(copy, []);
+  }).toThrow("into an empty memory");
+  expect(store.notes()).toBe("Fresh instructions");
+
+  store.setNotes("");
+  store.restore(copy, []);
+  expect(store.notes()).toBe("Older notes");
 });
 
 test("a memory never changes, and another model's vectors are refused", async () => {

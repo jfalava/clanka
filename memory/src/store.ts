@@ -435,7 +435,7 @@ export class Store {
   }
 
   refuseUnlessEmpty(): void {
-    if (this.#db.all("SELECT 1 FROM memories LIMIT 1").length > 0) {
+    if (this.notes() !== "" || this.#db.all("SELECT 1 FROM memories LIMIT 1").length > 0) {
       throw new Refused("something is kept here already; a copy goes back into an empty memory");
     }
   }
