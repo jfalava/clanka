@@ -126,8 +126,13 @@ pub layer Store.On(c: Companion): clanka.core.assistant.Store needs { Embedder, 
 
         defer c.db.settle()
         try { ensure_writable(c.db, c.soul.hash, .Writer)? } catch { e => fail core_failure(e) }
+        // An older build may already have handed the same number to two apps
+        // for different memories. A number alone cannot say which one they mean.
+        let reused = try { row(c.db, "SELECT 1 FROM write_log WHERE target = 'memory' AND target_id = ? AND action = 'write' LIMIT 1 OFFSET 1", [.Int(id)])? } catch { e => fail core_failure(e) }
+        if reused is .Some(_) { fail core_failure(.Invalid("memory number $id was reused and could refer to a different memory")) }
         let at: Option<i64> = if back { .None } else { .Some(now) }
-        let _ = try { run(c.db, "UPDATE memories SET status = ?, forgotten_at = ?, updated_at = ? WHERE id = ?", [clanka.db.text(if back { "active" } else { "forgotten" }), clanka.db.int_or_null(at), .Int(now), .Int(id)])? } catch { e => fail core_failure(e) }
+        let changed = try { run(c.db, "UPDATE memories SET status = ?, forgotten_at = ?, updated_at = ? WHERE id = ?", [clanka.db.text(if back { "active" } else { "forgotten" }), clanka.db.int_or_null(at), .Int(now), .Int(id)])? } catch { e => fail core_failure(e) }
+        if changed == 0 { fail core_failure(.NotFound(id)) }
         try { log(c.db, "writer", if back { "remember_again" } else { "forget" }, "memory", .Some(id), "{}", now)? } catch { e => fail core_failure(e) }
         try { commit(c.db)? } catch { e => fail core_failure(e) }
     }

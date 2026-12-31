@@ -324,6 +324,19 @@ pub fn Companion.keep(c: Companion, app: str, said: str, d: Draft, replaces: Opt
     id
 }
 
+/// Apps keep numbers after a hard delete or rollback. Older stores have no
+/// counter, but the write log still names the memories that went away.
+fn last_assistant_memory_id(db: clanka.db.Db) -> i64 needs { std.sys.Fs } fails { Error } {
+    if meta(db, "last_assistant_memory_id")? is .Some(value) {
+        let last = std.num.parse_i64(value) ?? fail invalid("invalid last assistant memory number")
+        if last < 0 { fail invalid("invalid last assistant memory number") }
+        return last
+    }
+    let kept = row(db, "SELECT coalesce(max(id), 0) FROM memories", [])? ?? fail invalid("cannot read memory numbers")
+    let logged = row(db, "SELECT coalesce(max(target_id), 0) FROM write_log WHERE target = 'memory'", [])? ?? fail invalid("cannot read logged memory numbers")
+    std.num.max(int(kept, 0)?, int(logged, 0)?)
+}
+
 /// `replaces` is left out of the copy check: what replaces it is meant to be
 /// like it.
 priv fn add(c: Companion, actor: clanka.core.words.Actor, d: Draft, embedding: clanka.db.Value, now: i64, replaces: Option<i64>) -> i64 needs { std.sys.Fs } fails { Error } {
@@ -352,7 +365,13 @@ priv fn add(c: Companion, actor: clanka.core.words.Actor, d: Draft, embedding: c
     }
     if !d.anyway && closest >= c.duplicate_similarity { fail Error.Duplicate { existing: nearest, similarity: closest } }
     let urgency = if d.urgency is .Some(u) { clanka.db.text(u.text()) } else { clanka.db.Value.Null }
-    let id = insert(c.db, "INSERT INTO memories (type, level, facts, interpretation, occurred_at, persona_hash, strength, urgency, valence, created_at, updated_at, dreamt, about) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [clanka.db.text(d.kind.text()), clanka.db.text(d.level.text()), clanka.db.text(d.facts), clanka.db.text(d.interpretation), clanka.db.int_or_null(occurred_at), clanka.db.text(c.soul.hash), clanka.db.real_or_null(d.strength), urgency, clanka.db.real_or_null(d.valence), .Int(now), .Int(now), .Int(if d.dreamt { 1 } else { 0 }), clanka.db.text_or_null(d.about)])?
+    let number = if c.soul.traits.assistant {
+        let last = last_assistant_memory_id(c.db)?
+        if last == std.i64.MAX { fail invalid("no assistant memory numbers left") }
+        clanka.db.Value.Int(last + 1)
+    } else { clanka.db.Value.Null }
+    let id = insert(c.db, "INSERT INTO memories (id, type, level, facts, interpretation, occurred_at, persona_hash, strength, urgency, valence, created_at, updated_at, dreamt, about) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [number, clanka.db.text(d.kind.text()), clanka.db.text(d.level.text()), clanka.db.text(d.facts), clanka.db.text(d.interpretation), clanka.db.int_or_null(occurred_at), clanka.db.text(c.soul.hash), clanka.db.real_or_null(d.strength), urgency, clanka.db.real_or_null(d.valence), .Int(now), .Int(now), .Int(if d.dreamt { 1 } else { 0 }), clanka.db.text_or_null(d.about)])?
+    if c.soul.traits.assistant { set_meta(c.db, "last_assistant_memory_id", "$id")? }
     for t in turns { let _ = run(c.db, "INSERT INTO memory_sources (memory_id, turn_id) VALUES (?, ?)", [.Int(id), .Int(t)])? }
     version(c, id, if actor == .Ooc { "ooc" } else { "written" }, .None, now)?
     let _ = run(c.db, "INSERT INTO memory_vectors (memory_id, embedding) VALUES (?, ?)", [.Int(id), embedding.clone()])?
@@ -379,6 +398,7 @@ pub fn Companion.set_level(c: Companion, actor: clanka.core.words.Actor, id: i64
     let own = actor == .Writer || actor == .Sleep
     if own && level.rank() < current.rank() { fail Error.LevelDown { current, requested: level } }
     let _ = run(c.db, "UPDATE memories SET level = ?, updated_at = ? WHERE id = ?", [clanka.db.text(level.text()), .Int(now), .Int(id)])?
+    if level == .Seared { memory_changed(c.db, id)? }
     version(c, id, if own { "escalated" } else { actor.text() }, .None, now)?
     log(c.db, actor.text(), "set_level", "memory", .Some(id), "{\"from\":\"${current.text()}\",\"to\":\"${level.text()}\"}", now)?
     commit(c.db)?
@@ -395,6 +415,7 @@ pub fn Companion.resolve_thread(c: Companion, actor: clanka.core.words.Actor, id
     if kind != "open_thread" { fail invalid("memory $id is a $kind, not an open thread") }
     if text(r, 1)? == "superseded" || !r.is_null(2) { fail invalid("thread $id is already closed or superseded") }
     let _ = run(c.db, "UPDATE memories SET resolved_at = ?, updated_at = ? WHERE id = ?", [.Int(now), .Int(now), .Int(id)])?
+    memory_changed(c.db, id)?
     log(c.db, actor.text(), "resolve_thread", "memory", .Some(id), "{}", now)?
     commit(c.db)?
 }
@@ -423,6 +444,7 @@ pub fn Companion.drift_memory(c: Companion, session: i64, interpretation: str, o
 /// Puts `words` in place of how a memory reads, with their vector, and adds
 /// them to its history. The schema refuses it for a seared one.
 fn retell(c: Companion, id: i64, words: str, embedding: clanka.db.Value, reason: str, drift: Option<i64>, now: i64) needs { std.sys.Fs } fails { Error } {
+    if row(c.db, "SELECT 1 FROM memories WHERE id = ? AND interpretation != ?", [.Int(id), clanka.db.text(words)])? is .Some(_) { memory_changed(c.db, id)? }
     let _ = run(c.db, "UPDATE memories SET interpretation = ?, persona_hash = ?, updated_at = ? WHERE id = ?", [clanka.db.text(words), clanka.db.text(c.soul.hash), .Int(now), .Int(id)])?
     version(c, id, reason, drift, now)?
     set_vector(c.db, id, embedding)?

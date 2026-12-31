@@ -130,20 +130,37 @@ priv fn burial(level: clanka.core.words.Level, age: f64, r: Ranking) -> f64 {
     }
 }
 
+/// What the model saw that can change in place, even in the same millisecond.
+/// Of the levels, only seared changes the text shown.
+pub struct RecallMark { id: i64, words: str, seared: bool, resolved_at: Option<i64> }
+
+fn Memory.mark(m: Memory) -> RecallMark {
+    RecallMark { id: m.id, words: m.interpretation.clone(), seared: m.level == .Seared, resolved_at: m.resolved_at }
+}
+
 /// Records that these came up in a session. Each session one comes up in
 /// slows its burial, however many turns of it, and sleep drifts only those.
-/// `chat` was shown them, and `assemble_new` leaves them out there from now on.
-pub fn Companion.mark_recalled(c: Companion, session: i64, chat: Option<str>, ids: Vec<i64>) needs { Now, std.sys.Fs } fails { Error } {
+/// `assemble_new` leaves them out in this chat until their words or labels change.
+pub fn Companion.mark_recalled(c: Companion, session: i64, chat: Option<str>, shown: Vec<RecallMark>) needs { Now, std.sys.Fs } fails { Error } {
     let now = Now.ms()
     begin(c.db)?
     defer c.db.settle()
     ensure_writable(c.db, c.soul.hash, .Writer)?
-    for id in ids {
+    let ids: Vec<i64> = []
+    for mark in shown {
+        let id = mark.id
+        ids.push(id)
         let _ = run(c.db, "UPDATE memories SET recall_count = recall_count + (last_recalled_session IS NOT ?1), last_recalled_session = ?1 WHERE id = ?2", [.Int(session), .Int(id)])?
-        let _ = run(c.db, "INSERT OR IGNORE INTO memories_shown (session_id, chat, memory_id) VALUES (?, ?, ?)", [.Int(session), clanka.db.text(chat ?? ""), .Int(id)])?
+        // A reply to the old words must not hide an edit made while it was pending.
+        let _ = run(c.db, "INSERT OR IGNORE INTO memories_shown (session_id, chat, memory_id) SELECT ?, ?, id FROM memories WHERE id = ? AND resolved_at IS ? AND interpretation = ? AND (level = 'seared') = ?", [.Int(session), clanka.db.text(chat ?? ""), .Int(id), clanka.db.int_or_null(mark.resolved_at), clanka.db.text(mark.words), .Int(if mark.seared { 1 } else { 0 })])?
     }
     log(c.db, "writer", "recalled", "memory", .None, "{\"ids\":${std.json.encode(ids)}}", now)?
     commit(c.db)?
+}
+
+/// Run in the transaction that changes what a chat would see for this memory.
+fn memory_changed(db: clanka.db.Db, id: i64) needs { std.sys.Fs } fails { Error } {
+    let _ = run(db, "DELETE FROM memories_shown WHERE session_id IN (SELECT id FROM sessions WHERE ended_at IS NULL) AND memory_id = ?", [.Int(id)])?
 }
 
 /// The words of the message to look for. Those under 3 letters are left out.
