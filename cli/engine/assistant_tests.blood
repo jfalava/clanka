@@ -116,6 +116,70 @@ test "what is forgotten is hidden everywhere, comes back when asked, and a rollb
     }
 }
 
+test "a stale assistant memory number cannot hide the next memory, even after an upgrade" {
+    provide { Bench } {
+        for legacy in [false, true] {
+            std.test.with_temp_dir("clanka") { dir =>
+                {
+                    let c = open(dir, memo("")?)?
+                    defer Companion.close(move c)
+                    assert c.note_down("a", memo_note("fact", "Dad drinks tea"))? == "Kept as #1."
+                    assert c.note_down("a", memo_note("instruction", "Use English"))? == "Kept as #2."
+                    assert c.briefing("b")?.contains("Use English")
+                    let _ = c.delete_memories([2])?
+                    // Older stores have only the write log to remember #2 by.
+                    if legacy { let _ = run(c.db, "DELETE FROM meta WHERE key = 'last_assistant_memory_id'", [])? }
+                }
+                let c = open(dir, memo("")?)?
+                defer Companion.close(move c)
+                let kept = c.note_down("a", memo_note("preference", "Laura likes concerts"))?
+                let said = try { c.put_away(2, false)? } catch { e => e.message() }
+                assert said.contains("memory 2 not found") && kept == "Kept as #3."
+                assert c.briefing("b")?.contains("Laura likes concerts")
+                assert c.put_away(3, false)?.starts_with("Forgotten: #3 Laura likes concerts")
+            }?
+        }
+    }
+}
+
+test "a stale assistant memory number already reused by an older build is ambiguous" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = open(dir, memo("")?)?
+            defer Companion.close(move c)
+            // The old allocator gave #1 to two different memories.
+            log(c.db, "writer", "write", "memory", .Some(1), "{}", Now.ms())?
+            log(c.db, "doctor", "delete", "memory", .Some(1), "{}", Now.ms())?
+            let _ = run(c.db, "INSERT INTO memories (id, type, level, interpretation, persona_hash, created_at, updated_at) VALUES (1, 'preference', 'normal', 'Laura likes concerts', 'h', 7, 7)", [])?
+            log(c.db, "writer", "write", "memory", .Some(1), "{}", Now.ms())?
+            assert put_back(c, false).contains("reused")
+            assert c.briefing("b")?.contains("Laura likes concerts")
+        }?
+    }
+}
+
+test "a stale assistant memory number stays retired after a snapshot restore" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let soul = memo("")?
+            let snap = {
+                let c = open(dir, soul)?
+                defer Companion.close(move c)
+                let before = clanka.engine.snapshot.take(dir, soul.traits.id, .Manual)?
+                assert c.note_down("a", memo_note("instruction", "Use English"))? == "Kept as #1."
+                c.set_frozen(true)?
+                before
+            }
+            let _ = Companion.restore(open(dir, soul)?, snap.name, 1)?
+            let restored = open(dir, soul)?
+            defer Companion.close(move restored)
+            restored.set_frozen(false)?
+            assert restored.note_down("a", memo_note("fact", "Dad drinks tea"))? == "Kept as #2."
+            assert put_back(restored, false).contains("memory 1 not found")
+        }?
+    }
+}
+
 test "a briefing keeps to its budget and says what it left out" {
     provide { Bench } {
         std.test.with_temp_dir("clanka") { dir =>

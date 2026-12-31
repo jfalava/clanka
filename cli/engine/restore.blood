@@ -58,7 +58,7 @@ priv fn Companion.ready_to_restore(c: Companion, name: str, part: str) -> Restor
     let from = clanka.engine.snapshot.find(c.data(), c.soul.traits.id, name)?
     clanka.db.remove(part)
     try {
-        prepare(from, part, c.soul.traits.id)?
+        prepare(from, part, c)?
         Restored { from, kept: clanka.engine.snapshot.take(c.data(), c.soul.traits.id, .Restore)? }
     } catch {
         e => {
@@ -70,13 +70,19 @@ priv fn Companion.ready_to_restore(c: Companion, name: str, part: str) -> Restor
 
 /// The snapshot's copy as it will be used: of this version's schema, frozen,
 /// with the restore in its write log, all of it in the one file and on disk.
-priv fn prepare(from: clanka.engine.snapshot.Snapshot, part: str, id: str) needs { Now, clanka.keys.Keys, std.sys.Clock, std.sys.Fs } fails { Error } {
+priv fn prepare(from: clanka.engine.snapshot.Snapshot, part: str, c: Companion) needs { Now, clanka.keys.Keys, std.sys.Clock, std.sys.Fs } fails { Error } {
+    let id = c.soul.traits.id
     try { let _ = std.sys.Fs.copy_file_with(from.path, part, std.sys.CopyOptions {})? } catch { e => fail Error.Io { path: from.path.clone(), why: e.kind.message() } }
     {
         let db = try { clanka.store.open(part, id)? } catch { e => fail Error.Store(e) }
         defer clanka.db.Db.close(move db)
         let stored = meta(db, "companion_id")? ?? "none"
         if stored != id { fail Error.CompanionMismatch { stored, soul: id.clone() } }
+        // The log goes back too, but apps can still hold numbers from either copy.
+        if c.soul.traits.assistant {
+            let last = std.num.max(last_assistant_memory_id(c.db)?, last_assistant_memory_id(db)?)
+            set_meta(db, "last_assistant_memory_id", "$last")?
+        }
         set_meta(db, "frozen", "1")?
         log(db, "doctor", "restore", "companion", .None, "{\"snapshot\":${std.json.encode(from.name)}}", Now.ms())?
         try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)")? } catch { e => fail Error.Sqlite(e) }
