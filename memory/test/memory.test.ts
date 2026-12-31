@@ -76,10 +76,10 @@ test("what one app keeps, another is told, with the words it comes from", async 
   // An hour earlier it was yesterday in Madrid, though the same day in UTC.
   clock.now = NIGHT + DAY_MS;
   const told = await call("opencode", "context");
+  expect(told).not.toContain("buy or sell");
   for (const part of [
     "Today is Sunday 27 December 2026",
     'This is their assistant "home"',
-    "Never buy or sell",
     "## What they wrote for you\nAnswer in Spanish.",
     "## What they want of you\n- #1 (Saturday 26 December 2026, yesterday) Never suggest a concert",
     "## What they are still looking into\n- #2 (",
