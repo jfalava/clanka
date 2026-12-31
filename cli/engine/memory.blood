@@ -452,7 +452,7 @@ fn retell(c: Companion, id: i64, words: str, embedding: clanka.db.Value, reason:
 
 /// The user's hard delete: the memory, its versions, drift events and vector,
 /// and the turns only it cited. Works on seared memories and under the freeze.
-/// If it had replaced another, that one is current again.
+/// Only deleting a current memory makes its predecessor current again.
 pub fn Companion.delete(c: Companion, actor: clanka.core.words.Actor, id: i64) -> Deleted needs { Now, std.sys.Fs } fails { Error } {
     let now = Now.ms()
     begin(c.db)?
@@ -484,14 +484,15 @@ fn erase(db: clanka.db.Db, actor: clanka.core.words.Actor, id: i64, now: i64) ->
 }
 
 /// Removes a memory with its vector, versions, sources and drift events, not
-/// its turns. What it had replaced is current again, and is the answer.
+/// its turns. Its predecessor takes its place in the chain, still replaced
+/// or forgotten if it was. Return only a memory that became current again.
 fn remove(db: clanka.db.Db, id: i64, now: i64) -> Option<i64> needs { std.sys.Fs } fails { Error } {
-    let restored: Option<i64> = match row(db, "SELECT id FROM memories WHERE superseded_by = ?", [.Int(id)])? {
-        .Some(r) => .Some(int(r, 0)?)
-        .None => .None
-    }
-    if restored is .Some(old) {
-        let _ = run(db, "UPDATE memories SET status = 'active', superseded_by = NULL, updated_at = ? WHERE id = ?", [.Int(now), .Int(old)])?
+    let restored: Option<i64> = .None
+    if row(db, "SELECT prev.id, m.status, m.superseded_by, m.forgotten_at FROM memories prev JOIN memories m ON m.id = prev.superseded_by WHERE m.id = ?", [.Int(id)])? is .Some(r) {
+        let old = int(r, 0)?
+        let status = text(r, 1)?
+        let _ = run(db, "UPDATE memories SET status = ?, superseded_by = ?, forgotten_at = ?, updated_at = ? WHERE id = ?", [clanka.db.text(status), r.values[2].clone(), r.values[3].clone(), .Int(now), .Int(old)])?
+        if status == "active" { restored = .Some(old) }
     }
     let _ = run(db, "DELETE FROM memories WHERE id = ?", [.Int(id)])?
     restored

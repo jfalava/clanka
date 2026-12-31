@@ -490,7 +490,7 @@ Example:
 
 const DOCTOR_DELETE: str = r##"Delete memories for good, with the turns only they cite.
 
-Irreversible. Removes each memory, its history and the turns no other memory cites, so what was said is gone from the transcript too. Snapshots taken since still hold it: it names them, and `delete-snapshot` deletes each. Works on seared memories, frozen or not. If a memory had replaced an older one, the older one is current again. When one of the IDs is not there, nothing is deleted. IDs are the #numbers `clanka memories` prints.
+Irreversible. Removes each memory, its history and the turns no other memory cites, so what was said is gone from the transcript too. Snapshots taken since still hold it: it names them, and `delete-snapshot` deletes each. Works on seared memories, frozen or not. Deleting the current version brings back the previous one, if any. Deleting an earlier version leaves the latest one in place. If an assistant forgot the version you delete, the previous one stays hidden. When one of the IDs is not there, nothing is deleted. IDs are the #numbers `clanka memories` prints.
 
 Usage: clanka doctor delete <SOUL> <ID>...
 

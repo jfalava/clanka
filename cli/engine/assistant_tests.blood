@@ -116,6 +116,46 @@ test "what is forgotten is hidden everywhere, comes back when asked, and a rollb
     }
 }
 
+test "deleting a middle correction keeps the latest decision until it too is deleted" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = open(dir, memo("")?)?
+            defer Companion.close(move c)
+            let _ = c.note_down("a", memo_note("decision", "Oslo in May"))?
+            let _ = c.note_down("a", clanka.core.assistant.Note { replaces: .Some(1), ..memo_note("decision", "Lima in June") })?
+            let _ = c.note_down("a", clanka.core.assistant.Note { replaces: .Some(2), ..memo_note("decision", "Kyoto in July") })?
+            let plan = c.delete_plan([2])?
+            assert c.memory(1)?.superseded_by == .Some(2)
+            let gone = c.delete_memories([2])?
+            let told = c.briefing("b")?
+            assert told.contains("Kyoto in July") && !told.contains("Lima in June") && !told.contains("Oslo in May")
+            assert !c.look_up("b", "Oslo")?.contains("Oslo in May")
+            assert plan.restored.is_empty() && gone.restored.is_empty()
+            assert c.memory(1)?.superseded_by == .Some(3)
+            assert c.delete_plan([3])?.restored == [1] && c.delete_memories([3])?.restored == [1]
+            assert c.look_up("b", "Oslo")?.contains("Oslo in May")
+        }?
+    }
+}
+
+test "deleting a forgotten correction keeps the older fact hidden until undo" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = open(dir, memo("")?)?
+            defer Companion.close(move c)
+            let _ = c.note_down("a", memo_note("fact", "Laura is his sister"))?
+            let _ = c.note_down("a", clanka.core.assistant.Note { replaces: .Some(1), ..memo_note("fact", "Laura is his cousin") })?
+            let _ = c.put_away(2, false)?
+            let forgotten = c.memory(2)?.forgotten_at
+            let gone = c.delete_memories([2])?
+            assert gone.restored.is_empty() && !c.briefing("b")?.contains("Laura")
+            assert c.memory(1)?.forgotten_at == forgotten
+            assert c.put_away(1, true)?.starts_with("Remembered again: #1 Laura is his sister")
+            assert c.briefing("b")?.contains("Laura is his sister")
+        }?
+    }
+}
+
 test "a stale assistant memory number cannot hide the next memory, even after an upgrade" {
     provide { Bench } {
         for legacy in [false, true] {
