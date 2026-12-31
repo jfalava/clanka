@@ -161,9 +161,15 @@ test "a deliberate search stays on its query even when the chat fills a turn's r
             }
             let query = r#"{"query":"Laura ||concert||","chat":"a"}"#
             let evidence = r#"{"action":"recall","query":"Laura"}"#
-            let said = served(dir, "${opens(dir)}${turn(2, "concert", true, "a")}${call(3, "recall", query)}${ooc(4, "")}${call(5, "ooc_tool", "{\"arguments\":${std.json.encode(evidence)}}")}")?
+            let other = r#"{"query":"Laura","chat":"b"}"#
+            let said = served(dir, "${opens(dir)}${turn(2, "concert", true, "a")}${call(3, "recall", query)}${ooc(4, "")}${call(5, "ooc_tool", "{\"arguments\":${std.json.encode(evidence)}}")}${call(6, "recall", query)}${call(7, "recall", other)}")?
             assert to(said, 2).contains("concert 0") && to(said, 2).contains("concert 7")
-            for id in [3u64, 5] { assert to(said, id).contains("Laura left") && !to(said, id).contains("concert") }
+            for id in [3u64, 5, 6] { assert to(said, id).contains("Laura left") && !to(said, id).contains("concert") }
+            assert to(said, 7) == "\"result\":[]"
+            c.set_frozen(true)?
+            assert to(served(dir, "${opens(dir)}${call(2, "recall", query)}")?, 2) == "\"result\":[]"
+            c.set_frozen(false)?
+            assert to(served(dir, "${opens(dir)}${call(2, "recall", other)}")?, 2).contains("Laura left")
         }?
     }
 }
