@@ -116,11 +116,11 @@ pub fn Companion.unanswered(c: Companion, session: i64) -> bool needs { std.sys.
 
 /// Not held back by the freeze: the doctor ends sessions while it is on. `by`
 /// is `sleep` or `doctor`.
-pub fn Companion.end_session(c: Companion, session: i64, by: str) needs { Now, std.sys.Fs } fails { Error } {
+pub fn Companion.end_session(c: Companion, session: i64, by: str, wake_elsewhere: bool = false) needs { Now, std.sys.Fs } fails { Error } {
     let now = Now.ms()
     begin(c.db)?
     defer c.db.settle()
-    ensure_open(c.db, session)?
+    if ensure_open(c.db, session)? && by == "sleep" && !wake_elsewhere { c.require_dream()? }
     let _ = run(c.db, "UPDATE sessions SET ended_at = ?, ended_by = ? WHERE id = ?", [.Int(now), clanka.db.text(by), .Int(session)])?
     commit(c.db)?
 }
@@ -128,17 +128,22 @@ pub fn Companion.end_session(c: Companion, session: i64, by: str) needs { Now, s
 /// Ends the conversation or the dream at once, to be slept on or woken from
 /// behind it (`consolidate`): the next message starts a new one whether or not
 /// that has run.
-pub fn Companion.close_night(mut c: Companion, session: i64) needs { Now, std.sys.Fs } fails { Error } {
-    c.end_session(session, "sleep")?
-    if c.dream == .Some(session) { c.dream = .None }
+pub fn Companion.close_night(mut c: Companion, session: i64, wake_elsewhere: bool = false) needs { Now, std.sys.Fs } fails { Error } {
+    c.end_session(session, "sleep", wake_elsewhere)?
+    c.release_dream()
 }
 
-/// `close_night` on the conversation or the dream going on, if there is one: in
-/// a dream, sleep is waking up.
-pub fn Companion.close_open(mut c: Companion) -> bool needs { Now, std.sys.Fs } fails { Error } {
-    let open = c.conversation()?
-    if open is .Some(session) { c.close_night(session)? }
-    open is .Some(_)
+/// An ordinary host boundary skips another client's dream. An explicit wake
+/// (such as archiving a chat) can come from a different process.
+@derive(Copy)
+pub enum Closing { Sleep, Boundary, Wake }
+
+pub fn Companion.close_open(mut c: Companion, how: Closing = .Sleep) -> bool needs { Now, std.sys.Fs } fails { Error } {
+    if !(how is .Wake) { let _ = c.drop_dream(.Lost)? }
+    let .Some(session) = c.conversation()? else { return false }
+    if how is .Boundary && is_dream(c.db, session)? && !c.owns_dream()? { return false }
+    c.close_night(session, how is .Wake)?
+    true
 }
 
 /// Failed passes over one night before it is left as it is.
@@ -199,10 +204,11 @@ priv fn mark_consolidated(db: clanka.db.Db, session: i64) needs { Now, std.sys.F
 /// Whether the session ended as a night or a dream does.
 pub fn slept(db: clanka.db.Db, session: i64) -> bool needs { std.sys.Fs } fails { Error } { row(db, "SELECT 1 FROM sessions WHERE id = ? AND ended_by = 'sleep'", [.Int(session)])? is .Some(_) }
 
-pub fn ensure_open(db: clanka.db.Db, session: i64) needs { std.sys.Fs } fails { Error } {
-    match row(db, "SELECT ended_at FROM sessions WHERE id = ?", [.Int(session)])? {
+/// Refuses a closed session and says whether the open one is a dream.
+priv fn ensure_open(db: clanka.db.Db, session: i64) -> bool needs { std.sys.Fs } fails { Error } {
+    match row(db, "SELECT ended_at, dream FROM sessions WHERE id = ?", [.Int(session)])? {
         .None => fail invalid("session $session does not exist")
-        .Some(r) => if !r.is_null(0) { fail Error.SessionClosed(session) }
+        .Some(r) => if !r.is_null(0) { fail Error.SessionClosed(session) } else { int(r, 1)? == 1 }
     }
 }
 
@@ -228,10 +234,10 @@ pub fn Companion.record_said(c: Companion, session: i64, said: Vec<(clanka.core.
     begin(c.db)?
     defer c.db.settle()
     ensure_writable(c.db, c.soul.hash, .Writer)?
-    if !(said.all({ s => s.0 is .Companion }) && slept(c.db, session)?) { ensure_open(c.db, session)? }
-    if echo {
-        let dream = row(c.db, "SELECT 1 FROM sessions WHERE id = ? AND dream = 1", [.Int(session)])?
-        if dream is .None { fail invalid("session $session is no dream; echoes happen only in dreams") }
+    if !(said.all({ s => s.0 is .Companion }) && slept(c.db, session)?) {
+        // The session could have become a dream while the turn was assembled.
+        if ensure_open(c.db, session)? { c.require_dream()? }
+        else if echo { fail invalid("session $session is no dream; echoes happen only in dreams") }
     }
     let id: i64 = 0
     for (speaker, content) in said { id = add_turn(c.db, session, speaker, content, place, echo, now)? }
@@ -316,7 +322,7 @@ pub fn Companion.keep(c: Companion, app: str, said: str, d: Draft, replaces: Opt
     defer c.db.settle()
     ensure_writable(c.db, c.soul.hash, .Writer)?
     ensure_embedder(c.db, c.soul.traits.assistant)?
-    ensure_open(c.db, session)?
+    let _ = ensure_open(c.db, session)?
     let cited = Draft { turns: [add_turn(c.db, session, .User, said, Place { chat: .Some(app.clone()) }, false, now)?], ..d.clone() }
     validate(cited)?
     let id = if replaces is .Some(old) { replace(c, .Writer, old, cited, embedding, now)? } else { add(c, .Writer, cited, embedding, now, .None)? }

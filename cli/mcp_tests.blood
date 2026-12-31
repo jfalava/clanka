@@ -160,6 +160,27 @@ test "without a model turns are kept, and a night waits for one" {
     }
 }
 
+test "a second client leaves the dream and its pending reply alone" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let place = nova(dir)?
+            let c = place.open()?
+            defer clanka.engine.Companion.close(move c)
+            let .Open(first) = c.begin_host_turn("~~ A bell under the water.", true, .Some("first"))? else { fail clanka.engine.Error.Invalid("no dream") }
+            let _ = c.end_turn(first, "I dive.")?
+            let .Open(pending) = c.begin_host_turn("A whale arrives.", true, .Some("second"))? else { fail clanka.engine.Error.Invalid("no turn") }
+            assert pending.dream && pending.session == first.session
+            let _ = served(place, "", false)?
+            assert c.dreaming()? == .Some(first.session)
+            let said = served(place, "${begins(1, "How are you?")}${ends(2, "Fine.")}$SLEEP", true)?
+            assert told(said, 1).1 && told(said, 1).0.contains("dreaming in another client") && told(said, 2).1 && told(said, 90).1
+            let _ = c.end_turn(pending, "I wave.")?
+            assert c.dreaming()? == .Some(first.session) && !c.unanswered(first.session)?
+            assert clanka.engine.row(c.db, "SELECT count(*) FROM turns", [])? is .Some(r) && clanka.engine.int(r, 0)? == 4
+        }?
+    }
+}
+
 test "a dream wakes with the reply after a wake_up that quotes it" {
     provide { Bench } {
         std.test.with_temp_dir("clanka") { dir =>
@@ -183,15 +204,21 @@ test "the doctor token freezes memory, and the model is told to keep nothing" {
     provide { Bench } {
         std.test.with_temp_dir("clanka") { dir =>
             let place = nova(dir)?
-            let said = served(place, "${begins(4, "hi")}${begins(1, TOKEN)}${begins(2, "hello?")}${ends(3, "Memory frozen.")}", true)?
-            assert told(said, 1).0.contains("Do not call end_turn") && told(said, 2).0.starts_with("Memory is frozen by the doctor") && told(said, 3).0.starts_with("No turn is open")
             let c = place.open()?
             defer clanka.engine.Companion.close(move c)
+            let _ = c.write(.Cli, clanka.engine.Draft { kind: .Episode, level: .Normal, interpretation: "Dad drinks tea" })?
+            let recall = calls(5, "recall", "query", "dad")
+            let said = served(place, "${begins(4, "hi")}${begins(1, TOKEN)}${begins(2, "hello?")}$recall${ends(3, "Memory frozen.")}", true)?
+            assert told(said, 1).0.contains("Do not call end_turn") && told(said, 2).0.starts_with("Memory is frozen by the doctor") && told(said, 3).0.starts_with("No turn is open")
+            assert told(said, 5) == ("Nothing comes to mind.", false)
             assert c.is_frozen()? && clanka.engine.row(c.db, "SELECT count(*) FROM turns", [])? is .Some(r) && clanka.engine.int(r, 0)? == 1
+            assert c.search("dad", c.ranking)?[0].memory.interpretation == "Dad drinks tea"
             c.set_frozen(false)?
+            assert told(served(place, recall, false)?, 5) == ("- Dad drinks tea", false)
             // Another chat, in Hermes, has the model talk as itself.
             c.enter("telegram")?
-            assert told(served(place, begins(1, "hello?"), true)?, 1).0.contains("a Hermes chat is out of character")
+            let elsewhere = served(place, "${begins(1, "hello?")}$recall", true)?
+            assert told(elsewhere, 1).0.contains("a Hermes chat is out of character") && told(elsewhere, 5) == ("Nothing comes to mind.", false)
         }?
     }
 }

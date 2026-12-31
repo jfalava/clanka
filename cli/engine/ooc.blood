@@ -211,7 +211,7 @@ pub fn Companion.discard(mut c: Companion) needs { Embedder, Now, std.sys.Fs } f
     ensure_writable(c.db, c.soul.hash, .Ooc)?
     let n = c.exchanges()?.len().to_i64()
     if n > 0 { let _ = c.rewind(n)? }
-    if c.drop_dream()? is .None {
+    if c.drop_dream(.Force)? is .None {
         // Every turn in it is hidden now, so it no longer counts as going on.
         if row(c.db, "SELECT id FROM sessions WHERE ended_at IS NULL AND id IN (SELECT session_id FROM turns) ORDER BY id DESC LIMIT 1", [])? is .Some(r) { c.end_session(int(r, 0)?, "doctor")? }
     }

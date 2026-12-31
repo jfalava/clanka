@@ -69,10 +69,8 @@ pub linear struct Companion {
     pub lore: Option<clanka.engine.lore.Lore>
     /// Its soul.md, read again by `refresh`; none when it was opened from text.
     pub soul_path: Option<str>
-    /// The dream this handle is in. Any other that is open was lost: whoever
-    /// was dreaming it is gone. Forgotten once it ends, since the doctor's
-    /// delete-all lets session IDs start again.
-    pub dream: Option<i64>
+    /// Locked until the dream ends, the handle closes or the process dies.
+    priv dream: Option<std.os.Fd>
     /// Where what this handle does is noted; nowhere until whoever opened it
     /// says so.
     pub log: Log
@@ -157,7 +155,8 @@ pub fn Companion.spare(c: Companion) -> u64 needs { std.sys.Fs } fails { Error }
 }
 
 pub fn Companion.close(move c: Companion) needs { std.sys.Fs } {
-    let Companion { db, .. } = move c
+    let Companion { db, dream, .. } = move c
+    if move dream is .Some(fd) { std.sys.close_quiet(move fd) }
     clanka.db.Db.close(move db)
 }
 
