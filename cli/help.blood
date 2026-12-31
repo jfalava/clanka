@@ -725,7 +725,7 @@ Example:
 
 const RECALL: str = r##"Print what one query brings up from memory, with the numbers behind the order.
 
-The same search a turn runs, on the query alone: relevance (how close the memory is to the query), the final score after level, age, mood and open threads, and the memory. For seeing why something does or doesn't come up before changing `[recall]` in config.toml. Only reads the memory: nothing is marked as recalled. (A companion that was never opened gets its empty database first.)
+Searches current memories on the query alone: relevance (how close the memory is to the query), the final score after level, age, mood and open threads, and the memory. For seeing why something does or doesn't come up before changing `[recall]` in config.toml. Only reads the memory: nothing is marked as recalled. (A companion that was never opened gets its empty database first.)
 
 Usage: clanka recall <SOUL> <QUERY>
 

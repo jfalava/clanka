@@ -303,6 +303,24 @@ test "names in facts count, moods pull, and nothing typed breaks the search" {
     }
 }
 
+test "superseded text cannot crowd a current match out of a direct search" {
+    provide { Bench } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let live = c.write(.Writer, draft(.Episode, "Laura and Dad at the theatre in Oslo"))?
+            let old = c.write(.Writer, draft(.Relationship, "Laura"))?
+            // Enough stronger text matches to fill the entire shortlist.
+            for _ in 1..64 { old = c.supersede(.Writer, old, draft(.Relationship, "Laura"))? }
+            let _ = c.supersede(.Writer, old, draft(.Relationship, "concert"))?
+            let cut = Ranking { min_relevance: 0.75 }
+            assert [r.memory.id for r in c.search("Laura", cut)?] == [live]
+            // Its vector alone is below the user's cutoff.
+            assert c.search("Laura", Ranking { fts_weight: 0.0, ..cut })?.is_empty()
+        }?
+    }
+}
+
 test "the query covers the soul's window of the user's messages" {
     provide { Bench } {
         std.test.with_temp_dir("clanka") { dir =>

@@ -100,7 +100,7 @@ priv fn call(mut c: clanka.engine.Companion, mut talk: Talk, jobs: std.sync.Chan
         }
         "recall" => {
             c.refresh()?
-            let found = c.recall_for_host(talk.chat, given)?
+            let found = c.recall_for_host(given)?
             if talk.waiting.clone() is .Some(t) {
                 for (mark, _) in found { t.recalled.push(mark.clone()) }
                 talk.waiting = .Some(t)

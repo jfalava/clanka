@@ -14,7 +14,7 @@ namespace clanka.host
 // many seconds, and never hold up a turn.
 
 /// Raise it with any change to a method; hermes/clanka/memory.py has the same.
-pub const PROTOCOL: u64 = 6
+pub const PROTOCOL: u64 = 7
 
 const PARSE: i64 = -32700
 const NO_METHOD: i64 = -32601
@@ -327,7 +327,7 @@ priv fn answered(mut c: clanka.engine.Companion, mut waiting: Vec<clanka.engine.
         "recall" => {
             let of = r.of<Query>()?
             c.refresh()?
-            let found = c.recall_for_host(of.chat, of.query)?
+            let found = c.recall_for_host(of.query)?
             if taken(mut waiting, of.chat) is .Some(t) {
                 for (mark, _) in found { t.recalled.push(mark.clone()) }
                 waiting.push(t)

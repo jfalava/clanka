@@ -319,10 +319,9 @@ priv fn shown_mood(m: clanka.core.wire.Mood) -> str { "Your mood: valence ${sign
 
 priv fn shown_note(note: str) -> str { "Your note from last turn: $note" }
 
-/// A deliberate search gives the host the same memories as a turn, without
-/// the list markers: the host decides how to present the list.
-pub fn Companion.recall_for_host(c: Companion, chat: str, query: str) -> Vec<(RecallMark, str)> needs { Embedder, Now, std.sys.Fs } fails { Error } {
-    let found = c.recall(.Some(chat.clone()), query, c.ranking)?
+/// A deliberate search uses only the query, with the same labels as a turn.
+pub fn Companion.recall_for_host(c: Companion, query: str) -> Vec<(RecallMark, str)> needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    let found = c.search(heard(query), c.ranking)?
     let today = c.today(c.dreaming()? is .Some(_))
     [(r.memory.mark(), remembered(r.memory, today)) for r in found]
 }
