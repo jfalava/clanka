@@ -248,11 +248,11 @@ priv fn built(c: Companion, chat: Option<str>, message: str, budget: u64, rankin
     }
 }
 
-/// Every memory it shows, as resolved or not at the time.
-pub fn Context.shown(x: Context) -> Vec<(i64, Option<i64>)> {
-    let out = [(m.id, m.resolved_at) for m in x.told]
-    for m in x.hot_threads { out.push((m.id, m.resolved_at)) }
-    for r in x.memories { out.push((r.memory.id, r.memory.resolved_at)) }
+/// Every memory as it was shown on this turn.
+pub fn Context.shown(x: Context) -> Vec<RecallMark> {
+    let out = [m.mark() for m in x.told]
+    for m in x.hot_threads { out.push(m.mark()) }
+    for r in x.memories { out.push(r.memory.mark()) }
     out
 }
 
@@ -321,10 +321,10 @@ priv fn shown_note(note: str) -> str { "Your note from last turn: $note" }
 
 /// A deliberate search gives the host the same memories as a turn, without
 /// the list markers: the host decides how to present the list.
-pub fn Companion.recall_for_host(c: Companion, chat: str, query: str) -> Vec<(i64, Option<i64>, str)> needs { Embedder, Now, std.sys.Fs } fails { Error } {
+pub fn Companion.recall_for_host(c: Companion, chat: str, query: str) -> Vec<(RecallMark, str)> needs { Embedder, Now, std.sys.Fs } fails { Error } {
     let found = c.recall(.Some(chat.clone()), query, c.ranking)?
     let today = c.today(c.dreaming()? is .Some(_))
-    [(r.memory.id, r.memory.resolved_at, remembered(r.memory, today)) for r in found]
+    [(r.memory.mark(), remembered(r.memory, today)) for r in found]
 }
 
 priv fn shown(m: Memory, today: Option<i64>) -> str needs { Now } { "- ${remembered(m, today)}" }

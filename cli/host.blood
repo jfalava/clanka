@@ -329,10 +329,10 @@ priv fn answered(mut c: clanka.engine.Companion, mut waiting: Vec<clanka.engine.
             c.refresh()?
             let found = c.recall_for_host(of.chat, of.query)?
             if taken(mut waiting, of.chat) is .Some(t) {
-                for (id, resolved, _) in found { t.recalled.push((id, resolved)) }
+                for (mark, _) in found { t.recalled.push(mark.clone()) }
                 waiting.push(t)
             }
-            std.json.encode([text.clone() for (_, _, text) in found])
+            std.json.encode([text.clone() for (_, text) in found])
         }
         "drop_dream" => "${c.drop_dream()? is .Some(_)}"
         // A dream another process of the host started is lost, unless this end

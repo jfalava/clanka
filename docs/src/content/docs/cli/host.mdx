@@ -63,8 +63,9 @@ were told.
 
 `recall` returns a list of strings. Each memory carries the same details as in
 `begin_turn`: its date when applicable, who it concerns, any facts, whether
-it came from a dream and whether a thread is resolved. If a thread closes or
-opens again, the chat sees its new status the next time it comes up.
+it came from a dream and whether a thread is resolved. If a memory's words
+or labels change, each chat sees the correction once, the next time that
+memory comes up in `begin_turn`. Saving the same words again doesn't repeat it.
 
 A `reply` of `null` ends a turn the companion let pass: nothing is recorded as
 said, `companion` is `null`, and what it was told waits for its next reply.

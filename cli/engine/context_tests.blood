@@ -230,9 +230,9 @@ test "a memory says how long ago, unless the soul has no sense of time or it is 
             assert text.contains("- Laura drowned the concert (you learned this in a dream, and it is burned into you)")
             let direct = c.recall_for_host("a", "Laura")?
             assert direct.len() == 2
-            for (_, _, line) in direct { assert text.contains("- $line\n") || text.ends_with("- $line") }
+            for (_, line) in direct { assert text.contains("- $line\n") || text.ends_with("- $line") }
             let _ = c.start_dream()?
-            assert c.recall_for_host("a", "Laura")?.any({ r => r.2.starts_with("Laura is a musician") })
+            assert c.recall_for_host("a", "Laura")?.any({ r => r.1.starts_with("Laura is a musician") })
             let _ = c.drop_dream()?
             c.soul.traits.time_sense = false
             assert asked(c, 4000)?.render().contains("- Laura is a musician")
