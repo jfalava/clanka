@@ -636,6 +636,8 @@ A dream:
 
 const MEMORIES: str = r##"Print what a companion remembers: mood, sections, open threads and every memory.
 
+Each memory includes any facts and the handle of anyone else it is about. Memories learned in a dream are marked `dreamt`, resolved threads `closed`.
+
 Only reads the memory, so it is safe while a host has the companion open (a companion that was never opened gets its empty database first). For checking what a persona keeps from a conversation; `hermes/bench.sh` prints it after a scripted evening.
 
 Usage: clanka memories <SOUL>
@@ -725,7 +727,9 @@ Example:
 
 const RECALL: str = r##"Print what one query brings up from memory, with the numbers behind the order.
 
-Searches current memories on the query alone: relevance (how close the memory is to the query), the final score after level, age, mood and open threads, and the memory. For seeing why something does or doesn't come up before changing `[recall]` in config.toml. Only reads the memory: nothing is marked as recalled. (A companion that was never opened gets its empty database first.)
+Searches current memories on the query alone: relevance (how close the memory is to the query), the final score after level, age, mood and open threads, and the memory with any facts and the handle of anyone else it is about. Memories learned in a dream are marked `dreamt`, threads `open` or `closed`.
+
+For seeing why something does or doesn't come up before changing `[recall]` in config.toml. Only reads the memory: nothing is marked as recalled. (A companion that was never opened gets its empty database first.)
 
 Usage: clanka recall <SOUL> <QUERY>
 

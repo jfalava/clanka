@@ -414,6 +414,23 @@ test "an export goes home again, and is deleted with its database kept" {
     }
 }
 
+test "diagnostic recall and memories send the subject separately from the interpretation" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            settle_in(dir, "Honest.")?
+            let c = begun(dir)?
+            defer clanka.engine.Companion.close(move c)
+            let turn = c.record_said(c.open_session()?, [(.Peer("@ada"), "I met Laura")], clanka.engine.Place { chat: .Some("room"), grouped: true }, false)?
+            provide { clanka.engine.Embedder.Local(.English) } {
+                let _ = c.write(.Writer, clanka.engine.Draft { kind: .UserFact, level: .Normal, interpretation: "They met Laura", about: .Some("@ada"), turns: [turn] })?
+            }
+            for result in [ask(dir, "recall", ",\"query\":\"They met Laura\"")?, ask(dir, "memories", "")?] {
+                assert result.contains(r#""interpretation":"They met Laura""#) && result.contains(r#""about":"@ada""#)
+            }
+        }?
+    }
+}
+
 test "tics are named, and cases scored over what they recall" {
     provide { Machine } {
         std.test.with_temp_dir("clanka") { dir =>

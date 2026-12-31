@@ -9,6 +9,7 @@ pub fn memory(m: clanka.engine.Memory) -> clanka.core.wire.Memory {
         level: m.level.text()
         facts: m.facts.clone()
         interpretation: m.interpretation.clone()
+        about: m.about.clone()
         status: if m.superseded_by is .Some(_) { "superseded" } else { "active" }
         superseded_by: m.superseded_by
         occurred_at: m.occurred_at

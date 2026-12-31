@@ -11,9 +11,10 @@ Searches current memories on the query alone. For each memory it prints:
 
 - the relevance: how close the memory is to the query,
 - the final score after level, age, mood and open threads,
-- the memory.
+- the memory with any facts and the handle of anyone else it is about.
 
-It also prints the limits in use.
+Memories learned in a dream are marked `dreamt`, threads `open` or `closed`.
+The last line shows the limits in use.
 
 Use it to see why something does or does not come up before changing
 [`[recall]`](/configuration/#recall) in `config.toml`.
