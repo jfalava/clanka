@@ -86,6 +86,37 @@ pub fn before_blanks(s: str) -> u64 { s.rskip_bytes(s.len(), { b => b == ' ' || 
 /// Where the spaces and tabs that `s` starts with end.
 pub fn after_blanks(s: str) -> u64 { s.skip_bytes(0, { b => b == ' ' || b == '\t' }) }
 
+/// The visible body and whether every `<!--` was closed. An unfinished comment
+/// hides the rest of the draft. A comment takes the whitespace that set it apart
+/// on its line with it, and the whole line when it had one to itself, so a
+/// persona reads and hashes the same with and without notes.
+pub fn without_comments(body: str) -> (str, bool) {
+    let out = ""
+    let at: u64 = 0
+    while std.text.find_sub_in(body, at, body.len(), "<!--") is .Some(start) {
+        out = "$out${body[at..start]}"
+        let .Some(close) = std.text.find_sub_in(body, start, body.len(), "-->") else { return (out, false) }
+        at = close + 3
+        let line_start = try { out.rfind("\n")? + 1 } catch { NotFound => 0 }
+        let line_end = std.text.find_sub_in(body, at, body.len(), "\n") ?? body.len()
+        let leads = is_blank(out[line_start..out.len()].clone())
+        let trails = is_blank(body[at..line_end].clone())
+        let blanks = after_blanks(body[at..body.len()].clone())
+        if leads && trails {
+            out = out[0..line_start].clone()
+            at = std.num.min(line_end + 1, body.len())
+        } else if leads {
+            at += blanks
+        } else if trails {
+            out = out[0..before_blanks(out)].clone()
+        } else if out.ends_with(" ") || out.ends_with("\t") {
+            // Mid-sentence: the one space that separated the words stays.
+            at += blanks
+        }
+    }
+    ("$out${body[at..body.len()]}", true)
+}
+
 /// `x` as people write it: 3, where Blood prints 3.0.
 pub fn number(x: f64) -> str {
     let s = "$x"

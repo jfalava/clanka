@@ -60,6 +60,24 @@ const note = (kind: string, text: string, more: object = {}) => ({
   ...more,
 });
 
+test("apps see the same notes as in a soul file, but the owner keeps the comments", async () => {
+  const { store, call } = memory();
+  for (const [written, visible] of [
+    [
+      "En <!-- draft --> español.\r\n  <!-- private\r\nline -->\r\nKeep <b>this</b>.",
+      "En español.\nKeep <b>this</b>.",
+    ],
+    ["<!-- draft only -->", ""],
+    ["Spanish. <!-- unfinished draft", "Spanish."],
+  ] as const) {
+    store.setNotes(visible);
+    const expected = await call("a", "context");
+    store.setNotes(written);
+    expect(await call("a", "context")).toBe(expected);
+    expect(store.notes()).toBe(written);
+  }
+});
+
 test("what one app keeps, another is told, with the words it comes from", async () => {
   const { db, store, call, clock } = memory();
   store.setNotes("Answer in Spanish.");
