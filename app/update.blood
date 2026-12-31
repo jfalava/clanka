@@ -6,7 +6,7 @@ namespace app
 // development build is not in a bundle and never asks.
 
 /// This app's version, compared with the latest release's.
-pub const VERSION: str = "0.19.5"
+pub const VERSION: str = "0.20.0"
 /// The Blood it is built with: workspace.blood's `toolchain`.
 pub const BLOOD: str = "0.0.28"
 
