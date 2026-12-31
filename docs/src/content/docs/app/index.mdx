@@ -1,6 +1,6 @@
 ---
 title: Clanka Desktop
-description: Clanka Desktop, a macOS app for reading and repairing your companions, on this Mac and on other machines over SSH.
+description: Clanka Desktop, a macOS app for your companions, on this Mac and on other machines over SSH, and for your assistants online.
 sidebar:
   label: Overview
 ---
@@ -8,14 +8,15 @@ sidebar:
 Clanka Desktop shows what your companions remember, on this Mac and on any
 machine you can reach over SSH. You can look through their memories and
 history, see what a query brings up, and, when you turn the doctor on,
-repair them. These pages follow the app screen by screen, in its own words.
+repair them. It also shows your [assistants online](/app/assistants/) and lets
+apps in and out of them. These pages follow the app screen by screen, in its own
+words.
 
 ## Install
 
-Clanka Desktop is for macOS on Apple Silicon. It is paused until it moves to a
-new version of its UI toolkit, and releases after 0.16.4 don't have it. To
-install it, build it from source, with what [Building from source](/building/#macos)
-lists:
+Clanka Desktop is for macOS on Apple Silicon. Releases after 0.16.4 don't have
+it. To install it, build it from source, with what
+[Building from source](/building/#macos) lists:
 
 ```sh
 git clone https://github.com/jfalava/clanka.git
@@ -48,6 +49,11 @@ leads back to Home.
 
 ## The window
 
+- **The dropdown** at the top of the sidebar swaps clanka's two halves:
+  **Assistants**, which has [its own page](/app/assistants/) here, and
+  **Role playing**, which is all of the rest below. The app opens on the
+  half you left it on, and
+  [Settings › General](/app/settings/#appearance) can show one half alone.
 - **Home** is the page the app opens on, until you pick something in the
   sidebar.
 - **The sidebar** lists your machines, each with a dot for how its
@@ -78,9 +84,9 @@ leads back to Home.
   window. The button beside it hides the sidebar; with the sidebar hidden,
   it waits in the bottom-left corner.
 
-The accent colour drifts from indigo to blue and back about once a minute.
-With Reduce Motion on in System Settings › Accessibility › Display, it stays
-indigo; in the [Plain theme](/app/settings/#appearance) it is black or white
+The accent colour drifts from violet to a bluer shade and back about once a
+minute. With Reduce Motion on in System Settings › Accessibility › Display, it
+stays violet; in the [Plain theme](/app/settings/#appearance) it is black or white
 and does not move.
 
 ## Keyboard
@@ -98,6 +104,8 @@ a US keyboard ⌘= works too.
 
 ## Pages
 
+- [Assistants](/app/assistants/): signing in, and an assistant's memories,
+  notes, apps and addresses.
 - [Companions](/app/companions/): Overview, Memories, Recall, Log, Soul,
   Lore and Doctor, and Export, Move and Import.
 - [Lore](/app/lore/): a machine's shared lore.
@@ -106,7 +114,7 @@ a US keyboard ⌘= works too.
   first.
 - [Toolbox](/app/toolbox/): Find tics and Check recall.
 - [Settings](/app/settings/): General, Machines, About and Licenses.
-- [Updates](/app/updates/): the banner and the Clanka menu.
+- [Updates](/app/updates/): the banner, and asking for one.
 
 [`clanka rpc`](/cli/rpc/) covers how the app talks to each machine's
 `clanka`.

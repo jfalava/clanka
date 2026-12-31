@@ -209,7 +209,7 @@ priv fn Work.share_keys(w: Work, names: Vec<std.json.Value>, mut warnings: Vec<s
     }
     if env == was { return }
     // It holds keys: a new one is its owner's alone.
-    clanka.done(if std.sys.Fs.exists(path) ?? true { try clanka.core.file.replace(path, env) } else { try clanka.moving.place_text(path, env, 0o600) })?
+    clanka.done(if std.sys.Fs.exists(path) ?? true { try clanka.engine.file.replace(path, env) } else { try clanka.moving.place_text(path, env, 0o600) })?
 }
 
 /// Puts the profile on the model `runs` names. The model writes the memory too:
@@ -276,13 +276,13 @@ priv fn Work.create(w: Work) -> bool needs { clanka.chat.Screen, std.os.Libc, st
 }
 
 /// Everything done to the profile once it exists.
-priv fn Work.fill(w: Work, soul: clanka.core.soul.Soul, path: str, runs: Runs, mut warnings: Vec<str>) needs { clanka.chat.Screen, std.sys.Fs, std.sys.Process } fails { clanka.Failed } {
+priv fn Work.fill(w: Work, soul: clanka.engine.soul.Soul, path: str, runs: Runs, mut warnings: Vec<str>) needs { clanka.chat.Screen, std.sys.Fs, std.sys.Process } fails { clanka.Failed } {
     // A profile sees only its own plugins directory.
     let plugin = std.path.join(w.dir(), "plugins/clanka")
     try { std.sys.Fs.make_dir_all(plugin)? } catch { e => fail clanka.failed("making $plugin: ${e.kind.message()}") }
     for file in PLUGIN {
         let text = clanka.read_file(std.path.join(w.hermes.plugin(), file))?
-        clanka.done(try clanka.core.file.replace(std.path.join(plugin, file), text))?
+        clanka.done(try clanka.engine.file.replace(std.path.join(plugin, file), text))?
     }
     // After the root's providers are in: one of them may be the one named.
     w.share_providers(mut warnings)?
@@ -298,7 +298,7 @@ priv fn Work.fill(w: Work, soul: clanka.core.soul.Soul, path: str, runs: Runs, m
         if !has.any({ t => (t.as_str() ?? "") == "clanka" }) { w.set("platform_toolsets.$platform", "[clanka]")? }
     }
     for (key, value) in SETTINGS { w.set(key, value)? }
-    clanka.done(try clanka.core.file.replace(std.path.join(w.dir(), "SOUL.md"), "${soul.persona()}\n"))?
+    clanka.done(try clanka.engine.file.replace(std.path.join(w.dir(), "SOUL.md"), "${soul.persona()}\n"))?
 }
 
 /// Makes the profile the companion's whose soul.md is at `path`. One this made
@@ -310,7 +310,7 @@ priv fn Work.becomes(w: Work, path: str, runs: Runs) -> Came needs { clanka.chat
     let created = false
     let begun = false
     try {
-        let soul = clanka.done(try clanka.core.soul.load(path))?
+        let soul = clanka.done(try clanka.engine.soul.load(path))?
         clanka.done(try soul.ensure_companion())?
         let real = std.path.resolve(path) ?? path.clone()
         if !clanka.hermes.has_plugin(w.hermes.plugin()) { fail clanka.failed("no clanka plugin at ${w.hermes.plugin()}; run hermes/install.sh first") }

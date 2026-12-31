@@ -2,26 +2,26 @@ namespace clanka.draft
 
 const CLEAN: str = "# Mara\n\nYou are Mara, a night-shift radiographer.\n\n## Core values\n\n- You say what the film shows, plainly."
 
-shareable service Sent { fn next(request: clanka.core.Request) -> clanka.core.Response; fn all() -> Vec<clanka.core.Request> }
+shareable service Sent { fn next(request: clanka.engine.Request) -> clanka.engine.Response; fn all() -> Vec<clanka.engine.Request> }
 
-priv struct Mail { replies: Vec<str>, asked: Vec<clanka.core.Request> }
+priv struct Mail { replies: Vec<str>, asked: Vec<clanka.engine.Request> }
 priv fn mail(replies: Vec<str>) -> std.sync.Mutex<Mail> { std.sync.Mutex.new(Mail { replies: replies.clone(), asked: [] }) }
 
 /// The last reply is given to every request after it.
-priv fn answer(mut m: Mail, request: clanka.core.Request) -> clanka.core.Response {
+priv fn answer(mut m: Mail, request: clanka.engine.Request) -> clanka.engine.Response {
     m.asked.push(request.clone())
-    clanka.core.Response { text: m.replies[std.num.min(m.asked.len(), m.replies.len()) - 1].clone() }
+    clanka.engine.Response { text: m.replies[std.num.min(m.asked.len(), m.replies.len()) - 1].clone() }
 }
 
 layer Sent.Set(replies: Vec<str>): Sent {
     let box: std.sync.Mutex<Mail> = mail(replies)
-    fn next(request: clanka.core.Request) -> clanka.core.Response { box.with({ mut m => answer(mut m, request) }) }
-    fn all() -> Vec<clanka.core.Request> { box.with({ mut m => m.asked.clone() }) }
+    fn next(request: clanka.engine.Request) -> clanka.engine.Response { box.with({ mut m => answer(mut m, request) }) }
+    fn all() -> Vec<clanka.engine.Request> { box.with({ mut m => m.asked.clone() }) }
 }
 
-layer Llm.Set: clanka.core.Llm needs { Sent } {
+layer Llm.Set: clanka.engine.Llm needs { Sent } {
     fn tool_calls() -> bool { true }
-    fn complete(request: clanka.core.Request) -> clanka.core.Response { Sent.next(request) }
+    fn complete(request: clanka.engine.Request) -> clanka.engine.Response { Sent.next(request) }
 }
 
 test "a draft hears its warnings back until it is clean" {
@@ -49,7 +49,7 @@ test "the last round is kept whatever the lint says of it" {
 }
 
 priv fn through_shell(command: str) -> str needs { std.sys.Process } {
-    let request = clanka.core.Request { system: "pear\napple", messages: [clanka.core.Message { role: .User, content: "mango" }, clanka.core.Message { role: .Assistant, content: "fig" }], tools: [], temperature: 0.0 }
+    let request = clanka.engine.Request { system: "pear\napple", messages: [clanka.engine.Message { role: .User, content: "mango" }, clanka.engine.Message { role: .Assistant, content: "fig" }], tools: [], temperature: 0.0 }
     try { through(command, request)? } catch { e => e.message() }
 }
 

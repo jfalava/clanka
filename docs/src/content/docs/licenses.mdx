@@ -49,31 +49,30 @@ downloads one on first use. All three are licensed under Apache-2.0:
 - `nomic`: [nomic-ai/nomic-embed-text-v1.5](https://huggingface.co/nomic-ai/nomic-embed-text-v1.5),
   its ONNX export.
 
-### Blood and ONNX Runtime
+### Blood, ONNX Runtime and AWS-LC
 
 The `clanka` command is written in [Blood](https://github.com/anomalyco/blood)
-and is built with its standard library and its `bsqlite`, `http`, `jsonrpc` and
-`toml` packages, copyright Anomaly. It links Microsoft's
+and is built with its standard library and its `bsqlite`, `http`, `jsonrpc`,
+`tls` and `toml` packages, copyright Anomaly. It links Microsoft's
 [ONNX Runtime](https://github.com/microsoft/onnxruntime), copyright Microsoft
 Corporation, which runs the embedding model. Its marks, progress row and
 program status are [`jfa_cli`](https://github.com/jfalava/ui/tree/main/blood-cli),
 copyright Jorge Fernando Álava. All three are under the MIT License.
 
+Its TLS is [AWS-LC](https://github.com/aws/aws-lc), copyright Amazon.com, Inc.
+or its affiliates, under Apache-2.0 or ISC. The code it has from BoringSSL,
+OpenSSL and others is under the licenses
+[its own license file](https://github.com/aws/aws-lc/blob/v5.19.0/LICENSE) lists.
+
+[Clanka Desktop](/app/) is in Blood too, on its `ui` package and
+[`jfa_ui`](https://github.com/jfalava/ui/tree/main/blood), and carries three
+fonts. Its [Settings › Licenses](/app/settings/#licenses) lists them.
+
 ## Open-source packages
 
 clanka is built with the help of these open-source projects, and I am
-grateful to everyone who works on them. Each list holds every direct
-dependency.
-
-### Rust crates
-
-The app, and the messages it exchanges with `clanka rpc`.
-
-<PackageLicenses list="crates" />
-
-### JavaScript packages
-
-This documentation site, the diagnostics endpoint, the hub, the
+grateful to everyone who works on them. The list holds every direct
+dependency of this documentation site, the diagnostics endpoint, the hub, the
 assistants, the router in front of them and the stack that deploys them.
 
-<PackageLicenses list="packages" />
+<PackageLicenses />

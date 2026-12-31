@@ -1,6 +1,6 @@
 namespace clanka.diagnostics
 
-// `clanka diagnostics`: what the log of cli/core/diagnostics.blood holds,
+// `clanka diagnostics`: what the log of cli/engine/diagnostics.blood holds,
 // counted. A field is counted by what it holds, so one that another build
 // writes is counted too.
 
@@ -88,7 +88,7 @@ fn many(n: u64, what: str) -> str { "$n $what${if n == 1 { "" } else { "s" }}" }
 /// on.
 fn read(file: str, since: i64) -> Report needs { std.sys.Fs } fails { clanka.Failed } {
     let r = Report {}
-    for path in [clanka.core.full_log(file), file.clone()] {
+    for path in [clanka.engine.full_log(file), file.clone()] {
         let text = try { held(path)? } catch { e => fail clanka.failed("reading $path: ${e.kind.message()}") }
         for line in text.split("\n") { if !clanka.core.text.is_blank(line) { r.take(line, since) } }
     }
@@ -106,7 +106,7 @@ priv fn held(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
 pub fn latest(file: str, id: str, most: u64) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let short = id[std.num.max(id.len(), 8) - 8..].clone()
     let found: Vec<str> = []
-    for path in [file.clone(), clanka.core.full_log(file)] {
+    for path in [file.clone(), clanka.engine.full_log(file)] {
         let lines = held(path)?.split("\n")
         for i in 0..lines.len() {
             if found.len() == most { break }

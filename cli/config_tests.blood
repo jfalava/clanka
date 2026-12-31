@@ -12,7 +12,7 @@ priv fn refusal(text: str) -> str { try { let _ = parse(text)?; "" } catch { e =
 test "every section is optional and what one leaves out keeps its default" {
     let empty = parse("")?
     assert empty.embedding == .English && empty.duplicate_similarity == 0.92 && empty.ranking.min_relevance == 0.25 && empty.sought_relevance == 0.1
-    assert empty.session_tokens == clanka.core.SESSION_TOKENS && empty.memory_tokens == clanka.core.MEMORY_TOKENS
+    assert empty.session_tokens == clanka.engine.SESSION_TOKENS && empty.memory_tokens == clanka.engine.MEMORY_TOKENS
     assert empty.model_for(NAMED) is .None
 
     let set = parse("[embedding]\nmodel = \"multilingual\"\nduplicate_similarity = 0.9\n[recall]\nlimit = 3\nthread_boost = 2\nlevel_weights = [1, 1.5, 2, 3]\n[session]\ntokens = 128000\n[memory]\ntokens = 40000\n")?
@@ -58,7 +58,7 @@ test "a setting misspelt, of the wrong kind or out of its words is refused" {
     for bad in [
         "[recall]\nlimits = 3\n", "[recal]\nlimit = 3\n", "[recall]\nlimit = -1\n", "[recall]\nlimit = 3.0\n", "[recall]\nlevel_weights = [1, 1, 1]\n"
         "[ui]\nglyphs = \"emoji\"\n", "[lore]\ntokens = \"many\"\n", "[snapshots]\nkeep = -1\n", "[embedding]\nmodel = \"klingon\"\n"
-        "[diagnostics]\nenabled = \"no\"\n", "[diagnostics.upload]\n", "[diagnostics.upload]\nurl = \"example.com\"\n", "[diagnostics.upload]\nurl = \"https://example.com\"\ntoken = \"t\"\n"
+        "[diagnostics]\nenabled = \"no\"\n", "[diagnostics.upload]\n", "[diagnostics.upload]\nurl = \"example.com\"\n", "[assistants]\nurl = \"http://example.com\"\n", "[diagnostics.upload]\nurl = \"https://example.com\"\ntoken = \"t\"\n"
         "[model]\nmodel = \"m\"\n", "model = \"m\"\n", "[session\n"
         "$SHARED[companions.nova]\nmodel = \"its-own\"\n", "$SHARED[companions.$NAMED]\nmodle = \"its-own\"\n", "$SHARED[companions.$NAMED]\neffort = \"hgih\"\n"
     ] {
@@ -69,8 +69,8 @@ test "a setting misspelt, of the wrong kind or out of its words is refused" {
 
 test "the lore is beside the souls unless config.toml says where" {
     provide { std.sys.SystemEnv } {
-        assert parse("")?.lore() == clanka.core.lore.Lore { dir: std.path.join(dir(), "lore"), tokens: 3_000 }
-        assert parse("[lore]\ndir = \"world\"\ntokens = 50\n")?.lore() == clanka.core.lore.Lore { dir: std.path.join(dir(), "world"), tokens: 50 }
+        assert parse("")?.lore() == clanka.engine.lore.Lore { dir: std.path.join(dir(), "lore"), tokens: 3_000 }
+        assert parse("[lore]\ndir = \"world\"\ntokens = 50\n")?.lore() == clanka.engine.lore.Lore { dir: std.path.join(dir(), "world"), tokens: 50 }
         assert parse("[lore]\ndir = \"/srv/lore\"\n")?.lore().dir == "/srv/lore"
     }
 }
@@ -81,6 +81,7 @@ test "the diagnostics log is beside the databases unless config.toml turns it of
         assert parse("[diagnostics]\nenabled = false\n")?.log().file is .None
         assert parse("[diagnostics]\nenabled = true\n")?.upload is .None
         assert parse("[diagnostics.upload]\nurl = \"https://example.com/ingest\"\n")?.upload == .Some("https://example.com/ingest")
+        assert parse("")?.hub == "https://clanka.jfa.dev" && parse("[assistants]\nurl = \"https://example.com/\"\n")?.hub == "https://example.com"
     }
 }
 

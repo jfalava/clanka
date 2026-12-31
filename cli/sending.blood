@@ -84,7 +84,7 @@ priv fn unsent(file: str) -> Vec<Part> needs { std.sys.Fs } fails { clanka.Faile
         // Nothing was sent yet, or the log started over since: twice, when this
         // one is not the one that was sent from either.
         let out: Vec<Part> = []
-        if part(clanka.core.full_log(file), at, head)? is .Some(p) { out.push(p.clone()) }
+        if part(clanka.engine.full_log(file), at, head)? is .Some(p) { out.push(p.clone()) }
         if now is .Some(p) { out.push(p.clone()) }
         out
     } catch { e => fail clanka.failed("reading $file: ${e.kind.message()}") }
@@ -158,7 +158,7 @@ fn send(file: str, to: Upload, within_ms: Option<u64>) -> u64 needs { clanka.llm
                     if spent >= within { return sent }
                     most = std.num.min(most, within - spent)
                 }
-                provide { http.DnsLookup, tls.Unaudited, http.tls.Live } { post(to, batch, most)? }
+                provide { http.DnsLookup, http.tls.Live } { post(to, batch, most)? }
                 sent += events
             }
             keep(beside(file, "sent"), "$at ${p.head}\n")?
@@ -204,7 +204,7 @@ pub fn send_now(mut t: jfa_cli.Term) needs { clanka.term.Machine, clanka.llm.Onl
 pub fn send_after(by: str) -> Option<str> needs { clanka.llm.Online, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     let config = try { clanka.config.load()? } catch { _ => return .None }
     let .Some(url) = config.upload else { return .None }
-    let log = clanka.core.Log { by: by.clone(), ..config.log() }
+    let log = clanka.engine.Log { by: by.clone(), ..config.log() }
     let .Some(file) = log.file else { return .None }
     let began = std.sys.Clock.now()
     try {
@@ -214,7 +214,7 @@ pub fn send_after(by: str) -> Option<str> needs { clanka.llm.Online, std.sys.Clo
         e => {
             // Only a failure: a send that worked would leave itself to send.
             let ms = (std.sys.Clock.now() - began) / 1_000_000
-            provide { clanka.core.Now.Live } { log.write("send", "", [("ms", .Count(ms)), ("error", .Word(e.kind.clone()))]) }
+            provide { clanka.engine.Now.Live } { log.write("send", "", [("ms", .Count(ms)), ("error", .Word(e.kind.clone()))]) }
             .Some("clanka: diagnostics were not sent: ${e.message}")
         }
     }
@@ -244,6 +244,6 @@ pub fn token(mut t: jfa_cli.Term, new: bool, clear: bool) needs { clanka.term.Ma
     if new {
         clanka.term.aside(mut t, "Its hash, to give to whoever runs the endpoint (it is not the token):")
         // Alone on the last line of stdout, for a script to take.
-        t.print(clanka.core.soul.sha256(made))
+        t.print(clanka.engine.soul.sha256(made))
     }
 }

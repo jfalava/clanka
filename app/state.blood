@@ -66,11 +66,12 @@ pub enum Purpose {
     Draft, Init, Export, Import, ExportRemove, Move
     ModelState, TidyReport, TidyRun(Chores), Download, HomeChores
     Tics, Eval, GatewayRestart
+    SignIn, SignOut, Assistants, Kept(str), AssistantChange(str, AssistantChange), NewAssistant
 }
 
 /// Where a machine's connection stands.
 @derive(Eq)
-pub enum Link { Idle, Connecting, Connected(app.wire.Greeting), Failed(str), Mismatch(str) }
+pub enum Link { Idle, Connecting, Connected(clanka.core.wire.Hello), Failed(str), Mismatch(str) }
 
 /// Something read from a machine: what came last, whether a request for it is out (its number),
 /// and why the last one failed. What came last stays shown while it is read again.
@@ -88,7 +89,7 @@ pub fn Data.asked<T>(mut d: Data<T>, sent: Result<u64, str>) {
 }
 
 /// Takes an answer in when it is the one it waits for.
-pub fn Data.take<T: std.Json>(mut d: Data<T>, id: u64, outcome: Result<str, app.wire.RpcError>) {
+pub fn Data.take<T: std.Json>(mut d: Data<T>, id: u64, outcome: Result<str, clanka.core.wire.RpcError>) {
     if d.loading != .Some(id) { return }
     d.loading = .None
     let read: Result<T, str> = parse(outcome)
@@ -99,7 +100,7 @@ pub fn Data.take<T: std.Json>(mut d: Data<T>, id: u64, outcome: Result<str, app.
 }
 
 /// An answer's value, or why there is none in words.
-pub fn parse<T: std.Json>(outcome: Result<str, app.wire.RpcError>) -> Result<T, str> {
+pub fn parse<T: std.Json>(outcome: Result<str, clanka.core.wire.RpcError>) -> Result<T, str> {
     match outcome {
         .Ok(json) => {
             let read = try std.json.decode<T>(json)
@@ -108,7 +109,7 @@ pub fn parse<T: std.Json>(outcome: Result<str, app.wire.RpcError>) -> Result<T, 
                 .Err(bad) => .Err("clanka rpc answered something this app does not read: ${bad.format()}")
             }
         }
-        .Err(e) => .Err(if e.code == app.wire.CANCELLED { "Cancelled before anything changed." } else { e.message.clone() })
+        .Err(e) => .Err(if e.code == clanka.core.wire.CANCELLED { "Cancelled before anything changed." } else { e.message.clone() })
     }
 }
 
@@ -118,11 +119,11 @@ pub struct Machine {
     pub remote: bool
     pub link: Link = .Idle
     pub client: app.rpc.Client<Purpose> = app.rpc.Client.new<Purpose>()
-    pub companions: Data<Vec<app.wire.Listed>> = Data.empty<Vec<app.wire.Listed>>()
+    pub companions: Data<Vec<clanka.core.wire.Listed>> = Data.empty<Vec<clanka.core.wire.Listed>>()
     /// The embedding model its config.toml names, and the files of it not there.
-    pub model: Data<app.wire.ModelState> = Data.empty<app.wire.ModelState>()
+    pub model: Data<clanka.core.wire.ModelState> = Data.empty<clanka.core.wire.ModelState>()
     /// What Home lists, while Settings' Look for chores at launch is on.
-    pub chores: Data<app.wire.TidyReport> = Data.empty<app.wire.TidyReport>()
+    pub chores: Data<clanka.core.wire.TidyReport> = Data.empty<clanka.core.wire.TidyReport>()
 }
 
 pub fn Machine.connected(m: Machine) -> bool { m.link is .Connected(_) }
@@ -175,17 +176,17 @@ pub enum Question { EndSession, Delete, Reread, Rollback, Continue, Update, Fork
 pub struct Asking {
     pub what: Question
     pub ids: Vec<i64> = []
-    pub entry: Option<app.wire.WriteEntry> = .None
-    pub snapshot: Option<app.wire.Snapshot> = .None
-    pub note: Option<app.wire.LoreNote> = .None
+    pub entry: Option<clanka.core.wire.WriteEntry> = .None
+    pub snapshot: Option<clanka.core.wire.Snapshot> = .None
+    pub note: Option<clanka.core.wire.LoreNote> = .None
     pub since: i64 = 0
     pub period: Period = .Everything
     /// The companion's name, typed out before what can't be taken back.
     pub typed: str = ""
-    pub deletion: Data<app.wire.Deletion> = Data.empty<app.wire.Deletion>()
-    pub rollback: Data<app.wire.RollbackPlan> = Data.empty<app.wire.RollbackPlan>()
-    pub restore: Data<app.wire.RestorePlan> = Data.empty<app.wire.RestorePlan>()
-    pub strike: Data<app.wire.StruckBy> = Data.empty<app.wire.StruckBy>()
+    pub deletion: Data<clanka.core.wire.Deletion> = Data.empty<clanka.core.wire.Deletion>()
+    pub rollback: Data<clanka.core.wire.RollbackPlan> = Data.empty<clanka.core.wire.RollbackPlan>()
+    pub restore: Data<clanka.core.wire.RestorePlan> = Data.empty<clanka.core.wire.RestorePlan>()
+    pub strike: Data<clanka.core.wire.StruckBy> = Data.empty<clanka.core.wire.StruckBy>()
 }
 
 /// The request its plan waits for.
@@ -197,7 +198,7 @@ pub fn Asking.pending(q: Asking) -> Option<u64> {
 @derive(Eq)
 pub enum Repair {
     Idle
-    Running { label: str, id: u64, cancellable: bool, progress: Option<app.wire.Progress> }
+    Running { label: str, id: u64, cancellable: bool, progress: Option<clanka.core.wire.Progress> }
     /// `gateway` offers Restart Hermes' gateway….
     Done { summary: str, notes: Vec<str>, gateway: bool }
     Failed { title: str, why: str }
@@ -214,7 +215,7 @@ pub fn Repair.sent(sent: Result<u64, str>, label: str, cancellable: bool, failed
 pub fn Repair.running(r: Repair) -> Option<u64> { match r { .Running { id, .. } => .Some(id), _ => .None } }
 pub fn Repair.busy(r: Repair) -> bool { r is .Running { .. } }
 pub fn Repair.is_done(r: Repair) -> bool { r is .Done { .. } }
-pub fn Repair.with_progress(r: Repair, progress: Option<app.wire.Progress>) -> Repair {
+pub fn Repair.with_progress(r: Repair, progress: Option<clanka.core.wire.Progress>) -> Repair {
     match r { .Running { label, id, cancellable, .. } => .Running { label: label.clone(), id, cancellable, progress: progress.clone() }, _ => r.clone() }
 }
 
@@ -222,10 +223,10 @@ pub fn Repair.with_progress(r: Repair, progress: Option<app.wire.Progress>) -> R
 pub struct Open {
     pub key: Key
     pub name: str
-    pub overview: Data<app.wire.Overview> = Data.empty<app.wire.Overview>()
-    pub memories: Data<Vec<app.wire.Memory>> = Data.empty<Vec<app.wire.Memory>>()
-    pub issues: Data<Vec<app.wire.FactIssue>> = Data.empty<Vec<app.wire.FactIssue>>()
-    pub log: Data<Vec<app.wire.WriteEntry>> = Data.empty<Vec<app.wire.WriteEntry>>()
+    pub overview: Data<clanka.core.wire.Overview> = Data.empty<clanka.core.wire.Overview>()
+    pub memories: Data<Vec<clanka.core.wire.Memory>> = Data.empty<Vec<clanka.core.wire.Memory>>()
+    pub issues: Data<Vec<clanka.core.wire.FactIssue>> = Data.empty<Vec<clanka.core.wire.FactIssue>>()
+    pub log: Data<Vec<clanka.core.wire.WriteEntry>> = Data.empty<Vec<clanka.core.wire.WriteEntry>>()
     pub period: Period = .Week
     pub log_table: jfa_ui.TableState = jfa_ui.TableState.new()
     pub log_at: Option<u64> = .None
@@ -236,28 +237,28 @@ pub struct Open {
     pub memories_table: jfa_ui.TableState = jfa_ui.TableState.new()
     /// The memory shown beside the table, and its history.
     pub opened: Option<i64> = .None
-    pub detail: Data<app.wire.Detail> = Data.empty<app.wire.Detail>()
+    pub detail: Data<clanka.core.wire.Detail> = Data.empty<clanka.core.wire.Detail>()
     pub ticked: Vec<i64> = []
     pub query: str = ""
     /// The query the results are for.
     pub asked: str = ""
-    pub found: Data<app.wire.Found> = Data.empty<app.wire.Found>()
+    pub found: Data<clanka.core.wire.Found> = Data.empty<clanka.core.wire.Found>()
     pub found_table: jfa_ui.TableState = jfa_ui.TableState.new()
     pub found_at: Option<u64> = .None
     /// The soul sections whose earlier versions are unfolded.
     pub earlier: Vec<str> = []
     pub asking: Vec<Asking> = []
     pub repair: Repair = .Idle
-    pub lint: Data<app.wire.Lint> = Data.empty<app.wire.Lint>()
+    pub lint: Data<clanka.core.wire.Lint> = Data.empty<clanka.core.wire.Lint>()
     pub persona: Data<str> = Data.empty<str>()
     /// The app's own Update failed. With the persona accepted and the memory still frozen, it
     /// stopped partway, and Update is offered as the retry.
     pub update_failed: bool = false
-    pub notes: Data<Vec<app.wire.LoreNote>> = Data.empty<Vec<app.wire.LoreNote>>()
+    pub notes: Data<Vec<clanka.core.wire.LoreNote>> = Data.empty<Vec<clanka.core.wire.LoreNote>>()
     pub strike_period: Period = .Day
     /// Refused because the vectors are another embedding model's: it opens once they are rebuilt.
     pub stale_vectors: bool = false
-    pub snapshots: Data<Vec<app.wire.Snapshot>> = Data.empty<Vec<app.wire.Snapshot>>()
+    pub snapshots: Data<Vec<clanka.core.wire.Snapshot>> = Data.empty<Vec<clanka.core.wire.Snapshot>>()
 }
 
 pub fn Open.frozen(o: Open) -> bool { match o.overview.value { .Some(v) => v.frozen, .None => false } }
@@ -266,7 +267,7 @@ pub fn Open.update_stopped(o: Open) -> bool {
     match o.overview.value { .Some(v) => o.update_failed && v.frozen && !v.persona_changed, .None => false }
 }
 
-pub fn Open.memory(o: Open, id: i64) -> Option<app.wire.Memory> {
+pub fn Open.memory(o: Open, id: i64) -> Option<clanka.core.wire.Memory> {
     if o.memories.value is .Some(all) { for m in all { if m.id == id { return .Some(m.clone()) } } }
     .None
 }
@@ -298,7 +299,7 @@ pub fn Open.refilter(mut o: Open) {
     o.shown = move shown
 }
 
-priv fn has_text(m: app.wire.Memory, text: str) -> bool {
+priv fn has_text(m: clanka.core.wire.Memory, text: str) -> bool {
     if std.text.lower(m.interpretation).contains(text) { return true }
     for (name, value) in app.text.facts(m.facts) { if std.text.lower(name).contains(text) || std.text.lower(value).contains(text) { return true } }
     false
@@ -369,7 +370,7 @@ pub fn bad_directory(typed: str) -> Option<str> {
 @derive(Copy, Eq)
 pub enum MoveStep { Download, Freeze, Export, Copy, Import, Unfreeze, Remove }
 
-pub struct Removed { pub machine: str, pub left: Vec<str> = [], pub kept: Option<app.wire.Snapshot> = .None, pub error: Option<str> = .None }
+pub struct Removed { pub machine: str, pub left: Vec<str> = [], pub kept: Option<clanka.core.wire.Snapshot> = .None, pub error: Option<str> = .None }
 
 /// Move…: the companion on `key.machine` copied to `to` step by step.
 pub struct Moving {
@@ -389,7 +390,7 @@ pub struct Moving {
     pub frozen_before: bool = false
     pub from_dir: Option<str> = .None
     pub to_dir: Option<str> = .None
-    pub imported: Option<app.wire.Imported> = .None
+    pub imported: Option<clanka.core.wire.Imported> = .None
     pub removed: Vec<Removed> = []
     pub failed: Option<str> = .None
     /// The unfreeze after a failure: at work, then how it went; an empty word when it did.
@@ -413,7 +414,7 @@ pub fn Moving.step_machine(m: Moving) -> str {
 pub fn Moving.over(m: Moving) -> bool { m.unfreezing is .None && (m.failed is .Some(_) || m.at >= m.steps.len()) }
 
 @derive(Eq)
-pub enum Removal { None, Asking, Running(u64), Done(app.wire.ExportRemoved), Failed(str) }
+pub enum Removal { None, Asking, Running(u64), Done(clanka.core.wire.ExportRemoved), Failed(str) }
 
 /// Import…: a companion set up on `machine` from an export directory there.
 pub struct Importing {
@@ -421,7 +422,7 @@ pub struct Importing {
     pub dir: str
     pub running: Option<u64> = .None
     pub error: Option<str> = .None
-    pub imported: Option<app.wire.Imported> = .None
+    pub imported: Option<clanka.core.wire.Imported> = .None
     /// The directory it was imported from, which Delete the export… deletes.
     pub from: str = ""
     pub removal: Removal = .None
@@ -431,17 +432,17 @@ pub struct Importing {
 pub struct Toolbox {
     pub tab: ToolboxTab = .Tics
     pub reply: jfa_ui.TextArea = jfa_ui.TextArea.new("")
-    pub tics: Data<Vec<app.wire.ReplyTics>> = Data.empty<Vec<app.wire.ReplyTics>>()
+    pub tics: Data<Vec<clanka.core.wire.ReplyTics>> = Data.empty<Vec<clanka.core.wire.ReplyTics>>()
     pub machine: str = app.machines.THIS_MAC
     pub companion: Option<str> = .None
     pub cases: jfa_ui.TextArea = jfa_ui.TextArea.new("")
-    pub report: Data<app.wire.EvalReport> = Data.empty<app.wire.EvalReport>()
+    pub report: Data<clanka.core.wire.EvalReport> = Data.empty<clanka.core.wire.EvalReport>()
     /// Why a file chosen on this Mac could not be read.
     pub error: Option<str> = .None
 }
 
 /// Restart Hermes' gateway… on `machine`: asked while `done` has nothing, then how it went.
-pub struct Restarting { pub machine: str, pub done: Data<app.wire.GatewayRestarted> = Data.empty<app.wire.GatewayRestarted>() }
+pub struct Restarting { pub machine: str, pub done: Data<clanka.core.wire.GatewayRestarted> = Data.empty<clanka.core.wire.GatewayRestarted>() }
 
 /// The add-machine dialog, with the `Host` names of `~/.ssh/config`.
 pub struct Adding { pub target: str = "", pub suggestions: Vec<str> = [], pub error: Option<str> = .None }
@@ -452,7 +453,7 @@ pub enum Selected { Home, Companion(Key), Lore(str), Tidy(str), Toolbox }
 /// What needs looking after on a machine: tidy's report, and the chores done from it.
 pub struct TidyPage {
     pub machine: str
-    pub report: Data<app.wire.TidyReport> = Data.empty<app.wire.TidyReport>()
+    pub report: Data<clanka.core.wire.TidyReport> = Data.empty<clanka.core.wire.TidyReport>()
     /// The one companion the report is about; every one and the lore when none.
     pub companion: Option<str> = .None
     pub asking: Option<Chores> = .None
@@ -465,7 +466,7 @@ pub struct TidyPage {
 pub struct LoreAsking {
     pub what: LoreQuestion
     pub entry: str = ""
-    pub line: Option<app.wire.LoreLine> = .None
+    pub line: Option<clanka.core.wire.LoreLine> = .None
     pub title: str = ""
     /// On whose model a digest is written.
     pub companion: Option<str> = .None
@@ -476,11 +477,11 @@ pub enum LoreQuestion { Strike, New, Redigest }
 /// A machine's lore: its entries, what the lint says, and the entry open.
 pub struct LorePage {
     pub machine: str
-    pub index: Data<app.wire.LoreIndex> = Data.empty<app.wire.LoreIndex>()
-    pub lint: Data<app.wire.LoreLint> = Data.empty<app.wire.LoreLint>()
+    pub index: Data<clanka.core.wire.LoreIndex> = Data.empty<clanka.core.wire.LoreIndex>()
+    pub lint: Data<clanka.core.wire.LoreLint> = Data.empty<clanka.core.wire.LoreLint>()
     pub table: jfa_ui.TableState = jfa_ui.TableState.new()
     pub opened: Option<str> = .None
-    pub entry: Data<app.wire.LoreEntry> = Data.empty<app.wire.LoreEntry>()
+    pub entry: Data<clanka.core.wire.LoreEntry> = Data.empty<clanka.core.wire.LoreEntry>()
     pub asking: Vec<LoreAsking> = []
     pub status: Repair = .Idle
 }
@@ -527,6 +528,7 @@ pub enum Menu {
     /// The + on a machine.
     Add(str)
     Kind, Level, Status, Facts, LogPeriod, StrikePeriod, TidyCompanion, ExportTo, EvalMachine, EvalCompanion, Palette
+    Half, KeptStanding, KeptKind, KeptApp
 }
 
 pub struct App {
@@ -546,6 +548,11 @@ pub struct App {
     pub lore: Vec<LorePage> = []
     pub tidy: Vec<TidyPage> = []
     pub tab: Tab = .Overview
+    /// The Assistants half: its list and sign-in, the assistant open, and New assistant….
+    pub online: Online = Online {}
+    pub assistant: Vec<AssistantPage> = []
+    pub assistant_tab: AssistantTab = .Memories
+    pub naming: Vec<Naming> = []
     /// The companions the doctor switch is on for. Off at launch, never saved.
     pub doctor: Vec<Key> = []
     pub adding: Vec<Adding> = []
@@ -607,7 +614,7 @@ pub fn App.at(a: App, name: str) -> Option<u64> {
 }
 
 /// The sidebar's entry for a companion, from its machine's list.
-pub fn App.listed(a: App, key: Key) -> Option<app.wire.Listed> {
+pub fn App.listed(a: App, key: Key) -> Option<clanka.core.wire.Listed> {
     let i = a.at(key.machine) ?? return .None
     if a.machines[i].companions.value is .Some(all) { for l in all { if l.id == .Some(key.companion.clone()) { return .Some(l.clone()) } } }
     .None

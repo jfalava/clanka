@@ -1,0 +1,235 @@
+namespace clanka.engine
+
+// An assistant's rules live in core/assistant.blood. This is the engine's side
+// of the storage service they ask for, over a Companion's database, and the
+// wrappers its own tests and `clanka memories` call.
+
+priv fn core_failure(e: Error) -> clanka.core.assistant.Error { clanka.core.assistant.Error { message: e.message(), kind: e.kind() } }
+
+priv fn row_int(r: clanka.db.Row, i: u64) -> i64 fails { clanka.core.assistant.Error } {
+    try { int(r, i)? } catch { e => fail core_failure(e) }
+}
+
+priv fn row_text(r: clanka.db.Row, i: u64) -> str fails { clanka.core.assistant.Error } {
+    try { text(r, i)? } catch { e => fail core_failure(e) }
+}
+
+priv fn from_core(e: clanka.core.assistant.Error) -> Error {
+    if e.kind == "invalid" {
+        let prefix = "invalid write: "
+        if e.message.starts_with(prefix) { return Error.Invalid(e.message[prefix.len()..].clone()) }
+    }
+    Error.Invalid(e.message.clone())
+}
+
+priv fn floats(value: clanka.db.Value) -> Vec<f32> fails { clanka.core.assistant.Error } {
+    let .Blob(raw) = value else { return [] }
+    let view = raw.view_of()
+    let out: Vec<f32> = []
+    for i in 0..view.len / 4 { out.push(std.f32.from_bits(std.bytes.load_u32_le(view, i * 4))) }
+    out
+}
+
+priv fn memory_of(m: Memory) -> clanka.core.assistant.Memory {
+    let facts = std.json.Value.parse(m.facts) ?? std.json.Value.Null
+    let open = ((facts.get("open") ?? std.json.Value.Null).as_str())
+    let sources: Vec<str> = [s.as_str() ?? "" for s in clanka.core.json.items(facts.get("sources") ?? std.json.Value.Null)]
+    clanka.core.assistant.Memory {
+        id: m.id
+        kind: m.kind
+        text: m.interpretation.clone()
+        facts: m.facts.clone()
+        sources
+        open
+        superseded_by: m.superseded_by
+        forgotten_at: m.forgotten_at
+        occurred_at: m.occurred_at
+        created_at: m.created_at
+    }
+}
+
+/// The assistant rules' storage over one companion's database.
+pub layer Store.On(c: Companion): clanka.core.assistant.Store needs { Embedder, Now, std.sys.Fs } {
+    fn all() -> Vec<clanka.core.assistant.Memory> fails { clanka.core.assistant.Error } {
+        let all = try { c.memories()? } catch { e => fail core_failure(e) }
+        [memory_of(m) for m in all]
+    }
+
+    fn active(before: Option<i64>, most: u64) -> Vec<clanka.core.assistant.Memory> fails { clanka.core.assistant.Error } {
+        let found = try { rows(c.db, "SELECT id, type, interpretation, facts, occurred_at, created_at FROM memories WHERE status = 'active' AND superseded_by IS NULL AND forgotten_at IS NULL AND id <= coalesce(? - 1, 9223372036854775807) ORDER BY id DESC LIMIT ?", [clanka.db.int_or_null(before), .Int(most.to_i64())])? } catch { e => fail core_failure(e) }
+        let out: Vec<clanka.core.assistant.Memory> = []
+        for r in found {
+            let kind = clanka.core.words.kind(row_text(r, 1)?) ?? .UserFact
+            let facts = std.json.Value.parse(row_text(r, 3)?) ?? std.json.Value.Null
+            let open = ((facts.get("open") ?? std.json.Value.Null).as_str())
+            let sources: Vec<str> = [s.as_str() ?? "" for s in clanka.core.json.items(facts.get("sources") ?? std.json.Value.Null)]
+            let occurred: Option<i64> = try { opt_int(r, 4)? } catch { e => fail core_failure(e) }
+            out.push(clanka.core.assistant.Memory {
+                id: row_int(r, 0)?
+                kind
+                text: row_text(r, 2)?
+                facts: "{}"
+                sources
+                open
+                superseded_by: .None
+                forgotten_at: .None
+                occurred_at: occurred
+                created_at: row_int(r, 5)?
+            })
+        }
+        out
+    }
+
+    fn active_briefs(before: Option<i64>, most: u64) -> Vec<clanka.core.assistant.Brief> fails { clanka.core.assistant.Error } {
+        let found = try { rows(c.db, "SELECT id, type, facts FROM memories WHERE status = 'active' AND superseded_by IS NULL AND forgotten_at IS NULL AND id <= coalesce(? - 1, 9223372036854775807) ORDER BY id DESC LIMIT ?", [clanka.db.int_or_null(before), .Int(most.to_i64())])? } catch { e => fail core_failure(e) }
+        let out: Vec<clanka.core.assistant.Brief> = []
+        for r in found {
+            let kind = clanka.core.words.kind(row_text(r, 1)?) ?? .UserFact
+            let facts = std.json.Value.parse(row_text(r, 2)?) ?? std.json.Value.Null
+            let open = ((facts.get("open") ?? std.json.Value.Null).as_str()) is .Some(_)
+            out.push(clanka.core.assistant.Brief { id: row_int(r, 0)?, kind, open })
+        }
+        out
+    }
+
+    fn memory(id: i64) -> clanka.core.assistant.Memory fails { clanka.core.assistant.Error } {
+        memory_of(try { c.memory(id)? } catch { e => fail core_failure(e) })
+    }
+
+    fn candidates(kind: clanka.core.words.Kind, exclude: Option<i64>, after: Option<i64>, most: u64) -> Vec<clanka.core.assistant.Candidate> fails { clanka.core.assistant.Error } {
+        let found = try { rows(c.db, "SELECT m.id, m.interpretation, v.embedding FROM memories m JOIN memory_vectors v ON v.memory_id = m.id WHERE m.status = 'active' AND m.type = ? AND m.id IS NOT ? AND m.id > ? ORDER BY m.id LIMIT ?", [clanka.db.text(kind.text()), clanka.db.int_or_null(exclude), .Int(after ?? 0), .Int(most.to_i64())])? } catch { e => fail core_failure(e) }
+        let out: Vec<clanka.core.assistant.Candidate> = []
+        for r in found {
+            out.push(clanka.core.assistant.Candidate { id: row_int(r, 0)?, text: row_text(r, 1)?, vector: floats(r.values[2])? })
+        }
+        out
+    }
+
+    fn vectors(after: Option<i64>, most: u64) -> Vec<clanka.core.assistant.Vector> fails { clanka.core.assistant.Error } {
+        let found = try { rows(c.db, "SELECT m.id, v.embedding FROM memories m JOIN memory_vectors v ON v.memory_id = m.id WHERE m.status = 'active' AND m.id > ? ORDER BY m.id LIMIT ?", [.Int(after ?? 0), .Int(most.to_i64())])? } catch { e => fail core_failure(e) }
+        let out: Vec<clanka.core.assistant.Vector> = []
+        for r in found { out.push(clanka.core.assistant.Vector { id: row_int(r, 0)?, vector: floats(r.values[1])? }) }
+        out
+    }
+
+    fn keep(app: str, said: str, kind: clanka.core.words.Kind, text: str, sources: Vec<str>, open: Option<str>, replaces: Option<i64>, vector: Vec<f32>) -> i64 fails { clanka.core.assistant.Error } {
+        let facts: Vec<(str, std.json.Value)> = []
+        if open is .Some(o) { facts.push(("open", std.json.Value.Str(o.clone()))) }
+        if !sources.is_empty() { facts.push(("sources", std.json.Value.parse(std.json.encode(sources)) ?? std.json.Value.Null)) }
+        let draft = Draft { kind, level: .Normal, interpretation: text.clone(), facts: clanka.core.json.encode(clanka.core.json.object(facts)), anyway: true }
+        try { c.keep(app, said, draft, replaces, vector.clone())? } catch { e => fail core_failure(e) }
+    }
+
+    fn forget(id: i64, back: bool) fails { clanka.core.assistant.Error } {
+        let now = Now.ms()
+        try { begin(c.db)? } catch { e => fail core_failure(e) }
+
+        defer c.db.settle()
+        try { ensure_writable(c.db, c.soul.hash, .Writer)? } catch { e => fail core_failure(e) }
+        let at: Option<i64> = if back { .None } else { .Some(now) }
+        let _ = try { run(c.db, "UPDATE memories SET status = ?, forgotten_at = ?, updated_at = ? WHERE id = ?", [clanka.db.text(if back { "active" } else { "forgotten" }), clanka.db.int_or_null(at), .Int(now), .Int(id)])? } catch { e => fail core_failure(e) }
+        try { log(c.db, "writer", if back { "remember_again" } else { "forget" }, "memory", .Some(id), "{}", now)? } catch { e => fail core_failure(e) }
+        try { commit(c.db)? } catch { e => fail core_failure(e) }
+    }
+
+    fn read(app: str, tool: str, ids: Vec<i64>) fails { clanka.core.assistant.Error } {
+        try { begin(c.db)? } catch { e => fail core_failure(e) }
+        defer c.db.settle()
+        try { ensure_writable(c.db, c.soul.hash, .Writer)? } catch { e => fail core_failure(e) }
+        try { log(c.db, "writer", "read", "memory", .None, "{\"app\":${std.json.encode(app)},\"ids\":${std.json.encode(ids)},\"tool\":\"$tool\"}", Now.ms())? } catch { e => fail core_failure(e) }
+        try { commit(c.db)? } catch { e => fail core_failure(e) }
+    }
+
+    fn said(id: i64) -> Vec<clanka.core.assistant.Said> fails { clanka.core.assistant.Error } {
+        let found = try { rows(c.db, "SELECT coalesce(t.chat, '?'), t.content FROM memory_sources s JOIN turns t ON t.id = s.turn_id WHERE s.memory_id = ? ORDER BY t.id", [.Int(id)])? } catch { e => fail core_failure(e) }
+        let out: Vec<clanka.core.assistant.Said> = []
+        for r in found { out.push(clanka.core.assistant.Said { app: row_text(r, 0)?, text: row_text(r, 1)? }) }
+        out
+    }
+}
+
+/// The core rules' clock, from the engine's.
+pub layer Clock.On: clanka.core.assistant.Clock needs { Now } {
+    fn ms() -> i64 fails { clanka.core.assistant.Error } { Now.ms() }
+    fn ahead(ms: i64) -> i64 fails { clanka.core.assistant.Error } { Now.ahead(ms) }
+}
+
+priv fn step_text(step: clanka.core.assistant.Step) -> str {
+    match step {
+        .Said { text, .. } => text.clone()
+        .Embed { .. } => ""
+    }
+}
+
+/// Keeps what `app` noted, and says how it reads.
+pub fn Companion.note_down(c: Companion, app: str, n: clanka.core.assistant.Note) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    let step = provide { Store.On(c), Clock.On } {
+        let first = try { clanka.core.assistant.remember(app, n.clone(), .None)? } catch { e => fail from_core(e) }
+        match first {
+            .Embed { text } => {
+                let vector = Embedder.embed_for(c.soul.traits.assistant, text)?
+                try { clanka.core.assistant.remember(app, n.clone(), .Some(vector))? } catch { e => fail from_core(e) }
+            }
+            other => other
+        }
+    }
+    step_text(step)
+}
+
+/// Hides a memory, or shows it again, and says which it was.
+pub fn Companion.put_away(c: Companion, id: i64, back: bool) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    let said = provide { Store.On(c), Clock.On } {
+        try { clanka.core.assistant.put_away(id, back)? } catch { e => fail from_core(e) }
+    }
+    said
+}
+
+/// What `query` brings up for `app`, with the words each memory comes from.
+pub fn Companion.look_up(c: Companion, app: str, query: str) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    let step = provide { Store.On(c), Clock.On } {
+        let first = try { clanka.core.assistant.look_up(app, query.clone(), .None)? } catch { e => fail from_core(e) }
+        match first {
+            .Embed { text } => {
+                let vector = Embedder.embed_for(c.soul.traits.assistant, text)?
+                try { clanka.core.assistant.look_up(app, query.clone(), .Some(vector))? } catch { e => fail from_core(e) }
+            }
+            other => other
+        }
+    }
+    step_text(step)
+}
+
+/// What `app` starts a chat with.
+pub fn Companion.briefing(c: Companion, app: str) -> str needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    let profile = clanka.core.assistant.Profile { name: c.soul.traits.name.clone(), notes: c.soul.body.clone() }
+    provide { Store.On(c), Clock.On } {
+        try { clanka.core.assistant.briefing(profile, app)? } catch { e => fail from_core(e) }
+    }
+}
+
+/// Every memory for the user to read over.
+pub fn Companion.kept(c: Companion) -> Vec<str> needs { Embedder, Now, std.sys.Fs } fails { Error } {
+    provide { Store.On(c), Clock.On } {
+        try { clanka.core.assistant.kept()? } catch { e => fail from_core(e) }
+    }
+}
+
+priv fn tool_result(text: str, wrong: bool) -> str {
+    "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}}],\"isError\":$wrong}"
+}
+
+/// `tools/call`, embedding the text a tool asks for before calling the core
+/// rules again. The CLI's MCP server uses this; its transport stays there.
+pub fn Companion.tools_call(c: Companion, params: std.json.Value, app: str) -> clanka.core.assistant.Reply needs { Embedder, Now, std.sys.Fs } {
+    let profile = clanka.core.assistant.Profile { name: c.soul.traits.name.clone(), notes: c.soul.body.clone() }
+    provide { Store.On(c), Clock.On } {
+        let first = clanka.core.assistant.tools_call(params, profile.clone(), app, .None)
+        match first {
+            .Embed { text } => match try { Embedder.embed_for(c.soul.traits.assistant, text)? } {
+                .Ok(vector) => clanka.core.assistant.tools_call(params, profile.clone(), app, .Some(vector)),
+                .Err(e) => clanka.core.assistant.Reply.Result { kind: e.kind(), json: tool_result(e.message(), true) }
+            }
+            other => other
+        }
+    }
+}

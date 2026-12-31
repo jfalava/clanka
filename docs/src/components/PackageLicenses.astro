@@ -8,22 +8,15 @@ import Icon from "@cloudflare/nimbus-docs/components/Icon.astro";
 import { Badge } from "@jfalava/ui-astro/ui/badge";
 import { LinkButton } from "@jfalava/ui-astro/ui/link-button";
 
-import { crates, packages } from "@/lib/licenses";
-
-interface Props {
-  /** `crates` for the Rust workspace, `packages` for the Bun workspaces. */
-  list: "crates" | "packages";
-}
-
-const { list } = Astro.props;
-const items = list === "crates" ? crates : packages;
-const label =
-  list === "crates" ? "Rust crates and their licenses" : "JavaScript packages and their licenses";
+import { packages } from "@/lib/licenses";
 ---
 
-<section class="bg-card ring-border my-6 rounded-lg px-6 py-2 shadow-sm ring" aria-label={label}>
-  {items.map((pkg) => (
-    <details name={`licenses-${list}`} class="group border-border border-b last:border-b-0">
+<section
+  class="bg-card ring-border my-6 rounded-lg px-6 py-2 shadow-sm ring"
+  aria-label="JavaScript packages and their licenses"
+>
+  {packages.map((pkg) => (
+    <details name="licenses" class="group border-border border-b last:border-b-0">
       <summary class="hover:text-primary focus-visible:outline-ring flex cursor-pointer list-none items-center justify-between gap-3 py-4 focus-visible:outline-2 focus-visible:outline-offset-3 [&::-webkit-details-marker]:hidden">
         <span class="flex min-w-0 flex-wrap items-center gap-2">
           <span class="font-medium [overflow-wrap:anywhere]">{pkg.name}</span>
@@ -46,7 +39,7 @@ const label =
           target="_blank"
           rel="noopener noreferrer"
         >
-          {/\/(package\.json|Cargo\.toml)$/.test(pkg.licenseUrl)
+          {pkg.licenseUrl.endsWith("/package.json")
             ? "View license declaration"
             : "View full license"}
           <Icon name="ph:arrow-up-right" class="size-4" aria-hidden="true" />

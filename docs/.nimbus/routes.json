@@ -9,6 +9,9 @@
     "/android-chrome-192x192.png",
     "/android-chrome-512x512.png",
     "/app",
+    "/app/assistants",
+    "/app/assistants/index.md",
+    "/app/assistants/index.mdx",
     "/app/companions",
     "/app/companions/index.md",
     "/app/companions/index.mdx",
@@ -177,6 +180,7 @@
     "/nimbus-api/coordinates.json",
     "/og.jpg",
     "/og/app.jpg",
+    "/og/app/assistants.jpg",
     "/og/app/companions.jpg",
     "/og/app/doctor.jpg",
     "/og/app/lore.jpg",
@@ -258,5 +262,5 @@
     "docs": ""
   },
   "opaqueNamespaces": [],
-  "builtAt": "2026-12-28T21:12:56.715Z"
+  "builtAt": "2026-12-30T17:08:39.505Z"
 }

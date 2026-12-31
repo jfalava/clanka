@@ -4,7 +4,7 @@ name: Release
 # Silicon) and publishes a GitHub release of it. Each archive holds the CLI
 # (`clanka`), the Hermes plugin and the soul-writer skill; SHA256SUMS lists
 # their checksums, which hermes/install.sh and `clanka upgrade` check before
-# installing anything. The macOS app (crates/app) is not in them after 0.16.4;
+# installing anything. The macOS app (app/) is not in them after 0.16.4;
 # AGENTS.md says why. There is no Intel macOS build: cli/blood.sh has no ONNX
 # Runtime to link for x86_64-apple-darwin.
 #
@@ -42,12 +42,12 @@ jobs:
             echo "::error::$GITHUB_REF_NAME is $(git rev-parse --short HEAD), which is not on stable; promote main to stable first"
             exit 1
           fi
-      - name: The tag, Cargo.toml and plugin.yaml name one version
+      - name: The tag, the CLI and plugin.yaml name one version
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+          version=$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' cli/main.blood)
           plugin=$(sed -n 's/^version: "\(.*\)"/\1/p' hermes/clanka/plugin.yaml)
           if [ "$GITHUB_REF_NAME" != "v$version" ] || [ "$plugin" != "$version" ]; then
-            echo "::error::tag $GITHUB_REF_NAME, Cargo.toml $version, plugin.yaml $plugin"
+            echo "::error::tag $GITHUB_REF_NAME, cli/main.blood $version, plugin.yaml $plugin"
             exit 1
           fi
 
@@ -102,7 +102,6 @@ jobs:
       - uses: anomalyco/blood/.github/actions/setup-blood@635fdfc3b31d20361847ba01d5da6d3fd8193937 # v0.0.27
         if: ${{ matrix.target != 'aarch64-unknown-linux-gnu' && runner.environment == 'github-hosted' }}
         with:
-          working-directory: cli
           cache: "false"
       - name: Build
         run: cli/blood.sh build --release -o ../target/release/clanka

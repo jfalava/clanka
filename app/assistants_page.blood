@@ -1,0 +1,440 @@
+namespace app.view.assistants
+
+// The Assistants half: the dropdown that swaps the halves, the sidebar's list, signing in to the
+// hub, and an assistant's page. The hub's own pages show and do the same in a browser
+// (admin/src/pages): keep the words about what can't be undone in step with theirs.
+
+// THE DROPDOWN
+
+/// Over the sidebar, as the docs have it over theirs. `jfa_ui.select` is one line tall and keeps
+/// its keys to itself, so this is drawn and answered here; `jfa_ui.popup_layer` shows its entries.
+pub fn halves(a: app.App, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    if a.prefs.only is .Some(_) { return }
+    let all = app.prefs.HALVES
+    let at: u64 = 0
+    for i in 0..all.len() { if all[i] == a.prefs.half { at = i } }
+    let items = [jfa_ui.MenuItem { label: h.label(), description: h.tagline() } for h in all]
+    v.stack("half", ui.Box { h: .Fixed(48.0) }) { mut v =>
+        let opens = jfa_ui.Popup { open: true, at: .Some(at), trigger: jfa_ui.popup_trigger(v.scope_id()), items: move items, chosen: .Some(at) }
+        let open = a.menu is .Half && a.popup.open
+        let st = v.style(ui.Style {
+            bg: .Some(t.surface), hover_bg: .Some(t.fill), pressed_bg: .Some(t.selected)
+            border_w: 1.0, border: .Some(t.border), radius: t.radius, focus_for: jfa_ui.popup_trigger(v.scope_id())
+        })
+        v.stack("trigger", ui.Box { h: .Fill, style: st }) { mut v =>
+            if open { keys(a.popup, mut v) } else { closed(opens, mut v) }
+            v.describe_label("Assistants or Role playing")
+            v.describe(if open { ui.EXPANDED } else { 0 }, a.prefs.half.label())
+            jfa_ui.raised(mut v, "relief", jfa_ui.Relief { bg: t.surface, radius: t.radius, live: .Some((t.fill, t.selected)) }, t)
+            v.row("on", ui.Box { h: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { left: 12.0, top: 0.0, right: 10.0, bottom: 0.0 } }) { mut v =>
+                v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+                    v.decorative()
+                    jfa_ui.line(mut v, "label", a.prefs.half.label(), .Strong, t.text, t)
+                    jfa_ui.line(mut v, "tagline", a.prefs.half.tagline(), .Meta, t.muted, t)
+                }
+                v.system_symbol("arrows", "chevron.up.chevron.down", 14.0, 11.0, 1, .Color(t.muted))
+                v.decorative()
+            }
+        }
+    }
+}
+
+priv fn sent(state: jfa_ui.Popup, picked: Option<u64>) -> app.view.Msg { .Popup { menu: .Half, event: jfa_ui.PopupEvent { state: state.clone(), picked } } }
+
+/// A press or an arrow opens it, and says where it is.
+priv fn closed(opens: jfa_ui.Popup, mut v: ui.View<app.view.Msg>) {
+    v.on_click(sent(opens, .None))
+    v.on_input_masked(ui.InputMask.of(.Down).with(.Key)) { move e =>
+        let hit = match e.kind {
+            .Down { button, .. } => button is .Left
+            .Key { key, .. } => key is .Enter | .Space | .Down | .Up && e.mods == (ui.Mods {})
+            _ => false
+        }
+        if hit { .Send(sent(jfa_ui.Popup { place: .Some(jfa_ui.Place { x: e.rect.x, y: e.rect.y, w: e.rect.w, h: e.rect.h }), ..opens.clone() }, .None)) } else { .Pass }
+    }
+}
+
+/// The keyboard stays on the button while its entries show.
+priv fn keys(p: jfa_ui.Popup, mut v: ui.View<app.view.Msg>) {
+    let none = ui.Mods {}
+    let shut = jfa_ui.Popup {}
+    let n = p.items.len()
+    let at = p.at ?? 0
+    v.on_click(sent(shut, .Some(at)))
+    v.on_key(.Escape, none, sent(shut, .None))
+    v.on_key(.Tab, none, sent(shut, .None))
+    v.on_key(.Down, none, moved(p, (at + 1) % n))
+    v.on_key(.Up, none, moved(p, (at + n - 1) % n))
+    v.on_key(.Home, none, moved(p, 0))
+    v.on_key(.End, none, moved(p, n - 1))
+}
+
+priv fn moved(p: jfa_ui.Popup, to: u64) -> app.view.Msg { sent(jfa_ui.Popup { at: .Some(to), ..p.clone() }, .None) }
+
+// THE SIDEBAR
+
+priv const NEW: str = "New assistant…"
+
+/// Whether the hub answered as someone signed in, so there is a list to add to.
+priv fn signed_in(a: app.App) -> bool { a.online.signed_out is .None && a.online.list.value is .Some(_) }
+
+pub fn list(a: app.App, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    v.scroll("assistants", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
+        let l = a.online.list.value ?? {
+            v.col("none", ui.Box { pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
+                jfa_ui.text(mut v, "none", if a.online.signed_out is .Some(_) { "Not signed in." } else if a.online.list.error is .Some(_) || !a.machines[0].connected() { "Not connected." } else { "Reading…" }, .Meta, t)
+            }
+            return
+        }
+        v.row("head", ui.Box { h: .Fixed(28.0), gap: 6.0, align: .Center, pad: ui.Insets { left: 8.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            jfa_ui.dot(mut v, "dot", if a.online.list.error is .Some(_) { t.danger } else { t.success })
+            jfa_ui.line(mut v, "hub", a.hub_name(), .Strong, t.muted, t)
+            app.view.parts.icon(a, mut v, "new", NEW, "plus", jfa_ui.ButtonStyle { kind: .Ghost, size: .Small }, t, .Do(.NameAssistant))
+        }
+        app.view.nav(mut v, "all", "list.bullet", "All assistants", "", false, [], a.assistant.is_empty(), false, t, .Assistants)
+        for one in l.assistants {
+            app.view.nav(mut v, one.id, "brain", one.alias, "", false, [], !a.assistant.is_empty() && a.assistant[0].id == one.id, false, t, .Assistant(one.id.clone()))
+        }
+    }
+}
+
+// THE PAGES
+
+priv const PAD: ui.Insets = ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 20.0 }
+
+pub fn page(a: app.App, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let mac = a.machines[0]
+    if !mac.connected() { front(mut v, t) { mut v => unconnected(a, mac, mut v, t) }; return }
+    if a.online.signing is .Some(_) || a.online.signed_out is .Some(_) { front(mut v, t) { mut v => signing(a, mut v, t) }; return }
+    if !a.assistant.is_empty() { assistant(a, a.assistant[0], mut v, t); return }
+    front(mut v, t) { mut v => all(a, mut v, t) }
+}
+
+/// The half's own page, whatever it has to say.
+priv fn front(mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme, body: |mut ui.View<app.view.Msg>| -> ()) {
+    v.scroll("assistants", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 20.0 } }) { mut v =>
+        v.col("head", ui.Box { gap: 6.0 }) { mut v =>
+            app.view.parts.title(mut v, "Assistants", t)
+            v.row("under", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                v.text("what", "One memory for your apps ·", v.style(jfa_ui.Text.Meta.style(t)))
+                app.view.parts.docs(mut v, "/app/assistants/", t)
+            }
+        }
+        body(mut v)
+    }
+}
+
+/// This Mac's clanka is what asks the hub, so without it there is nothing to show.
+priv fn unconnected(a: app.App, mac: app.Machine, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let advice = app.advice(mac) ?? { app.view.parts.working(mut v, "work", "Connecting to this Mac's clanka…", t); return }
+    app.view.parts.said(mut v, "advice", .Warning, advice, app.view.parts.room(a, mut v), t)
+    v.row("again", ui.Box {}) { mut v => jfa_ui.button(mut v, "retry", "Try Again", jfa_ui.ButtonStyle {}, t, .Reconnect(mac.name.clone())) }
+}
+
+priv fn signing(a: app.App, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let wide = app.view.parts.room(a, mut v)
+    if a.online.signing is .None {
+        jfa_ui.prose(mut v, "why", "${a.online.signed_out ?? ""} A browser opens to approve it. The sign-in is kept in this Mac's keychain, or where config.toml keeps its keys.", .Body, wide, t.text, t)
+        if a.online.error is .Some(why) { app.view.parts.said(mut v, "error", .Danger, why, wide, t) }
+        v.row("buttons", ui.Box {}) { mut v => jfa_ui.button(mut v, "sign-in", "Sign in…", jfa_ui.ButtonStyle { kind: .Contrast }, app.brand.action(t), .Do(.SignIn)) }
+        return
+    }
+    let cancel = jfa_ui.ButtonStyle { kind: .Ghost }
+    // A sign-out has no code to wait for, and cannot be called off.
+    if a.online.signed_out is .None { app.view.parts.working(mut v, "work", "Signing out…", t); return }
+    let p = a.online.code ?? {
+        app.view.parts.working(mut v, "work", "Asking for a code…", t)
+        v.row("buttons", ui.Box {}) { mut v => jfa_ui.button(mut v, "cancel", "Cancel", cancel, t, .Do(.CancelSignIn)) }
+        return
+    }
+    let code = (p.code ?? "").clone()
+    jfa_ui.text(mut v, "how", "Approve the sign-in in your browser, once it shows this code:", .Body, t)
+    // Compared with what another window shows, so it is large and in the mono.
+    v.text("code", code, v.style(ui.Style { font: ui.Font { face: app.brand.MONO_MEDIUM, ..jfa_ui.Text.Display.font(t) }, color: .Some(t.text) }))
+    app.view.parts.working(mut v, "work", "Waiting for your approval…", t)
+    v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
+        if p.url is .Some(url) { jfa_ui.button(mut v, "again", "Open the page again", jfa_ui.ButtonStyle {}, t, .OpenUrl(url.clone())) }
+        jfa_ui.button(mut v, "copy", "Copy code", jfa_ui.ButtonStyle {}, t, .Copy(code.clone()))
+        jfa_ui.button(mut v, "cancel", "Cancel", cancel, t, .Do(.CancelSignIn))
+    }
+}
+
+/// Every assistant, with none open.
+priv fn all(a: app.App, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let wide = app.view.parts.room(a, mut v)
+    if a.online.error is .Some(why) { app.view.parts.said(mut v, "sign", .Danger, why, wide, t) }
+    if a.online.list.error is .Some(why) { app.view.parts.said(mut v, "error", .Danger, "The assistants could not be read: $why", wide, t) }
+    let l = a.online.list.value ?? {
+        if a.online.list.error is .None { app.view.parts.working(mut v, "reading", "Reading…", t) }
+        else { v.row("again", ui.Box {}) { mut v => jfa_ui.button(mut v, "retry", "Try Again", jfa_ui.ButtonStyle {}, t, .Refresh) } }
+        return
+    }
+    if l.assistants.is_empty() { jfa_ui.text(mut v, "none", "No assistants yet. $NEW makes the first.", .Body, t) } else {
+        jfa_ui.settings_group(mut v, "all", a.hub_name(), t) { mut v =>
+            for one in l.assistants {
+                jfa_ui.settings_row(mut v, one.id, jfa_ui.SettingsRow { title: one.alias.clone(), detail: "Created ${app.text.day(one.created_at)}" }, t) { mut v =>
+                    jfa_ui.button(mut v, "open", "Open", jfa_ui.ButtonStyle { size: .Small }, t, .Assistant(one.id.clone()))
+                }
+            }
+        }
+    }
+    v.row("foot", ui.Box { gap: 8.0 }) { mut v =>
+        jfa_ui.button(mut v, "out", "Sign out", jfa_ui.ButtonStyle { kind: .Ghost }, t, .Do(.SignOut))
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        jfa_ui.button(mut v, "new", NEW, jfa_ui.ButtonStyle { kind: .Contrast }, app.brand.action(t), .Do(.NameAssistant))
+    }
+}
+
+priv fn memories_of(n: u64) -> str { app.text.plural(n, "memory", "memories") }
+priv fn apps_of(n: u64) -> str { app.text.plural(n, "app", "apps") }
+
+priv fn assistant(a: app.App, p: app.AssistantPage, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    v.col("assistant", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+        v.col("head", ui.Box { gap: 2.0 }) { mut v =>
+            app.view.parts.machine(mut v, a.hub_name(), t)
+            jfa_ui.text_in(mut v, "name", p.name_was, .Display, app.brand.heading(t), t)
+            if p.kept.value is .Some(k) { jfa_ui.text(mut v, "holds", "${memories_of(k.memories.len())} · ${apps_of(k.apps.len())}", .Meta, t) }
+        }
+        app.view.parts.status(a, p.status, .Do(.DismissAssistant), .Nop, mut v, t)
+        if p.kept.error is .Some(why) { app.view.parts.said(mut v, "error", .Danger, "The assistant could not be read: $why", app.view.parts.room(a, mut v), t) }
+        let k = p.kept.value ?? {
+            if p.kept.error is .None { jfa_ui.text(mut v, "reading", "Reading…", .Meta, t) }
+            return
+        }
+        let at: u64 = 0
+        for i in 0..app.ASSISTANT_TABS.len() { if app.ASSISTANT_TABS[i] == a.assistant_tab { at = i } }
+        jfa_ui.tabs(mut v, "tabs", [tab.label() for tab in app.ASSISTANT_TABS], at, t, { i => .AssistantTab(app.ASSISTANT_TABS[i]) })
+        match a.assistant_tab {
+            .Memories => memories(a, p, k, mut v, t)
+            .Notes => notes(a, p, mut v, t)
+            .Apps => apps(a, p, k, mut v, t)
+            .Details => details(a, p, k, mut v, t)
+        }
+    }
+}
+
+// MEMORIES
+
+/// What the selects over the memories filter by; an empty word is every one.
+pub const KINDS: [str; 6] = ["", "fact", "preference", "instruction", "decision", "inquiry"]
+pub const STANDINGS: [str; 4] = ["current", "replaced", "forgotten", ""]
+
+priv fn kind(word: str) -> str {
+    match word { "" => "Every kind", "fact" => "Fact", "preference" => "Preference", "instruction" => "Instruction", "decision" => "Decision", "inquiry" => "Looked up", _ => word.clone() }
+}
+priv fn standing(word: str) -> str { match word { "current" => "Current", "replaced" => "Replaced", "forgotten" => "Forgotten", _ => "Everything" } }
+
+priv fn at(all: [str], word: str) -> Option<u64> {
+    for i in 0..all.len() { if all[i] == word { return .Some(i) } }
+    .None
+}
+
+/// The app select's words, an empty one first, for every app.
+pub fn writers(p: app.AssistantPage) -> Vec<str> {
+    let all: Vec<str> = [""]
+    for w in p.writers() { all.push(w.clone()) }
+    all
+}
+
+priv fn memories(a: app.App, p: app.AssistantPage, k: clanka.core.wire.AssistantKept, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    v.col("memories", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+        let f = p.filters
+        jfa_ui.wrap(mut v, "filters", app.view.parts.room(a, mut v), 8.0, [250.0, 118.0, 126.0, 150.0]) { mut v, i =>
+            match i {
+                0 => v.col("find", ui.Box { w: .Fixed(250.0) }) { mut v => jfa_ui.text_input(mut v, "find", jfa_ui.InputSpec { label: "Find", placeholder: "Words in a memory, or #12" }, p.find, t, { move text => .Typed { what: .KeptFind, text } }) }
+                1 => app.view.parts.choose(a, mut v, "standing", "Show", 118.0, [standing(s) for s in STANDINGS], at(STANDINGS, f.standing), .KeptStanding, false, t)
+                2 => app.view.parts.choose(a, mut v, "kind", "Kind", 126.0, [kind(s) for s in KINDS], at(KINDS, f.kind), .KeptKind, false, t)
+                _ => {
+                    let all = writers(p)
+                    app.view.parts.choose(a, mut v, "app", "Saved by", 150.0, [if w.is_empty() { "Every app" } else { w.clone() } for w in all], at(all, f.app), .KeptApp, false, t)
+                }
+            }
+        }
+        v.row("middle", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+            if p.shown.is_empty() {
+                v.col("empty", ui.Box { h: .Fill }) { mut v => jfa_ui.text(mut v, "none", if k.memories.is_empty() { "No memories yet. An app you let in keeps the first." } else { "No memory matches these filters." }, .Meta, t) }
+            } else { app.view.parts.frame(mut v, "frame", t) { mut v => table(p, k, mut v, t) } }
+            if p.opened is .Some(id) { if p.memory(id) is .Some(m) { opened(a, p, m, mut v, t) } }
+        }
+        v.col("count", ui.Box { pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 12.0 } }) { mut v =>
+            jfa_ui.text(mut v, "count", "${p.shown.len()} of ${memories_of(k.memories.len())} shown.", .Meta, t)
+        }
+    }
+}
+
+priv fn table(p: app.AssistantPage, k: clanka.core.wire.AssistantKept, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    // With a memory open beside it the table is narrow, and the text keeps the room.
+    let narrow = p.opened is .Some(_)
+    let columns: Vec<jfa_ui.Column> = [jfa_ui.Column { title: "#", width: .Fixed { pt: 56.0 }, align: .Right }]
+    if !narrow {
+        for (title, pt) in [("Kind", 96.0f32), ("Saved by", 124.0), ("Saved", 106.0)] { columns.push(jfa_ui.Column { title: title.clone(), width: .Fixed { pt } }) }
+    }
+    columns.push(jfa_ui.Column { title: "Memory", width: .Flex { min: 160.0 } })
+    let selected: Option<u64> = .None
+    for i in 0..p.shown.len() { if p.opened == .Some(k.memories[p.shown[i]].id) { selected = .Some(i) } }
+    jfa_ui.table(mut v, "table", jfa_ui.TableSpec { label: "Memories", rows: p.shown.len(), selected }, columns, p.table, t, { e => .KeptTable(e) }) { mut v, r, c =>
+        let m = k.memories[p.shown[r]]
+        let ink = if app.standing(m) == "current" { t.text } else { t.muted }
+        match if narrow && c > 0 { 4 } else { c } {
+            0 => jfa_ui.line_aligned(mut v, "id", "#${m.id}", .Mono, t.muted, .Right, t)
+            1 => jfa_ui.line(mut v, "kind", kind(m.kind), .Body, ink, t)
+            2 => jfa_ui.line(mut v, "app", m.app, .Body, ink, t)
+            3 => jfa_ui.line(mut v, "at", app.text.day(m.created_at), .Body, ink, t)
+            _ => jfa_ui.line(mut v, "text", m.text, .Body, ink, t)
+        }
+    }
+}
+
+/// How wide the memory beside the table is.
+priv const OPENED: f32 = 380.0
+
+priv fn opened(a: app.App, p: app.AssistantPage, m: clanka.core.wire.AssistantMemory, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let st = v.style(ui.Style { border_w: 1.0, border: .Some(t.border), radius: t.radius, clip_children: true })
+    v.col("opened", ui.Box { w: .Fixed(OPENED), h: .Fill, style: st }) { mut v =>
+        v.scroll("scroll", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.text("id", "#${m.id}", v.style(jfa_ui.Text.Mono.style(t)))
+                v.text("kind", kind(m.kind), v.style(jfa_ui.Text.Body.style(t).with_color(t.muted)))
+                if m.superseded_by is .Some(by) { jfa_ui.mark(mut v, "standing", "replaced by #$by", .Subtle, t) } else if m.forgotten_at is .Some(_) { jfa_ui.mark(mut v, "standing", "forgotten", .Subtle, t) }
+                v.spacer("gap", .Fill, .Fixed(1.0))
+                app.view.parts.icon(a, mut v, "close", "Close the memory", "xmark", jfa_ui.ButtonStyle { kind: .Ghost, size: .Small }, t, .Do(.CloseKept))
+            }
+            jfa_ui.text(mut v, "text", m.text, .Body, t)
+            if m.open is .Some(open) { jfa_ui.text(mut v, "open", "Still open: $open", .Meta, t) }
+            if !m.sources.is_empty() { app.view.parts.section(mut v, "sources", "Sources", t) { mut v => for i in 0..m.sources.len() { source(mut v, "s$i", m.sources[i], t) } } }
+            app.view.parts.section(mut v, "said", if m.kind == "inquiry" { "You asked" } else { "You said" }, t) { mut v => jfa_ui.text(mut v, "said", "“${m.said}”", .Body, t) }
+            jfa_ui.text(mut v, "by", "Saved by ${m.app} · ${app.text.when(m.created_at)}", .Meta, t)
+            v.row("delete", ui.Box {}) { mut v => jfa_ui.button(mut v, "delete", "Delete this memory…", jfa_ui.ButtonStyle { kind: .Danger, disabled: p.status.busy() }, t, .AskAssistant(.DeleteMemory(m.id))) }
+        }
+    }
+}
+
+/// An app wrote it, so only a web address opens. Cut to the pane, since an address has no spaces to wrap at.
+priv fn source(mut v: ui.View<app.view.Msg>, key: str, address: str, t: jfa_ui.Theme) {
+    let web = address.starts_with("https://") || address.starts_with("http://")
+    v.col(key, ui.Box {}) { mut v =>
+        if web { v.on_click(.OpenUrl(address.clone())); v.describe_label(address) }
+        jfa_ui.line(mut v, "address", address, .Meta, if web { t.link } else { t.muted }, t)
+        if web { v.decorative() }
+    }
+}
+
+// NOTES
+
+priv fn notes(a: app.App, p: app.AssistantPage, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let wide = app.view.parts.room(a, mut v)
+    v.scroll("notes", ui.Box { h: .Fill, gap: 12.0, pad: PAD }) { mut v =>
+        jfa_ui.prose(mut v, "what", "What you tell every app of this assistant. Each reads it when it starts a chat.", .Meta, wide, t.muted, t)
+        jfa_ui.text_area(mut v, "notes", jfa_ui.InputSpec { label: "Notes", placeholder: "Answer in Spanish, and keep it short." }, p.notes, wide, 220.0, t, { move e => .Area { of: .AssistantNotes, event: move e } })
+        jfa_ui.dialog_buttons(mut v, "buttons") { mut v =>
+            jfa_ui.button(mut v, "save", "Save notes", jfa_ui.ButtonStyle { kind: .Contrast, disabled: p.status.busy() || !p.notes_written() }, app.brand.action(t), .Do(.SaveNotes))
+        }
+    }
+}
+
+// APPS
+
+priv fn apps(a: app.App, p: app.AssistantPage, k: clanka.core.wire.AssistantKept, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let wide = app.view.parts.room(a, mut v)
+    let busy = p.status.busy()
+    v.scroll("apps", ui.Box { h: .Fill, gap: 20.0, pad: PAD }) { mut v =>
+        if p.token is .Some((name, token)) {
+            jfa_ui.callout(mut v, "token", .Success, t) { mut v =>
+                jfa_ui.text(mut v, "once", "Copy the token for $name now. You can't see it again.", .Strong, t)
+                jfa_ui.command(mut v, "token", token, t, .Copy(token.clone()))
+                jfa_ui.prose(mut v, "where", "Give the app this address, with the token as `Authorization: Bearer`:", .Body, wide - app.view.parts.SIDES, t.text, t)
+                jfa_ui.command(mut v, "address", a.address(p.id), t, .Copy(a.address(p.id)))
+                v.row("done", ui.Box {}) { mut v => jfa_ui.button(mut v, "done", "Done", jfa_ui.ButtonStyle { size: .Small }, t, .Do(.ForgetToken)) }
+            }
+        }
+        if k.apps.is_empty() { jfa_ui.text(mut v, "none", "No apps connected.", .Body, t) } else {
+            jfa_ui.settings_group(mut v, "apps", "Connected", t) { mut v =>
+                for one in k.apps {
+                    let used = match one.last_read_at { .Some(at) => "Last used ${app.text.when(at)}.", .None => "Not used in the last 90 days." }
+                    jfa_ui.settings_row(mut v, one.name, jfa_ui.SettingsRow { title: one.name.clone(), description: "Added ${app.text.day(one.created_at)}. $used" }, t) { mut v =>
+                        jfa_ui.button(mut v, "revoke", "Revoke…", jfa_ui.ButtonStyle { size: .Small, disabled: busy }, t, .AskAssistant(.ShutOut(one.name.clone())))
+                    }
+                }
+            }
+        }
+        app.view.parts.section(mut v, "add", "Add an app", t) { mut v =>
+            let ready = !busy && !p.new_app.trim().is_empty()
+            v.row("row", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.col("name", ui.Box { w: .Fixed(260.0) }) { mut v => jfa_ui.text_input(mut v, "name", jfa_ui.InputSpec { label: "The app's name", placeholder: "claude-ai" }, p.new_app, t, { move text => .Typed { what: .NewApp, text } }, if ready { .Some(.Do(.LetIn)) } else { .None }) }
+                jfa_ui.button(mut v, "make", "Create token", jfa_ui.ButtonStyle { disabled: !ready }, t, .Do(.LetIn))
+            }
+        }
+    }
+}
+
+// NAME AND ADDRESS
+
+priv fn details(a: app.App, p: app.AssistantPage, k: clanka.core.wire.AssistantKept, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let wide = app.view.parts.room(a, mut v)
+    let busy = p.status.busy()
+    v.scroll("details", ui.Box { h: .Fill, gap: 20.0, pad: PAD }) { mut v =>
+        app.view.parts.section(mut v, "rename", "Name", t) { mut v =>
+            let ready = !busy && p.renamed() is .Some(_)
+            v.row("row", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.col("name", ui.Box { w: .Fixed(260.0) }) { mut v => jfa_ui.text_input(mut v, "name", jfa_ui.InputSpec { label: "Name", placeholder: p.name_was.clone() }, p.name, t, { move text => .Typed { what: .AssistantName, text } }, if ready { .Some(.Do(.Rename)) } else { .None }) }
+                jfa_ui.button(mut v, "rename", "Rename", jfa_ui.ButtonStyle { disabled: !ready }, t, .Do(.Rename))
+            }
+            if p.renamed() is .Some(_) { jfa_ui.prose(mut v, "breaks", "Apps connected at `/a/${p.name_was}` stop working when you rename it. Those at the permanent address carry on.", .Meta, wide, t.warning, t) }
+        }
+        for (key, title, of) in [("permanent", "Permanent address", p.id.clone()), ("by-name", "Address by name", p.name_was.clone())] {
+            app.view.parts.section(mut v, key, title, t) { mut v => jfa_ui.command(mut v, "address", a.address(of), t, .Copy(a.address(of))) }
+        }
+        app.view.parts.section(mut v, "remove", "Delete the assistant", t) { mut v =>
+            jfa_ui.text(mut v, "what", "Its ${memories_of(k.memories.len())}, your notes and the way in of ${apps_of(k.apps.len())}.", .Meta, t)
+            v.row("row", ui.Box {}) { mut v => jfa_ui.button(mut v, "remove", "Delete ${p.name_was}…", jfa_ui.ButtonStyle { kind: .Danger, disabled: busy }, t, .AskAssistant(.Remove)) }
+        }
+    }
+}
+
+// THE DIALOGS
+
+pub fn asks(a: app.App, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    if !a.naming.is_empty() { naming(a.naming[0], mut v, t) }
+    if a.assistant.is_empty() { return }
+    let p = a.assistant[0]
+    let change = p.asking ?? return
+    let k = p.kept.value ?? return
+    let gone = "It can't be undone. Backups keep it for up to 90 days."
+    let words = match change {
+        .DeleteMemory(id) => app.view.ask.Words { title: "Delete memory #$id?", description: removal(k.memories, id), action: "Delete for good", danger: true }
+        .ShutOut(name) => app.view.ask.Words { title: "Revoke $name?", description: "$name loses access at once. The memories it saved stay.", action: "Revoke", danger: true }
+        .Remove => app.view.ask.Words { title: "Delete ${p.name_was}?", description: "This deletes ${memories_of(k.memories.len())} and your notes, and disconnects ${apps_of(k.apps.len())}. $gone", action: "Delete for good", danger: true }
+        // Nothing is lost by the others, so they are not asked about.
+        _ => return
+    }
+    app.view.ask.question(words, p.confirmable(), .CloseAssistantAsk, .ConfirmAssistant, mut v, t) { mut v =>
+        if change is .Remove { app.view.ask.field(mut v, "typed", "Type ${p.name_was} to delete it", p.name_was, p.typed, false, .AssistantTyped, if p.confirmable() { .Some(.ConfirmAssistant) } else { .None }, t) }
+    }
+}
+
+/// What deleting a memory does to the ones it had replaced.
+pub fn removal(all: [clanka.core.wire.AssistantMemory], id: i64) -> str {
+    let gone = "This can't be undone. Backups keep #$id for up to 90 days."
+    let back: Vec<str> = []
+    for m in all {
+        // One that is not current itself brings nothing back.
+        if m.id == id && app.standing(m) != "current" { return gone }
+        if m.superseded_by == .Some(id) { back.push("This makes #${m.id}, which it replaced, current again: “${m.text}”") }
+    }
+    if back.is_empty() { gone } else { "${std.text.join(back, " ")} Delete that one too if you want neither. $gone" }
+}
+
+priv fn naming(n: app.Naming, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    let running = n.running is .Some(_)
+    let ready = !running && !n.name.trim().is_empty()
+    jfa_ui.dialog(mut v, "naming", jfa_ui.DialogSpec { title: "New assistant", description: "Its own memory, which only the apps you let in share.", width: 480.0 }, t, .Do(.CloseNaming)) { mut v =>
+        app.view.ask.field(mut v, "name", "Name", "frontier", n.name, running, .NewAssistant, if ready { .Some(.CreateAssistant) } else { .None }, t)
+        jfa_ui.text(mut v, "rule", "Lowercase letters, digits and hyphens.", .Meta, t)
+        if n.error is .Some(why) { app.view.parts.said(mut v, "error", .Danger, "It was not made: $why", 440.0, t) }
+        if running { app.view.parts.working(mut v, "work", "Making it…", t) }
+        jfa_ui.dialog_buttons(mut v, "buttons") { mut v =>
+            jfa_ui.button(mut v, "cancel", "Cancel", jfa_ui.ButtonStyle { kind: .Ghost, disabled: running }, t, .Do(.CloseNaming))
+            jfa_ui.button(mut v, "create", "Create", jfa_ui.ButtonStyle { kind: .Contrast, disabled: !ready }, app.brand.action(t), .Do(.CreateAssistant))
+        }
+    }
+}

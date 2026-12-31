@@ -6,8 +6,8 @@ export default defineStandard({
   toolchains: { docs: "astro" },
   ci: {
     ignoreAdd: ["docs/AGENT.md", "LICENSES/**", "REUSE.toml"],
-    filters: ["rust", "app"],
-    jobs: ["rust", "macos", "mac", "app"],
+    filters: ["cli", "app"],
+    jobs: ["cli", "macos", "mac", "app"],
     branches: ["main", "stable"],
   },
   release: { branch: "stable" },
@@ -16,7 +16,7 @@ export default defineStandard({
       rule: "scripts/check-runs-own-checks",
       where: "docs",
       script: "licenses:check",
-      why: "Needs cargo and the network, which Workers Builds lacks.",
+      why: "Needs the network, and a check must not.",
     },
     {
       rule: "workflows/release-check",

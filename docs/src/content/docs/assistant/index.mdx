@@ -34,12 +34,10 @@ the frontmatter you write your own notes to every app: the languages you
 speak, how you want answers. Every app reads them at the start of a chat. You
 can edit them at any time, and nothing has to be settled afterwards.
 
-If you talk to your apps in a language other than English, set
-[`[embedding] model`](/configuration/#embedding) to `multilingual` before you
-make it. On a test of 43 questions in Spanish and English over 20 memories, it
-found 42 of the memories they asked for, against 35 for the default model.
-The setting is for every companion on the machine;
-[a home of its own](#a-home-of-its-own) keeps the assistant's apart.
+Every assistant uses `bge-m3`, a multilingual embedding model (about 570 MB,
+pinned to an int8 build), whatever [`[embedding] model`](/configuration/#embedding)
+says for companions. `clanka init --assistant` downloads it, and
+`clanka embedding` fetches it when an assistant exists.
 
 ## What the apps can do
 

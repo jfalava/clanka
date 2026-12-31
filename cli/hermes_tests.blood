@@ -5,7 +5,7 @@ priv bundle Machine = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProce
 /// Writes down, beside itself, how it was called and what it was given to read.
 const NOTES: str = "#!/bin/sh\nprintf '%s|%s|%s\\n' \"$$HERMES_HOME\" \"$$*\" \"$$(cat)\" >> \"$${0%/*}/calls\"\n"
 
-priv fn script(path: str, more: str) needs { std.sys.Fs } fails { std.sys.IoError, clanka.core.Error } {
+priv fn script(path: str, more: str) needs { std.sys.Fs } fails { std.sys.IoError, clanka.engine.Error } {
     std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
     if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
     clanka.moving.place_text(path, "$NOTES$more\n", 0o755)?

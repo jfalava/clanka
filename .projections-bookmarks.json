@@ -45,27 +45,6 @@
       "after": "9a96d9c17c07172e73d83622d5ee8716ac08250f"
     },
     {
-      "id": "cargo-dependencies-9e7046fd",
-      "title": "deps: rusqlite 0.43.0, with its use-after-free fixes",
-      "projectionId": "cargo-dependencies",
-      "before": "8ee3c441927eea9b6dc4dc7c4c035a9ebc2af2db",
-      "after": "9e7046fd917dde4a78bc30c05fd25a17e3596668"
-    },
-    {
-      "id": "cargo-dependencies-2f88b1e5",
-      "title": "cli: the commands that take a while report program status to the terminal",
-      "projectionId": "cargo-dependencies",
-      "before": "d4d7bf9d8e2c5117a2a3d4cde65c1d81a88f0358",
-      "after": "2f88b1e575f06f6bb551349832688c8a325bc270"
-    },
-    {
-      "id": "cargo-dependencies-910ca90b",
-      "title": "app: commands in Settings' descriptions in mono, About's title at full size",
-      "projectionId": "cargo-dependencies",
-      "before": "3e196e7600fb3ac4b3d8e96e2757a5b88bb7f48c",
-      "after": "910ca90b2434784de85d06fb549d1368f7efa141"
-    },
-    {
       "id": "companion-schema-2634c9cc",
       "title": "core, cli, hermes, docs: lore, shared world reference companions add to",
       "projectionId": "companion-schema",

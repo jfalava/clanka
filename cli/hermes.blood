@@ -130,7 +130,7 @@ pub fn Gateway.restart(g: Gateway) -> Vec<str> needs { std.sys.Process } fails {
 pub fn Gateway.restart_here(g: Gateway, mut t: jfa_cli.Term) needs { clanka.term.Machine } fails { clanka.Failed } {
     let (argv, restarting) = g.command(["--detach"])?
     let names = std.text.join(restarting, " and ")
-    // The app's update badge reads this line (crates/app/src/update.rs).
+    // The app's update badge reads this line (app/update.blood).
     t.print("Restarting $names")
     let exit = try { on_terminal(argv)? } catch { e => fail clanka.failed("restarting $names: ${e.kind.message()}") }
     if ended(exit) is .Some(how) { fail clanka.failed("$names was not restarted ($how); it still runs the old build") }

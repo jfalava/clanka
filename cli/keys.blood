@@ -1,7 +1,8 @@
 namespace clanka.keys
 
-// Where the key of each companion's database is kept, by the companion's ID:
-// the login keychain on macOS, or a file only its owner can read.
+// Where the key of each companion's database is kept, by the companion's ID,
+// and the sign-in to the assistants online: the login keychain on macOS, or
+// files only their owner can read.
 
 pub struct Error { pub message: str }
 
@@ -15,6 +16,10 @@ pub shareable service Keys {
     fn keep(id: str, key: clanka.sealed.Key) -> clanka.sealed.Key fails { Error }
     /// Random bytes, for a new key and for what sealing takes.
     fn random(n: u64) -> Vec<u8> fails { Error }
+    /// The sign-in `clanka.online` put here, if there is one.
+    fn sign_in() -> Option<str> fails { Error }
+    /// Keeps it in place of the one before, or with none forgets that one.
+    fn put_sign_in(text: Option<str>) fails { Error }
 }
 
 /// The companion's key, made when it has none: only for a database that is
@@ -35,6 +40,10 @@ priv fn drawn(n: u64) -> Vec<u8> needs { std.sys.Random } fails { Error } {
 pub const SECURITY: str = "/usr/bin/security"
 /// Not `clanka`, which 0.15 and before kept other keys under.
 pub const SERVICE: str = "clanka-companion"
+/// The one item of the sign-in, and what a message calls it.
+const ONLINE: str = "clanka-online"
+const SIGN_IN: str = "sign-in"
+const THE_SIGN_IN: str = "the sign-in to the assistants online"
 /// What `security` ends with when there is no such item.
 const MISSING: u8 = 44
 /// What it ends with, printing nothing, when the keychain is locked and the
@@ -51,6 +60,8 @@ pub layer Keys.Keychain(program: str): Keys needs { std.sys.Process, std.sys.Ran
     fn keep(id: str, key: clanka.sealed.Key) -> clanka.sealed.Key fails { Error } {
         stored(program, id, key)?
     }
+    fn sign_in() -> Option<str> fails { Error } { remembered(program)? }
+    fn put_sign_in(text: Option<str>) fails { Error } { remember(program, text)? }
 }
 
 /// What `[keys] store` names.
@@ -62,15 +73,19 @@ pub layer Keys.In(store: Store, dir: str): Keys needs { std.sys.Fs, std.sys.Proc
     fn random(n: u64) -> Vec<u8> fails { Error } { drawn(n)? }
     fn find(id: str) -> Option<clanka.sealed.Key> fails { Error } { if store == .Keychain { looked_up(SECURITY, id)? } else { read(dir, id)? } }
     fn keep(id: str, key: clanka.sealed.Key) -> clanka.sealed.Key fails { Error } { if store == .Keychain { stored(SECURITY, id, key)? } else { filed(dir, id, key)? } }
+    fn sign_in() -> Option<str> fails { Error } { if store == .Keychain { remembered(SECURITY)? } else { secret(online_file(dir))? } }
+    fn put_sign_in(text: Option<str>) fails { Error } { if store == .Keychain { remember(SECURITY, text)? } else { note(dir, text)? } }
 }
 
-/// The directory `dir` with a file for each, `<id>.key`.
+/// The directory `dir` with a file for each, `<id>.key`, and `online.json`.
 pub layer Keys.Files(dir: str): Keys needs { std.sys.Fs, std.sys.Random } {
     fn random(n: u64) -> Vec<u8> fails { Error } { drawn(n)? }
     fn find(id: str) -> Option<clanka.sealed.Key> fails { Error } { read(dir, id)? }
     fn keep(id: str, key: clanka.sealed.Key) -> clanka.sealed.Key fails { Error } {
         filed(dir, id, key)?
     }
+    fn sign_in() -> Option<str> fails { Error } { secret(online_file(dir))? }
+    fn put_sign_in(text: Option<str>) fails { Error } { note(dir, text)? }
 }
 
 priv fn stored(program: str, id: str, key: clanka.sealed.Key) -> clanka.sealed.Key needs { std.sys.Process } fails { Error } {
@@ -108,19 +123,47 @@ priv fn checked(id: str) fails { Error } {
 
 priv fn looked_up(program: str, id: str) -> Option<clanka.sealed.Key> needs { std.sys.Process } fails { Error } {
     checked(id)?
+    let text = item(program, SERVICE, id, "the key of $id")? ?? return .None
+    .Some(unhex(text) ?? fail Error { message: "what the keychain has for $id is no key" })
+}
+
+/// What the keychain has under `service` and `account`, which a message calls
+/// `what`.
+priv fn item(program: str, service: str, account: str, what: str) -> Option<str> needs { std.sys.Process } fails { Error } {
+    let out = said(program, ["find-generic-password", "-s", service.clone(), "-a", account.clone(), "-w"], what)?
+    match out.status {
+        .Code(0) => .Some(clanka.core.text.trim(out.stdout))
+        .Code(MISSING) => .None
+        .Code(LOCKED) => fail Error { message: "the login keychain, which has $what, is locked; run `security unlock-keychain` and try again" }
+        // Never what it printed on stdout, which may be the key.
+        _ => fail Error { message: "the keychain did not give $what: ${clanka.core.text.trim(out.stderr)}" }
+    }
+}
+
+priv fn said(program: str, args: Vec<str>, what: str) -> std.sys.Output needs { std.sys.Process } fails { Error } {
     let cmd = std.sys.command(program)
-    for a in ["find-generic-password", "-s", SERVICE, "-a", id.clone(), "-w"] { std.sys.arg(mut cmd, a) }
+    for a in args { std.sys.arg(mut cmd, a) }
     std.sys.timeout(mut cmd, PATIENCE_NS)
     let out = try { std.sys.Process.run_status(cmd)? } catch { e => fail Error { message: "$program did not start: ${e.kind.message()}" } }
-    if out.timed_out { fail Error { message: "the keychain did not answer for the key of $id; unlock it and try again" } }
-    match out.status {
-        .Code(0) => {}
-        .Code(MISSING) => return .None
-        .Code(LOCKED) => fail Error { message: "the login keychain, which has the key of $id, is locked; run `security unlock-keychain` and try again" }
-        // Never what it printed on stdout, which may be the key.
-        _ => fail Error { message: "the keychain did not give the key of $id: ${clanka.core.text.trim(out.stderr)}" }
+    if out.timed_out { fail Error { message: "the keychain did not answer for $what; unlock it and try again" } }
+    out
+}
+
+priv fn remembered(program: str) -> Option<str> needs { std.sys.Process } fails { Error } {
+    let text = item(program, ONLINE, SIGN_IN, THE_SIGN_IN)? ?? return .None
+    let bytes = try { std.text.from_hex(text)? } catch { _ => fail Error { message: "what the keychain has for $THE_SIGN_IN does not read" } }
+    .Some(std.text.from_utf8_lossy(bytes))
+}
+
+priv fn remember(program: str, text: Option<str>) needs { std.sys.Process } fails { Error } {
+    let .Some(t) = text else {
+        let out = said(program, ["delete-generic-password", "-s", ONLINE, "-a", SIGN_IN], THE_SIGN_IN)?
+        return match out.status { .Code(0) | .Code(MISSING) => {}, _ => fail Error { message: "the keychain did not delete $THE_SIGN_IN: ${clanka.core.text.trim(out.stderr)}" } }
     }
-    .Some(unhex(out.stdout) ?? fail Error { message: "what the keychain has for $id is no key" })
+    let said = added(program, "add-generic-password -s $ONLINE -a $SIGN_IN -w ${std.text.to_hex(std.bytes.of_str(t))} -U\n")?
+    if remembered(program)? == text { return }
+    if said.contains(NO_ASKING) { fail Error { message: "the login keychain, which would keep $THE_SIGN_IN, is locked; run `security unlock-keychain` and try again" } }
+    fail Error { message: "the keychain did not keep $THE_SIGN_IN: $said" }
 }
 
 /// Has `security` read `line` from stdin, since any process can read another's
@@ -138,16 +181,37 @@ priv fn added(program: str, line: str) -> str needs { std.sys.Process } fails { 
 priv fn read(dir: str, id: str) -> Option<clanka.sealed.Key> needs { std.sys.Fs } fails { Error } {
     checked(id)?
     let path = std.path.join(dir, "$id.key")
-    let text = try {
+    .Some(unhex(secret(path)? ?? return .None) ?? fail Error { message: "$path holds no key" })
+}
+
+/// What a file for its owner alone holds, if there is one.
+priv fn secret(path: str) -> Option<str> needs { std.sys.Fs } fails { Error } {
+    try {
         let mode = std.sys.Fs.stat(path)?.mode & 0o777
         if mode & 0o077 != 0 { fail Error { message: "$path can be read by others; run `chmod 600` on it" } }
-        std.sys.Fs.read_text(path)?
+        .Some(std.sys.Fs.read_text(path)?)
     } catch {
-        std.sys.IoError { kind, .. } => if kind is .NotFound { return .None } else { fail Error { message: "reading $path: ${kind.message()}" } }
-        std.Malformed { .. } => ""
+        std.sys.IoError { kind, .. } => if kind is .NotFound { .None } else { fail Error { message: "reading $path: ${kind.message()}" } }
+        std.Malformed { .. } => .Some("")
         Error { message } => fail Error { message }
     }
-    .Some(unhex(text) ?? fail Error { message: "$path holds no key" })
+}
+
+priv fn online_file(dir: str) -> str { std.path.join(dir, "online.json") }
+
+priv fn note(dir: str, text: Option<str>) needs { std.sys.Fs } fails { Error } {
+    let path = online_file(dir)
+    let .Some(t) = text else {
+        return try { std.sys.Fs.remove(path)? } catch { e => if !(e.kind is .NotFound) { fail Error { message: "deleting $path: ${e.kind.message()}" } } }
+    }
+    try { own(dir)? } catch { e => fail Error { message: "making $dir: ${e.kind.message()}" } }
+    try { clanka.diagnostics.keep(path, t)? } catch { e => fail Error { message: e.message } }
+}
+
+/// Makes the directory of the files, for its owner alone.
+priv fn own(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(dir) ?? ".")?
+    try { std.sys.Fs.create_dir_mode(dir, 0o700)? } catch { e => if !(e.kind is .Exists) { fail e } }
 }
 
 /// Written whole beside its name, then linked to it: a link never takes the
@@ -157,7 +221,7 @@ priv fn write(dir: str, id: str, key: clanka.sealed.Key) needs { std.sys.Fs } fa
     // Two processes never share this one: each has a key of its own.
     let part = "$path.${hex(key)[..8]}.part"
     try {
-        try { std.sys.Fs.make_dir_all(std.path.parent(dir) ?? ".")?; std.sys.Fs.create_dir_mode(dir, 0o700)? } catch { e => if !(e.kind is .Exists) { fail e } }
+        own(dir)?
         {
             let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(part), .CreateNew, 0o600)?
             defer std.sys.close_quiet(move file)

@@ -33,11 +33,11 @@ pub fn Ended.without_rpc(e: Ended) -> bool {
 
 /// Something the app has to act on. `Closed` comes after every pending request was answered with an error.
 pub enum Event<P> {
-    Answer { id: u64, purpose: P, outcome: Result<str, app.wire.RpcError> }
+    Answer { id: u64, purpose: P, outcome: Result<str, clanka.core.wire.RpcError> }
     Closed { ended: Ended }
 }
 
-pub struct Pending<P> { pub id: u64, pub purpose: P, pub progress: Option<app.wire.Progress> }
+pub struct Pending<P> { pub id: u64, pub purpose: P, pub progress: Option<clanka.core.wire.Progress> }
 
 /// One end of a connection, without the process at the other: what goes out waits in `outbox`,
 /// and `app.host` writes it and hands back each line that comes.
@@ -78,7 +78,7 @@ priv fn Client.at<P>(c: Client<P>, id: u64) -> Option<u64> {
     .None
 }
 
-pub fn Client.progress<P>(c: Client<P>, id: u64) -> Option<app.wire.Progress> {
+pub fn Client.progress<P>(c: Client<P>, id: u64) -> Option<clanka.core.wire.Progress> {
     let i = c.at(id) ?? return .None
     c.pending[i].progress.clone()
 }
@@ -99,7 +99,7 @@ priv struct Incoming {
     params: str = ""
     @std.Json(raw: true)
     result: str = ""
-    error: Option<app.wire.RpcError> = .None
+    error: Option<clanka.core.wire.RpcError> = .None
 }
 
 /// Takes in one line the server wrote.
@@ -109,14 +109,14 @@ pub fn Client.take_line<P>(mut c: Client<P>, line: str, mut events: Vec<Event<P>
     let m = try { std.json.decode<Incoming>(line)? } catch { std.json.Bad { .. } => { c.keep("stdout: $line"); return } }
     if m.method is .Some(method) {
         if method != "$$/progress" { return }
-        let p = std.json.decode<app.wire.Progress>(m.params) ?? return
+        let p = std.json.decode<clanka.core.wire.Progress>(m.params) ?? return
         if c.at(p.id) is .Some(i) { c.pending[i].progress = .Some(p) }
         return
     }
     let id = m.id ?? return
     let i = c.at(id) ?? return
     let was = c.pending.remove(i) ?? return
-    let outcome: Result<str, app.wire.RpcError> = match m.error { .Some(e) => .Err(e.clone()), .None => .Ok(m.result.clone()) }
+    let outcome: Result<str, clanka.core.wire.RpcError> = match m.error { .Some(e) => .Err(e.clone()), .None => .Ok(m.result.clone()) }
     events.push(.Answer { id, purpose: move was.purpose, outcome })
 }
 
@@ -125,6 +125,6 @@ pub fn Client.end<P: std.Clone>(mut c: Client<P>, status: Option<u8>, mut events
     let ended = Ended { status, stderr: c.tail.clone() }
     let why = ended.describe()
     c.pending.reverse()
-    while (try c.pending.pop()).ok() is .Some(p) { events.push(.Answer { id: p.id, purpose: p.purpose.clone(), outcome: .Err(app.wire.RpcError { code: app.wire.INTERNAL, message: why.clone() }) }) }
+    while (try c.pending.pop()).ok() is .Some(p) { events.push(.Answer { id: p.id, purpose: p.purpose.clone(), outcome: .Err(clanka.core.wire.RpcError { code: clanka.core.wire.INTERNAL, message: why.clone() }) }) }
     events.push(.Closed { ended })
 }

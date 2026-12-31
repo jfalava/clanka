@@ -1,7 +1,7 @@
 namespace app.prefs
 
-// What Settings keeps, as JSON in `settings.json` beside `machines.json`: the file the Rust app
-// wrote, read as it is. One that is not there or does not read keeps the defaults.
+// What Settings keeps, as JSON in `settings.json` beside `machines.json`: the file every version of
+// the app wrote, read as it is. One that is not there or does not read keeps the defaults.
 
 /// Settings' Appearance.
 @derive(std.Json, Copy, Eq)
@@ -24,12 +24,26 @@ pub const PALETTES: [Palette; 2] = [.Clanka, .Plain]
 
 pub fn Palette.label(p: Palette) -> str { match p { .Clanka => "Clanka", .Plain => "Plain" } }
 
+/// The dropdown over the sidebar: clanka's two halves, as the docs' own dropdown names them
+/// (docs/src/lib/halves.ts).
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "snake_case")
+pub enum Half { Assistants, RolePlaying }
+
+pub const HALVES: [Half; 2] = [.Assistants, .RolePlaying]
+
+pub fn Half.label(h: Half) -> str { match h { .Assistants => "Assistants", .RolePlaying => "Role playing" } }
+pub fn Half.tagline(h: Half) -> str { match h { .Assistants => "One memory for your apps", .RolePlaying => "Characters who remember" } }
+
 @derive(std.Json, Eq)
 pub struct Prefs {
     /// Kept under `theme`, the key it had before there was a `Palette`.
     @std.Json(rename: "theme")
     pub appearance: Appearance = .System
     pub palette: Palette = .Clanka
+    pub half: Half = .RolePlaying
+    /// Settings' Show: the one half to show, with no dropdown. None shows both, on `half`.
+    pub only: Option<Half> = .None
     /// How large the windows draw everything, 1 as designed: one of `ZOOMS`.
     pub zoom: f64 = 1.0
     pub check_at_launch: bool = true

@@ -1,4 +1,4 @@
-// The assistant in the clanka command (cli/assistant.blood) and this one are one thing in two
+// The assistant in the clanka command (cli/assistant.blood, over core/assistant.blood) and this one are one thing in two
 // places: the same tools, worded the same, and the same answers. cli/assistant_tests.blood makes
 // the calls of cli/assistant_cases.json too.
 import { readFileSync } from "node:fs";
@@ -8,10 +8,15 @@ import { Schema } from "effect";
 import { expect, test } from "vitest";
 
 import { hear } from "../src/mcp";
+import { Rules } from "../src/rules";
 import { Store } from "../src/store";
 import { byWords, database } from "./database";
 
 const read = (file: string) => readFileSync(join(import.meta.dirname, "../../cli", file), "utf8");
+const core = (file: string) => readFileSync(join(import.meta.dirname, "../../core", file), "utf8");
+const module = await WebAssembly.compile(
+  readFileSync(join(import.meta.dirname, "../src/assistant.wasm")),
+);
 const Tools = Schema.fromJsonString(Schema.Array(Schema.Record(Schema.String, Schema.Unknown)));
 const Words = Schema.fromJsonString(Schema.String);
 const Cases = Schema.fromJsonString(
@@ -27,14 +32,18 @@ const Cases = Schema.fromJsonString(
 
 function assistant() {
   const store = new Store(database(), {
-    embedding: { model: "words", minRelevance: 0.3, duplicate: 0.92 },
+    embedding: { model: "words" },
+    now: () => Date.UTC(2026, 11, 26),
+  });
+  const rules = new Rules(module, {
+    store,
     timeZone: "Europe/Madrid",
     now: () => Date.UTC(2026, 11, 26),
   });
   const embed = byWords();
   return async (method: string, params: object = {}) =>
     hear(
-      store,
+      rules,
       embed,
       { app: "a", assistant: "home" },
       JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
@@ -42,7 +51,7 @@ function assistant() {
 }
 
 test("it offers the tools of the local one, with the same words", async () => {
-  const local = read("assistant.blood");
+  const local = core("assistant.blood");
   const tools = /const TOOLS: str = r##"(.*?)"##/su.exec(local)?.[1] ?? "";
   const instructions = /const INSTRUCTIONS: str = (".*")$/mu.exec(local)?.[1] ?? "";
   const ask = assistant();

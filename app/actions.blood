@@ -18,7 +18,7 @@ pub fn App.start(mut a: App, targets: Vec<str>) {
 pub fn App.attached(mut a: App, name: str) {
     let i = a.at(name) ?? return
     a.machines[i].client = app.rpc.Client.new<Purpose>()
-    let _ = a.machines[i].client.send("hello", app.wire.Empty {}, .Hello)
+    let _ = a.machines[i].client.send("hello", clanka.core.wire.Empty {}, .Hello)
     a.machines[i].link = .Connecting
     a.machines[i].companions.loading = .None
 }
@@ -51,9 +51,9 @@ pub fn failure(name: str, ended: app.rpc.Ended, greeted: bool) -> str {
 }
 
 /// What to say when the two ends speak different protocols, and which one to upgrade.
-pub fn mismatch(name: str, g: app.wire.Greeting) -> str {
+pub fn mismatch(name: str, g: clanka.core.wire.Hello) -> str {
     let there = if name == app.machines.THIS_MAC { "on this Mac" } else { "there" }
-    if g.protocol < app.wire.PROTOCOL {
+    if g.protocol < clanka.core.wire.PROTOCOL {
         "Its clanka (${g.clanka}) is older than this app. Run `clanka upgrade` $there, then Try Again."
     } else {
         "Its clanka (${g.clanka}) is newer than this app. Update the app with Check for Updates… in Settings › About."
@@ -89,7 +89,7 @@ pub fn App.cancel(mut a: App, machine: str, id: Option<u64>) {
 
 pub fn App.list(mut a: App, name: str) {
     let i = a.at(name) ?? return
-    let sent = a.again(name, a.machines[i].companions.loading, "list", app.wire.Empty {}, .List)
+    let sent = a.again(name, a.machines[i].companions.loading, "list", clanka.core.wire.Empty {}, .List)
     a.machines[i].companions.asked(sent)
 }
 
@@ -97,7 +97,7 @@ pub fn App.list(mut a: App, name: str) {
 pub fn App.load_model(mut a: App, name: str) {
     let i = a.at(name) ?? return
     if a.machines[i].model.loading is .Some(_) { return }
-    let sent = a.send(name, "embedding.state", app.wire.Empty {}, .ModelState)
+    let sent = a.send(name, "embedding.state", clanka.core.wire.Empty {}, .ModelState)
     a.machines[i].model.asked(sent)
 }
 
@@ -107,7 +107,7 @@ pub fn App.load_companion(mut a: App) {
     if a.open.is_empty() { return }
     let c = a.open[0].key.companion.clone()
     let m = a.open[0].key.machine.clone()
-    let of = app.wire.Of { companion: c.clone() }
+    let of = clanka.core.wire.Of { companion: c.clone() }
     let sent = a.again(m, a.open[0].overview.loading, "overview", of, .Overview(c.clone()))
     a.open[0].overview.asked(sent)
     sent = a.again(m, a.open[0].memories.loading, "memories", of, .Memories(c.clone()))
@@ -123,7 +123,7 @@ pub fn App.load_companion(mut a: App) {
 
 priv fn App.load_detail(mut a: App, memory: i64) {
     let key = a.open[0].key.clone()
-    let sent = a.again(key.machine, a.open[0].detail.loading, "memory", app.wire.OfMemory { companion: key.companion.clone(), memory }, .Detail(key.companion.clone(), memory))
+    let sent = a.again(key.machine, a.open[0].detail.loading, "memory", clanka.core.wire.OfMemory { companion: key.companion.clone(), memory }, .Detail(key.companion.clone(), memory))
     a.open[0].detail.asked(sent)
 }
 
@@ -131,7 +131,7 @@ priv fn App.load_detail(mut a: App, memory: i64) {
 pub fn App.load_soul(mut a: App) {
     if a.open.is_empty() { return }
     let key = a.open[0].key.clone()
-    let of = app.wire.Of { companion: key.companion.clone() }
+    let of = clanka.core.wire.Of { companion: key.companion.clone() }
     let sent = a.again(key.machine, a.open[0].lint.loading, "soul.lint", of, .Lint(key.companion.clone()))
     a.open[0].lint.asked(sent)
     sent = a.again(key.machine, a.open[0].persona.loading, "soul.persona", of, .Persona(key.companion.clone()))
@@ -142,28 +142,28 @@ pub fn App.load_log(mut a: App) {
     if a.open.is_empty() { return }
     let key = a.open[0].key.clone()
     let since = a.open[0].period.since(a.now)
-    let sent = a.again(key.machine, a.open[0].log.loading, "doctor.log", app.wire.Since { companion: key.companion.clone(), since }, .Log(key.companion.clone()))
+    let sent = a.again(key.machine, a.open[0].log.loading, "doctor.log", clanka.core.wire.Since { companion: key.companion.clone(), since }, .Log(key.companion.clone()))
     a.open[0].log.asked(sent)
 }
 
 pub fn App.load_notes(mut a: App) {
     if a.open.is_empty() { return }
     let key = a.open[0].key.clone()
-    let sent = a.again(key.machine, a.open[0].notes.loading, "lore.notes", app.wire.OfNotes { companion: key.companion.clone() }, .Notes(key.companion.clone()))
+    let sent = a.again(key.machine, a.open[0].notes.loading, "lore.notes", clanka.core.wire.OfNotes { companion: key.companion.clone() }, .Notes(key.companion.clone()))
     a.open[0].notes.asked(sent)
 }
 
 pub fn App.load_snapshots(mut a: App) {
     if a.open.is_empty() { return }
     let key = a.open[0].key.clone()
-    let sent = a.again(key.machine, a.open[0].snapshots.loading, "doctor.snapshots", app.wire.Of { companion: key.companion.clone() }, .Snapshots(key.companion.clone()))
+    let sent = a.again(key.machine, a.open[0].snapshots.loading, "doctor.snapshots", clanka.core.wire.Of { companion: key.companion.clone() }, .Snapshots(key.companion.clone()))
     a.open[0].snapshots.asked(sent)
 }
 
 /// The Soul tab's Guide: `clanka soul guide`, read once.
 pub fn App.show_guide(mut a: App) {
     if a.open.is_empty() { return }
-    let sent = a.send(a.open[0].key.machine.clone(), "soul.guide", app.wire.Empty {}, .Guide)
+    let sent = a.send(a.open[0].key.machine.clone(), "soul.guide", clanka.core.wire.Empty {}, .Guide)
     let guide = Data.empty<str>()
     guide.asked(sent)
     a.guide = [move guide]
@@ -181,6 +181,7 @@ pub fn App.refresh(mut a: App) {
             a.load_model(name)
         } else if a.machines[i].link is .Failed(_) { a.reconnect(name) }
     }
+    if !a.playing() { a.load_assistants(); return }
     a.load_companion()
     a.load_lore()
     // Tidy opens every companion on the machine: only for the page shown.
@@ -189,12 +190,12 @@ pub fn App.refresh(mut a: App) {
 
 // HOME
 
-priv const LOOK: app.wire.TidyOrder = app.wire.TidyOrder { companion: .None, apply: false, sleep: false, strike_repeats: false }
+priv const LOOK: clanka.core.wire.TidyOrder = clanka.core.wire.TidyOrder { companion: .None, apply: false, sleep: false, strike_repeats: false }
 
 /// Asks a machine for the report Home lists its chores from: a look, never a run, only while Home
 /// shows and Settings' switch is on, and not beside a run on that machine's Tidy page.
 pub fn App.look_for_chores(mut a: App, name: str) {
-    if !a.prefs.chores_at_launch || !(a.selected is .Home) { return }
+    if !a.prefs.chores_at_launch || !(a.selected is .Home) || !a.playing() { return }
     if !a.tidy.is_empty() && a.tidy[0].machine == name && a.tidy[0].status.busy() { return }
     let i = a.at(name) ?? return
     let sent = a.again(name, a.machines[i].chores.loading, "tidy", LOOK, .HomeChores)
@@ -207,7 +208,7 @@ pub fn App.leave_home(mut a: App) {
     for i in 0..a.machines.len() {
         let name = a.machines[i].name.clone()
         a.abandon(name, a.machines[i].chores.loading)
-        a.machines[i].chores = Data.empty<app.wire.TidyReport>()
+        a.machines[i].chores = Data.empty<clanka.core.wire.TidyReport>()
     }
 }
 
@@ -255,7 +256,7 @@ pub fn App.close_memory(mut a: App) {
     if a.open.is_empty() { return }
     a.abandon(a.open[0].key.machine.clone(), a.open[0].detail.loading)
     a.open[0].opened = .None
-    a.open[0].detail = Data.empty<app.wire.Detail>()
+    a.open[0].detail = Data.empty<clanka.core.wire.Detail>()
 }
 
 /// Runs the query in the Recall field. One still running is cancelled.
@@ -264,7 +265,7 @@ pub fn App.recall(mut a: App) {
     let query = a.open[0].query.trim()
     if query.is_empty() { return }
     let key = a.open[0].key.clone()
-    let sent = a.again(key.machine, a.open[0].found.loading, "recall", app.wire.Query { companion: key.companion.clone(), query: query.clone() }, .Recall(key.companion.clone()))
+    let sent = a.again(key.machine, a.open[0].found.loading, "recall", clanka.core.wire.Query { companion: key.companion.clone(), query: query.clone() }, .Recall(key.companion.clone()))
     a.open[0].asked = query
     a.open[0].found.asked(sent)
 }
@@ -389,12 +390,13 @@ priv fn App.follow(mut a: App, machine: str) {
     if !a.tidy.is_empty() && a.tidy[0].machine == machine {
         if a.tidy[0].status.running() is .Some(id) { a.tidy[0].status = a.tidy[0].status.with_progress(a.machines[i].client.progress(id)) }
     }
+    if machine == app.machines.THIS_MAC { if a.online.signing is .Some(id) { a.follow_sign_in(a.machines[i].client.progress(id)) } }
 }
 
 /// Whether the companion being looked at is `c` on `machine`.
 pub fn App.shows(a: App, machine: str, c: str) -> bool { !a.open.is_empty() && a.open[0].key.machine == machine && a.open[0].key.companion == c }
 
-pub fn App.answer(mut a: App, name: str, id: u64, purpose: Purpose, outcome: Result<str, app.wire.RpcError>) {
+pub fn App.answer(mut a: App, name: str, id: u64, purpose: Purpose, outcome: Result<str, clanka.core.wire.RpcError>) {
     let i = a.at(name) ?? return
     match purpose {
         .Hello => a.greeted(name, i, outcome)
@@ -406,7 +408,7 @@ pub fn App.answer(mut a: App, name: str, id: u64, purpose: Purpose, outcome: Res
         .ModelState => a.machines[i].model.take(id, outcome)
         .Overview(c) => {
             if !a.shows(name, c) || a.open[0].overview.loading != .Some(id) { return }
-            a.open[0].stale_vectors = match outcome { .Err(e) => e.code == app.wire.REEMBED, .Ok(_) => false }
+            a.open[0].stale_vectors = match outcome { .Err(e) => e.code == clanka.core.wire.REEMBED, .Ok(_) => false }
             a.open[0].overview.take(id, outcome)
             if a.open[0].overview.value is .Some(v) { a.open[0].name = v.name.clone() }
             // Whether it failed for want of the model, or what a rebuild needs.
@@ -440,15 +442,16 @@ pub fn App.answer(mut a: App, name: str, id: u64, purpose: Purpose, outcome: Res
         .TidyRun(_) | .Download => a.tidy_answer(name, id, purpose, outcome)
         .Tics => if !a.toolbox.is_empty() { a.toolbox[0].tics.take(id, outcome) }
         .Eval => if !a.toolbox.is_empty() && a.toolbox[0].machine == name { a.toolbox[0].report.take(id, outcome) }
+        .SignIn | .SignOut | .Assistants | .Kept(_) | .AssistantChange(_, _) | .NewAssistant => a.online_answer(id, purpose, outcome)
         .GatewayRestart => if !a.gateway.is_empty() && a.gateway[0].machine == name { a.gateway[0].done.take(id, outcome) }
     }
 }
 
-priv fn App.greeted(mut a: App, name: str, i: u64, outcome: Result<str, app.wire.RpcError>) {
-    let read: Result<app.wire.Greeting, str> = parse(outcome)
+priv fn App.greeted(mut a: App, name: str, i: u64, outcome: Result<str, clanka.core.wire.RpcError>) {
+    let read: Result<clanka.core.wire.Hello, str> = parse(outcome)
     match read {
         .Ok(g) => {
-            if g.protocol != app.wire.PROTOCOL {
+            if g.protocol != clanka.core.wire.PROTOCOL {
                 a.machines[i].link = .Mismatch(mismatch(name, g))
                 a.todo.push(.Disconnect(name.clone()))
                 return
@@ -460,6 +463,7 @@ priv fn App.greeted(mut a: App, name: str, i: u64, outcome: Result<str, app.wire
             a.list(name)
             // Home says when the model is missing, without opening anything.
             a.load_model(name)
+            if name == app.machines.THIS_MAC && !a.playing() { a.load_assistants() }
         }
         .Err(why) => {
             a.machines[i].link = .Failed(why.clone())

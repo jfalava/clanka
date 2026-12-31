@@ -122,16 +122,16 @@ pub fn megabytes(bytes: u64) -> str {
 }
 
 /// What a download of the embedding model fetched, in a sentence.
-pub fn fetched(m: app.wire.ModelFetched) -> str {
+pub fn fetched(m: clanka.core.wire.ModelFetched) -> str {
     if m.fetched.is_empty() { "Every file of ${m.model} was already here and whole." } else { "Downloaded ${plural(m.fetched.len(), "file", "files")} of ${m.model}." }
 }
 
 /// What a rollback does, in the words `clanka doctor rollback` prints.
-pub fn rollback_summary(r: app.wire.Rollback) -> str {
-    "${plural(r.removed.len(), "memory", "memories")} removed, ${r.restored.len()} restored to their earlier text, ${plural(r.reopened.len(), "thread", "threads")} reopened or made hot again, ${plural(r.state_rows, "mood, note and section entry", "mood, note and section entries")} dropped"
+pub fn rollback_summary(r: clanka.core.wire.Rollback) -> str {
+    "${plural(r.removed.len(), "memory", "memories")} removed, ${r.restored.len()} restored to their earlier text, ${plural(r.reopened.len(), "thread", "threads")} reopened or made hot again, ${plural(r.state_rows.to_u64(), "mood, note and section entry", "mood, note and section entries")} dropped"
 }
 
-pub fn deleted_summary(count: u64, d: app.wire.Deletion) -> (str, Vec<str>) {
+pub fn deleted_summary(count: u64, d: clanka.core.wire.Deletion) -> (str, Vec<str>) {
     let memories = plural(count, "memory", "memories")
     let summary = if d.turns.is_empty() {
         "Deleted $memories. No turn left the transcript with ${if count == 1 { "it" } else { "them" }}."
@@ -160,7 +160,7 @@ pub fn snapshot_time(name: str) -> str {
     utc(std.num.parse_i64(name[..dash]) ?? return name.clone())
 }
 
-pub fn ended_summary(e: app.wire.Ended) -> str {
+pub fn ended_summary(e: clanka.core.wire.Ended) -> str {
     if e.ended == "dream" { return "Dropped the open dream; nothing of it is kept." }
     if e.ended == "conversation" { return "Ended the open conversation. The next message starts a new one." }
     "No conversation was open."

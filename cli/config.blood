@@ -9,10 +9,10 @@ pub struct Config {
     priv shared: Option<Model>
     /// `[companions.<id>]`, what one sets instead, by its ID.
     priv own: Map<str, Own>
-    pub embedding: clanka.core.embed.Choice
+    pub embedding: clanka.engine.embed.Choice
     /// The similarity from which a new memory is a copy of one already kept.
     pub duplicate_similarity: f64
-    pub ranking: clanka.core.Ranking
+    pub ranking: clanka.engine.Ranking
     /// `ranking.min_relevance` for an assistant.
     pub sought_relevance: f64
     pub session_tokens: u64
@@ -23,9 +23,11 @@ pub struct Config {
     priv logs: bool
     /// `[diagnostics.upload] url`: where the log is sent, or nowhere.
     pub upload: Option<str>
-    /// `[lore]`. Its directory is in the config directory unless it says where.
     /// `[keys] store`.
     keys: clanka.keys.Store
+    /// `[assistants] url`: the hub that has the assistants online.
+    pub hub: str
+    /// `[lore]`. Its directory is in the config directory unless it says where.
     priv lore_dir: str
     priv lore_tokens: u64
 }
@@ -45,6 +47,8 @@ pub struct Model {
 
 priv struct Own { base_url: Option<str>, model: Option<str>, api_key_env: Option<str>, effort: Option<str> }
 
+/// Where the assistants online are, unless `[assistants] url` says elsewhere.
+const HUB: str = "https://clanka.jfa.dev"
 const EFFORTS: [str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 const GLYPHS: [str; 4] = ["auto", "nerd", "unicode", "ascii"]
 const STORES: [str; 2] = ["keychain", "file"]
@@ -83,7 +87,7 @@ pub fn models() -> str needs { std.sys.Env } { std.path.join(data(), "models") }
 
 /// The embedding model of `[embedding]`. A config.toml that doesn't load names
 /// the usual one: whatever opens a companion reports it.
-pub fn embedding() -> clanka.core.embed.Choice needs { std.sys.Env, std.sys.Fs } {
+pub fn embedding() -> clanka.engine.embed.Choice needs { std.sys.Env, std.sys.Fs } {
     let config = try load()
     if config is .Ok(c) { c.embedding } else { .English }
 }
@@ -102,8 +106,8 @@ pub fn keys() -> clanka.keys.Store needs { std.sys.Env, std.sys.Fs } {
 /// The directory of the keys kept in files.
 pub fn key_files() -> str needs { std.sys.Env } { std.path.join(dir(), "keys") }
 
-/// Whether the files `clanka.core.embed.load` reads are here.
-pub fn embedded(c: clanka.core.embed.Choice) -> bool needs { std.sys.Env, std.sys.Fs } {
+/// Whether the files `clanka.engine.embed.load` reads are here.
+pub fn embedded(c: clanka.engine.embed.Choice) -> bool needs { std.sys.Env, std.sys.Fs } {
     let dir = std.path.join(models(), c.id())
     ["model.onnx", "tokenizer.json"].all({ name => std.sys.Fs.exists(std.path.join(dir, name)) ?? false })
 }
@@ -123,14 +127,14 @@ pub fn parse(text: str) -> Config fails { Error } {
         toml.Error { line, msg, .. } => fail Error { message: "line ${line + 1}: $msg" }
     }
     let top = Part { name: "", table: .Some(file) }
-    top.only(["model", "companions", "embedding", "recall", "ui", "session", "memory", "lore", "snapshots", "keys", "diagnostics"])?
+    top.only(["model", "companions", "embedding", "recall", "ui", "session", "memory", "lore", "snapshots", "keys", "assistants", "diagnostics"])?
 
     let _ = top.part("ui", ["glyphs"])?.word("glyphs", GLYPHS)?
     let lore = top.part("lore", ["dir", "tokens"])?
     let diagnostics = top.part("diagnostics", ["enabled", "upload"])?
 
     let embedding = top.part("embedding", ["model", "duplicate_similarity"])?
-    let choice = clanka.core.embed.choice(embedding.word("model", MODELS)? ?? "english") ?? .English
+    let choice = clanka.engine.embed.choice(embedding.word("model", MODELS)? ?? "english") ?? .English
     let config = Config {
         shared: shared(top)?
         own: own(top)?
@@ -138,14 +142,15 @@ pub fn parse(text: str) -> Config fails { Error } {
         duplicate_similarity: embedding.number("duplicate_similarity")? ?? choice.duplicate_similarity()
         ranking: ranking(top, choice)?
         sought_relevance: top.part("recall", RECALL)?.number("min_relevance")? ?? choice.sought_relevance()
-        session_tokens: top.part("session", ["tokens"])?.count("tokens")? ?? clanka.core.SESSION_TOKENS
-        memory_tokens: top.part("memory", ["tokens"])?.count("tokens")? ?? clanka.core.MEMORY_TOKENS
+        session_tokens: top.part("session", ["tokens"])?.count("tokens")? ?? clanka.engine.SESSION_TOKENS
+        memory_tokens: top.part("memory", ["tokens"])?.count("tokens")? ?? clanka.engine.MEMORY_TOKENS
         snapshots_kept: top.part("snapshots", ["keep"])?.count("keep")? ?? 3
         logs: diagnostics.yes("enabled")? ?? true
         upload: upload(diagnostics)?
         keys: if top.part("keys", ["store"])?.word("store", STORES)? is .Some(word) { if word == "file" { clanka.keys.Store.File } else { clanka.keys.Store.Keychain } } else { clanka.keys.Store.Unset }
+        hub: hub(top)?
         lore_dir: lore.text("dir")? ?? "lore"
-        lore_tokens: lore.count("tokens")? ?? clanka.core.lore.TOKENS
+        lore_tokens: lore.count("tokens")? ?? clanka.engine.lore.TOKENS
     }
     config.check()?
     config
@@ -153,20 +158,20 @@ pub fn parse(text: str) -> Config fails { Error } {
 
 /// The lore, for every companion on this machine: which entries each one reads
 /// is its soul's to say.
-pub fn Config.lore(c: Config) -> clanka.core.lore.Lore needs { std.sys.Env } {
-    clanka.core.lore.Lore { dir: if std.path.is_abs(c.lore_dir) { c.lore_dir.clone() } else { std.path.join(dir(), c.lore_dir) }, tokens: c.lore_tokens }
+pub fn Config.lore(c: Config) -> clanka.engine.lore.Lore needs { std.sys.Env } {
+    clanka.engine.lore.Lore { dir: if std.path.is_abs(c.lore_dir) { c.lore_dir.clone() } else { std.path.join(dir(), c.lore_dir) }, tokens: c.lore_tokens }
 }
 
 /// The diagnostics log's file, kept or not.
 pub fn log_file() -> str needs { std.sys.Env } { std.path.join(data(), "diagnostics.jsonl") }
 
-pub fn Config.log(c: Config) -> clanka.core.Log needs { std.sys.Env } { clanka.core.Log { file: if c.logs { .Some(log_file()) } else { .None } } }
+pub fn Config.log(c: Config) -> clanka.engine.Log needs { std.sys.Env } { clanka.engine.Log { file: if c.logs { .Some(log_file()) } else { .None } } }
 
 /// The log, for what no companion was opened for. A config.toml that doesn't
 /// load may have turned it off, so nothing is noted.
-pub fn log() -> clanka.core.Log needs { std.sys.Env, std.sys.Fs } {
+pub fn log() -> clanka.engine.Log needs { std.sys.Env, std.sys.Fs } {
     let config = try load()
-    if config is .Ok(c) { c.log() } else { clanka.core.Log {} }
+    if config is .Ok(c) { c.log() } else { clanka.engine.Log {} }
 }
 
 /// The model the companion `id` talks and remembers with: `[model]`, with
@@ -224,13 +229,21 @@ priv fn upload(diagnostics: Part) -> Option<str> fails { Error } {
     .Some(url)
 }
 
+priv fn hub(top: Part) -> str fails { Error } {
+    let part = top.part("assistants", ["url"])?
+    let url = part.text("url")? ?? return HUB
+    while url.ends_with("/") { url = url[..url.len() - 1].clone() }
+    if !clanka.online.private(url) { fail part.wrong("url", "an https:// address") }
+    url
+}
+
 priv fn own(top: Part) -> Map<str, Own> fails { Error } {
     let out: Map<str, Own> = Map.new()
     let .Some(table) = top.value("companions") else { return out }
     let toml.Value.Table { entries } = table else { fail top.wrong("companions", "a table") }
     let all = Part { name: "companions", table: .Some(table.clone()) }
     for entry in entries {
-        let id = try { std.Uuid.parse(clanka.core.soul.hyphened(entry.key))? } catch {
+        let id = try { std.Uuid.parse(clanka.engine.soul.hyphened(entry.key))? } catch {
             std.Malformed { .. } => fail Error { message: "[companions.${entry.key}] names no companion: ${entry.key} is not an ID" }
         }
         let one = all.part(entry.key, ["base_url", "model", "api_key_env", "effort"])?
@@ -241,10 +254,10 @@ priv fn own(top: Part) -> Map<str, Own> fails { Error } {
 
 const RECALL: Vec<str> = ["limit", "seared_limit", "min_relevance", "min_score", "fts_weight", "mood_weight", "thread_boost", "faint_half_life", "normal_half_life", "vivid_floor", "level_weights"]
 
-priv fn ranking(top: Part, choice: clanka.core.embed.Choice) -> clanka.core.Ranking fails { Error } {
+priv fn ranking(top: Part, choice: clanka.engine.embed.Choice) -> clanka.engine.Ranking fails { Error } {
     let recall = top.part("recall", RECALL)?
-    let usual = clanka.core.Ranking {}
-    clanka.core.Ranking {
+    let usual = clanka.engine.Ranking {}
+    clanka.engine.Ranking {
         limit: recall.count("limit")? ?? usual.limit
         seared_limit: recall.count("seared_limit")? ?? usual.seared_limit
         min_relevance: recall.number("min_relevance")? ?? choice.min_relevance()

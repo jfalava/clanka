@@ -3,37 +3,34 @@ title: Building from source
 description: What building and testing clanka needs on macOS and Linux, and the commands CI runs.
 ---
 
-The `clanka` command and its memory engine are written in
-[Blood](https://github.com/anomalyco/blood), in `cli/`. `cli/blood.sh` runs the
-Blood version clanka is built with, and installs it under `~/.blood` the
-first time.
-
-**Rust 1.99**, the `rust-version` in `Cargo.toml`, is for the macOS app alone,
-and for the lint and tests of the messages it exchanges with `clanka rpc`.
-clanka does not run on Windows.
+The `clanka` command, its memory engine and what the app shares with it are
+written in [Blood](https://github.com/anomalyco/blood), in `cli/` and `core/`.
+The macOS app is written in Blood too, in `app/`, and the online memory's rules
+are Blood compiled to WebAssembly, in `memory/wasm/`. `workspace.blood` pins
+the one Blood version all four are built with; `cli/blood.sh` and
+`app/blood.sh` run it and install it under `~/.blood` the first time. clanka
+does not run on Windows.
 
 ## macOS
 
-Apple Silicon only. Install:
+Apple Silicon only. Install macOS 15 or newer with the Xcode Command Line
+Tools.
 
-- macOS 15 or newer with the Xcode Command Line Tools.
-- For the app, Rust 1.99 with `clippy` and `rustfmt`, through
-  [rustup](https://rustup.rs) or any other way.
-
-The app (`crates/app`) builds only here. Build `clanka` beside it, since it
-runs that binary as `clanka rpc`:
+The app builds only here. Build `clanka` beside it, since it runs that binary
+as `clanka rpc`:
 
 ```sh
-cargo build -p clanka-app
+app/blood.sh check
+app/blood.sh lint
+app/blood.sh test
+app/blood.sh build app.main.main -o ../target/debug/clanka-app
 cli/blood.sh build -o ../target/debug/clanka
-cargo clippy -p clanka-app --all-targets -- -D warnings
-cargo test -p clanka-app
-target/debug/clanka-app --snap app.png --scene overview --size 1100x720
+target/debug/clanka-app --scene overview --headless-render app.png --frames 3
 ```
 
-Its tests render headless, with no window and no `clanka rpc`.
-`crates/app/bundle.sh target/release <dir>` makes `<dir>/Clanka.app` from a
-release build.
+Its tests open no window and start no `clanka rpc`, and a scene is made-up
+data. `app/bundle.sh target/release <dir>` makes `<dir>/Clanka.app` from a
+release build of both.
 
 ## Linux
 
@@ -42,6 +39,11 @@ Install:
 - Clang 16 or newer.
 - glibc 2.39 and libstdc++ from GCC 14 or newer, as on Ubuntu 24.04 or
   Debian 13.
+- `lld` (`wasm-ld`), to build the online memory's WebAssembly module.
+
+It doesn't build on NixOS: Blood takes the headers in `/nix/store` for files
+outside the system and refuses to compile its AWS-LC package with them. The
+released `clanka` doesn't need that step.
 
 ## The checks
 
@@ -52,16 +54,13 @@ cli/blood.sh check
 cli/blood.sh test
 cli/blood.sh build -o ../target/debug/clanka
 cli/smoke.sh target/debug/clanka
+memory/wasm/build.sh
+bun run --cwd memory test
 ```
 
-The tests need no model provider, Hermes or network. The Rust side has its
-own, which CI does not run:
-
-```sh
-cargo fmt --all
-cargo clippy --workspace --exclude clanka-app --all-targets -- -D warnings
-cargo test --workspace --exclude clanka-app
-```
+The tests need no model provider, Hermes or network. CI also runs the app's,
+above, on macOS. The WebAssembly build and the memory tests run on Linux, where
+`lld` is installed for `wasm-ld`.
 
 The [Hermes plugin](/plugins/hermes/) is tested against that `clanka host` and
 the SDK that Hermes carries. That needs Hermes 1.1.0 or newer, so CI does not

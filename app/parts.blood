@@ -82,7 +82,7 @@ pub fn level(mut v: ui.View<app.view.Msg>, level: str, t: jfa_ui.Theme) {
 }
 
 /// What a memory is besides its type and level.
-pub fn marks(mut v: ui.View<app.view.Msg>, m: app.wire.Memory, unsaid: bool, t: jfa_ui.Theme) {
+pub fn marks(mut v: ui.View<app.view.Msg>, m: clanka.core.wire.Memory, unsaid: bool, t: jfa_ui.Theme) {
     let all: Vec<(str, jfa_ui.Tone)> = []
     if m.status == "superseded" { all.push(("replaced", .Subtle)) }
     if m.kind == "open_thread" && m.resolved_at is .None && m.status == "active" { all.push(((m.urgency ?? "open").clone(), if m.urgency == .Some("hot") { .Danger } else { .Neutral })) }

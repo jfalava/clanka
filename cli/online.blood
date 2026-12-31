@@ -1,0 +1,267 @@
+namespace clanka.online
+
+// The assistants online: the hub at `[assistants] url`, asked over the API its
+// own pages use (admin/src/api.ts), as whoever signed in there.
+//
+// Cloudflare Access guards the hub and lets a program in as OAuth has it, so
+// there is no server of clanka's to sign in to: the hub's refusal says who
+// signs people in for it (RFC 9728, RFC 8414), clanka registers there as a
+// client (RFC 7591), and the person approves a code in a browser (RFC 8628).
+//
+// The sign-in is kept where the databases' keys are, and each part of it goes
+// only to the server it came from.
+
+/// Longest one request may take.
+const REQUEST_MS: u64 = 30_000
+/// Most that is read of an answer: an assistant with all its memories.
+const MOST: u64 = 64 * 1024 * 1024
+/// An access token with less than this left is refreshed before it is used.
+const SPARE_MS: i64 = 60_000
+/// How long between two looks for the approval, when the server doesn't say,
+/// and what it adds when it says it is asked too often.
+const INTERVAL_S: u64 = 5
+/// Most of a refusal that is shown.
+const SAID: u64 = 200
+
+const DEVICE_GRANT: str = "urn:ietf:params:oauth:grant-type:device_code"
+const FORM: str = "application/x-www-form-urlencoded"
+const JSON: str = "application/json"
+
+pub enum Error {
+    /// Nobody is signed in, or the sign-in is over.
+    SignedOut
+    /// The hub won't do it as things are, and says why.
+    Refused(str)
+    Cancelled
+    Failed(str)
+}
+
+/// What reaching the hub takes.
+pub bundle Reach = { clanka.llm.Online, clanka.keys.Keys, clanka.engine.Now, std.sys.Clock }
+
+/// Who signed in, kept as JSON.
+@derive(std.Json)
+priv struct SignIn {
+    /// The hub it is for. Another one in config.toml is not signed in to.
+    hub: str
+    client: str
+    token_endpoint: str
+    revocation_endpoint: str
+    access: str
+    refresh: str
+    expires_at: i64
+}
+
+/// What the person approves, and where.
+pub struct Code { pub code: str, pub url: str }
+
+// ASKING
+
+priv struct Answer { status: u16, body: str, challenge: str }
+
+priv fn Answer.ok(a: Answer) -> bool { a.status >= 200 && a.status < 300 }
+
+/// Only a server nobody listens in on is told a token: this machine, or one
+/// behind TLS.
+pub fn private(url: str) -> bool {
+    let u = http.parse_url(url) ?? return false
+    u.scheme is .Https || u.host == "127.0.0.1" || u.host == "localhost"
+}
+
+priv fn asked(method: http.Method, url: str, headers: Vec<(str, str)>, body: str) -> Answer needs { clanka.llm.Online, std.sys.Clock } fails { Error } {
+    if !private(url) { fail .Failed("$url is not an https:// address") }
+    let request = try {
+        let r = http.ClientRequest.new(method, url).with_header("User-Agent", "clanka/${clanka.VERSION}")?.with_header("Accept", JSON)?
+        for (name, value) in headers { r = r.with_header(name, value)? }
+        if !body.is_empty() { r = r.with_text_body(body) }
+        r
+    } catch { _ => fail .Failed("a request to $url holds something it can't carry") }
+    let timeout = http.ClientTimeout { connect_ms: REQUEST_MS, headers_ms: REQUEST_MS, total_ms: REQUEST_MS, idle_ms: REQUEST_MS }
+    provide { http.DnsLookup, http.tls.Live } {
+        try {
+            let s = http.HttpStream.open(request.with_timeout(timeout), http.StreamConfig { allow_http: true, allow_private_ips: true, max_body_bytes: .Some(MOST) })?
+            defer http.HttpStream.close(move s)
+            Answer { status: s.status(), challenge: s.header("www-authenticate") ?? "", body: s.read_all_text()? }
+        } catch { e => fail .Failed("$url: ${e.describe()}") }
+    }
+}
+
+priv fn posted(url: str, fields: Vec<(str, str)>) -> Answer needs { clanka.llm.Online, std.sys.Clock } fails { Error } {
+    let body = ""
+    for (name, value) in fields {
+        if !body.is_empty() { body.push("&") }
+        body.push("$name=")
+        std.enc.push_percent(mut body, value, .Form)
+    }
+    asked(.Post, url, [("Content-Type", FORM)], body)?
+}
+
+/// Why `url` did not do it, in its own words when it has some.
+priv fn trouble(url: str, a: Answer) -> str {
+    let said = clanka.core.text.trim(a.body)
+    // A page is for a browser.
+    if said.starts_with("<") { said = "" }
+    said = said[..said.floor_char_boundary(std.num.min(SAID, said.len()))].clone()
+    if said.is_empty() { "$url: HTTP ${a.status}" } else { "$url: HTTP ${a.status}: $said" }
+}
+
+priv fn read<T: std.Json>(url: str, a: Answer) -> T fails { Error } {
+    if !a.ok() { fail .Failed(trouble(url, a)) }
+    try { std.json.decode<T>(a.body)? } catch { bad => fail .Failed("$url answered something clanka does not read: ${bad.format()}") }
+}
+
+// SIGNING IN
+
+@derive(std.Json)
+priv struct Guarded { resource: str, authorization_servers: Vec<str> }
+@derive(std.Json)
+priv struct Server { issuer: str, registration_endpoint: str, device_authorization_endpoint: str, token_endpoint: str, revocation_endpoint: str = "" }
+@derive(std.Json)
+priv struct Registration { client_name: str, redirect_uris: Vec<str>, grant_types: Vec<str>, response_types: Vec<str>, token_endpoint_auth_method: str }
+@derive(std.Json)
+priv struct Registered { client_id: str }
+@derive(std.Json)
+priv struct Grant { device_code: str, user_code: str, verification_uri: str, verification_uri_complete: Option<str> = .None, expires_in: u64, interval: u64 = INTERVAL_S }
+@derive(std.Json)
+priv struct Tokens { access_token: str, refresh_token: str, expires_in: i64 }
+@derive(std.Json)
+priv struct Why { error: str = "" }
+
+/// The API of the hub at `hub`.
+priv fn api(hub: str) -> str { "$hub/telemetry/api/assistants" }
+
+/// Who signs people in for the hub. What names another server than the one it
+/// was read from is refused, so nothing can send a token elsewhere.
+priv fn server(hub: str) -> Server needs { clanka.llm.Online, std.sys.Clock } fails { Error } {
+    let guarded = api(hub)
+    let refusal = asked(.Get, guarded, [], "")?
+    let mark = "resource_metadata=\""
+    let at = refusal.challenge.find(mark) ?? fail .Failed(if refusal.status == 401 || refusal.status == 302 { "$hub does not let programs sign in: turn on Managed OAuth in its Access application" } else { trouble(guarded, refusal) })
+    let rest = refusal.challenge[at + mark.len()..].clone()
+    let about = rest[..rest.find("\"") ?? rest.len()].clone()
+    if !about.starts_with("$hub/") { fail .Failed("$hub says to sign in as $about has it, which is not its own") }
+    let guard = read<Guarded>(about, asked(.Get, about, [], "")?)?
+    if guard.resource != guarded || guard.authorization_servers.is_empty() { fail .Failed("$about names nobody who signs people in for $guarded") }
+    let issuer = guard.authorization_servers[0].clone()
+    let of = "$issuer/.well-known/oauth-authorization-server"
+    let found = read<Server>(of, asked(.Get, of, [], "")?)?
+    let own: Vec<str> = [found.registration_endpoint.clone(), found.device_authorization_endpoint.clone(), found.token_endpoint.clone()]
+    if !found.revocation_endpoint.is_empty() { own.push(found.revocation_endpoint.clone()) }
+    if found.issuer != issuer || !own.all({ url => url.starts_with("$issuer/") }) { fail .Failed("$of names endpoints that are not its own") }
+    found
+}
+
+/// Signs in to the hub: `show` gets the code to approve, and `pause` waits that
+/// many milliseconds, or says no when the person gave up.
+pub fn sign_in(hub: str, show: Code -> (), pause: u64 -> bool) needs { Reach } fails { Error } {
+    let by = server(hub)?
+    // Access takes no client without an address to send a browser back to. This
+    // one is never used: a code is approved wherever the browser is.
+    let new = std.json.encode(Registration { client_name: "Clanka Desktop", redirect_uris: ["http://127.0.0.1/callback"], grant_types: [DEVICE_GRANT, "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" })
+    let client = read<Registered>(by.registration_endpoint, asked(.Post, by.registration_endpoint, [("Content-Type", JSON)], new)?)?.client_id
+    let grant = read<Grant>(by.device_authorization_endpoint, posted(by.device_authorization_endpoint, [("client_id", client.clone()), ("resource", api(hub))])?)?
+    let url = grant.verification_uri_complete ?? grant.verification_uri
+    // It is opened in the person's browser.
+    if !private(url) { fail .Failed("${by.issuer} gave no https:// address to approve the code at") }
+    show(Code { code: grant.user_code.clone(), url })
+
+    let wait = std.num.max(1, grant.interval)
+    let waited: u64 = 0
+    while waited < grant.expires_in {
+        if !pause(wait * 1000) { fail .Cancelled }
+        waited += wait
+        // A connection that dropped says nothing of the approval.
+        let got = try { posted(by.token_endpoint, [("client_id", client.clone()), ("grant_type", DEVICE_GRANT), ("device_code", grant.device_code.clone())])? } catch { _ => continue }
+        if got.ok() {
+            let t = read<Tokens>(by.token_endpoint, got)?
+            return keep(SignIn { hub: hub.clone(), client, token_endpoint: by.token_endpoint, revocation_endpoint: by.revocation_endpoint, access: t.access_token, refresh: t.refresh_token, expires_at: clanka.engine.Now.ms() + t.expires_in * 1000 })?
+        }
+        match (std.json.decode<Why>(got.body) ?? Why {}).error {
+            "authorization_pending" => {}
+            "slow_down" => wait += INTERVAL_S
+            "access_denied" => fail .Refused("The sign-in was denied in the browser.")
+            "expired_token" => break
+            _ => fail .Failed(trouble(by.token_endpoint, got))
+        }
+    }
+    fail .Refused("Nobody approved the code in time. Sign in again for a new one.")
+}
+
+/// Forgets the sign-in, and has the server that gave it do so too. It is gone
+/// from here even when that server can't be reached.
+pub fn sign_out(hub: str) needs { Reach } fails { Error } {
+    let had = signed_in(hub)?
+    put(.None)?
+    let .Some(s) = had else { return }
+    if s.revocation_endpoint.is_empty() { return }
+    let got = posted(s.revocation_endpoint, [("client_id", s.client.clone()), ("token", s.refresh.clone()), ("token_type_hint", "refresh_token")])?
+    // Access refuses to revoke a sign-in that is over already, which is no trouble.
+    if !got.ok() && (std.json.decode<Why>(got.body) ?? Why {}).error != "invalid_grant" { fail .Failed(trouble(s.revocation_endpoint, got)) }
+}
+
+priv fn keep(s: SignIn) needs { clanka.keys.Keys } fails { Error } { put(.Some(std.json.encode(s)))? }
+
+priv fn put(text: Option<str>) needs { clanka.keys.Keys } fails { Error } {
+    try { clanka.keys.Keys.put_sign_in(text)? } catch { clanka.keys.Error { message } => fail .Failed(message) }
+}
+
+/// The sign-in to this hub. One that doesn't read is none: signing in again
+/// replaces it.
+priv fn signed_in(hub: str) -> Option<SignIn> needs { clanka.keys.Keys } fails { Error } {
+    let text = (try { clanka.keys.Keys.sign_in()? } catch { clanka.keys.Error { message } => fail .Failed(message) }) ?? return .None
+    let s = std.json.decode<SignIn>(text) ?? return .None
+    if s.hub == hub { .Some(s) } else { .None }
+}
+
+// THE HUB'S API
+
+/// A sign-in with a new access token, for one whose own is over.
+priv fn refreshed(old: SignIn) -> SignIn needs { Reach } fails { Error } {
+    // Another `clanka rpc` may have refreshed it since it was read.
+    let now = signed_in(old.hub)? ?? fail .SignedOut
+    if now.access != old.access { return now }
+    let got = posted(now.token_endpoint, [("client_id", now.client.clone()), ("grant_type", "refresh_token"), ("refresh_token", now.refresh.clone())])?
+    if got.ok() {
+        let t = read<Tokens>(now.token_endpoint, got)?
+        let new = SignIn { access: t.access_token, refresh: t.refresh_token, expires_at: clanka.engine.Now.ms() + t.expires_in * 1000, ..now }
+        keep(new)?
+        return new
+    }
+    if got.status != 400 && got.status != 401 { fail .Failed(trouble(now.token_endpoint, got)) }
+    // It was refused, unless another one was faster with the same token. A
+    // refused token is never sent twice.
+    let last = signed_in(old.hub)? ?? fail .SignedOut
+    if last.refresh == now.refresh { fail .SignedOut }
+    last
+}
+
+/// What the hub answers `method` on `path`, which starts with a slash or is
+/// empty for the assistants themselves. An answer without a body is empty.
+pub fn call(hub: str, method: http.Method, path: str, body: str) -> str needs { Reach } fails { Error } {
+    let url = "${api(hub)}$path"
+    let s = signed_in(hub)? ?? fail .SignedOut
+    if s.expires_at - clanka.engine.Now.ms() < SPARE_MS { s = refreshed(s)? }
+    let got = sent(method, url, body, s.access)?
+    if got.status == 401 { got = sent(method, url, body, refreshed(s)?.access)? }
+    if got.ok() { return got.body }
+    if got.status == 401 { fail .SignedOut }
+    let why = (std.json.decode<Why>(got.body) ?? Why {}).error
+    if why.is_empty() || got.status >= 500 { fail .Failed(trouble(url, got)) }
+    fail .Refused(why)
+}
+
+priv fn sent(method: http.Method, url: str, body: str, access: str) -> Answer needs { clanka.llm.Online, std.sys.Clock } fails { Error } {
+    // The hub changes nothing without the last header: it is how a browser
+    // tells its page from another site's, which could use the person's cookie.
+    // Here there is no cookie, and the token is the person's own word.
+    let headers: Vec<(str, str)> = [("Authorization", "Bearer $access"), ("Sec-Fetch-Site", "same-origin")]
+    if !body.is_empty() { headers.push(("Content-Type", JSON)) }
+    asked(method, url, headers, body)?
+}
+
+/// A word of a path, as the person or the hub wrote it.
+pub fn segment(word: str) -> str {
+    let out = ""
+    std.enc.push_percent(mut out, word, .Component)
+    out
+}

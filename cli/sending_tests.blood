@@ -1,6 +1,6 @@
 namespace clanka.diagnostics
 
-priv bundle Wire = { std.sys.Host, std.tasks.PoolTasks }
+priv bundle Wire = { std.sys.Host, std.tasks.PoolTasks, tls.Disabled }
 
 /// What a send came to, what the log calls it if it failed, and the requests it
 /// took, against an endpoint on this machine that answers each with the next of
@@ -78,14 +78,14 @@ test "what is refused goes again, and a log that started over is sent to its end
             assert sent(file, "s3cret", [clanka.llm.reply("302 Found", "Location: http://127.0.0.1:9/\r\n", "")], .None)?.said.contains("HTTP 302")
 
             // The log fills and starts over with one event left in it.
-            std.sys.Fs.rename(file, clanka.core.full_log(file))?
+            std.sys.Fs.rename(file, clanka.engine.full_log(file))?
             put(file, numbered(700, 702))?
             assert waiting(file)? == 3
             let over = sent(file, "", [yes(), yes(), yes()], .None)?
             assert over.said == "3" && carried(over.requests[0]).len() == 1 && carried(over.requests[0])[0].starts_with("{\"at\":602,") && carried(over.requests[1]).len() == 2
             assert waiting(file)? == 0
             // Twice since: all there is was never sent.
-            put(clanka.core.full_log(file), numbered(800, 802))?
+            put(clanka.engine.full_log(file), numbered(800, 802))?
             put(file, numbered(900, 903))?
             assert waiting(file)? == 5
             // Cleared by hand down to less than was sent of it.
@@ -138,7 +138,7 @@ test "a token is kept for its owner alone and never shown" {
                 assert token_in(file)? == "" && token_said(false, true, "")? == "+ There was no upload token to drop.\n"
                 let said = token_said(true, false, "")?.lines()
                 let made = token_in(file)?
-                assert made.len() == 64 && said.len() == 2 && said[0] == "+ Stored a new upload token in $dir/data/diagnostics.token." && said[1] == clanka.core.soul.sha256(made)
+                assert made.len() == 64 && said.len() == 2 && said[0] == "+ Stored a new upload token in $dir/data/diagnostics.token." && said[1] == clanka.engine.soul.sha256(made)
                 assert std.sys.Fs.stat(token_file(file))?.mode.to_u32() & 0o777 == 0o600
                 // One that was given, a line of what is typed.
                 assert token_said(false, false, " g1ven~ \nnot this\n")? == "+ Stored the upload token in $dir/data/diagnostics.token.\n" && token_in(file)? == "g1ven~"

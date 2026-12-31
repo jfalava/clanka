@@ -170,7 +170,7 @@ test "the Log keeps its rows when a dialog opens over the pointer" {
     let r = Rig.open("rollback")
     r.a.tab = .Log
     let all = r.a.open[0].log.value.clone() ?? []
-    let many: Vec<app.wire.WriteEntry> = []
+    let many: Vec<clanka.core.wire.WriteEntry> = []
     for _ in 0..8u64 { for e in all { many.push(e.clone()) } }
     r.a.open[0].log.value = .Some(move many)
     r.send(.Key { key: .Escape })
@@ -203,4 +203,81 @@ test "the title bar holds still under its controls and drags the window everywhe
         assert holds(r, x, y, 1.0) && holds(r, x * 1.5, y * 1.5, 1.5)
     }
     assert !holds(r, 600.0, 24.0, 1.0) && !holds(r, 150.0, 20.0, 1.0)
+}
+
+// THE ASSISTANTS HALF
+
+priv fn half() -> ui.Id { split().child("sidebar").child("side").child("half").child("trigger") }
+
+test "the dropdown swaps the halves by pointer and by keyboard, and each keeps its place" {
+    let r = Rig.open("overview")
+    r.press(half())
+    let .Some(at) = r.w.rect_of(ui.key("window").child("popup").child("at").child("panel")) else { assert false; return }
+    // The first of its two entries.
+    let x = at.x + at.w / 2.0
+    let y = at.y + at.h / 4.0
+    r.send(.Move { x, y })
+    r.send(.Down { x, y })
+    r.send(.Up { x, y })
+    assert r.a.prefs.half is .Assistants && !r.a.popup.open && r.a.todo.contains(.SavePrefs)
+    assert r.w.rect_of(split().child("sidebar").child("side").child("tools").child("toolbox")) is .None
+    r.press(half())
+    r.send(.Key { key: .Down })
+    r.send(.Key { key: .Enter })
+    assert r.a.prefs.half is .RolePlaying && r.a.selected is .Companion(_) && r.a.open[0].name == "Kestrel"
+    r.press(half())
+    r.send(.Key { key: .Up })
+    r.send(.Key { key: .Escape })
+    assert r.a.prefs.half is .RolePlaying && !r.a.popup.open
+}
+
+/// Settings' Show, pressed in its own window.
+priv fn Rig.only(mut r: Rig, half: Option<app.prefs.Half>) {
+    let _ = on(mut r.a, .Only(half), ui.Cmds.new<app.view.Msg>())
+    r.w.invalidate()
+    r.step()
+}
+
+test "Settings shows one half alone, without the dropdown, and Both goes back" {
+    let r = Rig.open("overview")
+    r.only(.Some(.Assistants))
+    assert !r.a.playing() && r.w.rect_of(half()) is .None && r.w.rect_of(machine("This Mac")) is .None
+    r.only(.Some(.RolePlaying))
+    assert r.a.playing() && r.w.rect_of(half()) is .None && r.w.rect_of(machine("This Mac")) is .Some(_)
+    r.only(.None)
+    assert r.a.playing() && r.w.rect_of(half()) is .Some(_) && r.a.todo.contains(.SavePrefs)
+}
+
+test "an assistant's filters narrow the table and a row opens beside it" {
+    let r = Rig.open("assistant")
+    let memories = body().child("assistant").child("memories")
+    r.press(memories.child("filters").index(0).child("standing").child("select").child("trigger"))
+    r.send(.Key { key: .Down })
+    r.send(.Key { key: .Enter })
+    assert r.a.assistant[0].filters.standing == "replaced" && r.a.assistant[0].shown.len() == 1
+    r.press(memories.child("middle").child("frame").child("on").child("table").child("body").child("rows").index(0))
+    assert r.a.assistant[0].opened == .Some(12)
+    r.press(memories.child("filters").index(0).child("find").child("find").child("box").child("field"))
+    r.type_in("nothing says this")
+    assert r.a.assistant[0].shown.is_empty()
+}
+
+test "an assistant is deleted only with its name typed" {
+    let r = Rig.open("assistant-remove")
+    let go = dialog("ask").child("buttons").child("confirm")
+    r.press(go)
+    assert r.a.assistant[0].asking is .Some(.Remove) && !r.a.assistant[0].status.busy()
+    r.press(dialog("ask").child("typed").child("box").child("field"))
+    r.type_in("ier")
+    r.press(go)
+    assert r.a.assistant[0].asking is .None && r.a.assistant[0].status.busy()
+}
+
+test "New assistant takes its name at once" {
+    let r = Rig.open("assistants")
+    r.press(split().child("sidebar").child("side").child("assistants").child("head").child("new"))
+    r.type_in("work")
+    assert r.a.naming[0].name == "work"
+    r.send(.Key { key: .Escape })
+    assert r.a.naming.is_empty()
 }

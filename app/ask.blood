@@ -16,13 +16,11 @@ const QUOTED: u64 = 4
 const LISTED: u64 = 12
 
 /// The words of a question; what is under them is `body`'s.
-struct Words { title: str, description: str, action: str, danger: bool = false }
+pub struct Words { title: str, description: str, action: str, danger: bool = false }
 
 /// Every dialog that is open, over the main window.
 pub fn draw(a: app.App, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
-    if a.selected is .Companion(_) && !a.open.is_empty() && !a.open[0].asking.is_empty() { repair(a, a.open[0], a.open[0].asking[0], mut v, t) }
-    if a.selected is .Lore(_) && !a.lore.is_empty() && !a.lore[0].asking.is_empty() { lore(a, a.lore[0], a.lore[0].asking[0], mut v, t) }
-    if a.selected is .Tidy(_) && !a.tidy.is_empty() { chores(a.tidy[0], mut v, t) }
+    if a.playing() { asked(a, mut v, t) } else { app.view.assistants.asks(a, mut v, t) }
     if !a.gateway.is_empty() { gateway(a.gateway[0], mut v, t) }
     if !a.drafting.is_empty() { draft(a, a.drafting[0], mut v, t) }
     app.view.make.draw(a, mut v, t)
@@ -30,8 +28,15 @@ pub fn draw(a: app.App, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
     if a.update_details { if a.update is .Failed { latest, why } { update_failed(latest, why, mut v, t) } }
 }
 
+/// The question of the page shown.
+priv fn asked(a: app.App, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+    if a.selected is .Companion(_) && !a.open.is_empty() && !a.open[0].asking.is_empty() { repair(a, a.open[0], a.open[0].asking[0], mut v, t) }
+    if a.selected is .Lore(_) && !a.lore.is_empty() && !a.lore[0].asking.is_empty() { lore(a, a.lore[0], a.lore[0].asking[0], mut v, t) }
+    if a.selected is .Tidy(_) && !a.tidy.is_empty() { chores(a.tidy[0], mut v, t) }
+}
+
 /// A dialog of `words` over `body`, with Cancel and the button that goes ahead.
-priv fn question(words: Words, ready: bool, close: app.view.Act, yes: app.view.Act, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme, body: |mut ui.View<app.view.Msg>| -> ()) {
+pub fn question(words: Words, ready: bool, close: app.view.Act, yes: app.view.Act, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme, body: |mut ui.View<app.view.Msg>| -> ()) {
     jfa_ui.dialog(mut v, "ask", jfa_ui.DialogSpec { title: words.title.clone(), description: words.description.clone(), width: ASK }, t, .Do(close)) { mut v =>
         body(mut v)
         jfa_ui.dialog_buttons(mut v, "buttons") { mut v =>

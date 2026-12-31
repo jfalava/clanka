@@ -41,8 +41,8 @@ if [ "${1-}" = --source ]; then
   for file in plugin.yaml __init__.py memory.py; do cp "$root/hermes/clanka/$file" "$files/hermes/clanka/"; done
   cp "$root/skills/clanka-soul-writer/SKILL.md" "$files/skills/soul-writer/"
   if [ "$(uname -s)" = Darwin ]; then
-    cargo build --release -p clanka-app --manifest-path "$root/Cargo.toml"
-    "$root/crates/app/bundle.sh" "$root/target/release" "$files"
+    "$root/app/blood.sh" build --release app.main.main -o ../target/release/clanka-app
+    "$root/app/bundle.sh" "$root/target/release" "$files"
   fi
 else
   case $(uname -s)-$(uname -m) in

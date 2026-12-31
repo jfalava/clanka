@@ -2,7 +2,7 @@ namespace clanka.soul
 
 /// The report for `soul`, marked on a terminal and as plain `warning:` and
 /// `note:` lines anywhere else.
-pub fn print_lint(mut t: jfa_cli.Term, report: clanka.wire.Lint, soul: str) needs { clanka.term.Machine } {
+pub fn print_lint(mut t: jfa_cli.Term, report: clanka.core.wire.Lint, soul: str) needs { clanka.term.Machine } {
     let verdict = if report.valid { "ok" } else { "invalid" }
     let summary = "$soul: $verdict (${report.core_values} core values, ${report.warnings.len()} warnings)"
     if t.out.marks {
@@ -25,19 +25,19 @@ pub fn print_lint(mut t: jfa_cli.Term, report: clanka.wire.Lint, soul: str) need
 
 /// False with `strict` while there are warnings.
 pub fn lint(mut t: jfa_cli.Term, soul: str, json: bool, strict: bool) -> bool needs { clanka.term.Machine } fails { clanka.Failed } {
-    let report = clanka.lint.on_this_machine(clanka.done(try clanka.core.soul.load(soul))?)
+    let report = clanka.lint.on_this_machine(clanka.done(try clanka.engine.soul.load(soul))?)
     if json { t.print(clanka.pretty(std.json.encode(report))) } else { print_lint(mut t, report, soul) }
     !strict || report.warnings.is_empty()
 }
 
 pub fn persona(mut t: jfa_cli.Term, soul: str) needs { clanka.term.Machine } fails { clanka.Failed } {
-    let who = clanka.done(try clanka.core.soul.load(soul))?
+    let who = clanka.done(try clanka.engine.soul.load(soul))?
     clanka.done(try who.ensure_companion())?
     t.print(who.persona())
 }
 
 /// A choice about its persona is no use to an archived companion.
-priv fn refuse_archived(c: clanka.core.Companion, soul: str) needs { std.sys.Fs } fails { clanka.Failed } {
+priv fn refuse_archived(c: clanka.engine.Companion, soul: str) needs { std.sys.Fs } fails { clanka.Failed } {
     if clanka.done(try c.is_archived())? { fail clanka.failed("$soul points at an archived companion; fork it again to finish forking it") }
 }
 
@@ -45,7 +45,7 @@ const SAME: str = "the persona has not changed; nothing to do."
 
 pub fn keep(mut t: jfa_cli.Term, soul: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
     let c = clanka.opened(soul)?
-    defer clanka.core.Companion.close(move c)
+    defer clanka.engine.Companion.close(move c)
     refuse_archived(c, soul)?
     if !(c.persona is .Changed { .. }) { return t.print("$soul: $SAME") }
     clanka.done(try c.continue_with_persona())?
@@ -54,10 +54,10 @@ pub fn keep(mut t: jfa_cli.Term, soul: str) needs { clanka.term.Machine, clanka.
 
 priv fn rereading(client: clanka.llm.Client) -> str { "${client.model.model} is re-reading its memories" }
 
-priv fn reread(live: std.sync.Mutex<jfa_cli.Term>, client: clanka.llm.Client, mut c: clanka.core.Companion) -> clanka.core.Reflection needs { clanka.term.Machine, clanka.Memory, clanka.chat.Online } fails { clanka.Failed } {
+priv fn reread(live: std.sync.Mutex<jfa_cli.Term>, client: clanka.llm.Client, mut c: clanka.engine.Companion) -> clanka.engine.Reflection needs { clanka.term.Machine, clanka.Memory, clanka.chat.Online } fails { clanka.Failed } {
     provide { clanka.chat.Screen.Terminal(live) } {
         clanka.chat.Screen.phase(rereading(client), 0, 0)
-        provide { clanka.chat.Retries.Told, clanka.core.Llm.Endpoint(client) } {
+        provide { clanka.chat.Retries.Told, clanka.engine.Llm.Endpoint(client) } {
             clanka.done(try c.update_persona({ at, total => clanka.chat.Screen.phase(rereading(client), at, total) }))?
         }
     }
@@ -67,7 +67,7 @@ priv fn reread(live: std.sync.Mutex<jfa_cli.Term>, client: clanka.llm.Client, mu
 /// way to need another with the persona unchanged.
 pub fn update(mut t: jfa_cli.Term, soul: str) needs { clanka.term.Machine, clanka.Memory, clanka.chat.Online, std.tasks.Tasks } fails { clanka.Failed } {
     let c = clanka.opened(soul)?
-    defer clanka.core.Companion.close(move c)
+    defer clanka.engine.Companion.close(move c)
     refuse_archived(c, soul)?
     if !(c.persona is .Changed { .. }) && !clanka.done(try c.is_frozen())? { return t.print("$soul: $SAME") }
     let config = try { clanka.config.load()? } catch { e => fail clanka.failed(e.message) }
@@ -82,28 +82,28 @@ pub fn update(mut t: jfa_cli.Term, soul: str) needs { clanka.term.Machine, clank
 /// Archives the companion and gives its soul.md, which reads `text`, a new ID.
 /// The file goes last, so stopping anywhere leaves the old companion, or an
 /// archived one that another fork finishes.
-pub fn forked(c: clanka.core.Companion, soul: str, text: str) -> clanka.wire.Forked needs { clanka.core.Now, clanka.core.Seeds, std.sys.Fs } fails { clanka.core.Error } {
-    let old = clanka.core.soul.parse(text)?.traits.id
+pub fn forked(c: clanka.engine.Companion, soul: str, text: str) -> clanka.core.wire.Forked needs { clanka.engine.Now, clanka.engine.Seeds, std.sys.Fs } fails { clanka.engine.Error } {
+    let old = clanka.engine.soul.parse(text)?.traits.id
     let new = new_id()?
     let changed = with_id(text, old, new)?
     c.archive()?
-    clanka.core.file.replace(soul, changed)?
-    clanka.wire.Forked { archived: old, id: new }
+    clanka.engine.file.replace(soul, changed)?
+    clanka.core.wire.Forked { archived: old, id: new }
 }
 
-pub fn fork(mut t: jfa_cli.Term, soul: str) needs { clanka.term.Machine, clanka.Memory, clanka.core.Seeds } fails { clanka.Failed } {
+pub fn fork(mut t: jfa_cli.Term, soul: str) needs { clanka.term.Machine, clanka.Memory, clanka.engine.Seeds } fails { clanka.Failed } {
     let text = clanka.read_file(soul)?
     let c = clanka.opened(soul)?
-    defer clanka.core.Companion.close(move c)
+    defer clanka.engine.Companion.close(move c)
     let done = clanka.done(try forked(c, soul, text))?
     t.success("Forked $soul: ${done.archived} is archived and read-only, and the soul.md now starts ${done.id} with no memories. Restart anything that has it open.")
 }
 
-pub fn init(mut t: jfa_cli.Term, name: str, from: Option<str>, assistant: bool) needs { clanka.term.Machine, clanka.core.Now, clanka.core.Seeds, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
+pub fn init(mut t: jfa_cli.Term, name: str, from: Option<str>, assistant: bool) needs { clanka.term.Machine, clanka.engine.Now, clanka.engine.Seeds, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
     let body = if from is .Some(file) { if file == "-" { clanka.read_stdin()? } else { clanka.read_file(file)? } } else if assistant { notes() } else { template(name) }
     // Refused before anything is downloaded for it.
     let new = clanka.done(if assistant { try made_assistant(name, body) } else { try made(name, body) })?
-    clanka.embedding.sure(mut t)?
+    if assistant { clanka.embedding.sure_choice(mut t, clanka.engine.embed.Choice.BgeM3)? } else { clanka.embedding.sure(mut t)? }
     let soul = clanka.done(try create(new))?
     t.summary("Created $name")
     t.success("Created $name (${new.id}).")
@@ -115,7 +115,7 @@ pub fn init(mut t: jfa_cli.Term, name: str, from: Option<str>, assistant: bool) 
     t.print("Then try it: clanka chat $soul")
 }
 
-pub fn draft(mut t: jfa_cli.Term, name: str, brief: str, rounds: u64, writer: Option<str>) needs { clanka.term.Machine, clanka.core.Now, clanka.core.Seeds, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
+pub fn draft(mut t: jfa_cli.Term, name: str, brief: str, rounds: u64, writer: Option<str>) needs { clanka.term.Machine, clanka.engine.Now, clanka.engine.Seeds, clanka.chat.Online, std.os.Libc, std.tasks.Tasks } fails { clanka.Failed } {
     let config = try { clanka.config.load()? } catch { e => fail clanka.failed(e.message) }
     let model = config.model_for("")
     if writer is .None && model is .None {
@@ -145,7 +145,7 @@ pub fn draft(mut t: jfa_cli.Term, name: str, brief: str, rounds: u64, writer: Op
 
 priv fn asked(live: std.sync.Mutex<jfa_cli.Term>, client: clanka.llm.Client, name: str, brief: str, rounds: u64) -> str needs { clanka.term.Machine, clanka.chat.Online } fails { clanka.Failed } {
     provide { clanka.chat.Screen.Terminal(live) } {
-        provide { clanka.chat.Retries.Told, clanka.core.Llm.Endpoint(client) } { clanka.done(try drafted(name, brief, rounds))? }
+        provide { clanka.chat.Retries.Told, clanka.engine.Llm.Endpoint(client) } { clanka.done(try drafted(name, brief, rounds))? }
     }
 }
 
@@ -156,7 +156,7 @@ priv fn dictated(live: std.sync.Mutex<jfa_cli.Term>, command: str, name: str, br
     }
 }
 
-priv fn drafted(name: str, brief: str, rounds: u64) -> str needs { clanka.chat.Screen, clanka.core.Llm } fails { clanka.core.Error } {
+priv fn drafted(name: str, brief: str, rounds: u64) -> str needs { clanka.chat.Screen, clanka.engine.Llm } fails { clanka.engine.Error } {
     clanka.draft.write(name, brief, rounds, { round =>
         if round is .Writing { .. } { clanka.chat.Screen.phase(round.said(name), 0, 0) } else { clanka.chat.Screen.say(round.said(name)) }
     })?

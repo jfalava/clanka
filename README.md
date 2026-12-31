@@ -16,8 +16,9 @@ Documentation: <https://clanka.jfa.dev>
 | Path                 | What it is                                                                                                         |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `cli`                | The `clanka` command, in Blood: set up companions, move and repair them, and chat, on its own memory engine.       |
-| `crates/protocol`    | The messages `clanka rpc` and the app exchange: JSON-RPC 2.0 over stdio.                                           |
-| `crates/app`         | The macOS app, on [Rune](https://github.com/anomalyco/rune): companions here and on other machines over SSH.       |
+| `core`               | What the `clanka` command and the app share, in Blood.                                                             |
+| `app`                | The macOS app, in Blood: companions here and on other machines over SSH.                                           |
+| `memory/wasm`        | The assistant's rules, in Blood, compiled to WebAssembly for the online memory (`memory/`).                        |
 | `hermes/`            | The Hermes Agent plugin, Python on Hermes's SDK that runs `clanka host`, and its installer.                        |
 | `skills/clanka-soul-writer` | An agent skill that interviews you and writes a soul.md.                                                                              |
 | `docs/`              | The documentation site (Nimbus, Astro), served at `clanka.jfa.dev`.                                                |
@@ -40,10 +41,12 @@ installs it from a clone.
 
 ## Build
 
-The `clanka` command and its memory engine are written in
-[Blood](https://github.com/anomalyco/blood) (`cli/`). It needs Clang 16 or
-newer; `cli/blood.sh` installs the Blood it needs under `~/.blood`. Only the
-macOS app is in Rust.
+The `clanka` command, its memory engine (`cli/`), the macOS app (`app/`),
+what they share (`core/`) and the online memory's rules (`memory/wasm/`) are
+written in [Blood](https://github.com/anomalyco/blood). It needs Clang 16 or
+newer; `cli/blood.sh` and `app/blood.sh` install the Blood that
+`workspace.blood` pins under `~/.blood`. `memory/wasm/build.sh` builds the
+committed module `memory/src/assistant.wasm` and needs `wasm-ld` (`lld`).
 
 ```sh
 cli/blood.sh build --release -o ../target/release/clanka
@@ -136,20 +139,15 @@ cli/blood.sh check
 cli/blood.sh test
 cli/blood.sh build -o ../target/debug/clanka
 cli/smoke.sh target/debug/clanka
+memory/wasm/build.sh
+bun run --cwd memory test
 ```
 
-The tests need no model provider, Hermes or network. CI's `rust` job runs these
-commands on Linux and its `macos` job on macOS. What each system needs to build
-is in the docs' [Building from source](https://clanka.jfa.dev/building/).
-
-The Rust left in `crates/` is the app and the messages it exchanges with
-`clanka rpc`. CI does not check it, so run these after a change to it:
-
-```sh
-cargo fmt --all
-cargo clippy --workspace --exclude clanka-app --all-targets -- -D warnings
-cargo test --workspace --exclude clanka-app
-```
+The tests need no model provider, Hermes or network. CI's `cli` job runs these
+commands on Linux, including the WebAssembly build and the memory tests on it,
+and its `macos` job runs the Blood commands on macOS. What each system needs to
+build is in the docs'
+[Building from source](https://clanka.jfa.dev/building/).
 
 CI runs on pushes to `main` and `stable` and on pull requests into them. A
 release is tagged on `stable`: the version bump lands on `main`, a pull
@@ -160,25 +158,23 @@ The app is macOS only. Build `clanka` beside it, which it runs as `clanka rpc`
 for the companions on this Mac:
 
 ```sh
-cargo build -p clanka-app
+app/blood.sh check
+app/blood.sh lint
+app/blood.sh test                   # no window, no clanka rpc
+app/blood.sh build app.main.main -o ../target/debug/clanka-app
 cli/blood.sh build -o ../target/debug/clanka
 target/debug/clanka-app
-cargo clippy -p clanka-app --all-targets -- -D warnings
-cargo test -p clanka-app            # headless: no window, no clanka rpc
-target/debug/clanka-app --snap app.png --scene overview --size 1100x720
+target/debug/clanka-app --scene overview --headless-render app.png --frames 3
 ```
 
-The app is frozen until it moves to the Rune written in Blood: CI does not
-check it and releases do not have it, so run these after a change to it.
-
-CI's `app` job checks, tests and builds the port of it to Blood, in `app/`.
+CI's `app` job runs these checks on macOS. Releases don't have the app yet.
 
 CI's `macos` and `app` jobs run on the owner's Mac, a self-hosted runner
 labelled `clanka-mac`, when it is online, else on GitHub's `macos-15`. The `mac` job picks, with the
 `RUNNERS_TOKEN` secret, a fine-grained token that can read this repository's
 Administration; without it every macOS job runs on GitHub. The release's macOS
 build picks the same way.
-`crates/app/bundle.sh target/release <dir>` makes `<dir>/Clanka.app` from a
+`app/bundle.sh target/release <dir>` makes `<dir>/Clanka.app` from a
 release build; `hermes/install.sh --source` installs one from the checkout.
 
 ## License

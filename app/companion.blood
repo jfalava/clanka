@@ -107,9 +107,9 @@ priv fn overview(o: app.Open, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
     }
 }
 
-priv fn open_thread(m: app.wire.Memory) -> bool { m.status == "active" && m.kind == "open_thread" && m.resolved_at is .None }
+priv fn open_thread(m: clanka.core.wire.Memory) -> bool { m.status == "active" && m.kind == "open_thread" && m.resolved_at is .None }
 
-priv fn stats(o: app.Open, all: Vec<app.wire.Memory>, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+priv fn stats(o: app.Open, all: Vec<clanka.core.wire.Memory>, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
     let current: u64 = 0
     let waiting: u64 = 0
     let seared: u64 = 0
@@ -166,7 +166,7 @@ priv fn dial(mut v: ui.View<app.view.Msg>, name: str, value: f64, t: jfa_ui.Them
     }
 }
 
-priv fn threads(all: Vec<app.wire.Memory>, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+priv fn threads(all: Vec<clanka.core.wire.Memory>, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
     let waiting = [m.clone() for m in all if open_thread(m)]
     waiting.sort_by({ a, b => b.id.cmp(a.id) })
     if waiting.is_empty() { jfa_ui.text(mut v, "none", "Nothing it is waiting to hear about.", .Meta, t); return }
@@ -180,7 +180,7 @@ priv fn threads(all: Vec<app.wire.Memory>, mut v: ui.View<app.view.Msg>, t: jfa_
 }
 
 priv fn soul_section(o: app.Open, name: str, title: str, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
-    let versions: Vec<app.wire.SectionVersion> = []
+    let versions: Vec<clanka.core.wire.SectionVersion> = []
     if o.overview.value is .Some(w) { for s in w.sections { if s.name == name { versions = s.versions.clone() } } }
     app.view.parts.section(mut v, name, title, t) { mut v =>
         let n = versions.len()
@@ -203,7 +203,7 @@ priv fn soul_section(o: app.Open, name: str, title: str, mut v: ui.View<app.view
 
 const LEVELS: [str; 4] = ["faint", "normal", "vivid", "seared"]
 
-priv fn by_kind(all: Vec<app.wire.Memory>, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
+priv fn by_kind(all: Vec<clanka.core.wire.Memory>, mut v: ui.View<app.view.Msg>, t: jfa_ui.Theme) {
     let kinds: Vec<str> = []
     for m in all { if m.status == "active" && !kinds.contains(m.kind) { kinds.push(m.kind.clone()) } }
     if kinds.is_empty() { jfa_ui.text(mut v, "none", "No memories yet.", .Meta, t); return }

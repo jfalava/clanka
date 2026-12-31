@@ -1,0 +1,174 @@
+namespace clanka.online
+
+priv bundle Machine = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Dns.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.TlsRoots.Live, tls.Disabled, std.sys.Random.Live, std.tasks.PoolTasks, clanka.engine.Now.Ticks, clanka.keys.Keys.Same }
+
+/// `work` with a hub on this machine that gives `replies` in turn, which get
+/// its address. Answers what came of it, and what the hub was asked.
+fn with_hub<T: std.Clone>(replies: str -> Vec<str>, work: str -> T) -> (T, Vec<str>) needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
+    let loopback = std.sys.Ipv4Addr.from_bits(0x7f000001)
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(loopback, 0), std.sys.ListenOptions { backlog: 4 })?
+    defer std.sys.Net.close(move listener) ?? ()
+    let port = std.sys.Net.local_port(listener)?
+    let hub = "http://127.0.0.1:$port"
+    let pieces: Vec<Vec<str>> = [[r.clone()] for r in replies(hub)]
+    scope {
+        let served = fork { clanka.llm.serve(listener, pieces)? }
+        let got = work(hub)
+        // Nobody asks any more.
+        let told: Result<(), std.sys.IoError> = try { std.sys.Net.close(std.sys.Net.connect(std.sys.SocketAddr.v4(loopback, port), .None)?)? }
+        let requests = match std.tasks.Task.join(move served) { .Ok(all) => all, .Err(e) => fail e }
+        let _ = told
+        (got, requests)
+    }
+}
+
+priv fn ok(body: str) -> str { clanka.llm.reply("200 OK", "", body) }
+priv fn bad(body: str) -> str { clanka.llm.reply("400 Bad Request", "", body) }
+
+/// How Access refuses a program, naming where it says who signs people in.
+priv fn guarded(about: str) -> str { clanka.llm.reply("401 Unauthorized", "WWW-Authenticate: Bearer realm=\"OAuth\", error=\"invalid_token\", resource_metadata=\"$about\"\r\n", "{\"error\":\"invalid_token\"}") }
+
+/// What a hub that also signs people in says up to the code, with its token
+/// endpoint at `token`.
+fn opening(hub: str, token: str) -> Vec<str> {
+    [
+        guarded("$hub/.well-known/about")
+        ok("{\"resource\":\"$hub/telemetry/api/assistants\",\"protected\":true,\"authorization_servers\":[\"$hub\"]}")
+        ok("{\"issuer\":\"$hub\",\"registration_endpoint\":\"$hub/new\",\"device_authorization_endpoint\":\"$hub/device\",\"token_endpoint\":\"$token\",\"revocation_endpoint\":\"$hub/revoke\"}")
+        clanka.llm.reply("201 Created", "", "{\"client_id\":\"client 1\"}")
+        ok("{\"device_code\":\"dev\",\"user_code\":\"CDK-GVN\",\"verification_uri\":\"$hub/ok\",\"verification_uri_complete\":\"$hub/ok?user_code=CDK-GVN\",\"expires_in\":20,\"interval\":1}")
+    ]
+}
+
+fn tokens(n: u64, lasts_s: i64) -> str { ok("{\"access_token\":\"oauth:access$n\",\"refresh_token\":\"oauth:refresh$n\",\"token_type\":\"bearer\",\"expires_in\":$lasts_s}") }
+
+priv fn told(e: Error) -> str { match e { .SignedOut => "signed out", .Cancelled => "cancelled", .Refused(why) => "refused: $why", .Failed(why) => "failed: $why" } }
+
+/// What a sign-in came to, the codes it showed, and the waits it made, which
+/// take no time here. The person gives up after `patience` of them.
+priv fn signing(hub: str, patience: u64) -> (str, Vec<str>, Vec<u64>) needs { Reach } {
+    let shown: Vec<str> = []
+    let waits: Vec<u64> = []
+    let got = try { sign_in(hub, { c => shown.push("${c.code} ${c.url}") }, { ms => waits.push(ms); waits.len() <= patience })?; "in" } catch { e => told(e) }
+    (got, shown, waits)
+}
+
+priv fn listing(hub: str) -> str needs { Reach } { try { call(hub, .Get, "", "")? } catch { e => told(e) } }
+
+priv fn first_line(request: str) -> str { request[..request.find("\r\n") ?? request.len()].clone().replace(" HTTP/1.1", "") }
+
+test "a sign-in finds who gives it from the hub's refusal, and waits for the approval" {
+    provide { Machine } {
+        let ((went, shown, waits), asked) = with_hub({ hub =>
+            let all = opening(hub, "$hub/token")
+            for r in [bad("{\"error\":\"authorization_pending\"}"), bad("{\"error\":\"slow_down\"}"), tokens(1, 900)] { all.push(r.clone()) }
+            all
+        }, { hub => signing(hub, 9) })?
+        assert went == "in" && waits == [1000, 1000, 6000]
+        assert shown.len() == 1 && shown[0].starts_with("CDK-GVN http://127.0.0.1:") && shown[0].ends_with("/ok?user_code=CDK-GVN")
+        assert [first_line(r) for r in asked] == ["GET /telemetry/api/assistants", "GET /.well-known/about", "GET /.well-known/oauth-authorization-server", "POST /new", "POST /device", "POST /token", "POST /token", "POST /token"]
+        assert asked[4].contains("client_id=client+1&resource=http%3A%2F%2F127.0.0.1%3A") && asked[7].contains("&device_code=dev")
+        assert (clanka.keys.Keys.sign_in()? ?? "").contains("oauth:refresh1")
+    }
+}
+
+test "a sign-in that would send a token elsewhere, or that nobody gives, keeps nothing" {
+    provide { Machine } {
+        let ((away, shown, _), _) = with_hub({ hub => opening(hub, "https://example.com/token") }, { hub => signing(hub, 9) })?
+        assert away.ends_with("names endpoints that are not its own") && shown.is_empty()
+        let ((other, _, _), asked) = with_hub({ _ => [guarded("https://example.com/about")] }, { hub => signing(hub, 9) })?
+        assert other.ends_with("as https://example.com/about has it, which is not its own") && asked.len() == 1
+        let ((off, _, _), _) = with_hub({ _ => [clanka.llm.reply("302 Found", "Location: https://example.com/login\r\n", "")] }, { hub => signing(hub, 9) })?
+        assert off.ends_with("turn on Managed OAuth in its Access application")
+        for (answer, said) in [("access_denied", "refused: The sign-in was denied in the browser."), ("expired_token", "refused: Nobody approved the code in time. Sign in again for a new one.")] {
+            let ((went, _, _), _) = with_hub({ hub => let all = opening(hub, "$hub/token"); all.push(bad("{\"error\":\"$answer\"}")); all }, { hub => signing(hub, 9) })?
+            assert went == said
+        }
+        let ((gone, _, waits), asked_then) = with_hub({ hub => opening(hub, "$hub/token") }, { hub => signing(hub, 0) })?
+        assert gone == "cancelled" && waits.len() == 1 && asked_then.len() == 5
+        assert clanka.keys.Keys.sign_in()? is .None
+        assert ["https://a.b", "http://localhost:4/x", "http://127.0.0.1"].all({ u => private(u) }) && !["http://a.b", "http://127.0.0.1.a.b/", "http://localhost.a.b", "ftp://a.b", ""].any({ u => private(u) })
+    }
+}
+
+/// A sign-in to `hub` that is the `n`th, and is over when `over`.
+priv fn kept(hub: str, n: u64, over: bool) -> str {
+    std.json.encode(SignIn { hub: hub.clone(), client: "c", token_endpoint: "$hub/token", revocation_endpoint: "$hub/revoke", access: "oauth:access$n", refresh: "oauth:refresh$n", expires_at: if over { 0 } else { std.i64.MAX } })
+}
+
+priv fn used(request: str, n: u64) -> bool { std.text.lower(request).contains("authorization: bearer oauth:access$n\r\n") }
+
+test "a token that is over is refreshed and the new one kept, and one refused is never sent twice" {
+    provide { Machine } {
+        assert listing("http://127.0.0.1:1") == "signed out"
+        // Known to be over, and found to be over.
+        for over in [true, false] {
+            let (got, asked) = with_hub({ _ => if over { [tokens(2, 900), ok("[]")] } else { [clanka.llm.reply("401 Unauthorized", "", ""), tokens(2, 900), ok("[]")] } }, { hub =>
+                clanka.keys.Keys.put_sign_in(.Some(kept(hub, 1, over))) ?? ()
+                listing(hub)
+            })?
+            assert got == "[]" && used(asked[asked.len() - 1], 2) && asked[asked.len() - 2].contains("refresh_token=oauth%3Arefresh1")
+            assert (clanka.keys.Keys.sign_in()? ?? "").contains("oauth:refresh2")
+        }
+        let (over, asked) = with_hub({ _ => [bad("{\"error\":\"invalid_grant\"}")] }, { hub =>
+            clanka.keys.Keys.put_sign_in(.Some(kept(hub, 1, true))) ?? ()
+            listing(hub)
+        })?
+        assert over == "signed out" && asked.len() == 1
+        // A server in trouble says nothing of the sign-in.
+        let (down, _) = with_hub({ _ => [clanka.llm.reply("502 Bad Gateway", "", "<html>no</html>")] }, { hub => clanka.keys.Keys.put_sign_in(.Some(kept(hub, 1, true))) ?? (); listing(hub) })?
+        assert down.starts_with("failed: ") && down.ends_with("/token: HTTP 502")
+        // Signed in to another hub than config.toml names now.
+        assert listing("https://example.com") == "signed out"
+    }
+}
+
+/// Keys whose sign-in another process changes: each look finds the next of
+/// `all`, and the last from then on.
+layer Keys.Changing(all: Vec<str>): clanka.keys.Keys {
+    let at: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn random(n: u64) -> Vec<u8> fails { clanka.keys.Error } { [] }
+    fn find(id: str) -> Option<clanka.sealed.Key> fails { clanka.keys.Error } { .None }
+    fn keep(id: str, key: clanka.sealed.Key) -> clanka.sealed.Key fails { clanka.keys.Error } { key }
+    fn sign_in() -> Option<str> fails { clanka.keys.Error } { .Some(all[std.num.min(at.fetch_add(1, .SeqCst), all.len() - 1)].clone()) }
+    fn put_sign_in(text: Option<str>) fails { clanka.keys.Error } {}
+}
+
+test "a sign-in another process refreshed meanwhile is used as it is" {
+    provide { Machine } {
+        // Before this one asked, and while it did.
+        let before: Vec<Vec<u64>> = [[1, 2], [1, 1, 2]]
+        for looks in before {
+            let (got, asked) = with_hub({ _ => if looks.len() == 2 { [ok("[]")] } else { [bad("{\"error\":\"invalid_grant\"}"), ok("[]")] } }, { hub =>
+                provide { Keys.Changing([kept(hub, n, n == 1) for n in looks]) } { listing(hub) }
+            })?
+            assert got == "[]" && asked.len() == looks.len() - 1 && used(asked[asked.len() - 1], 2)
+        }
+    }
+}
+
+test "the hub's own words are passed on, and signing out takes the sign-in back" {
+    provide { Machine } {
+        let ((said, broke, out), asked) = with_hub({ _ => [clanka.llm.reply("409 Conflict", "", "{\"_tag\":\"Refused\",\"error\":\"taken\"}"), clanka.llm.reply("503 Service Unavailable", "", "{\"error\":\"down\"}"), ok("")] }, { hub =>
+            clanka.keys.Keys.put_sign_in(.Some(kept(hub, 1, false))) ?? ()
+            let said = try { call(hub, .Put, "/${segment("a/b")}/notes", "{}")? } catch { e => told(e) }
+            (said, listing(hub), try { sign_out(hub)?; "out" } catch { e => told(e) })
+        })?
+        assert said == "refused: taken" && broke.starts_with("failed: ") && broke.contains("HTTP 503") && out == "out"
+        assert first_line(asked[0]) == "PUT /telemetry/api/assistants/a%2Fb/notes" && std.text.lower(asked[0]).contains("sec-fetch-site: same-origin\r\n")
+        assert first_line(asked[2]) == "POST /revoke" && asked[2].contains("token=oauth%3Arefresh1")
+        assert clanka.keys.Keys.sign_in()? is .None
+        // One that ended elsewhere has nothing left to take back; any other refusal is told.
+        let (outs, _) = with_hub({ _ => [bad("{\"error\":\"invalid_grant\"}"), bad("{\"error\":\"invalid_client\"}")] }, { hub =>
+            [{
+                clanka.keys.Keys.put_sign_in(.Some(kept(hub, 1, false))) ?? ()
+                try { sign_out(hub)?; "out" } catch { e => told(e) }
+            } for _ in 0..2]
+        })?
+        assert outs[0] == "out" && outs[1].starts_with("failed: ") && outs[1].contains("invalid_client")
+        // Gone from here even when the server is not there to hear of it.
+        clanka.keys.Keys.put_sign_in(.Some(kept("http://127.0.0.1:1", 1, false)))?
+        let alone = try { sign_out("http://127.0.0.1:1")?; "out" } catch { e => told(e) }
+        assert alone.starts_with("failed: ") && clanka.keys.Keys.sign_in()? is .None
+    }
+}

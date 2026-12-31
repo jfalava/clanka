@@ -12,21 +12,22 @@ pub enum Msg {
     New(str), Draft(str), Import(str), Export
     Tab(app.Tab), Doctor, Freeze(bool), Memory(i64), Earlier(str), DismissRepair, CancelRepair, AskGateway
     CloseMemory, MemoriesTable(jfa_ui.TableEvent), FoundTable(jfa_ui.TableEvent), LogTable(jfa_ui.TableEvent)
-    Tick(i64), ClearTicks, Delete(Vec<i64>), Reread, Rollback(app.wire.WriteEntry)
-    Ask(app.Question), TakeSnapshot, Restore(app.wire.Snapshot), RemoveSnapshot(app.wire.Snapshot)
+    Tick(i64), ClearTicks, Delete(Vec<i64>), Reread, Rollback(clanka.core.wire.WriteEntry)
+    Ask(app.Question), TakeSnapshot, Restore(clanka.core.wire.Snapshot), RemoveSnapshot(clanka.core.wire.Snapshot)
     EditSoul, FinishEdit, ReopenEdit, Guide
-    LoreTable(jfa_ui.TableEvent), CloseEntry, NewEntry, EditLore, Redigest(str), DismissLore, Strike { entry: str, line: app.wire.LoreLine }
-    Forget(app.wire.LoreNote), DownloadModel
+    LoreTable(jfa_ui.TableEvent), CloseEntry, NewEntry, EditLore, Redigest(str), DismissLore, Strike { entry: str, line: clanka.core.wire.LoreLine }
+    Forget(clanka.core.wire.LoreNote), DownloadModel
     TidyDownload, DismissTidy, CancelTidy, AskChores(app.Chores), GoTo { key: app.Key, name: str, tab: app.Tab, unsaid: bool }, GoLore { machine: str, entry: Option<str> }
     OpenUrl(str), Copy(str)
+    Assistants, Assistant(str), AssistantTab(app.AssistantTab), KeptTable(jfa_ui.TableEvent), AskAssistant(app.AssistantChange)
     /// A press that needs nothing said with it.
     Do(Act)
     Typed { what: Field, text: str }, Area { of: Area, event: jfa_ui.AreaEvent }, Popup { menu: app.Menu, event: jfa_ui.PopupEvent }, Tip(jfa_ui.Tip)
     Rounds(u64), Own(bool), RedigestOn(str), Badge(jfa_ui.UpdateAction)
-    Appearance(app.prefs.Appearance), CheckAtLaunch(bool), ChoresAtLaunch(bool), OpenMachine(str), OpenLicense(str), Tool(app.ToolboxTab)
+    Appearance(app.prefs.Appearance), Only(Option<app.prefs.Half>), CheckAtLaunch(bool), ChoresAtLaunch(bool), OpenMachine(str), OpenLicense(str), Tool(app.ToolboxTab)
 }
 
-/// What the dialogs' buttons do, and the Toolbox's.
+/// What the dialogs' buttons do, the Toolbox's and the Assistants half's.
 @derive(Copy, Eq)
 pub enum Act {
     CloseAsk, Confirm, CloseLoreAsk, ConfirmLore, CloseChores, ConfirmChores, CloseGateway, ConfirmGateway, CloseGuide, CloseDetails
@@ -34,15 +35,17 @@ pub enum Act {
     Export, CloseExport, ChooseExport, StartMove, CancelMove, CloseMove, OpenMoved, AskLeftovers, KeepLeftovers, DeleteLeftovers
     Import, CancelImport, CloseImport, ChooseImport, AskRemove, KeepExport, RemoveExport, OpenImported
     Recall, FindTics, CheckRecall, StopCheck, ChooseCases, CheckNow
+    SignIn, CancelSignIn, SignOut, NameAssistant, CloseNaming, CreateAssistant, CloseAssistantAsk, ConfirmAssistant, DismissAssistant
+    CloseKept, SaveNotes, LetIn, ForgetToken, Rename
 }
 
 /// The fields of one line.
 @derive(Copy, Eq)
-pub enum Field { Name, EntryId, EntryTitle, DraftName, NewName, ExportDir, ImportDir, Target, Find, Query, Editor }
+pub enum Field { Name, EntryId, EntryTitle, DraftName, NewName, ExportDir, ImportDir, Target, Find, Query, Editor, KeptFind, NewAssistant, NewApp, AssistantName, AssistantTyped }
 
 /// The fields of several.
 @derive(Copy, Eq)
-pub enum Area { Brief, Persona, Reply, Cases }
+pub enum Area { Brief, Persona, Reply, Cases, AssistantNotes }
 
 /// A dialog that opens has its first field ready to type in.
 pub fn update(mut a: app.App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
@@ -61,6 +64,10 @@ fn first_field(a: app.App) -> Option<ui.Id> {
     if !a.exporting.is_empty() { return if a.exporting[0].to is .None { .Some(place(window.child("export"))) } else { .None } }
     if !a.creating.is_empty() { return .Some(jfa_ui.dialog_field(window.child("new"), "name")) }
     if !a.drafting.is_empty() { return .Some(jfa_ui.dialog_field(window.child("draft"), "name")) }
+    if !a.playing() {
+        if !a.naming.is_empty() { return .Some(jfa_ui.dialog_field(window.child("naming"), "name")) }
+        return if !a.assistant.is_empty() && a.assistant[0].asking is .Some(.Remove) { .Some(jfa_ui.dialog_field(window.child("ask"), "typed")) } else { .None }
+    }
     if a.selected is .Lore(_) && !a.lore.is_empty() && !a.lore[0].asking.is_empty() { if a.lore[0].asking[0].what is .New { return .Some(jfa_ui.dialog_field(window.child("ask"), "id")) } }
     if a.selected is .Companion(_) && !a.open.is_empty() && !a.open[0].asking.is_empty() { if a.open[0].asking[0].what is .Rollback | .Restore | .Fork { return .Some(jfa_ui.dialog_field(window.child("ask"), "typed")) } }
     .None
@@ -163,6 +170,16 @@ priv fn act(mut a: app.App, move msg: Msg) {
         .GoLore { machine, entry } => a.go_to_lore(machine, entry)
         .OpenUrl(url) => a.todo.push(.OpenUrl(url))
         .Copy(text) => a.todo.push(.CopyText(text))
+        .Assistants => a.close_assistant()
+        .Assistant(id) => a.open_assistant(id)
+        .AssistantTab(tab) => a.assistant_tab = tab
+        .KeptTable(e) => if !a.assistant.is_empty() {
+            a.assistant[0].table = e.state
+            if e.action is .Select { row } && row < a.assistant[0].shown.len() {
+                if a.assistant[0].kept.value is .Some(k) { a.assistant[0].opened = .Some(k.memories[a.assistant[0].shown[row]].id) }
+            }
+        }
+        .AskAssistant(change) => a.ask_assistant(change)
         .Do(act) => perform(mut a, act)
         .Typed { what, text } => typed(mut a, what, text)
         .Area { of, event } => {
@@ -171,6 +188,7 @@ priv fn act(mut a: app.App, move msg: Msg) {
                 .Persona => if !a.creating.is_empty() { let _ = a.creating[0].body.apply(move event) }
                 .Reply => if !a.toolbox.is_empty() { let _ = a.toolbox[0].reply.apply(move event) }
                 .Cases => if !a.toolbox.is_empty() { let _ = a.toolbox[0].cases.apply(move event) }
+                .AssistantNotes => if !a.assistant.is_empty() { let _ = a.assistant[0].notes.apply(move event) }
             }
         }
         .Popup { menu, event } => {
@@ -181,6 +199,7 @@ priv fn act(mut a: app.App, move msg: Msg) {
         .Tip(tip) => a.tip = tip
         .Rounds(n) => a.set_rounds(n)
         .Appearance(mode) => a.set_appearance(mode)
+        .Only(half) => a.set_only(half)
         .CheckAtLaunch(on) => a.set_check_at_launch(on)
         .ChoresAtLaunch(on) => a.set_chores_at_launch(on)
         .OpenMachine(m) => a.machine_open = m
@@ -243,6 +262,20 @@ priv fn perform(mut a: app.App, act: Act) {
         .StopCheck => a.stop_check()
         .ChooseCases => a.todo.push(.Choose(.Cases))
         .CheckNow => a.check_now()
+        .SignIn => a.sign_in()
+        .CancelSignIn => a.cancel_sign_in()
+        .SignOut => a.sign_out()
+        .NameAssistant => a.naming = [app.Naming {}]
+        .CloseNaming => if !a.naming.is_empty() && a.naming[0].running is .None { a.naming = [] }
+        .CreateAssistant => a.create_assistant()
+        .CloseAssistantAsk => if !a.assistant.is_empty() { a.assistant[0].asking = .None }
+        .ConfirmAssistant => a.confirm_assistant()
+        .DismissAssistant => if !a.assistant.is_empty() { a.assistant[0].status = .Idle }
+        .CloseKept => if !a.assistant.is_empty() { a.assistant[0].opened = .None }
+        .SaveNotes => if !a.assistant.is_empty() { a.change_assistant(.Notes(a.assistant[0].notes.text().to_owned())) }
+        .LetIn => if !a.assistant.is_empty() && !a.assistant[0].new_app.trim().is_empty() { a.change_assistant(.LetIn(a.assistant[0].new_app.trim().clone())) }
+        .ForgetToken => if !a.assistant.is_empty() { a.assistant[0].token = .None }
+        .Rename => if !a.assistant.is_empty() { if a.assistant[0].renamed() is .Some(name) { a.change_assistant(.Rename(name)) } }
     }
 }
 
@@ -259,6 +292,11 @@ priv fn typed(mut a: app.App, what: Field, text: str) {
         .Find => if !a.open.is_empty() { a.open[0].find = text.clone(); a.open[0].refilter() }
         .Query => if !a.open.is_empty() { a.open[0].query = text.clone() }
         .Editor => a.set_editor(text)
+        .KeptFind => if !a.assistant.is_empty() { a.assistant[0].find = text.clone(); a.assistant[0].refilter() }
+        .NewAssistant => if !a.naming.is_empty() { a.naming[0].name = text.clone() }
+        .NewApp => if !a.assistant.is_empty() { a.assistant[0].new_app = text.clone() }
+        .AssistantName => if !a.assistant.is_empty() { a.assistant[0].name = text.clone() }
+        .AssistantTyped => if !a.assistant.is_empty() { a.assistant[0].typed = text.clone() }
     }
 }
 
@@ -289,6 +327,13 @@ priv fn pick(mut a: app.App, menu: app.Menu, i: u64) {
         .EvalMachine => { let all = [m.name.clone() for m in a.machines if m.connected()]; if i < all.len() { a.check_on(all[i]) } }
         .EvalCompanion => if !a.toolbox.is_empty() { let all = a.recallable(a.toolbox[0].machine); if i < all.len() { a.check_companion(all[i].0) } }
         .Palette => a.set_palette(app.prefs.PALETTES[i])
+        .Half => a.set_half(app.prefs.HALVES[i])
+        .KeptStanding => if !a.assistant.is_empty() { a.assistant[0].filters.standing = app.view.assistants.STANDINGS[i].clone(); a.assistant[0].refilter() }
+        .KeptKind => if !a.assistant.is_empty() { a.assistant[0].filters.kind = app.view.assistants.KINDS[i].clone(); a.assistant[0].refilter() }
+        .KeptApp => if !a.assistant.is_empty() {
+            let all = app.view.assistants.writers(a.assistant[0])
+            if i < all.len() { a.assistant[0].filters.app = all[i].clone(); a.assistant[0].refilter() }
+        }
     }
 }
 
@@ -331,7 +376,7 @@ priv fn badge(a: app.App, mut v: ui.View<Msg>, t: jfa_ui.Theme) {
     jfa_ui.update_badge(mut v, "update", jfa_ui.UpdateBadge { state, app: "clanka", title, help, inset: 24.0 }, app.brand.action(t), { what => .Badge(what) })
 }
 
-/// The keys the menu bar held in the Rust app: `ui` has no menu items of the app's own.
+/// The app's keys, here because `ui` has no menu items of the app's own.
 priv fn keys(a: app.App, mut v: ui.View<Msg>) {
     let cmd = ui.Mods { cmd: true }
     v.key(.Char { ch: ',' }, cmd, .Settings(.General))
@@ -356,11 +401,14 @@ pub fn link_ink(m: app.Machine, t: jfa_ui.Theme) -> ui.Color {
 priv fn sidebar(a: app.App, mut v: ui.View<Msg>, t: jfa_ui.Theme) {
     // The window's own buttons are above.
     v.col("side", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets { left: 12.0, top: 48.0, right: 4.0, bottom: 12.0 } }) { mut v =>
-        v.scroll("machines", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
-            for m in a.machines { machine(a, m, mut v, t) }
-        }
+        app.view.assistants.halves(a, mut v, t)
+        if a.playing() {
+            v.scroll("machines", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+                for m in a.machines { machine(a, m, mut v, t) }
+            }
+        } else { app.view.assistants.list(a, mut v, t) }
         v.col("tools", ui.Box { gap: 4.0 }) { mut v =>
-            nav(mut v, "toolbox", "briefcase", "Toolbox", "", false, [], a.selected is .Toolbox, true, t, .Toolbox)
+            if a.playing() { nav(mut v, "toolbox", "briefcase", "Toolbox", "", false, [], a.selected is .Toolbox, true, t, .Toolbox) }
             v.row("foot", ui.Box { gap: 4.0, align: .Center }) { mut v =>
                 nav(mut v, "settings", "gearshape", "Settings", "", false, ["⌘", ","], false, true, t, .Settings(.General))
                 app.view.parts.icon(a, mut v, "hide", "Hide sidebar (⌘B)", "sidebar.left", jfa_ui.ButtonStyle { kind: .Neutral, size: .Large }, t, .Pane(a.pane.toggled()))
@@ -434,7 +482,7 @@ priv fn machine(a: app.App, m: app.Machine, mut v: ui.View<Msg>, t: jfa_ui.Theme
 
 /// A row of the sidebar: a name, and on the right what is said of it, whether its doctor is on, and
 /// its shortcut. `filled` is a button of the footer.
-priv fn nav(mut v: ui.View<Msg>, key: str, symbol: str, name: str, detail: str, doctor: bool, keys: [str], on: bool, filled: bool, t: jfa_ui.Theme, move msg: Msg) {
+fn nav(mut v: ui.View<Msg>, key: str, symbol: str, name: str, detail: str, doctor: bool, keys: [str], on: bool, filled: bool, t: jfa_ui.Theme, move msg: Msg) {
     let rest = if on { t.selected } else if filled { t.fill } else { ui.Color.clear() }
     let st = v.style(ui.Style {
         bg: .Some(rest)
@@ -456,8 +504,8 @@ priv fn nav(mut v: ui.View<Msg>, key: str, symbol: str, name: str, detail: str, 
             v.system_symbol("icon", symbol, 16.0, 13.0, 1, .Color(if on { t.text } else { t.muted }))
             v.decorative()
             let font = jfa_ui.Text.Strong.font(t)
-            // Companions in the serif, as their pages head them.
-            v.text_box("name", name, .Fill, .Fixed(font.line_height), v.style(ui.Style { font: if symbol == "person" { ui.Font { face: t.faces.display, ..font } } else { font }, color: .Some(t.text), text_trim: .Cap }))
+            // Companions and assistants in the serif, as their pages head them.
+            v.text_box("name", name, .Fill, .Fixed(font.line_height), v.style(ui.Style { font: if symbol is "person" | "brain" { ui.Font { face: t.faces.display, ..font } } else { font }, color: .Some(t.text), text_trim: .Cap }))
             v.decorative()
             if !detail.is_empty() {
                 v.text("detail", detail, v.style(jfa_ui.Text.Meta.style(t)))
@@ -475,6 +523,7 @@ priv fn page(a: app.App, mut v: ui.View<Msg>, t: jfa_ui.Theme) {
     v.col("page", ui.Box { h: .Fill }) { mut v =>
         toolbar(a, mut v, t)
         v.col("body", ui.Box { h: .Fill, pad: ui.Insets { left: 20.0, top: 4.0, right: 20.0, bottom: 0.0 } }) { mut v =>
+            if !a.playing() { app.view.assistants.page(a, mut v, t); return }
             match a.selected {
                 .Companion(_) if !a.open.is_empty() => app.view.companion.page(a, mut v, t)
                 .Lore(_) if !a.lore.is_empty() => app.view.lore.page(a, a.lore[0], mut v, t)
@@ -491,7 +540,7 @@ priv fn toolbar(a: app.App, mut v: ui.View<Msg>, t: jfa_ui.Theme) {
     v.row("toolbar", ui.Box { h: .Fixed(44.0), gap: 8.0, align: .Center, pad: ui.Insets { left: if a.pane.open { 12.0 } else { 84.0 }, top: 8.0, right: 12.0, bottom: 0.0 } }) { mut v =>
         if !a.pane.open { app.view.parts.icon(a, mut v, "show", "Show sidebar", "sidebar.left", jfa_ui.ButtonStyle { kind: .Neutral }, t, .Pane(a.pane.toggled())) }
         v.spacer("gap", .Fill, .Fixed(1.0))
-        if a.selected is .Companion(_) && !a.open.is_empty() {
+        if a.playing() && a.selected is .Companion(_) && !a.open.is_empty() {
             jfa_ui.button(mut v, "export", "Export…", jfa_ui.ButtonStyle { kind: .Neutral }, t, .Export)
             let pill = v.style(ui.Style { bg: .Some(t.fill), radius: t.radius, border_w: if t.bevel { 1.0 } else { 0.0 }, border: .Some(t.border) })
             v.stack("doctor", ui.Box { w: .Hug, h: .Fixed(28.0), style: pill }) { mut v =>

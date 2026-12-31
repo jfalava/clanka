@@ -37,7 +37,7 @@ pub fn sha256_file(path: str) -> str needs { std.sys.Fs } fails { clanka.Failed 
 pub fn fetch(f: File, path: str, config: http.StreamConfig, told: |Step| -> bool) -> bool needs { clanka.llm.Online, std.sys.Clock, std.sys.Fs } fails { clanka.Failed } {
     if !told(Step { said: "Downloading ${f.name}" }) { return false }
     let part = "$path.part"
-    let whole = try { provide { http.DnsLookup, tls.Unaudited, http.tls.Live } { receive(f, part, config, told)? } } catch {
+    let whole = try { provide { http.DnsLookup, http.tls.Live } { receive(f, part, config, told)? } } catch {
         e => {
             let _ = try std.sys.Fs.remove(part)
             fail e
@@ -76,7 +76,7 @@ priv fn receive(f: File, part: str, config: http.StreamConfig, told: |Step| -> b
 
 /// What is at `url`, as text.
 pub fn text(url: str, config: http.StreamConfig) -> str needs { clanka.llm.Online, std.sys.Clock } fails { clanka.Failed } {
-    provide { http.DnsLookup, tls.Unaudited, http.tls.Live } {
+    provide { http.DnsLookup, http.tls.Live } {
         let s = answered(url, config)?
         defer http.HttpStream.close(move s)
         try { s.read_all_text()? } catch { e => fail clanka.failed("downloading $url: ${e.describe()}") }

@@ -22,47 +22,47 @@ const TEMPERATURE: f64 = 0.8
 
 /// The body written from `brief`, after at most `rounds` corrections: the last
 /// one is kept whatever the lint still says of it.
-pub fn write(name: str, brief: str, rounds: u64, told: Round -> ()) -> str needs { clanka.core.Llm } fails { clanka.core.Error } {
+pub fn write(name: str, brief: str, rounds: u64, told: Round -> ()) -> str needs { clanka.engine.Llm } fails { clanka.engine.Error } {
     let system = "${clanka.core.text.trim(clanka.guide.TEXT)}\n\nYou are writing the soul.md body for a new companion named $name. Reply with the Markdown body only: it starts with the line `# $name`, has no frontmatter and no code fence, and follows the guide above."
-    let messages: Vec<clanka.core.Message> = [clanka.core.Message { role: .User, content: "The brief: $brief" }]
+    let messages: Vec<clanka.engine.Message> = [clanka.engine.Message { role: .User, content: "The brief: $brief" }]
     // The most a person can ask for must not wrap around.
     let last = if rounds == std.u64.MAX { rounds } else { rounds + 1 }
     let round: u64 = 0
     loop {
         round += 1
         told(.Writing { round, of: last })
-        let reply = clanka.core.Llm.complete(clanka.core.Request { system: system.clone(), messages: messages.clone(), tools: [], temperature: TEMPERATURE })?
-        if reply.cut { fail clanka.core.Error.Llm("the model's reply was cut off at its token limit, before the soul was finished") }
+        let reply = clanka.engine.Llm.complete(clanka.engine.Request { system: system.clone(), messages: messages.clone(), tools: [], temperature: TEMPERATURE })?
+        if reply.cut { fail clanka.engine.Error.Llm("the model's reply was cut off at its token limit, before the soul was finished") }
         let body = clanka.soul.unfenced(reply.text)
         let warnings = lint(name, body).warnings
         told(.Written { round, words: clanka.core.text.words(body).len(), warnings: warnings.len() })
         if warnings.is_empty() || round == last { return body }
-        messages.push(clanka.core.Message { role: .Assistant, content: body })
-        messages.push(clanka.core.Message { role: .User, content: "`clanka soul lint` says:\n- ${std.text.join(warnings, "\n- ")}\n\nReply with the whole corrected body." })
+        messages.push(clanka.engine.Message { role: .Assistant, content: body })
+        messages.push(clanka.engine.Message { role: .User, content: "`clanka soul lint` says:\n- ${std.text.join(warnings, "\n- ")}\n\nReply with the whole corrected body." })
     }
 }
 
 /// The lint of the soul a body would make. The placeholders pass the same
 /// checks as real ones, or every round would hear of something it can't mend.
-pub fn lint(name: str, body: str) -> clanka.wire.Lint {
+pub fn lint(name: str, body: str) -> clanka.core.wire.Lint {
     let text = clanka.soul.file_text("01a2a373-c7cc-777e-9839-af5727d68623", name, "0".repeat(32), body)
-    try { clanka.lint.lint(clanka.core.soul.parse(text)?) } catch {
-        e => clanka.wire.Lint { valid: false, core_values: 0, chat_tokens: 0, memory_tokens: 0, warnings: ["not a valid soul.md: ${e.message()}"], notes: [] }
+    try { clanka.lint.lint(clanka.engine.soul.parse(text)?) } catch {
+        e => clanka.core.wire.Lint { valid: false, core_values: 0, chat_tokens: 0, memory_tokens: 0, warnings: ["not a valid soul.md: ${e.message()}"], notes: [] }
     }
 }
 
 /// A model with a command line of its own, `--writer`: the command, as the
 /// shell reads it, gets the whole request on stdin and prints the reply.
-pub layer Llm.Command(command: str): clanka.core.Llm needs { clanka.chat.Screen, std.sys.Process } {
+pub layer Llm.Command(command: str): clanka.engine.Llm needs { clanka.chat.Screen, std.sys.Process } {
     fn tool_calls() -> bool { false }
-    fn complete(request: clanka.core.Request) -> clanka.core.Response fails { clanka.core.Error } {
+    fn complete(request: clanka.engine.Request) -> clanka.engine.Response fails { clanka.engine.Error } {
         // No live row is drawn over what the command says.
         clanka.chat.Screen.write("")
-        clanka.core.Response { text: through(command, request)? }
+        clanka.engine.Response { text: through(command, request)? }
     }
 }
 
-priv fn through(command: str, request: clanka.core.Request) -> str needs { std.sys.Process } fails { clanka.core.Error } {
+priv fn through(command: str, request: clanka.engine.Request) -> str needs { std.sys.Process } fails { clanka.engine.Error } {
     let prompt = request.system.clone()
     for m in request.messages { prompt.push("\n\n${if m.role == .Assistant { "Your previous draft:\n\n" } else { "" }}${m.content}") }
     let cmd = std.sys.command("sh")
@@ -97,4 +97,4 @@ priv fn through(command: str, request: clanka.core.Request) -> str needs { std.s
     text
 }
 
-priv fn wrong(command: str, why: str) -> clanka.core.Error { .Llm("the writer command ${clanka.quoted(command)} $why") }
+priv fn wrong(command: str, why: str) -> clanka.engine.Error { .Llm("the writer command ${clanka.quoted(command)} $why") }

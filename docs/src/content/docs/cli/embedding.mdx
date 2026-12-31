@@ -13,6 +13,9 @@ are checked against the expected checksums, and any that is missing or
 damaged is fetched again. One that is cut off or is not the expected file is
 never put in place, and a download that finds another going on waits for it.
 
+If an assistant exists on this machine, it also downloads `bge-m3` (about
+570 MB), the model every assistant uses, whatever `[embedding] model` says.
+
 The model turns text into the vectors recall searches. The default is a
 small English one (about 23 MB). `model = "multilingual"` picks a
 multilingual one (about 250 MB) for companions that talk in other languages,

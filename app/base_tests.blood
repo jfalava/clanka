@@ -28,7 +28,7 @@ test "a path with a space is quoted and a quote survives" {
     assert app.machines.shell_quote("it's") == "'it'\\''s'"
 }
 
-test "the Rust app's settings are read, and kept under the same keys" {
+test "the settings earlier versions kept are read, and kept under the same keys" {
     provide { std.sys.Host } {
         std.test.with_temp_dir("clanka-app") { dir =>
             let file = std.path.join(dir, "app/settings.json")
@@ -36,6 +36,8 @@ test "the Rust app's settings are read, and kept under the same keys" {
             app.machines.write(file, "{\"theme\":\"dark\",\"palette\":\"plain\",\"zoom\":1.25,\"check_at_launch\":false,\"chores_at_launch\":true,\"editor\":null,\"collapsed\":[\"pi\"]}")?
             let p = app.prefs.load(file)
             assert p.appearance is .Dark && p.palette is .Plain && !p.check_at_launch && p.collapsed.contains("pi")
+            assert p.half is .RolePlaying && p.only is .None
+            p.only = .Some(.Assistants)
             app.prefs.save(file, p)?
             assert app.prefs.load(file) == p
             assert std.sys.Fs.read_text(file)?.contains("\"theme\"")
@@ -45,14 +47,14 @@ test "the Rust app's settings are read, and kept under the same keys" {
 
 test "answers find their request, progress stays with it, and noise is kept aside" {
     let c = app.rpc.Client.new<str>()
-    let first = c.send("list", app.wire.Empty {}, "a")
-    let second = c.send("list", app.wire.Empty {}, "b")
+    let first = c.send("list", clanka.core.wire.Empty {}, "a")
+    let second = c.send("list", clanka.core.wire.Empty {}, "b")
     let events: Vec<app.rpc.Event<str>> = []
     c.take_line("Welcome to pi!", mut events)
     c.take_line("{\"jsonrpc\":\"2.0\",\"method\":\"$$/progress\",\"params\":{\"id\":2,\"message\":\"Opening\",\"done\":1,\"total\":3}}", mut events)
     assert events.is_empty()
     assert c.progress(first) is .None
-    assert (c.progress(second) ?? app.wire.Progress { id: 0, message: "" }).total == .Some(3)
+    assert (c.progress(second) ?? clanka.core.wire.Progress { id: 0, message: "" }).total == .Some(3)
     c.abandon(first)
     c.take_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":[]}", mut events)
     assert events.is_empty()

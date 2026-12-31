@@ -19,7 +19,7 @@ pub fn App.set_rounds(mut a: App, rounds: u64) {
 /// Draft: sends `soul.draft`, and the dialog shows its rounds as they go.
 pub fn App.draft(mut a: App) {
     if a.drafting.is_empty() || !a.drafting[0].ready() { return }
-    let order = app.wire.DraftOrder { name: a.drafting[0].name.trim(), brief: a.drafting[0].brief.text().trim(), rounds: a.drafting[0].rounds }
+    let order = clanka.core.wire.DraftOrder { name: a.drafting[0].name.trim(), brief: a.drafting[0].brief.text().trim(), rounds: a.drafting[0].rounds }
     let sent = a.send(a.drafting[0].machine.clone(), "soul.draft", order, .Draft)
     match sent {
         .Ok(id) => { a.drafting[0].running = .Some(id); a.drafting[0].error = .None }
@@ -34,10 +34,10 @@ pub fn App.cancel_draft(mut a: App) {
 }
 
 /// How the draft went: a new companion, opened on its Soul tab, or why not.
-pub fn App.draft_answer(mut a: App, machine: str, id: u64, outcome: Result<str, app.wire.RpcError>) {
+pub fn App.draft_answer(mut a: App, machine: str, id: u64, outcome: Result<str, clanka.core.wire.RpcError>) {
     if a.drafting.is_empty() || a.drafting[0].machine != machine || a.drafting[0].running != .Some(id) { return }
     a.drafting[0].running = .None
-    let read: Result<app.wire.Drafted, str> = parse(outcome)
+    let read: Result<clanka.core.wire.Drafted, str> = parse(outcome)
     match read {
         .Err(why) => a.drafting[0].error = .Some(why.clone())
         .Ok(d) => {
@@ -85,7 +85,7 @@ pub fn App.persona_read(mut a: App, read: Result<str, str>) {
 pub fn App.create(mut a: App) {
     if a.creating.is_empty() || !a.creating[0].ready() { return }
     let body: Option<str> = if a.creating[0].own { .Some(a.creating[0].body.text().to_owned()) } else { .None }
-    let sent = a.send(a.creating[0].machine.clone(), "init", app.wire.NewCompanion { name: a.creating[0].name.trim(), body }, .Init)
+    let sent = a.send(a.creating[0].machine.clone(), "init", clanka.core.wire.NewCompanion { name: a.creating[0].name.trim(), body }, .Init)
     match sent {
         .Ok(id) => { a.creating[0].running = .Some(id); a.creating[0].error = .None }
         .Err(why) => a.creating[0].error = .Some(why.clone())
@@ -98,10 +98,10 @@ pub fn App.cancel_create(mut a: App) {
     if a.creating[0].running is .Some(id) { a.cancel(a.creating[0].machine.clone(), .Some(id)) } else { a.end_creating() }
 }
 
-pub fn App.create_answer(mut a: App, machine: str, id: u64, outcome: Result<str, app.wire.RpcError>) {
+pub fn App.create_answer(mut a: App, machine: str, id: u64, outcome: Result<str, clanka.core.wire.RpcError>) {
     if a.creating.is_empty() || a.creating[0].machine != machine || a.creating[0].running != .Some(id) { return }
     a.creating[0].running = .None
-    let read: Result<app.wire.Created, str> = parse(outcome)
+    let read: Result<clanka.core.wire.Created, str> = parse(outcome)
     match read {
         .Err(why) => a.creating[0].error = .Some(why.clone())
         .Ok(made) => {

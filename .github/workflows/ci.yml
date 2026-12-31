@@ -32,7 +32,7 @@ jobs:
       pull-requests: read
     outputs:
       code: ${{ steps.filter.outputs.code }}
-      rust: ${{ steps.filter.outputs.rust }}
+      cli: ${{ steps.filter.outputs.cli }}
       app: ${{ steps.filter.outputs.app }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,22 +55,30 @@ jobs:
               - "!docs/AGENT.md"
               - "!LICENSES/**"
               - "!REUSE.toml"
-            # clanka: what `rust` and `macos` run on: the Blood CLI, the files outside it that its
-            # tests read (the version in Cargo.toml, PROTOCOL in crates/protocol, the Hermes plugin
-            # and the skill), and the workflows.
-            rust:
+            # clanka: what `cli` and `macos` run on: the Blood CLI and core/, the Worker's Blood module
+            # that `cli` builds and checks, the files outside it that its tests read (the Hermes
+            # plugin and the skill), and the workflows.
+            cli:
               - "cli/**"
-              - "crates/protocol/**"
-              - "Cargo.toml"
+              - "core/**"
+              - "memory/wasm/**"
+              - "memory/src/assistant.wasm"
+              - "memory/src/assistant.wasm.hash"
+              - "memory/test/parity.test.ts"
+              - "memory/test/wasm.test.ts"
+              - "workspace.blood"
+              - "package.lock"
               - "hermes/**"
               - "skills/**"
               - ".github/workflows/**"
-            # clanka: what `app` runs on: the Blood app, the files outside it that its tests read (the
-            # version in Cargo.toml, PROTOCOL in crates/protocol), and the workflows.
+            # clanka: what `app` runs on: the Blood app and core/, the files outside it that its tests read (the
+            # CLI's VERSION), and the workflows.
             app:
               - "app/**"
-              - "crates/protocol/**"
-              - "Cargo.toml"
+              - "core/**"
+              - "workspace.blood"
+              - "package.lock"
+              - "cli/main.blood"
               - ".github/workflows/**"
 
   # clanka: where `macos` and `app` run: the owner's Mac, a self-hosted runner labelled clanka-mac, when
@@ -106,13 +114,12 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run check
 
-  # The Blood CLI (cli/) on Linux. The name is from when this also linted and tested the Rust
-  # crates; the rulesets of `main` and `stable` require a check called `rust`, so it stays until
-  # they change. No job checks the Rust that is left; AGENTS.md says why. Skipped only when
-  # `changes` reports `rust` as false, which satisfies the rulesets as a skipped `check` does.
-  rust:
+  # The Blood CLI (cli/) on Linux. The rulesets of `main` and `stable` require this check by its
+  # name. Skipped only when `changes` reports `cli` as false, which satisfies them as a skipped
+  # `check` does.
+  cli:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.cli != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -123,25 +130,30 @@ jobs:
         with:
           path: cli/vendor/onnxruntime
           key: onnxruntime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cli/blood.sh') }}
-      # The Blood cli/package.blood pins, where cli/blood.sh looks for it.
+      # The Blood workspace.blood pins, where cli/blood.sh looks for it.
       - uses: anomalyco/blood/.github/actions/setup-blood@635fdfc3b31d20361847ba01d5da6d3fd8193937 # v0.0.27
-        with:
-          working-directory: cli
-      # The packages cli/package.lock pins, which that action looks for in another folder.
+      # The packages package.lock pins, which that action looks for in another folder.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/blood/v1/pkgs
-          key: blood-pkgs-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cli/package.lock') }}
+          key: blood-pkgs-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.lock') }}
       - run: cli/blood.sh check
       - run: cli/blood.sh test
       - run: cli/blood.sh build -o ../target/debug/clanka
       - run: cli/smoke.sh target/debug/clanka
+      # The Worker's module, built fresh from core/ and memory/wasm/, and the memory tests run on it.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - run: bun install --frozen-lockfile
+      - run: sudo apt-get update && sudo apt-get install -y lld && wasm-ld --version
+      - run: memory/wasm/build.sh
+      - run: test "$(sed -n 's/^sources //p' memory/src/assistant.wasm.hash)" = "$(git show HEAD:memory/src/assistant.wasm.hash | sed -n 's/^sources //p')"
+      - run: bun run --cwd memory test
 
-  # What `rust` runs, on macOS, where `mac` says, and gated as it is. The tests reach no real
+  # What `cli` runs, on macOS, where `mac` says, and gated as it is. The tests reach no real
   # companion.
   macos:
     needs: [changes, mac]
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.cli != 'false' }}
     runs-on: ${{ needs.mac.outputs.runner || 'macos-15' }}
     timeout-minutes: 45
     steps:
@@ -154,13 +166,11 @@ jobs:
       # cache would unpack over the packages he uses. cli/blood.sh installs what is missing there.
       - uses: anomalyco/blood/.github/actions/setup-blood@635fdfc3b31d20361847ba01d5da6d3fd8193937 # v0.0.27
         if: ${{ runner.environment == 'github-hosted' }}
-        with:
-          working-directory: cli
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: ${{ runner.environment == 'github-hosted' }}
         with:
           path: ~/.cache/blood/v1/pkgs
-          key: blood-pkgs-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cli/package.lock') }}
+          key: blood-pkgs-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.lock') }}
       - run: cli/blood.sh check
       - run: cli/blood.sh test
       - run: cli/blood.sh build -o ../target/debug/clanka
@@ -178,16 +188,14 @@ jobs:
         working-directory: app
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The Blood app/package.blood pins. Not on the owner's Mac: the action makes its Blood the one
+      # The Blood workspace.blood pins. Not on the owner's Mac: the action makes its Blood the one
       # he runs everywhere, so there the same version goes beside the others, for this job alone.
       - uses: anomalyco/blood/.github/actions/setup-blood@635fdfc3b31d20361847ba01d5da6d3fd8193937 # v0.0.27
         if: ${{ runner.environment == 'github-hosted' }}
-        with:
-          working-directory: app
       - name: Find or install Blood on the owner's Mac
         if: ${{ runner.environment == 'self-hosted' }}
         run: |
-          version=$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' package.blood)
+          version=$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' ../workspace.blood)
           dir=$HOME/.blood/toolchains/v$version
           if [ ! -x "$dir/blood" ]; then
             curl -fsSL -o "$RUNNER_TEMP/install-blood.sh" "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh"
@@ -195,9 +203,9 @@ jobs:
           fi
           echo "$dir" >> "$GITHUB_PATH"
       - run: blood pkg fetch
-      - run: blood check --all-errors
-      - run: blood lint
-      - run: blood test
+      - run: blood check . ../core --all-errors
+      - run: blood lint . ../core
+      - run: blood test . ../core
       - run: blood build app.main.main -o ../target/clanka-app
       # That the program built draws, in both themes.
       - name: Render a scene

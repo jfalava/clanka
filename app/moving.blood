@@ -114,31 +114,31 @@ priv fn App.run_step(mut a: App) {
     let companion = a.moving[0].key.companion.clone()
     let step = a.moving[0].step() ?? { a.move_finished(); return }
     let sent: Result<u64, str> = match step {
-        .Download => a.send(to, "embedding.download", app.wire.Empty {}, .Move)
-        .Freeze => a.send(from, "doctor.freeze", app.wire.Of { companion }, .Move)
+        .Download => a.send(to, "embedding.download", clanka.core.wire.Empty {}, .Move)
+        .Freeze => a.send(from, "doctor.freeze", clanka.core.wire.Of { companion }, .Move)
         .Export => {
             let stamp = app.text.utc(a.now).replace("-", "").replace(":", "").replace("T", "")
-            a.send(from, "export", app.wire.ExportTo { companion, dir: "~/${slug(a.moving[0].name)}-move-$stamp" }, .Move)
+            a.send(from, "export", clanka.core.wire.ExportTo { companion, dir: "~/${slug(a.moving[0].name)}-move-$stamp" }, .Move)
         }
         .Copy => {
             a.moving[0].copying = true
             a.todo.push(.Copy(scp_args(from, a.moving[0].from_dir ?? "", to)))
             return
         }
-        .Import => a.send(to, "import", app.wire.Directory { dir: (a.moving[0].to_dir ?? "").clone() }, .Move)
+        .Import => a.send(to, "import", clanka.core.wire.Directory { dir: (a.moving[0].to_dir ?? "").clone() }, .Move)
         .Unfreeze => {
             // A copy with vectors from another model cannot be unfrozen until it is rebuilt there:
             // the outcome says so instead.
             let opened = match a.moving[0].imported { .Some(i) => i.check is .Opened, .None => false }
             if !opened { a.next_step(); return }
-            a.send(to, "doctor.unfreeze", app.wire.Of { companion }, .Move)
+            a.send(to, "doctor.unfreeze", clanka.core.wire.Of { companion }, .Move)
         }
         // Not kept as a snapshot: the companion it moved stays whole, and a kept copy would push
         // out an older snapshot.
         .Remove => if a.moving[0].removed.is_empty() {
-            a.send(to, "export.remove", app.wire.RemoveExport { dir: (a.moving[0].to_dir ?? "").clone(), keep: false }, .Move)
+            a.send(to, "export.remove", clanka.core.wire.RemoveExport { dir: (a.moving[0].to_dir ?? "").clone(), keep: false }, .Move)
         } else {
-            a.send(from, "export.remove", app.wire.RemoveExport { dir: (a.moving[0].from_dir ?? "").clone(), keep: false }, .Move)
+            a.send(from, "export.remove", clanka.core.wire.RemoveExport { dir: (a.moving[0].from_dir ?? "").clone(), keep: false }, .Move)
         }
     }
     match sent { .Ok(id) => a.moving[0].running = .Some(id), .Err(why) => a.step_unsent(why) }
@@ -185,7 +185,7 @@ priv fn App.move_failed(mut a: App, why: str) {
     a.moving[0].failed = .Some(why.clone())
     if !a.moving[0].froze || a.moving[0].imported is .Some(_) { return }
     let key = a.moving[0].key.clone()
-    let sent = a.send(key.machine, "doctor.unfreeze", app.wire.Of { companion: key.companion.clone() }, .Move)
+    let sent = a.send(key.machine, "doctor.unfreeze", clanka.core.wire.Of { companion: key.companion.clone() }, .Move)
     match sent { .Ok(id) => a.moving[0].unfreezing = .Some(id), .Err(e) => a.moving[0].unfroze = .Some(e.clone()) }
 }
 
@@ -219,7 +219,7 @@ pub fn App.delete_leftovers(mut a: App) {
     a.moving[0].asking_leftovers = false
     let left = a.moving[0].left()
     for l in left {
-        let sent = a.send(l.0, "export.remove", app.wire.RemoveExport { dir: l.1.clone(), keep: false }, .Move)
+        let sent = a.send(l.0, "export.remove", clanka.core.wire.RemoveExport { dir: l.1.clone(), keep: false }, .Move)
         match sent {
             .Ok(id) => a.moving[0].deleting.push((l.0.clone(), id))
             .Err(why) => a.moving[0].removed.push(Removed { machine: l.0.clone(), error: .Some(why.clone()) })
@@ -241,8 +241,8 @@ pub fn App.copied(mut a: App, went: Result<(), str>) {
 /// froze and names what it wrote.
 priv fn App.go_on(mut a: App) { if a.moving[0].cancelled { a.move_failed("Cancelled.") } else { a.next_step() } }
 
-priv fn removal(machine: str, outcome: Result<str, app.wire.RpcError>) -> Removed {
-    let read: Result<app.wire.ExportRemoved, str> = parse(outcome)
+priv fn removal(machine: str, outcome: Result<str, clanka.core.wire.RpcError>) -> Removed {
+    let read: Result<clanka.core.wire.ExportRemoved, str> = parse(outcome)
     match read {
         .Ok(r) => Removed { machine: machine.clone(), left: r.left.clone(), kept: r.kept.clone() }
         .Err(why) => Removed { machine: machine.clone(), error: .Some(why.clone()) }
@@ -250,13 +250,13 @@ priv fn removal(machine: str, outcome: Result<str, app.wire.RpcError>) -> Remove
 }
 
 /// How an unfreeze went: an empty word when it did, else why not.
-priv fn thaw(outcome: Result<str, app.wire.RpcError>) -> str {
-    let read: Result<app.wire.Frozen, str> = parse(outcome)
+priv fn thaw(outcome: Result<str, clanka.core.wire.RpcError>) -> str {
+    let read: Result<clanka.core.wire.Frozen, str> = parse(outcome)
     match read { .Ok(_) => "", .Err(why) => why.clone() }
 }
 
 /// An answer to a step of Move, to the unfreeze after a failure, or to a deletion of what it left.
-pub fn App.move_answer(mut a: App, machine: str, id: u64, outcome: Result<str, app.wire.RpcError>) {
+pub fn App.move_answer(mut a: App, machine: str, id: u64, outcome: Result<str, clanka.core.wire.RpcError>) {
     if a.moving.is_empty() { return }
     let key = a.moving[0].key.clone()
     if a.moving[0].unfreezing == .Some(id) && machine == key.machine {
@@ -277,7 +277,7 @@ pub fn App.move_answer(mut a: App, machine: str, id: u64, outcome: Result<str, a
     let step = a.moving[0].step() ?? return
     match step {
         .Download => {
-            let read: Result<app.wire.ModelFetched, str> = parse(outcome)
+            let read: Result<clanka.core.wire.ModelFetched, str> = parse(outcome)
             match read {
                 .Ok(_) => { a.load_model(machine); a.go_on() }
                 .Err(why) => a.move_failed("The embedding model was not downloaded: $why")
@@ -288,7 +288,7 @@ pub fn App.move_answer(mut a: App, machine: str, id: u64, outcome: Result<str, a
             if why.is_empty() { a.moving[0].froze = true; a.go_on() } else { a.move_failed("It was not frozen: $why") }
         }
         .Export => {
-            let read: Result<app.wire.Exported, str> = parse(outcome)
+            let read: Result<clanka.core.wire.Exported, str> = parse(outcome)
             match read {
                 .Ok(done) => {
                     let parts = done.dir.split("/")
@@ -301,7 +301,7 @@ pub fn App.move_answer(mut a: App, machine: str, id: u64, outcome: Result<str, a
         }
         .Copy => {}
         .Import => {
-            let read: Result<app.wire.Imported, str> = parse(outcome)
+            let read: Result<clanka.core.wire.Imported, str> = parse(outcome)
             match read {
                 .Ok(done) => {
                     // One that went through cannot be taken back: it goes on, stopped or not.

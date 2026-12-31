@@ -64,6 +64,7 @@ const nimbusConfig = defineNimbusConfig({
             label: "App",
             items: [
               "app",
+              "app/assistants",
               "app/companions",
               "app/lore",
               "app/tidy",

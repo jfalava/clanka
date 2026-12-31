@@ -8,11 +8,9 @@ test "help is asked before, after and with --help" {
     assert help_asked(["recall", "a.md", "--", "--help"]) is .None
 }
 
-test "every part has one version, and both ends of `clanka rpc` one protocol" {
+test "the Hermes plugin has this version" {
     provide { std.sys.Host } {
-        assert std.sys.Fs.read_text("../Cargo.toml")?.contains("\nversion = \"$VERSION\"\n")
         assert std.sys.Fs.read_text("../hermes/clanka/plugin.yaml")?.contains("\nversion: \"$VERSION\"\n")
-        assert std.sys.Fs.read_text("../crates/protocol/src/lib.rs")?.contains("\npub const PROTOCOL: u32 = ${clanka.wire.PROTOCOL};\n")
     }
 }
 

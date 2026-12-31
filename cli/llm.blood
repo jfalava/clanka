@@ -1,8 +1,8 @@
 namespace clanka.llm
 
 // The companion's model over any OpenAI-compatible `/chat/completions`
-// endpoint, with Blood's own HTTP and TLS. The same client talks and writes
-// memory.
+// endpoint, with Blood's own HTTP over AWS-LC's TLS. The same client talks and
+// writes memory.
 
 /// Most one reply or one round of reflection runs to, a model's thinking
 /// included: at 2048 Haiku 5.5 could think through a whole night's sleep and
@@ -19,8 +19,8 @@ const MAX_BODY: u64 = 16 * 1024 * 1024
 /// none, that it is on its way.
 pub shareable service Retries { fn waiting(why: Option<str>) }
 
-/// What reaching it takes of the machine.
-pub bundle Online = { std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots }
+/// What reaching it takes: the machine, and the TLS `main` picks.
+pub bundle Online = { std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, tls.Tls }
 
 pub struct Client {
     pub model: clanka.config.Model
@@ -35,24 +35,24 @@ pub struct Client {
 }
 
 /// A client for `model`, with the key its environment variable holds.
-pub fn client(model: clanka.config.Model) -> Client needs { std.sys.Env } fails { clanka.core.Error } {
+pub fn client(model: clanka.config.Model) -> Client needs { std.sys.Env } fails { clanka.engine.Error } {
     with_key(model, key(model)?)
 }
 
 pub fn with_key(model: clanka.config.Model, key: str) -> Client { Client { model: model.clone(), key: key.clone() } }
 
-pub fn key(model: clanka.config.Model) -> str needs { std.sys.Env } fails { clanka.core.Error } {
+pub fn key(model: clanka.config.Model) -> str needs { std.sys.Env } fails { clanka.engine.Error } {
     let key = std.sys.Env.var(model.api_key_env) ?? ""
     if key.is_empty() { fail failed("the companion model's API key isn't set: export ${model.api_key_env}") }
     key
 }
 
-priv fn failed(why: str) -> clanka.core.Error { .Llm(why.clone()) }
+priv fn failed(why: str) -> clanka.engine.Error { .Llm(why.clone()) }
 
 /// `failed`, unless the time ran out.
-priv fn broken(e: http.ClientError, why: str) -> clanka.core.Error { if e is .Request { kind: .Timeout { .. }, .. } { clanka.core.out_of_time(why) } else { failed(why) } }
+priv fn broken(e: http.ClientError, why: str) -> clanka.engine.Error { if e is .Request { kind: .Timeout { .. }, .. } { clanka.engine.out_of_time(why) } else { failed(why) } }
 
-pub fn Client.complete(c: Client, request: clanka.core.Request) -> clanka.core.Response needs { Retries, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { clanka.core.Error } {
+pub fn Client.complete(c: Client, request: clanka.engine.Request) -> clanka.engine.Response needs { Retries, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { clanka.engine.Error } {
     let s = c.send(request, false)?
     defer http.HttpStream.close(move s)
     let read = std.bytes.Bytes.new()
@@ -65,7 +65,7 @@ pub fn Client.complete(c: Client, request: clanka.core.Request) -> clanka.core.R
 
 /// `complete`, with each piece of the text handed on as it arrives. A request
 /// with tools is answered whole: what a call says is not for showing.
-pub fn Client.stream(c: Client, request: clanka.core.Request, on_text: str -> ()) -> clanka.core.Response needs { Retries, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { clanka.core.Error } {
+pub fn Client.stream(c: Client, request: clanka.engine.Request, on_text: str -> ()) -> clanka.engine.Response needs { Retries, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { clanka.engine.Error } {
     if !request.tools.is_empty() {
         let whole = c.complete(request)?
         if !whole.text.is_empty() { on_text(whole.text) }
@@ -84,17 +84,17 @@ pub fn Client.stream(c: Client, request: clanka.core.Request, on_text: str -> ()
         }
     }
     heard.end(on_text)?
-    clanka.core.Response { text: heard.text, cut: heard.cut }
+    clanka.engine.Response { text: heard.text, cut: heard.cut }
 }
 
-priv fn Client.chunk(c: Client, mut s: http.HttpStream) -> Option<Vec<u8>> needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { clanka.core.Error } {
+priv fn Client.chunk(c: Client, mut s: http.HttpStream) -> Option<Vec<u8>> needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { clanka.engine.Error } {
     try { s.next_chunk()? } catch { e => fail broken(e, "reading the model's reply: ${e.describe()}") }
 }
 
 /// Posts `asked` and returns the answer once its status says it is one, trying
 /// again after a failure that may pass. What the provider rejects, such as a
 /// bad key or an unknown model, fails at once.
-priv fn Client.send(c: Client, asked: clanka.core.Request, stream: bool) -> http.HttpStream from {} needs { Retries, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { clanka.core.Error } {
+priv fn Client.send(c: Client, asked: clanka.engine.Request, stream: bool) -> http.HttpStream from {} needs { Retries, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { clanka.engine.Error } {
     let base = c.model.base_url.clone()
     while base.ends_with("/") { base = base[0..base.len() - 1].clone() }
     let url = "$base/chat/completions"
@@ -113,7 +113,7 @@ priv fn Client.send(c: Client, asked: clanka.core.Request, stream: bool) -> http
         }
         let timeout = http.ClientTimeout { connect_ms: left, headers_ms: left, total_ms: left, idle_ms: left }
         let opened = try http.HttpStream.open(request.with_timeout(timeout), config)
-        let (wrong, why, again, pause): (clanka.core.Error, str, bool, Option<u64>) = match move opened {
+        let (wrong, why, again, pause): (clanka.engine.Error, str, bool, Option<u64>) = match move opened {
             .Ok(s) => {
                 if s.is_ok() { return move s }
                 let status = s.status()
@@ -172,7 +172,7 @@ priv fn delay(backoff_ms: u64, attempt: u64, asked: Option<u64>) -> u64 { asked 
 priv fn string(s: str) -> std.json.Value { .Str { value: s.clone() } }
 priv fn list(items: Vec<std.json.Value>) -> std.json.Value { std.json.Value.parse("[${std.text.join([i.encode() for i in items], ",")}]") ?? .Null }
 
-priv fn body(model: clanka.config.Model, request: clanka.core.Request, stream: bool, tempered: bool) -> str fails { clanka.core.Error } {
+priv fn body(model: clanka.config.Model, request: clanka.engine.Request, stream: bool, tempered: bool) -> str fails { clanka.engine.Error } {
     let messages: Vec<std.json.Value> = [clanka.core.json.object([("role", string("system")), ("content", string(request.system))])]
     for m in request.messages { messages.push(message(m)) }
     let fields: Vec<(str, std.json.Value)> = [("model", string(model.model)), ("messages", list(messages)), ("max_tokens", std.json.Value.from_i64(MAX_TOKENS))]
@@ -192,7 +192,7 @@ priv fn body(model: clanka.config.Model, request: clanka.core.Request, stream: b
     clanka.core.json.encode(clanka.core.json.object(fields))
 }
 
-priv fn message(m: clanka.core.Message) -> std.json.Value {
+priv fn message(m: clanka.engine.Message) -> std.json.Value {
     match m.role {
         .User => clanka.core.json.object([("role", string("user")), ("content", string(m.content))])
         .Tool => clanka.core.json.object([("role", string("tool")), ("tool_call_id", string(m.answers ?? "")), ("content", string(m.content))])
@@ -209,23 +209,23 @@ priv fn field(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Nu
 priv fn first(v: std.json.Value) -> std.json.Value { v.at(0) ?? .Null }
 
 /// An answer that came whole.
-priv fn answer(text: str) -> clanka.core.Response fails { clanka.core.Error } {
+priv fn answer(text: str) -> clanka.engine.Response fails { clanka.engine.Error } {
     let value = std.json.Value.parse(text) ?? fail failed("unexpected response (not JSON): $text")
     let choice = first(field(value, "choices"))
     let message = field(choice, "message")
     if message.is_null() { fail failed("unexpected response (no choices[0].message): $text") }
-    let calls: Vec<clanka.core.Call> = []
+    let calls: Vec<clanka.engine.Call> = []
     for call in clanka.core.json.items(field(message, "tool_calls")) {
         let function = field(call, "function")
         let arguments = field(function, "arguments")
-        calls.push(clanka.core.Call {
+        calls.push(clanka.engine.Call {
             id: field(call, "id").as_str() ?? fail failed("unexpected response (tool call without id): $text")
             name: field(function, "name").as_str() ?? fail failed("unexpected response (tool call without name): $text")
             // Some providers send them as an object instead of its text.
             arguments: if arguments.is_null() { "{}" } else { arguments.as_str() ?? clanka.core.json.encode(arguments) }
         })
     }
-    clanka.core.Response { text: field(message, "content").as_str() ?? "", calls, cut: field(choice, "finish_reason").as_str() == .Some("length") }
+    clanka.engine.Response { text: field(message, "content").as_str() ?? "", calls, cut: field(choice, "finish_reason").as_str() == .Some("length") }
 }
 
 /// A streamed answer, read a line at a time from bytes cut anywhere.
@@ -245,7 +245,7 @@ struct Heard {
 }
 
 /// Takes in `data` and hands on the pieces of text it completes.
-fn Heard.push(mut h: Heard, data: Vec<u8>, on_text: str -> ()) fails { clanka.core.Error } {
+fn Heard.push(mut h: Heard, data: Vec<u8>, on_text: str -> ()) fails { clanka.engine.Error } {
     h.rest.push_bytes(data)
     while !h.done {
         let .Some(end) = h.rest.view_of().find_byte_opt('\n') else { break }
@@ -256,7 +256,7 @@ fn Heard.push(mut h: Heard, data: Vec<u8>, on_text: str -> ()) fails { clanka.co
 }
 
 /// The connection is over: what was left unread, and whether it was a reply.
-fn Heard.end(mut h: Heard, on_text: str -> ()) fails { clanka.core.Error } {
+fn Heard.end(mut h: Heard, on_text: str -> ()) fails { clanka.engine.Error } {
     if !h.done && !h.rest.is_empty() {
         let line = h.rest.to_str_range(0, h.rest.len()) ?? fail failed("the model's reply was cut off before it finished")
         h.line(line, on_text)?
@@ -274,7 +274,7 @@ fn Heard.end(mut h: Heard, on_text: str -> ()) fails { clanka.core.Error } {
     if !h.finished { fail failed("the model's reply was cut off before it finished") }
 }
 
-priv fn Heard.line(mut h: Heard, ended: str, on_text: str -> ()) fails { clanka.core.Error } {
+priv fn Heard.line(mut h: Heard, ended: str, on_text: str -> ()) fails { clanka.engine.Error } {
     let line = if ended.ends_with("\r") { ended[0..ended.len() - 1].clone() } else { ended.clone() }
     if !line.starts_with("data:") {
         if h.events { return }
@@ -301,11 +301,11 @@ priv fn Heard.line(mut h: Heard, ended: str, on_text: str -> ()) fails { clanka.
     on_text(piece)
 }
 
-namespace clanka.core
+namespace clanka.engine
 
 /// The companion's model, for writing its memory.
-pub layer Llm.Endpoint(client: clanka.llm.Client): Llm needs { clanka.llm.Retries, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } {
+pub layer Llm.Endpoint(client: clanka.llm.Client): Llm needs { clanka.llm.Retries, clanka.llm.Online, std.sys.Clock, std.sys.Fs } {
     // `http.Tls` can't be shared between tasks, so each request has its own.
-    fn complete(request: Request) -> Response fails { Error } { provide { http.DnsLookup, tls.Unaudited, http.tls.Live } { client.complete(request)? } }
+    fn complete(request: Request) -> Response fails { Error } { provide { http.DnsLookup, http.tls.Live } { client.complete(request)? } }
     fn tool_calls() -> bool { true }
 }

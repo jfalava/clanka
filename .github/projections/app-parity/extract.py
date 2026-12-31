@@ -2,9 +2,9 @@
 
 A test in cli/rpc_tests.blood holds every `clanka` command to one of three
 lists: IN_THE_APP (with the `clanka rpc` method the app calls for it), LATER
-(with the app release that brings it) and CLI_ONLY. This reads those lists and
-the methods `methods!` declares in crates/protocol/src/lib.rs, with the PROTOCOL
-they are versioned by.
+(with the app release that brings it) and CLI_ONLY. This reads those lists,
+NO_COMMAND, which has the methods that are no command's, and the PROTOCOL all
+the methods are versioned by.
 """
 
 import re
@@ -12,7 +12,7 @@ import sys
 
 from projections import request, result
 
-PROTOCOL = "crates/protocol/src/lib.rs"
+PROTOCOL = "core/wire.blood"
 MAIN = "cli/rpc_tests.blood"
 
 if not request.subject_exists(PROTOCOL):
@@ -29,19 +29,11 @@ def strip_comments(text):
     return re.sub(r"//[^\n]*", "", text)
 
 
-protocol = read(PROTOCOL)
 main = strip_comments(read(MAIN))
 
-version = re.search(r"pub const PROTOCOL: u32 = (\d+);", protocol)
-block = re.search(r"methods!\s*\{(.*?)\n\}", protocol, re.DOTALL)
-if not version or not block:
-    sys.exit(f"{PROTOCOL}: no PROTOCOL or methods! block")
-methods = re.findall(
-    r'(\w+)\s*=\s*"([^"]+)"\s*\(([^)]*)\)\s*->\s*([^;]+);',
-    strip_comments(block.group(1)),
-)
-if not methods:
-    sys.exit(f"{PROTOCOL}: methods! declares no method")
+version = re.search(r"pub const PROTOCOL: u32 = (\d+)", read(PROTOCOL))
+if not version:
+    sys.exit(f"{PROTOCOL}: no PROTOCOL")
 
 
 def const_list(name):
@@ -56,6 +48,9 @@ in_the_app = re.findall(
 )
 later = re.findall(r'\(\s*"([^"]+)"\s*,\s*(\d+)\s*\)', const_list("LATER"))
 cli_only = re.findall(r'"([^"]+)"', const_list("CLI_ONLY"))
+no_command = re.findall(r'"([^"]+)"', const_list("NO_COMMAND"))
+# Two commands can share a method.
+methods = list(dict.fromkeys(no_command + [wire for _, wire in in_the_app]))
 
 LANES = {
     "app": "In the app",
@@ -96,7 +91,7 @@ for lane, label in LANES.items():
 boundary("protocol", f"clanka rpc, PROTOCOL {version.group(1)}", "cable")
 entities["protocol"]["evidence"] = [{"kind": "file", "source": PROTOCOL}]
 
-for _, wire, params, answer in methods:
+for wire in methods:
     area = wire.split(".")[0] if "." in wire else ""
     if area not in AREAS:
         AREAS[area] = f"{area}.*"
@@ -107,11 +102,8 @@ for _, wire, params, answer in methods:
     entities[f"method:{wire}"] = {
         "kind": "method",
         "label": wire,
-        "data": {
-            "icon": "braces",
-            "detail": f"{params.strip()} → {' '.join(answer.split())}",
-        },
-        "evidence": [{"kind": "file", "source": PROTOCOL}],
+        "data": {"icon": "braces"},
+        "evidence": [{"kind": "file", "source": MAIN}],
     }
     contain(key, f"method:{wire}")
 
