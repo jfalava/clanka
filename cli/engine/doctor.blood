@@ -47,7 +47,7 @@ pub fn Companion.check_facts(c: Companion) -> Vec<FactIssue> needs { std.sys.Fs 
 pub enum Ended { Dream, Conversation, Nothing }
 
 pub fn Companion.end_open(mut c: Companion) -> Ended needs { Now, std.sys.Fs } fails { Error } {
-    if c.drop_dream()? is .Some(_) { return .Dream }
+    if c.drop_dream(.Force)? is .Some(_) { return .Dream }
     let .Some(session) = c.session_in_progress()? else { return .Nothing }
     c.end_session(session, "doctor")?
     .Conversation

@@ -104,9 +104,8 @@ test "the conversation tires it, however much memory takes" {
             }
             assert asked(c, 100_000)?.render().contains("Ask to sleep soon")
             // A dream doesn't tire it: it fades, and ends once it is full.
-            c.end_session(c.open_session()?, "sleep")?
-            let _ = run(c.db, "INSERT INTO sessions (started_at, dream) VALUES (0, 1)", [])?
-            let _ = c.record_turn(c.open_session()?, .User, "The river runs up the stairs")?
+            let (dream, _) = c.start_dream()?
+            let _ = c.record_turn(dream, .User, "The river runs up the stairs")?
             for (allowance, end) in [(11u64, clanka.engine.dream.FADING_HINT), (10, clanka.engine.dream.WAKING_HINT)] {
                 c.session_tokens = allowance
                 assert asked(c, 100_000)?.render().ends_with(end)

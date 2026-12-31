@@ -65,6 +65,29 @@ pub fn Companion.wake_up(c: Companion, because: str) -> (bool, str) needs { std.
     (false, clanka.engine.dream.STAY)
 }
 
+// The database write lock serializes starting and dropping dreams. The empty
+// file beside it stays locked between turns, when no transaction is open. Give
+// each new dream a fresh inode: another handle can end one (doctor, archive)
+// while its owner is still alive, and even the session ID can be reused.
+fn Companion.owns_dream(c: Companion) -> bool needs { std.sys.Fs } fails { Error } {
+    if c.dream is .Some(fd) {
+        let path = "${c.path}.dream"
+        try {
+            let held = std.sys.Fs.stat_fd(fd)?.file_id()
+            return held is .Some(_) && held == std.sys.Fs.stat(path)?.file_id()
+        } catch { e => if !(e.kind is .NotFound) { fail Error.Io { path, why: e.kind.message() } } }
+    }
+    false
+}
+
+fn Companion.require_dream(c: Companion) needs { std.sys.Fs } fails { Error } {
+    if !c.owns_dream()? { fail invalid("the companion is dreaming in another client; finish the dream there first") }
+}
+
+fn Companion.release_dream(mut c: Companion) needs { std.sys.Fs } {
+    if std.mem.replace(mut c.dream, .None) is .Some(fd) { std.sys.close_quiet(move fd) }
+}
+
 /// Falls asleep into a dream, which this handle then owns. A conversation going
 /// on ends first, to be slept on behind it; an open session nothing was said in
 /// becomes the dream. Already dreaming, it is the same dream. Returns it and
@@ -78,7 +101,11 @@ pub fn Companion.start_dream(mut c: Companion) -> (i64, Option<i64>) needs { Now
     let closed: Option<i64> = .None
     if row(c.db, "SELECT id, dream, id IN (SELECT session_id FROM kept_turns) FROM sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1", [])? is .Some(r) {
         let open = int(r, 0)?
-        if int(r, 1)? == 0 && int(r, 2)? == 1 {
+        if int(r, 1)? == 1 {
+            c.require_dream()?
+            return (open, .None)
+        }
+        if int(r, 2)? == 1 {
             let _ = run(c.db, "UPDATE sessions SET ended_at = ?, ended_by = 'sleep' WHERE id = ?", [.Int(now), .Int(open)])?
             closed = .Some(open)
         } else {
@@ -87,28 +114,47 @@ pub fn Companion.start_dream(mut c: Companion) -> (i64, Option<i64>) needs { Now
         }
     }
     let id = if same is .Some(open) { open } else { insert(c.db, "INSERT INTO sessions (started_at, dream) VALUES (?, 1)", [.Int(now)])? }
+    let path = "${c.path}.dream"
+    let fd = try {
+        try { std.sys.Fs.remove(path)? } catch { e => if !(e.kind is .NotFound) { fail e } }
+        std.sys.Fs.open(path, .ReadWriteCreateNew)?
+    } catch { e => fail Error.Io { path, why: e.kind.message() } }
+    errdefer std.sys.close_quiet(move fd)
+    try { std.sys.Fs.lock(fd, .ExclusiveNonBlocking)? } catch { e => fail Error.Io { path, why: e.kind.message() } }
     commit(c.db)?
-    c.dream = .Some(id)
+    if std.mem.replace(mut c.dream, .Some(move fd)) is .Some(old) { std.sys.close_quiet(move old) }
     (id, closed)
 }
 
-/// Drops the open dream: it ends with nothing written, and its turns never
-/// count as evidence. Not held back by the freeze, which must not keep a dream
-/// open.
-pub fn Companion.drop_dream(mut c: Companion) -> Option<i64> needs { Now, std.sys.Fs } fails { Error } {
-    let .Some(dream) = c.dreaming()? else { return .None }
-    let _ = run(c.db, "UPDATE sessions SET ended_at = ? WHERE id = ? AND ended_at IS NULL", [.Int(Now.ms()), .Int(dream)])?
-    // One of another handle's is lost: whoever was dreaming it is gone.
-    c.note("dream_dropped", [("lost", .Yes(c.dream != .Some(dream)))])
-    if c.dream == .Some(dream) { c.dream = .None }
-    .Some(dream)
-}
+/// Only the doctor and an explicit out-of-character discard can drop a live
+/// dream elsewhere. Leaving also drops this handle's own dream.
+@derive(Copy)
+pub enum DropDream { Lost, Leaving, Force }
 
-/// Drops an open dream this handle didn't start: whoever was dreaming it exited
-/// or died. Every front end calls this before a turn.
-pub fn Companion.drop_lost_dream(mut c: Companion) -> Option<i64> needs { Now, std.sys.Fs } fails { Error } {
-    if c.dreaming()? is .Some(dream) { if c.dream != .Some(dream) { return c.drop_dream()? } }
-    .None
+pub fn Companion.drop_dream(mut c: Companion, how: DropDream = .Leaving) -> Option<i64> needs { Now, std.sys.Fs } fails { Error } {
+    if c.dreaming()? is .None { return .None }
+    begin(c.db)?
+    defer c.db.settle()
+    let .Some(dream) = c.dreaming()? else { return .None }
+    let mine = c.owns_dream()?
+    if mine && how is .Lost { return .None }
+    let lost = false
+    if !mine {
+        let path = "${c.path}.dream"
+        // A dream from before ownership was tracked has no lock file.
+        let fd = try { std.sys.Fs.open(path, .ReadWriteCreateNoFollow)? } catch { e => fail Error.Io { path, why: e.kind.message() } }
+        defer std.sys.close_quiet(move fd)
+        try {
+            std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?
+            lost = true
+        } catch { e => if !(e.kind is .WouldBlock) { fail Error.Io { path, why: e.kind.message() } } }
+        if !lost && !(how is .Force) { return .None }
+    }
+    let _ = run(c.db, "UPDATE sessions SET ended_at = ? WHERE id = ?", [.Int(Now.ms()), .Int(dream)])?
+    commit(c.db)?
+    c.release_dream()
+    c.note("dream_dropped", [("lost", .Yes(lost))])
+    .Some(dream)
 }
 
 /// Wakes from the dream and decides, in one pass, what stays of it. Slow, since
@@ -132,7 +178,7 @@ priv fn Companion.wake_from(mut c: Companion, session: i64) -> WakeReport needs 
     ensure_writable(c.db, c.soul.hash, .Sleep)?
     let open = to_consolidate(c.db, session)?
     if !is_dream(c.db, session)? { fail invalid("session $session is no dream; it ends by sleep, not by waking") }
-    if open { c.close_night(session)? }
+    if open { c.close_night(session, true)? }
     let offers = c.drift_offers(session, clanka.engine.dream.exaggerate(c.soul.traits.drift))?
     let waking = Waking { calls: 0, mood: false, fragments: [], seared: .None, faded: [], thread: .None, drifted: [] }
     let rounds = c.waking_pass(session, offers, mut waking)?

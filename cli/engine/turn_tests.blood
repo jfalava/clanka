@@ -121,10 +121,12 @@ test "a goodnight ends the night with its reply, before sleep runs" {
             assert night.sleep && !night.wake && night.consolidates() && night.hints() == [clanka.engine.turn.GOODNIGHT_HINT]
             let _ = c.end_turn(night, "Sleep well.")?
             assert c.unconsolidated()? == [s] && opened(mut c, "one more thing")?.session != s
-            // A dream someone else left open is lost.
-            let other = begun(dir)?
-            defer Companion.close(move other)
-            let (lost, _) = other.start_dream()?
+            // The owner went away without ending its dream.
+            let lost = {
+                let other = begun(dir)?
+                defer Companion.close(move other)
+                other.start_dream()?.0
+            }
             assert !opened(mut c, "still there?")?.dream && c.dreaming()? is .None && lost > s
         }?
     }

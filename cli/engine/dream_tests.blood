@@ -98,15 +98,17 @@ test "a dream ends the conversation, and one nobody is dreaming is dropped" {
 
             // An open session nothing was said in becomes the dream.
             let empty = c.open_session()?
-            let (dream, _) = c.start_dream()?
-            assert dream == empty && c.start_dream()?.0 == dream
-            assert sleepless(mut c, dream).contains("is a dream")
-            let _ = exchange(c, "You're by the sea.", "It's so loud.")?
-            assert c.drop_lost_dream()? is .None
-            let other = begun(dir)?
-            defer Companion.close(move other)
-            other.log = c.log.clone()
-            assert other.drop_lost_dream()? == .Some(dream) && c.dreaming()? is .None
+            let dream = {
+                let other = begun(dir)?
+                defer Companion.close(move other)
+                let (id, _) = other.start_dream()?
+                assert id == empty && other.start_dream()?.0 == id
+                assert sleepless(mut other, id).contains("is a dream")
+                let _ = exchange(other, "You're by the sea.", "It's so loud.")?
+                assert other.drop_dream(.Lost)? is .None && c.drop_dream(.Lost)? is .None
+                id
+            }
+            assert c.drop_dream(.Lost)? == .Some(dream) && c.dreaming()? is .None
             // Only the second one's dreamer was gone.
             let dropped = [line.ends_with("\"lost\":true}") for line in std.sys.Fs.read_text("$dir/log.jsonl")?.lines() if line.contains("\"dream_dropped\"")]
             assert dropped == [false, true]
@@ -122,14 +124,19 @@ test "a dream that ended is not this handle's when its ID comes round again" {
         std.test.with_temp_dir("clanka") { dir =>
             let c = begun(dir)?
             defer Companion.close(move c)
-            let other = begun(dir)?
-            defer Companion.close(move other)
             for woken in [true, false] {
                 let (dream, _) = c.start_dream()?
-                if woken { c.close_night(dream)? } else { let _ = c.drop_dream()? }
-                // As the doctor's delete-all does.
-                let _ = run(c.db, "DELETE FROM sessions", [])?
-                assert other.start_dream()?.0 == dream && c.drop_lost_dream()? == .Some(dream)
+                {
+                    let other = begun(dir)?
+                    defer Companion.close(move other)
+                    assert !other.close_open(.Boundary)?
+                    if woken { assert other.close_open(.Wake)? } else { assert other.end_open()? is .Dream }
+                    // As the doctor's delete-all does. The first handle still
+                    // holds the old lock, even though its dream has ended.
+                    let _ = run(c.db, "DELETE FROM sessions", [])?
+                    assert other.start_dream()?.0 == dream && c.drop_dream()? is .None
+                }
+                assert c.drop_dream(.Lost)? == .Some(dream)
                 let _ = run(c.db, "DELETE FROM sessions", [])?
             }
         }?

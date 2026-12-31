@@ -335,12 +335,7 @@ priv fn answered(mut c: clanka.engine.Companion, mut waiting: Vec<clanka.engine.
             std.json.encode([text.clone() for (_, text) in found])
         }
         "drop_dream" => "${c.drop_dream()? is .Some(_)}"
-        // A dream another process of the host started is lost, unless this end
-        // of the chat came from there: then it wakes.
-        "close" => {
-            if !r.of<Closing>()?.wake_dream { let _ = c.drop_lost_dream()? }
-            "${c.close_open()?}"
-        }
+        "close" => "${c.close_open(if r.of<Closing>()?.wake_dream { .Wake } else { .Boundary })?}"
         "lore" => std.json.encode(clanka.chat.lore(mut c, r.of<Args>()?.args)?)
         "read_lore" => {
             let of = r.of<Entry>()?
