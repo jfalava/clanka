@@ -112,6 +112,7 @@ fn Companion.undo(c: Companion, to: i64, seen: i64, keep: bool, rewind: Option<V
         let _ = run(c.db, "DELETE FROM memory_versions WHERE memory_id = ? AND created_at >= ?", [.Int(one.id), .Int(to)])?
         let _ = run(c.db, "DELETE FROM drift_events WHERE memory_id = ? AND created_at >= ?", [.Int(one.id), .Int(to)])?
         let _ = run(c.db, "UPDATE memories SET interpretation = ?, level = ?, updated_at = ? WHERE id = ?", [clanka.db.text(one.was), clanka.db.text(one.level), .Int(now), .Int(one.id)])?
+        if one.was != one.now { memory_changed(c.db, one.id)? }
         if embedding is .Some(v) { set_vector(c.db, one.id, v)? }
     }
     for r in rows(c.db, "SELECT id FROM memories WHERE forgotten_at >= ?", [.Int(to)])? { done.restored.push(int(r, 0)?) }
@@ -132,6 +133,7 @@ priv fn reopen(db: clanka.db.Db, to: i64, now: i64) -> Vec<i64> needs { std.sys.
     let out: Vec<i64> = []
     for r in rows(db, "SELECT id FROM memories WHERE resolved_at >= ?", [.Int(to)])? { out.push(int(r, 0)?) }
     let _ = run(db, "UPDATE memories SET resolved_at = NULL, updated_at = ? WHERE resolved_at >= ?", [.Int(now), .Int(to)])?
+    for id in out { memory_changed(db, id)? }
     // Cooling is logged and has no version, so the log says which. A removed
     // memory's ID may be a newer one's now: only a thread that was there when
     // it was cooled counts.

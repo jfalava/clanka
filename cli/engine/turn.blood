@@ -49,8 +49,8 @@ pub struct OpenTurn {
     pub session: i64
     /// The last turn it answers: the user's, or in a group chat any peer's.
     pub user_turn: i64
-    /// Every memory shown on this turn.
-    pub recalled: Vec<i64>
+    /// Every memory as shown on this turn, including deliberate recall.
+    pub recalled: Vec<RecallMark>
     /// Nothing is reflected on, and the reply may wake the companion.
     pub dream: bool
     /// The dream ends with this reply: it fills the conversation's allowance,

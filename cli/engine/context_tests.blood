@@ -129,7 +129,7 @@ test "a host that replays hears each thing once" {
             let first = c.assemble_new(.None, ASKED, 100_000, two)?
             assert first.sections.len() == 1 && first.mood is .Some(_) && first.memories.len() == 2
             let _ = exchange(c, ASKED, "She's gone quiet.")?
-            c.mark_recalled(c.open_session()?, .None, [r.memory.id for r in first.memories])?
+            c.mark_recalled(c.open_session()?, .None, first.shown())?
             // The same two come up, and nothing below them in their stead.
             let again = c.assemble_new(.None, ASKED, 100_000, two)?
             assert again.sections.is_empty() && again.mood is .None && again.memories.is_empty()
@@ -228,6 +228,12 @@ test "a memory says how long ago, unless the soul has no sense of time or it is 
             assert text.contains("## About the user (Monday 20 November 2023, 2 weeks ago)\nPlayed tonight")
             assert text.contains("- (Wednesday 15 November 2023, 3 weeks ago) Laura is a musician (this one is burned into you) [plays: cello]")
             assert text.contains("- Laura drowned the concert (you learned this in a dream, and it is burned into you)")
+            let direct = c.recall_for_host("a", "Laura")?
+            assert direct.len() == 2
+            for (_, line) in direct { assert text.contains("- $line\n") || text.ends_with("- $line") }
+            let _ = c.start_dream()?
+            assert c.recall_for_host("a", "Laura")?.any({ r => r.1.starts_with("Laura is a musician") })
+            let _ = c.drop_dream()?
             c.soul.traits.time_sense = false
             assert asked(c, 4000)?.render().contains("- Laura is a musician")
         }?

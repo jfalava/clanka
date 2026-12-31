@@ -398,6 +398,7 @@ pub fn Companion.set_level(c: Companion, actor: clanka.core.words.Actor, id: i64
     let own = actor == .Writer || actor == .Sleep
     if own && level.rank() < current.rank() { fail Error.LevelDown { current, requested: level } }
     let _ = run(c.db, "UPDATE memories SET level = ?, updated_at = ? WHERE id = ?", [clanka.db.text(level.text()), .Int(now), .Int(id)])?
+    if level == .Seared { memory_changed(c.db, id)? }
     version(c, id, if own { "escalated" } else { actor.text() }, .None, now)?
     log(c.db, actor.text(), "set_level", "memory", .Some(id), "{\"from\":\"${current.text()}\",\"to\":\"${level.text()}\"}", now)?
     commit(c.db)?
@@ -414,6 +415,7 @@ pub fn Companion.resolve_thread(c: Companion, actor: clanka.core.words.Actor, id
     if kind != "open_thread" { fail invalid("memory $id is a $kind, not an open thread") }
     if text(r, 1)? == "superseded" || !r.is_null(2) { fail invalid("thread $id is already closed or superseded") }
     let _ = run(c.db, "UPDATE memories SET resolved_at = ?, updated_at = ? WHERE id = ?", [.Int(now), .Int(now), .Int(id)])?
+    memory_changed(c.db, id)?
     log(c.db, actor.text(), "resolve_thread", "memory", .Some(id), "{}", now)?
     commit(c.db)?
 }
@@ -442,6 +444,7 @@ pub fn Companion.drift_memory(c: Companion, session: i64, interpretation: str, o
 /// Puts `words` in place of how a memory reads, with their vector, and adds
 /// them to its history. The schema refuses it for a seared one.
 fn retell(c: Companion, id: i64, words: str, embedding: clanka.db.Value, reason: str, drift: Option<i64>, now: i64) needs { std.sys.Fs } fails { Error } {
+    if row(c.db, "SELECT 1 FROM memories WHERE id = ? AND interpretation != ?", [.Int(id), clanka.db.text(words)])? is .Some(_) { memory_changed(c.db, id)? }
     let _ = run(c.db, "UPDATE memories SET interpretation = ?, persona_hash = ?, updated_at = ? WHERE id = ?", [clanka.db.text(words), clanka.db.text(c.soul.hash), .Int(now), .Int(id)])?
     version(c, id, reason, drift, now)?
     set_vector(c.db, id, embedding)?
