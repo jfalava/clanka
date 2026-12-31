@@ -61,7 +61,9 @@ when the model has seen nothing of the conversation yet, and gets the whole
 context. Later turns carry only what is new to that chat, whatever the others
 were told.
 
-`recall` returns a list of strings. Each memory carries the same details as in
+`recall` searches on the query alone and returns a list of strings. `chat`
+identifies the turn that sees the results. Only automatic recall adds recent
+messages to the search. Each memory carries the same details as in
 `begin_turn`: its date when applicable, who it concerns, any facts, whether
 it came from a dream and whether a thread is resolved. If a memory's words
 or labels change, each chat sees the correction once, the next time that

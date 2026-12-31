@@ -149,6 +149,25 @@ test "a turn is opened, answered and remembered with the host's model" {
     }
 }
 
+test "a deliberate search stays on its query even when the chat fills a turn's recall" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            settle_in(dir, "Honest.")?
+            let c = clanka.engine.open_file("$dir/data", "$dir/nova.md")?
+            defer clanka.engine.Companion.close(move c)
+            let _ = c.write(.Writer, clanka.engine.Draft { kind: .Episode, level: .Faint, interpretation: "Laura left" })?
+            for i in 0..8 {
+                let _ = c.write(.Writer, clanka.engine.Draft { kind: .Episode, level: .Normal, interpretation: "concert $i", anyway: true })?
+            }
+            let query = r#"{"query":"Laura ||concert||","chat":"a"}"#
+            let evidence = r#"{"action":"recall","query":"Laura"}"#
+            let said = served(dir, "${opens(dir)}${turn(2, "concert", true, "a")}${call(3, "recall", query)}${ooc(4, "")}${call(5, "ooc_tool", "{\"arguments\":${std.json.encode(evidence)}}")}")?
+            assert to(said, 2).contains("concert 0") && to(said, 2).contains("concert 7")
+            for id in [3u64, 5] { assert to(said, id).contains("Laura left") && !to(said, id).contains("concert") }
+        }?
+    }
+}
+
 test "host recall distinguishes a resolved thread from a dream" {
     provide { Machine } {
         std.test.with_temp_dir("clanka") { dir =>

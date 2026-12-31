@@ -67,27 +67,30 @@ pub fn Companion.recall_without(c: Companion, chat: Option<str>, message: str, r
     for r in rows(c.db, "SELECT content FROM kept_turns WHERE role = 'user' AND (?1 IS NULL OR chat IS ?1) AND session_id = (SELECT id FROM sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1) ORDER BY id DESC LIMIT ?2", [clanka.db.text_or_null(chat), .Int(c.soul.traits.recall_window - 1)])? {
         query = "${heard(text(r, 0)?)}\n$query"
     }
-    searched(c, query, ranking, skip)?
+    searched(c, query, ranking, skip, false)?
 }
 
 /// What `query` alone brings up, whatever was said in the open session.
-pub fn Companion.search(c: Companion, query: str, ranking: Ranking) -> Vec<Recalled> needs { Embedder, std.sys.Fs } fails { Error } { searched(c, query, ranking, [])? }
+pub fn Companion.search(c: Companion, query: str, ranking: Ranking) -> Vec<Recalled> needs { Embedder, std.sys.Fs } fails { Error } { searched(c, query, ranking, [], true)? }
 
-priv fn searched(c: Companion, query: str, ranking: Ranking, skip: Vec<i64>) -> Vec<Recalled> needs { Embedder, std.sys.Fs } fails { Error } {
+priv fn searched(c: Companion, query: str, ranking: Ranking, skip: Vec<i64>, direct: bool) -> Vec<Recalled> needs { Embedder, std.sys.Fs } fails { Error } {
     ranking.check()?
     let embedding = vector(c.db, query, c.soul.traits.assistant)?
     let mood: Option<f64> = if c.mood()? is .Some(m) { .Some(m.valence) } else { .None }
     // A dream's fragments come up only in another dream.
-    let dreaming = c.dreaming()? is .Some(_)
+    let eligible = if c.dreaming()? is .Some(_) { "m.status = 'active'" } else { "m.status = 'active' AND (m.dreamt = 0 OR m.level = 'seared')" }
     let newest = if row(c.db, "SELECT coalesce(max(id), 0) FROM memories", [])? is .Some(r) { int(r, 0)? } else { 0 }
+    // A direct search reserves all 64 text matches for memories that can
+    // come back. Turns keep their existing full-corpus term weights.
+    let filter = if direct { " WHERE $eligible" } else { "" }
     let texts: Vec<(i64, str)> = []
-    for r in rows(c.db, "SELECT id, interpretation, facts FROM memories", [])? { texts.push((int(r, 0)?, "${text(r, 1)?}\n${text(r, 2)?}")) }
+    for r in rows(c.db, "SELECT id, interpretation, facts FROM memories m$filter", [])? { texts.push((int(r, 0)?, "${text(r, 1)?}\n${text(r, 2)?}")) }
     let matches: Map<i64, f64> = Map.new()
     for (id, score) in clanka.core.fulltext.best(asked_for(query), texts, 64) { matches.insert(id, score) }
     // Every active memory is scored: a nearest-neighbour search runs before
     // any filter, so old versions took its places and a full-text match
     // outside them was lost.
-    let found = rows(c.db, "SELECT m.id, m.type, m.level, m.valence, m.recall_count, m.resolved_at, v.embedding FROM memories m JOIN memory_vectors v ON v.memory_id = m.id WHERE m.status = 'active' AND (? OR m.dreamt = 0 OR m.level = 'seared')", [.Int(if dreaming { 1 } else { 0 })])?
+    let found = rows(c.db, "SELECT m.id, m.type, m.level, m.valence, m.recall_count, m.resolved_at, v.embedding FROM memories m JOIN memory_vectors v ON v.memory_id = m.id WHERE $eligible", [])?
 
     // Each match is scaled against the best of those that can come up.
     let best = 0.0
