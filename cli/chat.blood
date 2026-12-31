@@ -184,7 +184,6 @@ priv fn talk(mut c: clanka.engine.Companion, jobs: std.sync.Channel<Job>, name: 
             continue
         }
         if message == "/sleep" {
-            let _ = c.drop_lost_dream()?
             let _ = c.close_open()?
             return .Slept("")
         }
@@ -474,8 +473,8 @@ priv fn in_terminal(mut t: jfa_cli.Term, client: clanka.llm.Client, place: clank
 
 priv fn talked(live: std.sync.Mutex<jfa_cli.Term>, client: clanka.llm.Client, place: clanka.Place) -> bool needs { clanka.term.Machine, clanka.Memory, Online, std.tasks.Tasks } fails { clanka.Failed } {
     provide { Screen.Terminal(live) } {
-        // Ctrl-C ends clanka here as anywhere: SQLite undoes a write that was cut short, as on any crash,
-        // and a dream left open is dropped by whoever opens the companion next.
+        // On Ctrl-C, as on a crash, SQLite undoes any unfinished write and the
+        // OS releases the dream lock so the next private turn can drop the dream.
         match try online(client, place) {
             .Ok(.Left) => closed(live, .Idle)
             .Ok(.Slept(said)) => {

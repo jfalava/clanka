@@ -101,8 +101,8 @@ pub fn OpenTurn.for_host(t: OpenTurn) -> str needs { Now } {
     std.text.join([p.clone() for p in parts if !p.is_empty()], "\n\n")
 }
 
-/// Assembles the turn's memory and records the user's message. A dream another
-/// handle left open is lost, and dropped first; this one's goes on.
+/// Assembles the turn's memory and records the user's message. Only a dream
+/// whose owner is gone is dropped first.
 pub fn Companion.begin_turn(mut c: Companion, message: str) -> Begin needs { Embedder, Now, std.sys.Fs } fails { Error } { begun_turn(mut c, message, true, .None)? }
 
 /// `begin_turn` for a host, in its chat `chat`, if it tells its chats apart. On
@@ -194,10 +194,11 @@ priv fn Companion.group_begun(mut c: Companion, lines: Vec<Line>, first: bool, c
 
 priv fn Companion.begun(mut c: Companion, message: str, first: bool, chat: Option<str>) -> Begin needs { Embedder, Now, std.sys.Fs } fails { Error } {
     if c.barred([message.clone()], chat)? is .Some(why) { return why }
-    let _ = c.drop_lost_dream()?
+    let _ = c.drop_dream(.Lost)?
     let (goodnight, awake) = clanka.engine.turn.goodnight(message)
     let (asleep, unmarked) = clanka.engine.turn.falls_asleep(awake)
     let dreaming = c.dreaming()?
+    if dreaming is .Some(_) { c.require_dream()? }
     let closed: Option<i64> = .None
     if dreaming is .None { if asleep {
         let (started, night) = c.start_dream()?
