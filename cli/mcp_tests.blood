@@ -109,9 +109,13 @@ test "a turn is saved and then reflected on" {
             assert told(said, 6) == ("begin_turn takes `message`, a text.", true) && told(said, 7).0.contains("no entry \"x\"") && told(said, 7).1 && told(said, 8) == ("Saved.", false)
             assert Asked.all().contains("left") && Asked.all().contains("Oh, when?")
 
-            // A goodnight and `sleep` both end the night, which is slept on behind.
-            let night = served(place, "${begins(1, "zz night")}${ends(2, "Night.")}${begins(3, "back")}${ends(4, "Hm.")}$SLEEP${begins(5, "again")}", true)?
-            assert told(night, 1).0.ends_with(clanka.engine.turn.GOODNIGHT_HINT) && told(night, 2) == (ASLEEP.clone(), false) && told(night, 90) == (ASLEEP.clone(), false)
+            // A blank reply leaves the goodnight open for the host to answer.
+            let night = served(place, "${begins(1, "zz night")}${ends(2, "")}${ends(3, " \n\u{2003}")}${ends(4, "Night.")}${begins(5, "back")}${ends(6, "Hm.")}$SLEEP${begins(7, "again")}", true)?
+            for id in [2u64, 3] {
+                let (why, refused) = told(night, id)
+                assert refused && why.contains("still open")
+            }
+            assert told(night, 1).0.ends_with(clanka.engine.turn.GOODNIGHT_HINT) && told(night, 4) == (ASLEEP.clone(), false) && told(night, 90) == (ASLEEP.clone(), false)
             let c = place.open()?
             defer clanka.engine.Companion.close(move c)
             assert c.unconsolidated()?.len() == 2 && c.session_in_progress()? is .Some(_)

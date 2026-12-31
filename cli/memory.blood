@@ -79,16 +79,11 @@ pub fn shown(c: clanka.engine.Companion) -> Vec<str> needs { clanka.engine.Embed
     let memories: Vec<str> = []
     for m in c.memories()? {
         if m.superseded_by is .Some(_) { continue }
-        let day = clanka.when.date(m.created_at)
         if m.kind == .OpenThread && m.resolved_at is .None {
-            threads.push("#${m.id} [${if m.urgency is .Some(u) { u.text() } else { "?" }}, ${m.level.text()}, $day] ${m.interpretation}")
-            continue
+            threads.push(line(m, true))
+        } else {
+            memories.push(line(m, true))
         }
-        let valence = if m.valence is .Some(v) { ", ${clanka.signed(v)}" } else { "" }
-        let facts = if m.facts == "{}" { "" } else { " facts ${m.facts}" }
-        let closed = if m.resolved_at is .Some(_) { ", closed" } else { "" }
-        let dreamt = if m.dreamt { ", dreamt" } else { "" }
-        memories.push("#${m.id} [${m.kind.text()}$closed$dreamt, ${m.level.text()}$valence, $day] ${m.interpretation}$facts")
     }
     out.push("\nOpen threads (${threads.len()}):")
     for line in threads { out.push(line.clone()) }
@@ -97,13 +92,26 @@ pub fn shown(c: clanka.engine.Companion) -> Vec<str> needs { clanka.engine.Embed
     out
 }
 
+/// In the list, open threads have their own section and show urgency in place of type.
+priv fn line(m: clanka.engine.Memory, listing: bool) -> str {
+    let open = m.kind == .OpenThread && m.resolved_at is .None
+    let kind = if listing && open { if m.urgency is .Some(u) { u.text() } else { "?" } } else { m.kind.text() }
+    let state = if m.resolved_at is .Some(_) { ", closed" } else if open && !listing { ", open" } else { "" }
+    let dreamt = if m.dreamt { ", dreamt" } else { "" }
+    let valence = if listing && !open && m.valence is .Some(v) { ", ${clanka.signed(v)}" } else { "" }
+    let day = if listing { ", ${clanka.when.date(m.created_at)}" } else { "" }
+    let about = if m.about is .Some(who) { "(about $who) " } else { "" }
+    let facts = if m.facts == "{}" { "" } else { " facts ${m.facts}" }
+    "#${m.id} [$kind$state$dreamt, ${m.level.text()}$valence$day] $about${m.interpretation}$facts"
+}
+
 /// What a query brings up. Nothing is marked as recalled.
 pub fn recall(mut t: jfa_cli.Term, soul: str, query: str) needs { clanka.term.Machine, clanka.Memory } fails { clanka.Failed } {
     let c = clanka.opened(soul)?
     defer clanka.engine.Companion.close(move c)
     let found = clanka.done(try c.search(query, c.ranking))?
     for r in found {
-        t.print("${clanka.fixed(r.relevance, 2)} relevance, ${clanka.fixed(r.score, 2)} score  #${r.memory.id} [${r.memory.kind.text()}, ${r.memory.level.text()}] ${r.memory.interpretation}")
+        t.print("${clanka.fixed(r.relevance, 2)} relevance, ${clanka.fixed(r.score, 2)} score  ${line(r.memory, false)}")
     }
     t.print("${found.len()} of at most ${c.ranking.limit} memories (min_relevance ${clanka.shortest(c.ranking.min_relevance)}, min_score ${clanka.shortest(c.ranking.min_score)}).")
 }

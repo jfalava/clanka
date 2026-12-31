@@ -85,6 +85,14 @@ pub fn details(payload: str) -> str {
 /// A memory's facts, each by its name.
 pub fn facts(json: str) -> Vec<(str, str)> { [(e.0.clone(), e.1.as_str() ?? e.1.encode()) for e in entries(json)] }
 
+/// Put the labels first: a table can cut off the end of a long memory.
+pub fn memory(m: clanka.core.wire.Memory) -> str {
+    let about = if m.about is .Some(who) { "(about $who) " } else { "" }
+    let dreamt = if m.dreamt { "(dreamt) " } else { "" }
+    let state = if m.resolved_at is .Some(_) { "(closed) " } else if m.kind == "open_thread" && m.status == "active" { "(open) " } else { "" }
+    "$about$dreamt$state${m.interpretation}"
+}
+
 pub fn plural(n: u64, one: str, many: str) -> str { "$n ${if n == 1 { one } else { many }}" }
 
 /// `v` with one decimal, halves away from zero.

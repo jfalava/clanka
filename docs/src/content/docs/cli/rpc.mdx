@@ -107,6 +107,11 @@ open.
 | `assistants.let_in`        | Lets an app in and answers its token, this once                 |
 | `assistants.shut_out`      | Revokes an app's token                                          |
 
+In protocol 7, `memories` and `recall` include `about` on each memory:
+the handle of the peer it is about, or `null` when there is none. The
+`interpretation` stays as written. `dreamt` marks a memory learned in a
+dream. A thread is closed when `resolved_at` has a timestamp.
+
 Each method runs what its command runs and answers with the data the
 command prints. A repair is written to the log, as its command's is. A
 companion is opened for each request and closed after it, so an answer is how

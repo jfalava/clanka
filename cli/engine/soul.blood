@@ -81,7 +81,8 @@ pub fn parse(text: str) -> Soul fails { clanka.engine.Error } {
     if !unix.starts_with("+++\n") { fail bad("soul.md must start with a `+++` frontmatter line") }
     let (front, raw) = clanka.core.text.frontmatter(unix) ?? fail bad("frontmatter has no closing `+++` line")
     let traits = traits_of(front)?
-    let body = without_comments(raw)?
+    let (body, closed) = clanka.core.text.without_comments(raw)
+    if !closed { fail bad("a `<!--` comment is never closed with `-->`") }
     let core_values = core_values(body)
     if core_values.len() > MAX_CORE_VALUES {
         fail bad("${core_values.len()} core values; at most $MAX_CORE_VALUES keep \"never bend\" meaningful")
@@ -268,38 +269,6 @@ pub fn valid_grant(grant: str) -> bool {
         }
     }
     true
-}
-
-/// The body with every `<!-- … -->` removed. A comment takes the whitespace
-/// that set it apart on its line with it, and the whole line when it had one
-/// to itself, so a persona reads and hashes the same with and without notes.
-priv fn without_comments(body: str) -> str fails { clanka.engine.Error } {
-    let out = ""
-    let at: u64 = 0
-    while std.text.find_sub_in(body, at, body.len(), "<!--") is .Some(start) {
-        let .Some(close) = std.text.find_sub_in(body, start, body.len(), "-->") else {
-            fail bad("a `<!--` comment is never closed with `-->`")
-        }
-        out = "$out${body[at..start]}"
-        at = close + 3
-        let line_start = try { out.rfind("\n")? + 1 } catch { NotFound => 0 }
-        let line_end = std.text.find_sub_in(body, at, body.len(), "\n") ?? body.len()
-        let leads = clanka.core.text.is_blank(out[line_start..out.len()].clone())
-        let trails = clanka.core.text.is_blank(body[at..line_end].clone())
-        let blanks = clanka.core.text.after_blanks(body[at..body.len()].clone())
-        if leads && trails {
-            out = out[0..line_start].clone()
-            at = std.num.min(line_end + 1, body.len())
-        } else if leads {
-            at += blanks
-        } else if trails {
-            out = out[0..clanka.core.text.before_blanks(out)].clone()
-        } else if out.ends_with(" ") || out.ends_with("\t") {
-            // Mid-sentence: the one space that separated the words stays.
-            at += blanks
-        }
-    }
-    "$out${body[at..body.len()]}"
 }
 
 priv fn core_values(body: str) -> Vec<str> {

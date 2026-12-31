@@ -85,6 +85,7 @@ priv fn call(mut c: clanka.engine.Companion, mut talk: Talk, jobs: std.sync.Chan
         }
         "end_turn" => {
             let Some(t) = talk.waiting.clone() else { fail clanka.failed("No turn is open: call begin_turn with the user's message first.") }
+            if clanka.core.text.is_blank(given) { fail clanka.failed("Empty reply. The turn is still open: call end_turn with your reply.") }
             talk.waiting = .None
             let companion = c.end_turn(t, given)?
             if talk.writes && t.consolidates() { let _ = jobs.send(.Settle) }
