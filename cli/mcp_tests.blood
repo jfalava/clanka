@@ -204,15 +204,21 @@ test "the doctor token freezes memory, and the model is told to keep nothing" {
     provide { Bench } {
         std.test.with_temp_dir("clanka") { dir =>
             let place = nova(dir)?
-            let said = served(place, "${begins(4, "hi")}${begins(1, TOKEN)}${begins(2, "hello?")}${ends(3, "Memory frozen.")}", true)?
-            assert told(said, 1).0.contains("Do not call end_turn") && told(said, 2).0.starts_with("Memory is frozen by the doctor") && told(said, 3).0.starts_with("No turn is open")
             let c = place.open()?
             defer clanka.engine.Companion.close(move c)
+            let _ = c.write(.Cli, clanka.engine.Draft { kind: .Episode, level: .Normal, interpretation: "Dad drinks tea" })?
+            let recall = calls(5, "recall", "query", "dad")
+            let said = served(place, "${begins(4, "hi")}${begins(1, TOKEN)}${begins(2, "hello?")}$recall${ends(3, "Memory frozen.")}", true)?
+            assert told(said, 1).0.contains("Do not call end_turn") && told(said, 2).0.starts_with("Memory is frozen by the doctor") && told(said, 3).0.starts_with("No turn is open")
+            assert told(said, 5) == ("Nothing comes to mind.", false)
             assert c.is_frozen()? && clanka.engine.row(c.db, "SELECT count(*) FROM turns", [])? is .Some(r) && clanka.engine.int(r, 0)? == 1
+            assert c.search("dad", c.ranking)?[0].memory.interpretation == "Dad drinks tea"
             c.set_frozen(false)?
+            assert told(served(place, recall, false)?, 5) == ("- Dad drinks tea", false)
             // Another chat, in Hermes, has the model talk as itself.
             c.enter("telegram")?
-            assert told(served(place, begins(1, "hello?"), true)?, 1).0.contains("a Hermes chat is out of character")
+            let elsewhere = served(place, "${begins(1, "hello?")}$recall", true)?
+            assert told(elsewhere, 1).0.contains("a Hermes chat is out of character") && told(elsewhere, 5) == ("Nothing comes to mind.", false)
         }?
     }
 }
