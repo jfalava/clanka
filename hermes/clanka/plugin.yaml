@@ -17,3 +17,5 @@ provides_hooks:
   - pre_llm_call
   - pre_tool_call
   - transform_llm_output
+provides_middleware:
+  - llm_request

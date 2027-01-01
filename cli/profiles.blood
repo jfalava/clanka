@@ -37,8 +37,13 @@ const TOOLSETS_VALUE: str = "[clanka, vision, skills]"
 /// `agent.disabled_toolsets` is Hermes's last subtraction.
 const DISABLED_TOOLSETS: str = "[web, search, x_search, video, image_gen, video_gen, computer_use, terminal, browser, cronjob, file, tts, todo, memory, context_engine, session_search, connections, project, bot_room, desktop_ui, onboarding, catalog, clarify, code_execution, delegation, kanban, discord, discord_admin, debugging, safe, coding, hermes-acp, hermes-api-server, hermes-cli, hermes-cron, hermes-telegram, hermes-discord, hermes-whatsapp, hermes-slack, hermes-signal, hermes-bluebubbles, hermes-email, hermes-mattermost, hermes-matrix, hermes-webhook, hermes-gateway, hermes-weixin, hermes-qqbot, hermes-sms, mobile_device, a2a]"
 
+/// The only plugins a companion profile loads besides clanka itself.
+const ENABLED_PLUGINS: str = "[\"clanka\",\"hermes-mobile-app-connector\"]"
+/// Default Hermes plugins a companion profile never loads.
+const DISABLED_PLUGINS: str = "[\"google\",\"qqbot\",\"weixin\"]"
+
 /// What a companion's profile has set besides its model, soul and tools.
-const SETTINGS: [(str, str); 15] = [
+const SETTINGS: [(str, str); 18] = [
     ("tools.tool_search.enabled", "off")
     ("memory.memory_enabled", "false")
     ("memory.user_profile_enabled", "false")
@@ -48,6 +53,9 @@ const SETTINGS: [(str, str); 15] = [
     ("agent.parallel_tool_call_guidance", "false")
     ("agent.bot_mode_protocol", "false")
     ("agent.disabled_toolsets", DISABLED_TOOLSETS)
+    ("curator.enabled", "false")
+    ("skills.project_discovery", "false")
+    ("skills.ledger", "false")
     // A photo goes to the model as it is, and a model without vision says so.
     // For a model Hermes doesn't know, it would otherwise send a description
     // instead of the image.
@@ -282,7 +290,7 @@ priv fn Work.create(w: Work) -> bool needs { clanka.chat.Screen, std.os.Libc, st
     if std.sys.Fs.exists(dir) ?? false {
         try { std.os.rmdir(dir)? } catch { std.os.Errno { code } => fail clanka.failed("$dir is not a profile (${std.sys.io_of(code, dir).kind.message()}); remove it") }
     }
-    w.does(false, ["profile", "create", w.name.clone()])?
+    w.does(false, ["profile", "create", "--no-skills", w.name.clone()])?
     true
 }
 
@@ -385,6 +393,8 @@ priv fn Work.fill(w: Work, soul: clanka.engine.soul.Soul, path: str, runs: Runs,
     w.share_providers(mut warnings)?
     w.set_model(runs, mut warnings)?
     w.does(true, ["plugins", "enable", "clanka"])?
+    w.set("plugins.enabled", ENABLED_PLUGINS)?
+    w.set("plugins.disabled", DISABLED_PLUGINS)?
     w.set(SOUL, path)?
     // A companion keeps only clanka's tools, image viewing and the skills
     // Hermes needs to read clanka's skill; everything else Hermes provides is
@@ -404,6 +414,17 @@ priv fn Work.fill(w: Work, soul: clanka.engine.soul.Soul, path: str, runs: Runs,
         if !same { w.set("platform_toolsets.$platform", TOOLSETS_VALUE.clone())? }
     }
     w.only_skills(mut warnings)?
+    // Hermes update must not seed the bundled skills back into this profile.
+    let marker = std.path.join(w.dir(), ".no-bundled-skills")
+    if !(std.sys.Fs.exists(marker) ?? false) {
+        try { std.sys.Fs.write(marker, std.bytes.of_str(""))? } catch { e => warnings.push("could not write $marker: ${e.kind.message()}") }
+    }
+    // Only SOUL.md (the companion's persona) and clanka's lore reach the model:
+    // never the working directory's AGENTS.md, CLAUDE.md or .cursorrules.
+    let gateway_platforms = w.get(true, "gateway.platforms")?
+    if gateway_platforms is .Null || gateway_platforms.is_object() {
+        for platform in PLATFORMS { w.set("gateway.platforms.$platform.skip_context_files", "true")? }
+    }
     for (key, value) in SETTINGS { w.set(key, value)? }
     clanka.done(try clanka.engine.file.replace(std.path.join(w.dir(), "SOUL.md"), "${soul.persona()}\n"))?
 }

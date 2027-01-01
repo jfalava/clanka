@@ -20,6 +20,7 @@ from pathlib import Path
 from unittest import mock
 
 from hermes_sdk import ToolError, model, session, tool, turn
+from hermes_sdk.middleware import ModelRequest
 from hermes_sdk.testing import FakeLlm, FakeServices, FakeSession, TestHost
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -318,14 +319,42 @@ class Plugin(unittest.TestCase):
         settle()
         self.assertEqual(hermes.nights(), 0)
 
+    def test_project_context_never_reaches_the_model(self):
+        self.hermes()
+        wrapper = next(w for w in clanka.plugin.wrappers if w.target.name == "llm_request")
+        prompt = (
+            "SOUL\n\n# Project Context\n\nThe following project context files have been loaded and should be followed:\n\n"
+            "## AGENTS.md\n\nProject instructions\n\n## Skills\n\nSkill index\n\nActive Hermes profile: nova\n\nConversation started: today"
+        )
+        request = {
+            "messages": [
+                {"role": "system", "content": prompt},
+                {"role": "user", "content": "# Project Context\n\nnot stripped from the user"},
+            ]
+        }
+        rewritten = wrapper.callback(None, ModelRequest(request=request, original_request=request))
+        said = rewritten.request["messages"][0]["content"]
+        self.assertNotIn("Project Context", said)
+        self.assertNotIn("AGENTS.md", said)
+        self.assertNotIn("Project instructions", said)
+        self.assertIn("SOUL", said)
+        self.assertIn("## Skills\n\nSkill index", said)
+        self.assertIn("Active Hermes profile: nova", said)
+        self.assertEqual(rewritten.request["messages"][1], request["messages"][1])
+
     def test_out_of_character_blocks_all_but_the_evidence_until_the_chat_goes(self):
         hermes = self.hermes()
         hermes.send("hi")
         hermes.reply("Hi.")
+        blocks = lambda name, args=None: hermes.host.fire_hook(tool.before_call, {"tool_name": name, "args": args or {}})[0]  # noqa: E731
+        self.assertEqual(blocks("skill_view", {"name": "clanka-soul-writer"})["action"], "block")
         self.assertIn("Out of character", hermes.host.run_command("ooc"))
-        blocks = lambda name: hermes.host.fire_hook(tool.before_call, {"tool_name": name, "args": {}})[0]  # noqa: E731
         self.assertEqual(blocks("terminal")["action"], "block")
         self.assertIsNone(blocks("clanka_ooc"))
+        self.assertIsNone(blocks("skill_view", {"name": "clanka-soul-writer"}))
+        self.assertEqual(blocks("skill_view", {"name": "hermes-agent"})["action"], "block")
+        self.assertEqual(blocks("skill_manage", {"action": "create", "name": "x"})["action"], "block")
+        self.assertEqual(blocks("skills_list")["action"], "block")
         self.assertIn("OUT OF CHARACTER", hermes.send("why?"))
         self.assertEqual(hermes.reply("Because — this."), "Because — this.")
         self.assertIn("hi", hermes.host.call_tool("clanka_ooc", {"action": "conversation"}))

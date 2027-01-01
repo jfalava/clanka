@@ -13,6 +13,10 @@ A plugin on Hermes's Python SDK (``hermes_sdk``). The memory itself is a
   not held back for this: on a surface that streams, the user sees it as
   written and then as kept. Text written before a tool call never reaches this
   hook; clanka records it without them all the same.
+- ``llm_request`` middleware: removes Hermes's project context block
+  (``AGENTS.md``, ``CLAUDE.md``, ``.cursorrules``, ``.hermes.md``) from the
+  system prompt on every surface, so only the companion's ``SOUL.md`` and
+  clanka's lore reach the model.
 - ``turn.reply_ready``: records the reply, text written before a tool call
   included, then reflects on the exchange on a background thread. Reflection
   runs on ``services.llm``, the user's active model, so the companion's memory
@@ -47,10 +51,11 @@ A plugin on Hermes's Python SDK (``hermes_sdk``). The memory itself is a
 - ``/ooc`` stops the roleplay in its chat and freezes memory: the model
   answers as itself, reads the evidence with its ``clanka_ooc`` tool and only
   files proposals, which the user applies with ``/ooc apply``. Meanwhile
-  ``tool.before_call`` blocks every tool but clanka's evidence tools, other
-  chats' turns are blocked, and the chat never goes back to the roleplay.
-  Deleting, archiving or leaving it counts as ``/ooc resume``; ``/ooc help``
-  lists the rest.
+  ``tool.before_call`` blocks every tool but clanka's evidence tools and
+  ``skill_view`` of ``clanka-soul-writer``; other chats' turns are blocked,
+  and the chat never goes back to the roleplay. Outside it, Hermes's skill
+  tools are blocked too. Deleting, archiving or leaving it counts as
+  ``/ooc resume``; ``/ooc help`` lists the rest.
 - ``session.reset`` (``/new``, ``/reset``, a session-reset policy plugin):
   the companion sleeps on whatever was said since it last slept, so a
   conversation the user walked away from still becomes a memory. Nothing
@@ -104,7 +109,7 @@ import re
 import socket
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal
@@ -138,6 +143,7 @@ from hermes_sdk.hooks import (
     TurnInput,
     TurnReply,
 )
+from hermes_sdk.middleware import MiddlewareContext, ModelRequest, ReplaceRequest, llm_request
 
 from .memory import Memory, Refused
 
@@ -177,6 +183,62 @@ OOC_WAIT = 20
 # go_to_sleep and wake_up included, is blocked: the files, the shell and git
 # are the user's, on purpose.
 OOC_TOOLS = frozenset({"clanka_ooc", "recall_memory", "read_lore"})
+# Hermes's skill tools. Only the soul-writer skill may be read, and only out of
+# character; skill_manage never runs.
+SKILL_TOOLS = frozenset({"skills_list", "skill_view", "skill_manage"})
+SOUL_SKILL = "clanka-soul-writer"
+
+# Hermes puts the working directory's project context (AGENTS.md, CLAUDE.md,
+# .cursorrules, .hermes.md) in the system prompt under this header. A companion
+# has only its soul and clanka's lore, never project instructions.
+_PROJECT_CONTEXT_HEADER = (
+    "# Project Context\n\nThe following project context files have been loaded and should be followed:\n\n"
+)
+_PROJECT_CONTEXT_END = re.compile(
+    r"\n\n(?=## Skills\n|Active Hermes profile:|Conversation started:|# Runtime Environment|## Memory|## User)"
+)
+
+
+def _without_project_context(text: str) -> str:
+    at = text.find(_PROJECT_CONTEXT_HEADER)
+    if at < 0:
+        return text
+    rest = text[at + len(_PROJECT_CONTEXT_HEADER) :]
+    end = _PROJECT_CONTEXT_END.search(rest)
+    before = text[:at].rstrip("\n")
+    after = rest[end.start() :].lstrip("\n") if end else ""
+    if before and after:
+        return before + "\n\n" + after
+    return before or after
+
+
+def _without_project_context_content(content: object) -> object:
+    if isinstance(content, str):
+        return _without_project_context(content)
+    if isinstance(content, list):
+        return [_without_project_context_content(part) for part in content]
+    if isinstance(content, dict):
+        out = dict(content)
+        for key in ("text", "content"):
+            if key in out:
+                out[key] = _without_project_context_content(out[key])
+        return out
+    return content
+
+
+def _without_project_context_messages(messages: object) -> object:
+    if not isinstance(messages, list):
+        return messages
+    out = []
+    for item in messages:
+        if isinstance(item, dict) and str(item.get("role") or "").lower() in ("system", "developer"):
+            item = dict(item)
+            if "content" in item:
+                item["content"] = _without_project_context_content(item["content"])
+            if "text" in item:
+                item["text"] = _without_project_context_content(item["text"])
+        out.append(item)
+    return out
 
 # Longest a turn waits for memory to open, in seconds. Hermes gives a hook
 # callback 30s, then drops it and lets the model answer with no memory, so the
@@ -1222,13 +1284,53 @@ def deleted(ctx: HookContext, event: SessionsDeleted) -> None:
     _of(ctx).deleted(ctx.session, event)
 
 
+@plugin.middleware(llm_request)
+def without_project_context(ctx: MiddlewareContext, event: ModelRequest) -> ReplaceRequest | None:
+    """Drop Hermes's project context block from the system prompt, on every
+    surface: a companion reads only its SOUL.md and clanka's lore, never the
+    working directory's AGENTS.md, CLAUDE.md or .cursorrules."""
+    request = dict(event.request)
+    changed = False
+    for key in ("messages", "input"):
+        if key not in request:
+            continue
+        value = request[key]
+        if isinstance(value, list):
+            updated = _without_project_context_messages(value)
+        elif isinstance(value, str):
+            updated = _without_project_context(value)
+        else:
+            updated = value
+        if updated != value:
+            request[key] = updated
+            changed = True
+    for key in ("system", "instructions"):
+        if key in request and isinstance(request[key], (str, list, dict)):
+            updated = _without_project_context_content(request[key])
+            if updated != request[key]:
+                request[key] = updated
+                changed = True
+    return ReplaceRequest(request=request) if changed else None
+
+
 @plugin.on(tool.before_call)
 def before_call(ctx: HookContext, event: ToolProposed) -> ToolBlock | None:
     # Out of character the model only reads clanka's evidence and files
     # proposals; only the user changes anything, with their own commands.
     # The roleplay's own tools do nothing then either. Blocked for every
     # chat: the others' turns are blocked anyway.
-    if event.tool_name in OOC_TOOLS or _of(ctx).ooc_chat() is None:
+    ooc = _of(ctx).ooc_chat() is not None
+    if event.tool_name in SKILL_TOOLS:
+        if event.tool_name == "skill_view" and ooc:
+            args = event.args if isinstance(event.args, Mapping) else {}
+            wanted = str(args.get("name") or "").strip()
+            if wanted == SOUL_SKILL or wanted.startswith(SOUL_SKILL + "/"):
+                return None
+            return ToolBlock(f"Out of character only the {SOUL_SKILL} skill can be read.")
+        if ooc:
+            return ToolBlock(f"Out of character only the {SOUL_SKILL} skill can be read.")
+        return ToolBlock(f"Skills can only be read out of character (/ooc), and only the {SOUL_SKILL} skill.")
+    if event.tool_name in OOC_TOOLS or not ooc:
         return None
     return ToolBlock(
         f"Out of character only {', '.join(sorted(OOC_TOOLS))} work. Files, the shell and git "

@@ -27,11 +27,17 @@ Makes a Hermes profile that is one companion and nothing else:
   viewing (`vision`) and Hermes's skills, listed directly instead of behind
   Hermes's tool-search bridge. Every other Hermes toolset is disabled; enabled
   MCP servers, such as a clanka assistant's tools, stay.
-- Every Hermes skill is disabled except the required `hermes-agent` and
-  clanka's own (`clanka-soul-writer`, linked into the profile from the root's
-  skills).
+- New profiles are created with `--no-skills`. Every Hermes skill is disabled
+  except the required `hermes-agent` and clanka's own (`clanka-soul-writer`,
+  linked into the profile from the root's skills); the curator, project skill
+  discovery and skill ledger are off. Skills can only be read out of
+  character, and only `clanka-soul-writer`.
 - Hermes's own memory, user profile, coding brief, toolchain probe and
   agent-style guidance are off.
+- Only the mobile app connector plugin stays enabled beside clanka.
+- Hermes's project context files (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`,
+  `.hermes.md`) never reach the model: only the companion's `SOUL.md` and
+  clanka's lore do.
 - clanka may send messages (`allow_gateway_injection`), so
   [`/sleep`](/plugins/hermes/#saying-goodnight) can say goodnight for you.
 - Photos go to the model as images (`model.supports_vision`), and the

@@ -13,7 +13,7 @@ if [ "$1" = -p ]; then d=$d/profiles/$2; shift 2; fi
 case "$1 $2" in
   'config get') if [ -f "$d/$3" ]; then echo 'a notice'; v=$(cat "$d/$3"); case $v in \"*|\[*|\{*|[0-9-]*|true|false|null) echo "$v" ;; *) echo "\"$v\"" ;; esac; else echo 'Config key not set'; exit 1; fi ;;
   'config set') shift 2; if [ "$1" = --force ]; then shift; fi; printf '%s\n' "$2" > "$d/$1" ;;
-  'profile create') mkdir "$d/profiles/$3" && : > "$d/profiles/$3/config.yaml" ;;
+  'profile create') if [ "$3" = --no-skills ]; then n=$4; else n=$3; fi; mkdir "$d/profiles/$n" && : > "$d/profiles/$n/config.yaml" ;;
   'profile delete') rm -r "$d/profiles/$4" ;;
 esac
 "##
@@ -74,6 +74,10 @@ test "a new profile is the companion and nothing else, with the root's providers
             // `none` would be stored as no choice.
             assert text("$nova/$EFFORT") == "false\n" && text("$nova/$MEMORY_EFFORT") == "false\n"
             assert text("$nova/platform_toolsets.telegram") == "[clanka, vision, skills]\n" && text("$nova/$TITLE_BY_MODEL") == "false\n"
+            assert text("$nova/.no-bundled-skills") == ""
+            assert text("$nova/plugins.enabled") == "[\"clanka\",\"hermes-mobile-app-connector\"]\n"
+            assert text("$nova/plugins.disabled") == "[\"google\",\"qqbot\",\"weixin\"]\n"
+            assert text("$nova/gateway.platforms.cli.skip_context_files") == "true\n"
             for (key, value) in SETTINGS { assert text("$nova/$key") == "$value\n" }
             assert text("$nova/providers") == "{\"glm\":{\"key_env\":\"GLM_KEY\",\"url\":\"http://x\"},\"odd\":{\"key_env\":\"NOT_THERE\"}}\n"
             assert text("$nova/.env") == "GLM_KEY=a=b\n" && std.sys.Fs.stat("$nova/.env")?.mode.to_u32() & 0o777 == 0o600
