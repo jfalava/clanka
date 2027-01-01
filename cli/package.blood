@@ -5,18 +5,22 @@ Package {
     // ONNX Runtime, which cli/blood.sh puts in vendor/.
     ffi: Ffi {
         symbols: ["clanka_embed_*"]
-        macos: Link {
-            c_sources: ["embed.c"]
-            c_flags: ["-O2", "-w", "-Ivendor/onnxruntime", "-DNDEBUG"]
-            lib_dirs: ["vendor/onnxruntime"]
-            libs: ["onnxruntime", "c++"]
-            frameworks: ["CoreFoundation", "Foundation", "CoreML"]
-        }
-        linux: Link {
-            c_sources: ["embed.c"]
-            c_flags: ["-O2", "-w", "-Ivendor/onnxruntime", "-DNDEBUG"]
-            lib_dirs: ["vendor/onnxruntime"]
-            libs: ["onnxruntime", "stdc++"]
-        }
+        links: [
+            Link {
+                target: "macos"
+                c_sources: ["embed.c"]
+                c_flags: ["-O2", "-w", "-Ivendor/onnxruntime", "-DNDEBUG"]
+                libs: ["onnxruntime", "c++"]
+                lib_dirs: ["vendor/onnxruntime"]
+                frameworks: ["CoreFoundation", "Foundation", "CoreML"]
+            }
+            Link {
+                target: "linux"
+                c_sources: ["embed.c"]
+                c_flags: ["-O2", "-w", "-Ivendor/onnxruntime", "-DNDEBUG"]
+                libs: ["onnxruntime", "stdc++"]
+                lib_dirs: ["vendor/onnxruntime"]
+            }
+        ]
     }
 }
