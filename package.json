@@ -12,12 +12,12 @@
     ],
     "catalogs": {
       "effect": {
-        "@effect/platform-bun": "4.2.2",
-        "@effect/platform-node": "4.2.2",
-        "effect": "4.2.2"
+        "@effect/platform-bun": "4.2.3",
+        "@effect/platform-node": "4.2.3",
+        "effect": "4.2.3"
       },
       "types": {
-        "@cloudflare/workers-types": "5.20261223.1",
+        "@cloudflare/workers-types": "5.20261229.1",
         "@types/node": "26.6.12"
       },
       "iac": {
@@ -27,11 +27,11 @@
       },
       "build": {
         "@cloudflare/oxlint-config": "0.4.0",
-        "@effect/tsgo": "0.80.0",
+        "@effect/tsgo": "0.81.1",
         "@jfalava/ts-standard": "0.8.0",
-        "@oxlint/plugins": "1.99.0",
-        "oxfmt": "0.84.0",
-        "oxlint": "1.99.0",
+        "@oxlint/plugins": "1.100.0",
+        "oxfmt": "0.85.0",
+        "oxlint": "1.100.0",
         "tsrs": "7.1.0",
         "vite": "8.4.6",
         "vitest": "5.1.2"
@@ -41,8 +41,8 @@
       },
       "ui": {
         "@hugeicons/core-free-icons": "4.5.2",
-        "@jfalava/ui-effect-ui": "0.24.1",
-        "@jfalava/ui-look": "0.8.6"
+        "@jfalava/ui-effect-ui": "0.25.0",
+        "@jfalava/ui-look": "0.9.3"
       },
       "styling": {
         "@tailwindcss/vite": "4.3.5",
