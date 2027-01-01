@@ -63,6 +63,29 @@ test "an echo sears only what was written awake, and the rest of a dream fades" 
     }
 }
 
+test "an awake denial is not evidence of the opposite in an echo" {
+    provide { std.sys.Host, Embedder.Keywords, Bed, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let _ = exchange(c, "Laura never stole anything.", "I see.")?
+            c.end_session(c.open_session()?, "doctor")?
+            let (dream, _) = c.start_dream()?
+            let _ = c.record_echo(dream, "Laura stole a ring.")?
+            Desk.put([round([sear(r#"{"who":"Laura"}"#, "Laura stole a ring."), settled("I woke cold")]), round([])])
+            let r = c.wake(dream)?
+            assert r.seared is .None && r.thread is .None && c.memories()?.is_empty()
+            // A later correction, even beside another denial, counts.
+            let (said, _) = exchange(c, "Laura never stole a watch. Laura stole a ring.", "Oh!")?
+            c.end_session(c.open_session()?, "doctor")?
+            let (again, _) = c.start_dream()?
+            let _ = c.record_echo(again, "Laura stole a ring.")?
+            Desk.put([round([sear(r#"{"who":"Laura"}"#, "Laura stole a ring."), settled("I woke cold")])])
+            assert c.wake(again)?.seared is .Some(id) && c.memory(id)?.turns == [said]
+        }?
+    }
+}
+
 test "waking without a mood isn't waking" {
     provide { std.sys.Host, Embedder.Keywords, Bed, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>

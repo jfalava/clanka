@@ -312,7 +312,14 @@ priv fn Companion.evidence(c: Companion, session: i64, facts: Vec<(str, std.json
         let words = value.as_str() ?? clanka.core.json.encode(value)
         let turn: Option<i64> = .None
         if clanka.engine.dream.checkable(words) && echoes.any({ e => said_verbatim(e, words) }) {
-            for (id, said) in awake { if turn is .None && said_verbatim(said, words) { turn = .Some(id) } }
+            for (id, said) in awake {
+                if !said_verbatim(said, words) { continue }
+                // A shared name doesn't make an awake denial evidence for
+                // its opposite. Don't fall back to a still older mention.
+                if drops_denial(said, interpretation) { fail invalid("what was said awake denies this; let it fade") }
+                turn = .Some(id)
+                break
+            }
         }
         if turn is .Some(id) {
             if !own.contains(words) { out.proof += 1 }
