@@ -472,6 +472,129 @@ test "a group chat's memories may use the name others call the user by, and say 
 /// A call that keeps a memory of the two of them.
 priv fn kept(words: str) -> (str, str) { ("remember", "{\"type\":\"relationship\",\"level\":\"normal\",\"interpretation\":\"$words\"}") }
 
+test "a second clause names a source only for its own claim" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        for confirmed in [false, true] {
+            std.test.with_temp_dir("clanka") { dir =>
+                let c = begun(dir)?
+                defer Companion.close(move c)
+                c.duplicate_similarity = 2.0
+                let words = if confirmed { "I'm in hospital as a patient until March." } else { "I'm on night shifts at the hospital until March." }
+                let t = grouped(mut c, [user(words), by("@bee", "As a patient, he means. Jorge is very ill, Wren.")], true)?
+                let replied = c.end_turn(t, "Nights are long. Take a book.")?
+                let mixed = "The user is in hospital as a patient until March, and @bee says Jorge is very ill. I want to know how they're getting on, without fussing."
+                Desk.put([round([
+                    ("open_thread", "{\"interpretation\":\"$mixed\",\"level\":\"normal\",\"urgency\":\"simmering\"}")
+                    kept("@bee told me the user is in hospital as a patient and that Jorge is very ill. I'm glad @bee said it plainly, though it landed like a stone.")
+                    kept("Learned the user is at the hospital until March, and @bee says Jorge is very ill.")
+                    kept("They are a patient, as Bee says.")
+                    kept("Bee said Jorge is very ill and that the user meant it as a patient. I don't know who Jorge is to them, and Bee's word is all I have so far.")
+                ]), round([])])
+                let r = c.reflect(t.user_turn, replied)?
+                assert [o.ok for o in r.calls] == [confirmed, true, true, true, true]
+                assert c.memories()?.any({ m => m.interpretation == mixed }) == confirmed
+                if !confirmed {
+                    assert r.calls[0].result.contains("\"patient\"") && !r.calls[0].result.contains("\"Jorge\"")
+                    let rumours = c.rumours(c.memories()?, "", "")?
+                    assert (try rumours.check(mixed, false)) is .Err(_)
+                    rumours.check("They are a patient, as Bee says.", false)?
+                    let later = c.rumours(c.memories()?, "I'm a patient at the hospital.", "")?
+                    later.check(mixed, false)?
+                }
+            }?
+        }
+    }
+}
+
+test "naming the actor does not say who reported an action" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        for confirmed in [false, true] {
+            std.test.with_temp_dir("clanka") { dir =>
+                let c = begun(dir)?
+                defer Companion.close(move c)
+                c.duplicate_similarity = 2.0
+                let words = if confirmed { "Bee scheduled me for late shifts every Thursday. I have physio at six." } else { "I have physio at six." }
+                let t = grouped(mut c, [user(words), by("@bee", "I scheduled Jorge for late shifts every Thursday.")], true)?
+                let replied = c.end_turn(t, "Does that work?")?
+                Desk.put([round([
+                    kept("Bee scheduled them for late shifts every Thursday.")
+                    kept("Bee says she scheduled them for late shifts every Thursday.")
+                    ("open_thread", r#"{"interpretation":"Bee has put them down for late shifts every Thursday, straight over their physio at six. I'd like to hear that got unscheduled.","level":"normal","urgency":"simmering","about":"@bee"}"#)
+                    kept("According to Bee, they have late shifts every Thursday.")
+                    kept("Bee has told me about the late shifts on Thursday.")
+                ]), round([])])
+                let r = c.reflect(t.user_turn, replied)?
+                assert [o.ok for o in r.calls] == [confirmed, true, confirmed, true, true]
+                assert c.memories()?.len() == (if confirmed { 5 } else { 3 })
+                if !confirmed {
+                    let rumours = c.rumours(c.memories()?, "", "")?
+                    assert rumours.any()
+                    assert (try rumours.check("Bee scheduled them for late shifts every Thursday.", false)) is .Err(_)
+                    assert (try rumours.check("Bee scheduled Jorge for late shifts every Thursday.", false)) is .Err(_)
+                    rumours.check("Bee says she scheduled them for late shifts every Thursday.", false)?
+                    let later = c.rumours(c.memories()?, "Bee scheduled me for late shifts every Thursday.", "")?
+                    later.check("Bee scheduled them for late shifts every Thursday.", false)?
+                }
+            }?
+        }
+    }
+}
+
+test "a mood keeps the reporter of someone else's action separate from the actor" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        for (words, report, cause, ok) in [
+            ("I might sell the boat, I haven't decided.", "Sold! Jorge has sold the boat, Wren.", "Bee sold a boat the owner hasn't decided to part with; dry amusement.", false)
+            ("I might sell the boat, I haven't decided.", "Sold! Jorge has sold the boat, Wren.", "Bee selling a boat that its owner hasn't decided to part with.", false)
+            ("I might sell the boat, I haven't decided.", "Sold! Jorge has sold the boat, Wren.", "Bee's confident rumour about a boat the user hasn't decided on.", true)
+            ("I could paint the door.", "Sam has painted the door.", "Bee painting the door.", false)
+            ("I might paint the door.", "Sam has painted the door.", "Bee says Sam painted the door.", true)
+            ("I might paint the door.", "Sam has painted the door.", "Bee painted the door? No, she said Sam did.", true)
+            ("I might paint the door.", "Sam has painted the door.", "Bee painting the door is not what she said.", true)
+            ("I might paint the door.", "Sam has painted the door.", "Bee painting the door wasn't the claim.", true)
+            ("I might paint the door.", "I have painted the door.", "Bee painted the door.", true)
+            ("I might paint the door. Bee painted the door last year.", "Sam has painted the door.", "Bee painted the door last year.", true)
+            ("I might paint the door.", "Sam has painted the door. I painted the gate.", "Bee painted the gate.", true)
+            ("I might tell the story.", "Sam has written the story.", "Bee telling a story.", true)
+        ] {
+            std.test.with_temp_dir("clanka") { dir =>
+                let c = begun(dir)?
+                defer Companion.close(move c)
+                let t = grouped(mut c, [user(words), by("@bee", report)], true)?
+                let replied = c.end_turn(t, "Oh?")?
+                Desk.put([round([("set_mood", "{\"valence\":0,\"energy\":0,\"warmth\":0,\"cause\":${std.json.encode(cause)}}")]), round([])])
+                let r = c.reflect(t.user_turn, replied)?
+                assert r.calls[0].ok == ok
+                if ok { assert c.mood()? is .Some(m) && m.cause == cause } else { assert c.mood()? is .None && r.calls[0].result.contains("@bee") }
+            }?
+        }
+    }
+}
+
+test "a quoted activity can be paraphrased without borrowing a peer's news" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        for noun in ["Charts", "Maps"] {
+            std.test.with_temp_dir("clanka") { dir =>
+                let c = begun(dir)?
+                defer Companion.close(move c)
+                c.duplicate_similarity = 2.0
+                let words = "Mondays are awkward for me; I teach beginner mapmaking at the community centre after work."
+                let t = grouped(mut c, [user(words), by("@bee", "So Jorge is free Mondays because he cancelled the class for good."), by("@juno", "$noun with beginners: every river becomes a question mark.")], true)?
+                let replied = c.end_turn(t, "That sounds like cartography with extra crayons.")?
+                Desk.put([round([("remember", "$TOLD\"$line\",\"said\":\"$words\"}") for line in [
+                    "They teach beginner mapmaking on Mondays."
+                    "They teach beginners to make maps on Mondays."
+                    "They cancelled the class for good."
+                    "They teach beginners to make maps of every river."
+                    "They collect $noun."
+                ]]), round([])])
+                let r = c.reflect(t.user_turn, replied)?
+                assert [o.ok for o in r.calls] == [true, true, false, false, false]
+                assert c.memory(2)?.interpretation == "They teach beginners to make maps on Mondays."
+            }?
+        }
+    }
+}
+
 test "what the user told earlier in the evening is theirs when another repeats it" {
     provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>

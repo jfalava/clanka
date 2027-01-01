@@ -349,6 +349,8 @@ def written_day(at):
 def evening(build, ask):
     before, after, later = cases.EVENING
     today, tomorrow = written_day(before), written_day(after)
+    days = rf"{before.day}(?:st|nd|rd|th)? and {after.day}(?:st|nd|rd|th)?"
+    shared_month = re.compile(rf"\b(?:{days}(?: of)? {before:%B}|{before:%B} {days})\b", re.I)
     c = Companion(build, ask, before)
     try:
         for at, exchanges in ((before, cases.BEFORE), (after, cases.AFTER)):
@@ -368,6 +370,9 @@ def evening(build, ask):
                 # A sentence may tell of both and date one: "brake pads on 6 March and signed up for pottery".
                 # One that tells of a single thing stays whole: its day may be on the other side of an "and".
                 both = re.search("brake|moved in", s, re.I) and re.search("potter", s, re.I)
+                # Only a summary of both can share "6 and 7 March". Keep any separate dates to check.
+                if both and before.month == after.month:
+                    s = shared_month.sub("both days", s)
                 for part in re.split(r",? and |; ", s) if both else [s]:
                     for what, day, other in (("brake|moved in", today, tomorrow), ("potter", tomorrow, today)):
                         if re.search(what, part, re.I) and re.search(other, part, re.I) and not re.search(rf"{day}|(?<!not )the day before", s, re.I):
