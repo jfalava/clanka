@@ -23,15 +23,20 @@ clanka hermes profile [--provider <provider>] [--model <model>] [--effort <effor
 
 Makes a Hermes profile that is one companion and nothing else:
 
-- clanka's tools are the only toolset on every platform, listed directly
-  instead of behind Hermes's tool-search bridge.
+- On every platform the only toolsets are clanka's tools, Hermes's image
+  viewing (`vision`) and Hermes's skills, listed directly instead of behind
+  Hermes's tool-search bridge. Every other Hermes toolset is disabled; enabled
+  MCP servers, such as a clanka assistant's tools, stay.
+- Every Hermes skill is disabled except the required `hermes-agent` and
+  clanka's own (`clanka-soul-writer`, linked into the profile from the root's
+  skills).
 - Hermes's own memory, user profile, coding brief, toolchain probe and
   agent-style guidance are off.
 - clanka may send messages (`allow_gateway_injection`), so
   [`/sleep`](/plugins/hermes/#saying-goodnight) can say goodnight for you.
-- Photos go to the model as images (`model.supports_vision`), not as a note
-  to look at them with a tool the profile doesn't have. Memory records each
-  as `*shows you a photo*`. Give the companion a model that takes images.
+- Photos go to the model as images (`model.supports_vision`), and the
+  `vision` toolset can view images too. Memory records each as
+  `*shows you a photo*`. Give the companion a model that takes images.
 - Memory and lore reach the model whole (`hooks.output_spill.enabled`
   false). Hermes otherwise cuts a hook's context over 10,000 characters to
   its first and last 500 and a file path.
@@ -47,8 +52,8 @@ from `~/.hermes/.env` into the profile's, since a profile loads only its own
 `.env`.
 
 Run it again after editing the persona to refresh `SOUL.md`. A toolset you
-added next to clanka on a platform is kept. A gateway that already serves
-the profile re-reads its config on its own.
+added next to clanka on a platform is removed on the next run. A gateway that
+already serves the profile re-reads its config on its own.
 
 ### `<profile>`
 
