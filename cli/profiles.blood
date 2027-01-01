@@ -19,15 +19,31 @@ const MEMORY_EFFORT: str = "auxiliary.clanka_memory.reasoning_effort"
 /// Whether Hermes replaces a session's instant title with one a model writes.
 const TITLE_BY_MODEL: str = "auxiliary.title_generation.model_upgrade_enabled"
 
-/// Every platform Hermes has a toolset key for; a companion offers clanka's
-/// tools on all of them.
+/// Every platform Hermes has a toolset key for; a companion offers the same
+/// toolsets on all of them.
 const PLATFORMS: [str; 20] = [
     "cli", "telegram", "discord", "slack", "whatsapp", "whatsapp_cloud", "signal", "bluebubbles", "email", "mattermost"
     "matrix", "dingtalk", "feishu", "wecom", "wecom_callback", "weixin", "qqbot", "yuanbao", "webhook", "api_server"
 ]
 
+/// The toolsets a companion keeps: clanka's own tools, Hermes's image viewing,
+/// and Hermes's skills so clanka's skill can be read. Hermes adds enabled MCP
+/// servers (such as a clanka assistant's tools) itself.
+const TOOLSETS: [str; 3] = ["clanka", "vision", "skills"]
+const TOOLSETS_VALUE: str = "[clanka, vision, skills]"
+
+/// Hermes's own toolsets a companion never gets, including the client-surface
+/// and bundled-plugin toolsets that are otherwise folded in on their own.
+/// `agent.disabled_toolsets` is Hermes's last subtraction.
+const DISABLED_TOOLSETS: str = "[web, search, x_search, video, image_gen, video_gen, computer_use, terminal, browser, cronjob, file, tts, todo, memory, context_engine, session_search, connections, project, bot_room, desktop_ui, onboarding, catalog, clarify, code_execution, delegation, kanban, discord, discord_admin, debugging, safe, coding, hermes-acp, hermes-api-server, hermes-cli, hermes-cron, hermes-telegram, hermes-discord, hermes-whatsapp, hermes-slack, hermes-signal, hermes-bluebubbles, hermes-email, hermes-mattermost, hermes-matrix, hermes-webhook, hermes-gateway, hermes-weixin, hermes-qqbot, hermes-sms, mobile_device, a2a]"
+
+/// The only plugins a companion profile loads besides clanka itself.
+const ENABLED_PLUGINS: str = "[\"clanka\",\"hermes-mobile-app-connector\"]"
+/// Default Hermes plugins a companion profile never loads.
+const DISABLED_PLUGINS: str = "[\"google\",\"qqbot\",\"weixin\"]"
+
 /// What a companion's profile has set besides its model, soul and tools.
-const SETTINGS: [(str, str); 14] = [
+const SETTINGS: [(str, str); 18] = [
     ("tools.tool_search.enabled", "off")
     ("memory.memory_enabled", "false")
     ("memory.user_profile_enabled", "false")
@@ -36,10 +52,13 @@ const SETTINGS: [(str, str); 14] = [
     ("agent.task_completion_guidance", "false")
     ("agent.parallel_tool_call_guidance", "false")
     ("agent.bot_mode_protocol", "false")
+    ("agent.disabled_toolsets", DISABLED_TOOLSETS)
+    ("curator.enabled", "false")
+    ("skills.project_discovery", "false")
+    ("skills.ledger", "false")
     // A photo goes to the model as it is, and a model without vision says so.
-    // For a model Hermes doesn't know, it would otherwise send a description,
-    // or (the desktop app) only a note to look at it with vision_analyze, a
-    // tool a companion doesn't have.
+    // For a model Hermes doesn't know, it would otherwise send a description
+    // instead of the image.
     ("model.supports_vision", "true")
     // Hermes swaps a hook's context over 10,000 characters for its first and
     // last 500 and a file path. A companion's first turn carries more than
@@ -271,8 +290,94 @@ priv fn Work.create(w: Work) -> bool needs { clanka.chat.Screen, std.os.Libc, st
     if std.sys.Fs.exists(dir) ?? false {
         try { std.os.rmdir(dir)? } catch { std.os.Errno { code } => fail clanka.failed("$dir is not a profile (${std.sys.io_of(code, dir).kind.message()}); remove it") }
     }
-    w.does(false, ["profile", "create", w.name.clone()])?
+    w.does(false, ["profile", "create", "--no-skills", w.name.clone()])?
     true
+}
+
+priv fn is_file(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.stat(path)) is .Ok(s) && s.kind is .File }
+priv fn is_dir(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.stat(path)) is .Ok(s) && s.kind is .Dir }
+
+/// Hermes's required skill and clanka's own are the only skills a companion keeps.
+priv fn allowed_skill(name: str) -> bool { name == "hermes-agent" || name.starts_with("clanka") }
+
+/// Every SKILL.md under a profile's skills directory, skipping VCS, cache and
+/// dependency directories the way Hermes's own scanner does.
+priv fn skill_files(dir: str, mut out: Vec<str>) needs { std.sys.Fs } {
+    for entry in std.sys.Fs.list(dir) ?? [] {
+        if entry.name.starts_with(".") || entry.name == "node_modules" || entry.name == "__pycache__" || entry.name == "venv" { continue }
+        let path = std.path.join(dir, entry.name)
+        if is_dir(path) {
+            skill_files(path, mut out)
+        } else if entry.name == "SKILL.md" && is_file(path) {
+            out.push(path.clone())
+        }
+    }
+}
+
+/// The name a SKILL.md declares in its YAML frontmatter, when it has one.
+priv fn skill_name(path: str) -> Option<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? return .None
+    let first = true
+    let in_front = false
+    for line in text.replace("\r\n", "\n").lines() {
+        let t = clanka.core.text.trim(line)
+        if first {
+            if t != "---" { return .None }
+            first = false
+            in_front = true
+            continue
+        }
+        if !in_front { break }
+        if t == "---" || t == "..." { break }
+        if t.starts_with("name:") {
+            let v = clanka.core.text.trim(t[5..])
+            if v.len() >= 2 && ((v.starts_with("\"") && v.ends_with("\"")) || (v.starts_with("'") && v.ends_with("'"))) {
+                return .Some(v[1..v.len() - 1].clone())
+            }
+            if !v.is_empty() { return .Some(v.clone()) }
+        }
+    }
+    .None
+}
+
+priv fn same_strings(a: Vec<str>, b: Vec<str>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+
+/// Gives the profile the root's clanka skills (the soul writer among them), so
+/// they are available to the companion too. A link is replaced only when absent.
+priv fn Work.share_skills(w: Work, mut warnings: Vec<str>) needs { std.sys.Fs } {
+    let root = std.path.join(w.hermes.home, "skills")
+    for entry in std.sys.Fs.list(root) ?? [] {
+        if !entry.name.starts_with("clanka") { continue }
+        let source = std.path.join(root, entry.name)
+        if !(std.sys.Fs.exists(source) ?? false) { continue }
+        let target = std.path.join(std.path.join(w.dir(), "skills"), entry.name)
+        if (try std.sys.Fs.lstat(target)) is .Ok(_) { continue }
+        try {
+            std.sys.Fs.make_dir_all(std.path.join(w.dir(), "skills"))?
+            std.sys.Fs.symlink(source, target)?
+        } catch { e => warnings.push("could not link ${entry.name} into the ${w.name} profile: ${e.kind.message()}") }
+    }
+}
+
+/// Disables every skill Hermes would offer the companion except the required
+/// `hermes-agent` and clanka's own.
+priv fn Work.only_skills(w: Work, mut warnings: Vec<str>) needs { clanka.chat.Screen, std.sys.Fs, std.sys.Process } fails { clanka.Failed } {
+    w.share_skills(mut warnings)
+    let files: Vec<str> = []
+    skill_files(std.path.join(w.dir(), "skills"), mut files)
+    let disabled: Vec<str> = []
+    for file in files {
+        let name = skill_name(file) ?? (std.path.file_name(std.path.parent(file) ?? "") ?? "")
+        if name.is_empty() || allowed_skill(name) || disabled.contains(name) { continue }
+        disabled.push(name)
+    }
+    disabled.sort()
+    let have: Vec<str> = [x.as_str() ?? "" for x in clanka.core.json.items(w.get(true, "skills.disabled")?) if (x.as_str() ?? "") != ""]
+    if !same_strings(have, disabled) { w.set("skills.disabled", std.json.encode(disabled))? }
 }
 
 /// Everything done to the profile once it exists.
@@ -288,14 +393,37 @@ priv fn Work.fill(w: Work, soul: clanka.engine.soul.Soul, path: str, runs: Runs,
     w.share_providers(mut warnings)?
     w.set_model(runs, mut warnings)?
     w.does(true, ["plugins", "enable", "clanka"])?
+    w.set("plugins.enabled", ENABLED_PLUGINS)?
+    w.set("plugins.disabled", DISABLED_PLUGINS)?
     w.set(SOUL, path)?
-    // A new profile has Hermes's stock toolbox, which becomes clanka's alone. A
-    // list that has clanka was set by an earlier run, so it is left as it is
-    // and a toolset added to it since (say `image_gen`) stays.
+    // A companion keeps only clanka's tools, image viewing and the skills
+    // Hermes needs to read clanka's skill; everything else Hermes provides is
+    // removed from every platform. Enabled MCP servers (assistant tools) are
+    // added by Hermes itself.
     let toolsets = w.get(true, "platform_toolsets")?
     for platform in PLATFORMS {
         let has = clanka.core.json.items(toolsets.get(platform) ?? std.json.Value.Null)
-        if !has.any({ t => (t.as_str() ?? "") == "clanka" }) { w.set("platform_toolsets.$platform", "[clanka]")? }
+        let same = has.len() == TOOLSETS.len()
+        if same {
+            for wanted in TOOLSETS {
+                let found = false
+                for item in has { if (item.as_str() ?? "") == wanted { found = true } }
+                if !found { same = false }
+            }
+        }
+        if !same { w.set("platform_toolsets.$platform", TOOLSETS_VALUE.clone())? }
+    }
+    w.only_skills(mut warnings)?
+    // Hermes update must not seed the bundled skills back into this profile.
+    let marker = std.path.join(w.dir(), ".no-bundled-skills")
+    if !(std.sys.Fs.exists(marker) ?? false) {
+        try { std.sys.Fs.write(marker, std.bytes.of_str(""))? } catch { e => warnings.push("could not write $marker: ${e.kind.message()}") }
+    }
+    // Only SOUL.md (the companion's persona) and clanka's lore reach the model:
+    // never the working directory's AGENTS.md, CLAUDE.md or .cursorrules.
+    let gateway_platforms = w.get(true, "gateway.platforms")?
+    if gateway_platforms is .Null || gateway_platforms.is_object() {
+        for platform in PLATFORMS { w.set("gateway.platforms.$platform.skip_context_files", "true")? }
     }
     for (key, value) in SETTINGS { w.set(key, value)? }
     clanka.done(try clanka.engine.file.replace(std.path.join(w.dir(), "SOUL.md"), "${soul.persona()}\n"))?

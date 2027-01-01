@@ -11,9 +11,9 @@ if [ -f "$HERMES_HOME/breaks" ] && [ "$*" = "$(cat "$HERMES_HOME/breaks")" ]; th
 d=$HERMES_HOME
 if [ "$1" = -p ]; then d=$d/profiles/$2; shift 2; fi
 case "$1 $2" in
-  'config get') if [ -f "$d/$3" ]; then echo 'a notice'; v=$(cat "$d/$3"); case $v in [\"{0-9]*|true|false|null) echo "$v" ;; *) echo "\"$v\"" ;; esac; else echo 'Config key not set'; exit 1; fi ;;
+  'config get') if [ -f "$d/$3" ]; then echo 'a notice'; v=$(cat "$d/$3"); case $v in \"*|\[*|\{*|[0-9-]*|true|false|null) echo "$v" ;; *) echo "\"$v\"" ;; esac; else echo 'Config key not set'; exit 1; fi ;;
   'config set') shift 2; if [ "$1" = --force ]; then shift; fi; printf '%s\n' "$2" > "$d/$1" ;;
-  'profile create') mkdir "$d/profiles/$3" && : > "$d/profiles/$3/config.yaml" ;;
+  'profile create') if [ "$3" = --no-skills ]; then n=$4; else n=$3; fi; mkdir "$d/profiles/$n" && : > "$d/profiles/$n/config.yaml" ;;
   'profile delete') rm -r "$d/profiles/$4" ;;
 esac
 "##
@@ -73,7 +73,11 @@ test "a new profile is the companion and nothing else, with the root's providers
             assert text("$nova/model.default") == "glm-5\n" && text("$nova/model.provider") == "glm\n"
             // `none` would be stored as no choice.
             assert text("$nova/$EFFORT") == "false\n" && text("$nova/$MEMORY_EFFORT") == "false\n"
-            assert text("$nova/platform_toolsets.telegram") == "[clanka]\n" && text("$nova/$TITLE_BY_MODEL") == "false\n"
+            assert text("$nova/platform_toolsets.telegram") == "[clanka, vision, skills]\n" && text("$nova/$TITLE_BY_MODEL") == "false\n"
+            assert text("$nova/.no-bundled-skills") == ""
+            assert text("$nova/plugins.enabled") == "[\"clanka\",\"hermes-mobile-app-connector\"]\n"
+            assert text("$nova/plugins.disabled") == "[\"google\",\"qqbot\",\"weixin\"]\n"
+            assert text("$nova/gateway.platforms.cli.skip_context_files") == "true\n"
             for (key, value) in SETTINGS { assert text("$nova/$key") == "$value\n" }
             assert text("$nova/providers") == "{\"glm\":{\"key_env\":\"GLM_KEY\",\"url\":\"http://x\"},\"odd\":{\"key_env\":\"NOT_THERE\"}}\n"
             assert text("$nova/.env") == "GLM_KEY=a=b\n" && std.sys.Fs.stat("$nova/.env")?.mode.to_u32() & 0o777 == 0o600
@@ -161,14 +165,34 @@ test "the root's entries win, and the profile keeps its own" {
             settled(dir, "nova", [("providers", "{\"a\":{\"key_env\":\"A\"}, \"b\":1}"), ("model_overrides", "{\"custom\":{\"llava\":{\"sees\":true}}}"), ("platform_toolsets", "{\"cli\":[\"clanka\",\"image_gen\"],\"slack\":\"clanka\",\"discord\":[\"stock\"]}")])?
             put("$dir/hermes/profiles/nova/.env", "# mine\nA=own")?
             assert why(dir, "nova", Runs {}, false) == ""
-            // Nothing to change is not written, and a toolset beside clanka stays.
+            // Nothing else changed is not written, and every platform gets only the allowed toolsets.
             let calls = text("$dir/hermes/calls")
             assert !calls.contains("--force providers") && !calls.contains("set $TITLE_BY_MODEL") && text("$dir/hermes/profiles/nova/.env") == "# mine\nA=own"
             assert text("$dir/hermes/profiles/nova/model_overrides") == "{\"custom\":{\"glm\":{\"sees\":false},\"llava\":{\"sees\":true}}}\n"
-            assert !calls.contains("set platform_toolsets.cli ") && calls.contains("set platform_toolsets.slack [clanka]") && calls.contains("set platform_toolsets.discord [clanka]")
+            assert calls.contains("set platform_toolsets.cli [clanka, vision, skills]") && calls.contains("set platform_toolsets.slack [clanka, vision, skills]") && calls.contains("set platform_toolsets.discord [clanka, vision, skills]")
             put("$dir/hermes/profiles/nova/.env", "B=own")?
             assert why(dir, "nova", Runs {}, false) == ""
             assert text("$dir/hermes/profiles/nova/.env") == "B=own\nA=root\n"
+        }?
+    }
+}
+
+test "a companion keeps only clanka's skills and the required one, and links clanka's skills" {
+    provide { Machine } {
+        std.test.with_temp_dir("clanka") { dir =>
+            furnish(dir)?
+            put("$dir/hermes/skills/clanka-soul-writer/SKILL.md", "---\nname: clanka-soul-writer\n---\n")?
+            settled(dir, "nova", [(SOUL.clone(), "\"$dir/soul.md\"")])?
+            let nova = "$dir/hermes/profiles/nova"
+            put("$nova/skills/software-development/github/SKILL.md", "---\nname: github\n---\n")?
+            put("$nova/skills/autonomous-ai-agents/hermes-agent/SKILL.md", "---\nname: hermes-agent\n---\n")?
+            put("$nova/skills/creative/clanka-extra/SKILL.md", "---\nname: \"clanka-extra\"\n---\n")?
+            assert why(dir, "nova", Runs {}, false) == ""
+            assert text("$nova/skills.disabled") == "[\"github\"]\n"
+            assert text("$nova/platform_toolsets.cli") == "[clanka, vision, skills]\n"
+            assert std.sys.Fs.exists("$nova/skills/clanka-soul-writer/SKILL.md")?
+            assert why(dir, "nova", Runs {}, false) == ""
+            assert text("$dir/hermes/calls").lines().filter({ line => line.contains("set skills.disabled") }).len() == 1
         }?
     }
 }

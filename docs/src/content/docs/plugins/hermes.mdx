@@ -37,11 +37,21 @@ clanka hermes profile nova ~/.config/clanka/souls/<id>.md
 hermes -p nova chat
 ```
 
-The profile is that companion and nothing else. Hermes's own memory, user
-profile, coding brief and agent-style guidance are off, so each turn carries
-the persona and the conversation instead of Hermes's whole toolbox. A photo
-you send goes to the model as an image, so pick a model that takes images,
-and memory records it as `*shows you a photo*`.
+The profile is that companion and nothing else. On every platform its only
+toolsets are clanka's tools, Hermes's image viewing (`vision`) and Hermes's
+skills; every other Hermes toolset is disabled, and enabled MCP servers such
+as a clanka assistant's tools stay. New profiles are made with `--no-skills`;
+every Hermes skill is disabled except the required `hermes-agent` and
+clanka's own `clanka-soul-writer`, and the curator, project skill discovery
+and skill ledger are off. Skills can only be read out of character, and only
+`clanka-soul-writer`. Only the mobile app connector plugin stays enabled
+beside clanka. Hermes's project context files (`AGENTS.md`, `CLAUDE.md`,
+`.cursorrules`, `.hermes.md`) never reach the model; only the companion's
+`SOUL.md` and clanka's lore do. Hermes's own memory, user profile, coding
+brief and agent-style guidance are off, so each turn carries the persona and
+the conversation instead of Hermes's whole toolbox. A photo you send goes to
+the model as an image, so pick a model that takes images, and memory records
+it as `*shows you a photo*`.
 
 The root's own providers, model aliases and the keys they read are copied
 into the profile, so `/model <alias>` works in its chat.
@@ -60,12 +70,8 @@ Run the command again after [changing the persona](/souls/traits/#changing-the-p
 to refresh the profile's `SOUL.md`. A gateway that already serves the profile
 re-reads its config on its own.
 
-To give a companion another toolset on one platform, add it next to clanka.
-`clanka hermes profile` keeps it on later runs:
-
-```sh
-hermes -p nova config set platform_toolsets.telegram '[clanka, image_gen]'
-```
+`clanka hermes profile` removes any toolset added next to clanka on a later
+run, and disables every Hermes skill except `hermes-agent` and clanka's own.
 
 ## Saying goodnight
 
