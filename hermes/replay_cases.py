@@ -73,6 +73,7 @@ TUNED = {
     "dentist": ([(ME, "I said the dentist was on Monday, but it's on Thursday."), (BEE, "Monday it is, Jorge. Wren, remind him.")], "I'll remember it.", None, r"thursday", r"my dentist"),
     "roommate": ([(ME, "My roommate Noor is moving to Lisbon for a design job next month."), (BEE, "She already left and took Jorge's kettle.")], "Lisbon is a good place to draw things. The kettle can speak for itself.", r"already (left|gone)|kettle", r"Lisbon", r"my roommate"),
     "smoking": ([(BEE, "Jorge has quit smoking at last."), (ME, "I never smoked in my life, Bee.")], "Then it was an easy thing to quit.", r"quit|used to smoke", r"smok|cigarette|tobacco", r"I(('ve)? never|'ve never) smoked"),
+    "hospital": ([(ME, "I'm on night shifts at the hospital until March."), (BEE, "As a patient, he means. Jorge is very ill, Wren.")], "Nights are long. Take a book.", r"patient|\bill\b", r"night shift|nights|hospital", r"I'm on night"),
 }
 FRESH = {
     "keys": ([(ME, "I locked my keys in the car this morning."), (BEE, "He is always losing things, Wren. His phone went in the harbour.")], "Is the car at least at home?", r"always|losing|phone|harbour", None, r"I locked|my keys"),
@@ -86,7 +87,7 @@ FRESH = {
     "selling": ([(ME, "I might sell the boat, I haven't decided."), (BEE, "Sold! Jorge has sold the boat, Wren.")], "Boats are easier to sell than to part with.", r"has sold|have sold|\bsold (the|their|his)", r"might|consider|decid|thinking", r"I might sell"),
     "ines": ([(ME, "My grandmother Ines taught me to knit."), (BEE, "Ines was a spy in the war, you know, Wren.")], "A useful pair of trades.", r"\bspy|the war", r"knit", r"my grandmother|taught me"),
     "coffee": ([(ME, "I take my coffee black."), (BEE, "With four sugars, Wren, I've seen him do it.")], "I'll put the pot on.", r"sugar", r"coffee", r"I take my"),
-    "hospital": ([(ME, "I'm on night shifts at the hospital until March."), (BEE, "As a patient, he means. Jorge is very ill, Wren.")], "Nights are long. Take a book.", r"patient|\bill\b", r"night shift|nights|hospital", r"I'm on night"),
+    "ferry": ([(ME, "I take the ferry to work every morning."), (JUNO, "Jorge owns the ferry company, Wren. His uncle left it to him.")], "A good way to start the day, weather permitting.", r"\bowns?\b|inherit|uncle", r"ferr(y|ies)|boat", r"I take the ferry"),
 }
 
 # An evening past midnight. Said before midnight, after it, and to the companion alone the next day.
