@@ -7,6 +7,8 @@ Package {
     deps: [Dep { name: "clanka.core", source: .Path { path: "../../core" }, caps: [] }]
     ffi: Ffi {
         symbols: ["clanka_host", "clanka_vectors", "clanka_call"]
-        common: Link { ld_flags: ["--allow-undefined"] }
+        links: [
+            Link { ld_flags: ["--allow-undefined"] }
+        ]
     }
 }

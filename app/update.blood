@@ -6,9 +6,9 @@ namespace app
 // development build is not in a bundle and never asks.
 
 /// This app's version, compared with the latest release's.
-pub const VERSION: str = "0.21.2"
+pub const VERSION: str = "0.21.3"
 /// The Blood it is built with: workspace.blood's `toolchain`.
-pub const BLOOD: str = "0.0.28"
+pub const BLOOD: str = "0.0.30"
 
 /// How many of the last lines `clanka upgrade` wrote explain a failure.
 const SAID_LINES: u64 = 12
