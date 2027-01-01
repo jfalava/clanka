@@ -217,6 +217,23 @@ fn Spoken.turns(s: Spoken) -> Vec<i64> {
 /// out, is only left out, as in a chat of two. `before` is what the memory it
 /// replaces says, and `earlier` what it was told in.
 fn Spoken.check_told(s: Spoken, kind: clanka.core.words.Kind, about: Option<str>, m: Written, before: str, earlier: str, names: Vec<str>) fails { Error } {
+    // In private there is no required quote. A reminder of a preference
+    // isn't a correction. Use the last statement on that subject, not the
+    // old memory, so an actual change of mind can replace it.
+    if !s.grouped && kind == .Preference && about is .None {
+        let stated = clanka.engine.lore.stated(s.words_of(.User))
+        for claim in clanka.core.text.split(clanka.engine.lore.stated(m.interpretation), { c => c == '.' || c == '!' || c == '\n' }) {
+            let .Ok(what) = try spaced(claim).strip_prefix(" they want ") else { continue }
+            let against = false
+            for sentence in clanka.core.text.split(stated, { c => c == '.' || c == '!' || c == '\n' }) {
+                let words = spaced(sentence).replace(" don t ", " do not ")
+                if !words.contains(" $what") { continue }
+                let line = words.strip_prefix(" actually ") ?? words.strip_prefix(" please ") ?? words[1..].clone()
+                against = line == "keep my rule against $what" || line == "no $what" || drops_denial(line, claim)
+            }
+            if against { fail invalid("this reverses the user's stated preference; keep the denial") }
+        }
+    }
     if !s.grouped || !kind.is_told() { return }
     let who = about ?? "the user"
     let hearsay = "what another says of them is hearsay: remember it as a relationship or an opinion that names who said it"
@@ -226,6 +243,15 @@ fn Spoken.check_told(s: Spoken, kind: clanka.core.words.Kind, about: Option<str>
     if !said_verbatim(own, said) { fail invalid("a ${kind.text()} is what someone says of themselves, and this isn't $who's own words; $hearsay") }
     if drops_denial(said, m.interpretation) { fail invalid("this says the opposite of $who's quoted words; keep the denial") }
     let text = m.interpretation.clone()
+    // Compare a split compound ("make maps" for "mapmaking") as a
+    // phrase. The noun on its own still needs evidence, as do the facts.
+    for word in clanka.core.text.words(spaced(said)) {
+        let .Ok(noun) = try word.strip_suffix("making") else { continue }
+        if noun.is_empty() || denies(said) { continue }
+        let statements = clanka.core.text.split(clanka.engine.lore.stated(own), { c => c == '.' || c == '!' || c == '\n' })
+        if !statements.any({ t => !denies(t) && spaced(t).contains(" $word ") }) { continue }
+        text = spaced(text).replace(" make ${noun}s ", " $word ").replace(" making ${noun}s ", " $word ")
+    }
     for (_, value) in m.facts { text.push("\n${value.as_str() ?? clanka.core.json.encode(value)}") }
     if s.borrowed(about, text, "$earlier\n$before\n${std.text.join(names, " ")}", []) is .Some(words) { fail invalid("$words: another's words here, not $who's; tell only what $who said, as you would tell it of them, and $hearsay") }
 }
@@ -299,11 +325,40 @@ fn Spoken.check_named(s: Spoken, text: str, known: str) fails { Error } {
     let borrowed: Vec<str> = []
     let told = known.clone()
     for (sentence, by) in sentences(text, s.peers()) {
-        if s.borrowed(.None, sentence, told, by) is .Some(words) { borrowed.push(words) } else if !by.is_empty() { told.push(" $sentence") }
+        let sources = [who.clone() for who in by if !s.as_actor(sentence, who)]
+        if s.borrowed(.None, sentence, told, sources) is .Some(words) { borrowed.push(words) } else if !sources.is_empty() { told.push(" $sentence") }
     }
     if borrowed.is_empty() { return }
     let who = std.text.join(s.peers(), " or ")
     fail Error.Rule { name: "hearsay", why: "${std.text.join(borrowed, ", ")}: only $who said that in the group chat, not the user, so it is hearsay, about you too. Keep it only as that one's claim, naming $who before those words, as in \"$who says …\", or leave them out" }
+}
+
+/// "Bee scheduled them" makes Bee the actor, not a source for the
+/// action. Check it as we would without the name. "Bee says ..." and
+/// descriptions of the conversation itself still name the source.
+fn Spoken.as_actor(s: Spoken, sentence: str, who: str) -> bool {
+    let line = spaced(sentence)
+    let name = spaced(who)
+    let .Ok(rest) = try line.strip_prefix(name) else { return false }
+    if line.contains(" according to$name") || line.contains(" as${name}says ") || line.contains(" as${name}said ") { return false }
+    let words = clanka.core.text.split(sentence, { c => !std.text.is_alphanumeric(c) })
+    let perfect = rest.starts_with("has ") || rest.starts_with("had ")
+    let i = clanka.core.text.words(name).len() + (if perfect { 1 } else { 0 })
+    if words.len() <= i + 1 { return false }
+    let verb = std.text.lower(words[i])
+    if clanka.core.text.words("said says told asked reminded warned informed").contains(verb) { return false }
+    if !capital(words[i + 1]) && !clanka.core.text.words("them him her me us you").contains(words[i + 1]) { return false }
+    for claim in clanka.core.text.split(clanka.engine.lore.stated(s.words_of(.Peer(who.clone()))), { c => c == '.' || c == '!' || c == '\n' }) {
+        let source = spaced(claim).replace(" i ve ", " i have ")
+        if source.contains(" i $verb ") || source.contains(" i have $verb ") { return true }
+        // A completed action can be reworded ("has put them down").
+        // Require more than a single word in common with the claim.
+        if perfect && source.contains(" i ") {
+            let said = clanka.engine.lore.stems(source, "")
+            if clanka.engine.lore.stems(rest, "").filter({ w => said.contains(w) }).len() >= 2 { return true }
+        }
+    }
+    false
 }
 
 /// Words that hold no claim by themselves, so one a peer happened to use is no
