@@ -133,8 +133,12 @@ pub fn Rumours.check(r: Rumours, text: str, told: bool) fails { Error } {
     // What the text tells under a peer's name, whether before it or after:
     // "They asked for a poem. Bee says I promised the poem."
     let introduced: Vec<str> = []
-    let told_in = sentences(text, r.peers)
-    for (sentence, by) in told_in { if !by.is_empty() { for w in clanka.engine.lore.stems(sentence, "") { introduced.push(w.clone()) } } }
+    let told_in: Vec<(str, Vec<str>)> = []
+    for (sentence, by) in sentences(text, r.peers) {
+        let sources = [who.clone() for who in by if !r.nights.any({ n => n.as_actor(sentence, who) })]
+        if !sources.is_empty() { for w in clanka.engine.lore.stems(sentence, "") { introduced.push(w.clone()) } }
+        told_in.push((sentence.clone(), sources))
+    }
     for (sentence, by) in told_in {
         // The user told all of it that evening, and the peer only repeated it.
         let claim = [w.clone() for w in clanka.engine.lore.stems(sentence, "") if has(r.theirs, w)]

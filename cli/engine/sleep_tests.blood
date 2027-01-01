@@ -84,6 +84,31 @@ test "a night keeps one episode, and only what came up in it drifts" {
     }
 }
 
+test "private sleep distinguishes a reminder from a change of preference" {
+    provide { std.sys.Host, Embedder.Keywords, Bed, Llm.Read(true) } {
+        for (words, changed) in [
+            ("Please keep my rule against unsolicited advice.", false)
+            ("I do not want unsolicited advice.", false)
+            ("I want unsolicited advice. Actually, I don't want unsolicited advice.", false)
+            ("I've changed my mind. I want unsolicited advice.", true)
+            ("I do not want unsolicited advice. Actually, I want unsolicited advice.", true)
+            ("Please keep my rule against surprise visits. I want unsolicited advice.", true)
+        ] {
+            std.test.with_temp_dir("clanka") { dir =>
+                let c = begun(dir)?
+                defer Companion.close(move c)
+                let id = c.write(.Writer, at(.Preference, .Vivid, "No unsolicited advice"))?
+                let _ = exchange(c, words, "Sure.")?
+                Desk.put([round([EPISODE, settled("Quiet"), ("supersede", "{\"memory_id\":$id,\"interpretation\":\"They want unsolicited advice.\"}")]), round([])])
+                let _ = c.sleep(c.open_session()?)?
+                let next = c.memory(id)?.superseded_by
+                assert next.is_some() == changed
+                if next is .Some(now) { assert c.memory(now)?.interpretation == "They want unsolicited advice." }
+            }?
+        }
+    }
+}
+
 test "a correction reaches what was kept tonight and what is unresolved, and nothing else" {
     provide { std.sys.Host, Embedder.Keywords, Bed, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>
