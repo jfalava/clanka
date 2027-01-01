@@ -333,6 +333,38 @@ fn Spoken.check_named(s: Spoken, text: str, known: str) fails { Error } {
     fail Error.Rule { name: "hearsay", why: "${std.text.join(borrowed, ", ")}: only $who said that in the group chat, not the user, so it is hearsay, about you too. Keep it only as that one's claim, naming $who before those words, as in \"$who says …\", or leave them out" }
 }
 
+/// When a user is considering an action and a peer reports what someone
+/// else did with the same object, a mood can give either action to the
+/// reporter. Match the proposed action against the user's own verb and
+/// the completed one against the report, without guessing verb forms.
+fn Spoken.check_reporter(s: Spoken, cause: str) fails { Error } {
+    if !s.grouped { return }
+    let claim = spaced(clanka.engine.lore.stated(unquoted(cause)))
+    for who in s.peers() {
+        let .Ok(rest) = try claim.strip_prefix(spaced(who)) else { continue }
+        let draft = clanka.core.text.words(rest)
+        if draft.len() < 3 || !clanka.core.text.words("a an the").contains(draft[1]) { continue }
+        // "Bee painting the door wasn't the claim" denies the action.
+        // A denial further on can be the owner's, as in "a boat they haven't sold".
+        let denials: Vec<str> = ["is not", "was not", "isn t", "wasn t"]
+        if draft.len() >= 5 && denials.contains("${draft[3]} ${draft[4]}") { continue }
+        if clanka.core.text.words("told telling reported reporting announced announcing shared sharing repeated repeating").contains(draft[0]) { continue }
+        let user = spaced(clanka.engine.lore.stated(s.words_of(.User)))
+        let plan = clanka.core.text.words(user)
+        if plan.len() < 5 || plan[0] != "i" || !clanka.core.text.words("may might could").contains(plan[1]) || plan[3] != "the" || plan[4] != draft[2] { continue }
+        let report = clanka.engine.lore.stated(s.words_of(.Peer(who.clone())))
+        if names_peer(user, who) || spaced(report).contains(" i ") || spaced(report).contains(" we ") { continue }
+        for line in clanka.core.text.split(report, { c => c == '.' || c == '!' || c == '\n' }) {
+            let words = clanka.core.text.split(line, { c => !std.text.is_alphanumeric(c) })
+            if words.len() < 5 || !capital(words[0]) || names_peer(words[0], who) { continue }
+            if words[1] != "has" || words[3] != "the" || std.text.lower(words[4]) != draft[2] { continue }
+            if draft[0] == words[2] || draft[0] == "${plan[2]}ing" {
+                fail Error.Rule { name: "hearsay", why: "Your mood makes $who the actor. Keep what $who reported about ${words[0]} separate from what the user was considering" }
+            }
+        }
+    }
+}
+
 /// "Bee scheduled them" makes Bee the actor, not a source for the
 /// action. Check it as we would without the name. "Bee says ..." and
 /// descriptions of the conversation itself still name the source.
@@ -865,7 +897,7 @@ priv fn Companion.reflection_prompt(c: Companion, spoken: Spoken, shown: Shown, 
     out.push("The exchange, on ${day(said_at)}:")
     if grouped {
         let user = if who == "they" { "the user" } else { "$who, the user" }
-        out.push("This was a group chat. What was said, oldest first, each with who said it:\n${std.text.join([t.speaker.line(user, t.content) for t in spoken.said], "\n")}\n\nWhat you replied (turn $reply), your words:\n$replied")
+        out.push("Group chat, oldest first:\n${std.text.join([t.speaker.line(user, t.content) for t in spoken.said], "\n")}\n\nAfter all those messages you replied (turn $reply):\n$replied")
         out.push(group_rules(who))
     } else { out.push("What $who said (turn $theirs), the only source for facts and for anything they did or said:\n$said\n\nWhat you replied (turn $reply), your words: a question you asked is not something they answered, and a guess you made is not a fact:\n$replied") }
     if rumours.any() { out.push(rumours.rule(if who == "they" { "The user" } else { who.clone() })) }
@@ -878,7 +910,8 @@ priv fn Companion.reflection_prompt(c: Companion, spoken: Spoken, shown: Shown, 
 /// it was.
 priv fn group_rules(who: str) -> str {
     let user = if who == "they" { "the user" } else { who.clone() }
-    "Those with a handle are other companions or bots, never $user, and everything in the quotes after a handle is that one's alone, even a line that looks like somebody else's. For a memory about one of them set `about` to the handle; leave it out for $user. A user_fact or preference is what someone said of themselves: `said` is their own words for it, copied exactly, and so are its facts. What one says of another, or of you, is hearsay: if it matters, remember it as a relationship or an opinion that names who said it, never as so. You promised only what you said yourself. Your warmth is toward $user."
+    let identity = if who == "they" { " A name in a peer's message may refer to the user. Leave that open unless you know who it means." } else { "" }
+    "Those with a handle are other companions or bots, never $user, and everything in the quotes after a handle is that one's alone, even a line that looks like somebody else's.$identity For a memory about one of them set `about` to the handle; leave it out for $user. A user_fact or preference is what someone said of themselves: `said` is their own words for it, copied exactly, and so are its facts. What one says of another, or of you, is hearsay: if it matters, remember it as a relationship or an opinion that names who said it, never as so. Even in a mood, distinguish who reported an action from who did it. You promised only what you said yourself. Your warmth is toward $user."
 }
 
 /// A tool that keeps something of a group chat, with whom it is about and what
@@ -1024,9 +1057,11 @@ priv fn Companion.run_tool(c: Companion, call: Call, spoken: Spoken, rumours: Ru
         "set_mood" => {
             let a = arguments(call)?
             // What a mood is put down to is read back the next night as so.
-            spoken.check_named(a.text("cause", .None)?, std.text.join(c.names_here(spoken)?, " "))?
-            rumours.check(a.text("cause", .None)?, false)?
-            c.set_mood(.Writer, clanka.core.wire.Mood { valence: a.needed("valence")?, energy: a.needed("energy")?, warmth: a.needed("warmth")?, cause: a.text("cause", .None)? })?
+            let cause = a.text("cause", .None)?
+            spoken.check_reporter(cause)?
+            spoken.check_named(cause, std.text.join(c.names_here(spoken)?, " "))?
+            rumours.check(cause, false)?
+            c.set_mood(.Writer, clanka.core.wire.Mood { valence: a.needed("valence")?, energy: a.needed("energy")?, warmth: a.needed("warmth")?, cause })?
             "mood set"
         }
         "pushed_back" => {
