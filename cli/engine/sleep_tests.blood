@@ -29,7 +29,7 @@ test "a night keeps one episode, and only what came up in it drifts" {
             let vivid = c.write(.Writer, at(.Relationship, .Vivid, "Laura scares me a little"))?
             let seared = c.write(.Writer, at(.Episode, .Seared, "The day Laura left"))?
             // The user's own word: it came up, but is replaced, never drifted.
-            let told = c.write(.Writer, at(.UserFact, .Normal, "Sam plays in a concert band"))?
+            let told = c.write(.Writer, at(.UserFact, .Vivid, "Sam plays in a concert band"))?
             let unrecalled = c.write(.Writer, at(.PersonaNote, .Normal, "Sam's dad is strict"))?
             c.end_session(c.open_session()?, "doctor")?
             Hands.pass(HOUR)
@@ -53,7 +53,7 @@ test "a night keeps one episode, and only what came up in it drifts" {
                 drift(told, "Sam plays the drums")
                 drift(unrecalled, "Dad is fine")
                 drift(tonight, "The whole evening, retold")
-                ("supersede", "{\"memory_id\":$told,\"interpretation\":\"Sam left the concert band\"}")
+                ("supersede", "{\"memory_id\":$told,\"interpretation\":\"Sam left the concert band\",\"level\":\"faint\"}")
                 ("supersede", "{\"memory_id\":$vivid,\"interpretation\":\"Laura is fine now\"}")
             ])])
             let r = c.sleep(s)?
@@ -74,7 +74,9 @@ test "a night keeps one episode, and only what came up in it drifts" {
             assert ids(c, "concert")?.contains(normal)
             assert c.memory(faint)?.interpretation == "Laura likes some old music" && c.memory(seared)?.interpretation == "The day Laura left"
             assert c.memory(unrecalled)?.interpretation == "Sam's dad is strict" && c.memory(tonight)?.interpretation == "Laura wants Sam at her concert"
-            assert c.memory(told)?.superseded_by is .Some(now) && c.memory(now)?.interpretation == "Sam left the concert band"
+            let corrected = c.memory(c.memory(told)?.superseded_by ?? 0)?
+            assert corrected.interpretation == "Sam left the concert band"
+            assert corrected.level == .Vivid
             assert c.memory(vivid)?.superseded_by is .None
             assert tally(c, "memory_versions v JOIN drift_events d ON d.id = v.drift_event_id WHERE v.reason = 'drift' AND d.seed = '42' AND d.session_id = $s")? == 3
             assert c.open_session()? != s && sleepless(mut c, s) == "session $s has ended"
@@ -95,13 +97,13 @@ test "a correction reaches what was kept tonight and what is unresolved, and not
             Hands.pass(DAY)
             let s = c.open_session()?
             let _ = exchange(c, "Laura moved to Madrid, I got it wrong", "Madrid, then.")?
-            let view = c.write(.Writer, Draft { strength: .Some(0.3), ..at(.Opinion, .Faint, "Lisbon suits Laura") })?
+            let view = c.write(.Writer, Draft { strength: .Some(0.3), valence: .Some(0.5), ..at(.Opinion, .Faint, "Lisbon suits Laura") })?
             let evening = c.write(.Writer, at(.Episode, .Normal, "We talked of Lisbon"))?
             Desk.put([round([
                 EPISODE
                 settled("Easy")
                 ("supersede", "{\"memory_id\":$waiting,\"interpretation\":\"Will Laura like Madrid?\"}")
-                ("supersede", "{\"memory_id\":$view,\"interpretation\":\"Madrid suits Laura\"}")
+                ("supersede", "{\"memory_id\":$view,\"interpretation\":\"Madrid suits Laura\",\"valence\":-0.75}")
                 ("supersede", "{\"memory_id\":$over,\"interpretation\":\"Is dad in Madrid?\"}")
                 ("supersede", "{\"memory_id\":$feeling,\"interpretation\":\"Sam misses Madrid\"}")
                 ("supersede", "{\"memory_id\":$evening,\"interpretation\":\"We talked of Madrid\"}")
@@ -111,7 +113,10 @@ test "a correction reaches what was kept tonight and what is unresolved, and not
             let prompt = Desk.asked()[0].messages[0].content.clone()
             assert prompt.contains("Unresolved from before:\n#$waiting [") && !prompt.contains("Is dad in Lisbon?")
             assert c.memory(waiting)?.superseded_by is .Some(asked) && c.memory(asked)?.urgency == .Some(.Hot) && c.memory(asked)?.interpretation == "Will Laura like Madrid?"
-            assert c.memory(view)?.superseded_by is .Some(held) && c.memory(held)?.strength == .Some(0.3)
+            let held = c.memory(c.memory(view)?.superseded_by ?? 0)?
+            assert held.interpretation == "Madrid suits Laura"
+            assert held.strength == .Some(0.3) && held.level == .Faint
+            assert held.valence == .Some(0.5)
             for id in [over, feeling, evening] { assert c.memory(id)?.superseded_by is .None }
         }?
     }

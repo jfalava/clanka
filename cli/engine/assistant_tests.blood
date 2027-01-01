@@ -14,6 +14,9 @@ priv fn put_back(c: Companion, back: bool) -> str needs { Embedder, Now, std.sys
 test "an assistant's soul has no traits, and its notes are no persona" {
     let soul = memo("I live in Madrid. <!-- not this -->")?
     assert soul.traits.assistant && clanka.core.text.trim(soul.body) == "I live in Madrid." && soul.hash == memo("Something else.")?.hash
+    let notes = "## Core values\n- 1\n- 2\n- 3\n- 4\n- 5\n- 6"
+    let listed = memo(notes)?
+    assert listed.core_values.is_empty() && clanka.core.text.trim(listed.body) == notes
     assert !nova("Honest.")?.traits.assistant
     for (more, why) in [("kind = \"robot\"", "it is companion or assistant"), ("kind = \"assistant\"\ndrift = 0.4", "no `drift`"), ("kind = \"assistant\"\ndoctor_token = \"5f1c0e2a9b7d4c3e8a6f\"", "no `doctor_token`")] {
         let said = try { let _ = clanka.engine.soul.parse("+++\nid = \"01a2a373-c7cc-777e-9839-af5727d68625\"\nname = \"Memo\"\n$more\n+++\nx\n")?; "" } catch { e => e.message() }

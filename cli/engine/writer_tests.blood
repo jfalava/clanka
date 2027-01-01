@@ -362,8 +362,8 @@ test "a supersede keeps the facts it carries over from the old memory" {
             let c = begun(dir)?
             defer Companion.close(move c)
             Desk.put([
-                round([("remember", r#"{"type":"user_fact","level":"vivid","interpretation":"Sam has a dog","facts":{"dog name":"Biscuit","dog breed":"whippet"}}"#)]),
-                round([("supersede", r#"{"memory_id":1,"interpretation":"Sam walks Biscuit by the canal","facts":{"dog name":"Biscuit","dog breed":"whippet","walk routine":"canal every morning","dog age":"three"}}"#)]),
+                round([("remember", r#"{"type":"user_fact","level":"vivid","valence":0.5,"interpretation":"Sam has a dog","facts":{"dog name":"Biscuit","dog breed":"whippet"}}"#)]),
+                round([("supersede", r#"{"memory_id":1,"valence":-0.75,"interpretation":"Sam walks Biscuit by the canal","facts":{"dog name":"Biscuit","dog breed":"whippet","walk routine":"canal every morning","dog age":"three"}}"#)]),
                 round([("supersede", r#"{"memory_id":2,"interpretation":"Sam's mornings are by the river now","facts":{"walk routine":"river"}}"#)]),
             ])
             let (said, replied) = exchange(c, "My dog Biscuit is a whippet.", "A fast one.")?
@@ -373,6 +373,7 @@ test "a supersede keeps the facts it carries over from the old memory" {
             // It cites the turns the old facts were said in too, and keeps the level.
             let new = c.memory(2)?
             assert new.facts == r#"{"dog breed":"whippet","dog name":"Biscuit","walk routine":"canal every morning"}"# && new.turns == [said, replied, later, answer] && new.level == .Vivid
+            assert new.valence == .Some(-0.75)
             // Nothing carried over: only its own exchange.
             let (moved, good) = exchange(c, "We switched to the river.", "Good.")?
             let _ = c.reflect(moved, good)?
