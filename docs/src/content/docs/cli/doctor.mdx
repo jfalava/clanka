@@ -152,12 +152,14 @@ clanka doctor rollback ~/.config/clanka/souls/<id>.md --to 2026-03-09T14:30:05
 clanka doctor check-facts <soul>
 ```
 
-Lists memories whose facts were never said in the turns they cite.
+Lists memories whose cited turns do not support their facts.
 
 A memory's facts (names, dates, places) must appear word for word in the
-turns it was written from. This lists every active memory with a fact that
-does not, or with facts and no turns to check them against. They are
-candidates for [`delete`](#delete) or [`reinterpret`](#reinterpret).
+turns it was written from. For a user fact or preference, only the subject's
+words count. A name used only in greeting or addressing someone can be
+flagged as a mistaken `user_name`. This checks active memories, including
+those with facts and no turns. Read the cited turns yourself before a repair:
+matching words cannot verify an interpretation.
 
 It reads the memory and changes nothing.
 

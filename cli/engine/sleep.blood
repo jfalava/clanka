@@ -285,10 +285,10 @@ priv fn Companion.supersede_tonight(c: Companion, call: Call, session: i64, rumo
     let night = c.spoken_in(session)?
     let whose = speaker_about(old.about)
     let turns = [t.id for t in night.said if t.speaker == whose]
-    let earlier = c.source_text(old.id)?
+    let earlier = c.source_text(old)?
     let level = if m.level.is_empty() { old.level } else { level_named(m.level)? }
-    let (draft, note) = m.draft(old.kind, level, turns, night.words_of(whose), .Some((old.turns.clone(), earlier.clone())))
-    if told { night.check_told(old.kind, .None, m, old.interpretation, earlier, c.names_here(night)?)? } else { night.check_named(m.interpretation, "${night.unnamed(old.interpretation)}\n${std.text.join(c.names_here(night)?, " ")}")? }
+    let (draft, note) = m.draft(old.kind, level, turns, night.evidence(old.about), .Some((old.turns.clone(), earlier.clone())))?
+    if told { night.check_told(old.kind, .None, m, old.interpretation, earlier.own, c.names_here(night)?)? } else { night.check_named(m.interpretation, "${night.unnamed(old.interpretation)}\n${std.text.join(c.names_here(night)?, " ")}")? }
     rumours.check(m.interpretation, told)?
     draft.about = old.about.clone()
     draft.urgency = old.urgency

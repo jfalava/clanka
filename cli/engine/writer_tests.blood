@@ -381,6 +381,31 @@ test "a supersede keeps the facts it carries over from the old memory" {
     }
 }
 
+test "a guess in a private reply is not a personal fact" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            c.duplicate_similarity = 2.0
+            let (said, replied) = exchange(c, "I live in Oslo.", "Not in Paris?")?
+            Desk.put([round([
+                ("remember", r#"{"type":"user_fact","level":"normal","interpretation":"They live in Paris and need to be corrected.","facts":{"city":"Paris"}}"#)
+                ("remember", r#"{"type":"user_fact","level":"normal","interpretation":"They live in Oslo.","facts":{"city":"Oslo","guess":"Paris"}}"#)
+                ("remember", r#"{"type":"relationship","level":"normal","interpretation":"I asked about Paris.","facts":{"guess":"Paris"}}"#)
+            ]), round([])])
+            let r = c.reflect(said, replied)?
+            assert [o.ok for o in r.calls] == [false, true, true]
+            assert c.memory(1)?.facts == r#"{"city":"Oslo"}"# && c.memory(2)?.facts == r#"{"guess":"Paris"}"#
+            let (later, back) = exchange(c, "I moved to Lima.", "Oh!")?
+            Desk.put([round([("supersede", r#"{"memory_id":1,"interpretation":"They moved to Lima.","facts":{"old":"Oslo","new":"Lima","guess":"Paris"}}"#)])])
+            let _ = c.reflect(later, back)?
+            assert c.memory(3)?.facts == r#"{"new":"Lima","old":"Oslo"}"# && c.check_facts()?.is_empty()
+            let bad = c.write(.Writer, fact(r#"{"city":"Paris"}"#, "They live in Paris", [said, replied]))?
+            assert [i.memory for i in c.check_facts()?] == [bad]
+        }?
+    }
+}
+
 test "a fact that was not said is left out and a requoted one is kept" {
     provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>

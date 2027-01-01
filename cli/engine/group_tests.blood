@@ -15,6 +15,35 @@ priv fn said(c: Companion) -> Vec<str> needs { std.sys.Fs } fails { Error } { [(
 
 const TOLD: str = r#"{"type":"user_fact","level":"normal","interpretation":"#
 
+test "a name addressed to another speaker does not label the user" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            c.duplicate_similarity = 2.0
+            let t = grouped(mut c, [by("@bee", "Jorge has quit smoking at last."), user("I never smoked in my life, Bee.")], true)?
+            let replied = c.end_turn(t, "Then it was an easy thing to quit.")?
+            let words = "They told Bee, flatly, that they have never smoked in their life. I liked that they corrected it without fuss."
+            Desk.put([round([("remember", "$TOLD\"$words\",\"said\":\"I never smoked in my life, Bee.\",\"facts\":$facts}") for facts in ["{}", r#"{"user_name":"Bee","listener":"Bee"}"#]])])
+            let r = c.reflect(t.user_turn, replied)?
+            assert r.calls.all({ o => o.ok }) && c.memory(1)?.facts == "{}"
+            assert c.memory(2)?.facts == r#"{"listener":"Bee"}"# && c.memory(2)?.interpretation == words
+            assert r.calls[1].result.contains("left out \"user_name\"") && c.user_name()? is .None
+
+            let (later, answer) = exchange(c, "I still don't smoke.", "Right.")?
+            Desk.put([round([("supersede", r#"{"memory_id":2,"interpretation":"They never smoked","facts":{"user_name":"bee"}}"#)])])
+            let _ = c.reflect(later, answer)?
+            assert c.user_name()? is .None && c.memory(3)?.facts == "{}"
+            // Two participants may share a name.
+            let intro = grouped(mut c, [by("@bee", "Hello."), user("Hi Bee, I'm Bee too.")], false)?
+            let back = c.end_turn(intro, "Hello!")?
+            Desk.put([round([("remember", "$TOLD\"They introduced themselves\",\"said\":\"I'm Bee too\",\"facts\":{\"user_name\":\"Bee\"}}")])])
+            let _ = c.reflect(intro.user_turn, back)?
+            assert c.user_name()? == .Some("Bee") && c.check_facts()?.is_empty()
+        }?
+    }
+}
+
 test "in a group chat what one says is never kept as another's word" {
     provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
         std.test.with_temp_dir("clanka") { dir =>
@@ -169,6 +198,24 @@ test "two chats answered at once each keep their reply, read with their own word
             let _ = c.end_turn(late, "Night, night.")?
             assert late.session == night.session && c.unconsolidated()? == [night.session] && c.session_in_progress()? is .None
             assert said(c)?.slice(5, 9) == ["user Night. Dad called.", "user Night, both.", "companion Night.", "companion Night, night."]
+        }?
+    }
+}
+
+test "an exact quote does not excuse reversing a preference in reflection or sleep" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            let t = grouped(mut c, [by("@ada", "Hello."), user("I do not want advice.")], true)?
+            let replied = c.end_turn(t, "Noted.")?
+            Desk.put([round([("remember", "{\"type\":\"preference\",\"level\":\"normal\",\"interpretation\":\"$line\",\"said\":\"I do not want advice.\"}") for line in ["They want advice.", "They do not want advice."]]), round([])])
+            assert [o.ok for o in c.reflect(t.user_turn, replied)?.calls] == [false, true]
+            let night = grouped(mut c, [user("zz Night.")], false)?
+            c.pass_turn(night)?
+            Desk.put([slept_with([("supersede", r#"{"memory_id":1,"interpretation":"They want advice.","said":"I do not want advice."}"#)], "A quiet night"), round([])])
+            let _ = c.sleep(night.session)?
+            assert c.memory(1)?.superseded_by is .None
         }?
     }
 }
@@ -475,6 +522,24 @@ test "a name is what someone is spoken to by" {
     // A greeting needs no comma, and nothing but names after it.
     assert addressed("Hello Jorge! Good evening Bee and Ana. Thank you Teo, it helped. Oh hi @wren and Marta \u{1F60A}\nHey Luis \u{2014} nice coat. Hey Eva how are you") == ["Jorge", "Bee", "Ana", "Teo", "Marta", "Luis", "Eva"]
     assert addressed("Evening Paris is quiet. Monday morning Girona! I said hello Paris. Hello everyone! Hello Everyone! Good Paris. Hello") == []
+}
+
+test "a consequence the user gave survives an unrelated word in a peer's claim" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            c.duplicate_similarity = 2.0
+            let words = "I'm allergic to walnuts, so I skip cake."
+            let t = grouped(mut c, [user(words), by("@bee", "I avoid traffic.")], true)?
+            let replied = c.end_turn(t, "Noted.")?
+            Desk.put([round([("remember", "$TOLD\"They are allergic to walnuts, so they avoid $what.\",\"said\":\"$words\"}") for what in ["cake", "traffic"]])])
+            let r = c.reflect(t.user_turn, replied)?
+            assert r.calls.all({ o => o.ok })
+            assert c.memory(1)?.interpretation == "They are allergic to walnuts. They said \"I skip cake\"."
+            assert c.memory(2)?.interpretation == "They are allergic to walnuts."
+        }?
+    }
 }
 
 test "a consequence drawn in another's words is cut from what the user told, and nothing else is" {
