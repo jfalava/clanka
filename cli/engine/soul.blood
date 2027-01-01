@@ -83,7 +83,7 @@ pub fn parse(text: str) -> Soul fails { clanka.engine.Error } {
     let traits = traits_of(front)?
     let (body, closed) = clanka.core.text.without_comments(raw)
     if !closed { fail bad("a `<!--` comment is never closed with `-->`") }
-    let core_values = core_values(body)
+    let core_values: Vec<str> = if traits.assistant { [] } else { core_values(body) }
     if core_values.len() > MAX_CORE_VALUES {
         fail bad("${core_values.len()} core values; at most $MAX_CORE_VALUES keep \"never bend\" meaningful")
     }

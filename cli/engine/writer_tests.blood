@@ -362,8 +362,8 @@ test "a supersede keeps the facts it carries over from the old memory" {
             let c = begun(dir)?
             defer Companion.close(move c)
             Desk.put([
-                round([("remember", r#"{"type":"user_fact","level":"vivid","interpretation":"Sam has a dog","facts":{"dog name":"Biscuit","dog breed":"whippet"}}"#)]),
-                round([("supersede", r#"{"memory_id":1,"interpretation":"Sam walks Biscuit by the canal","facts":{"dog name":"Biscuit","dog breed":"whippet","walk routine":"canal every morning","dog age":"three"}}"#)]),
+                round([("remember", r#"{"type":"user_fact","level":"vivid","valence":0.5,"interpretation":"Sam has a dog","facts":{"dog name":"Biscuit","dog breed":"whippet"}}"#)]),
+                round([("supersede", r#"{"memory_id":1,"valence":-0.75,"interpretation":"Sam walks Biscuit by the canal","facts":{"dog name":"Biscuit","dog breed":"whippet","walk routine":"canal every morning","dog age":"three"}}"#)]),
                 round([("supersede", r#"{"memory_id":2,"interpretation":"Sam's mornings are by the river now","facts":{"walk routine":"river"}}"#)]),
             ])
             let (said, replied) = exchange(c, "My dog Biscuit is a whippet.", "A fast one.")?
@@ -373,10 +373,36 @@ test "a supersede keeps the facts it carries over from the old memory" {
             // It cites the turns the old facts were said in too, and keeps the level.
             let new = c.memory(2)?
             assert new.facts == r#"{"dog breed":"whippet","dog name":"Biscuit","walk routine":"canal every morning"}"# && new.turns == [said, replied, later, answer] && new.level == .Vivid
+            assert new.valence == .Some(-0.75)
             // Nothing carried over: only its own exchange.
             let (moved, good) = exchange(c, "We switched to the river.", "Good.")?
             let _ = c.reflect(moved, good)?
             assert c.memory(3)?.turns == [moved, good]
+        }?
+    }
+}
+
+test "a guess in a private reply is not a personal fact" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        std.test.with_temp_dir("clanka") { dir =>
+            let c = begun(dir)?
+            defer Companion.close(move c)
+            c.duplicate_similarity = 2.0
+            let (said, replied) = exchange(c, "I live in Oslo.", "Not in Paris?")?
+            Desk.put([round([
+                ("remember", r#"{"type":"user_fact","level":"normal","interpretation":"They live in Paris and need to be corrected.","facts":{"city":"Paris"}}"#)
+                ("remember", r#"{"type":"user_fact","level":"normal","interpretation":"They live in Oslo.","facts":{"city":"Oslo","guess":"Paris"}}"#)
+                ("remember", r#"{"type":"relationship","level":"normal","interpretation":"I asked about Paris.","facts":{"guess":"Paris"}}"#)
+            ]), round([])])
+            let r = c.reflect(said, replied)?
+            assert [o.ok for o in r.calls] == [false, true, true]
+            assert c.memory(1)?.facts == r#"{"city":"Oslo"}"# && c.memory(2)?.facts == r#"{"guess":"Paris"}"#
+            let (later, back) = exchange(c, "I moved to Lima.", "Oh!")?
+            Desk.put([round([("supersede", r#"{"memory_id":1,"interpretation":"They moved to Lima.","facts":{"old":"Oslo","new":"Lima","guess":"Paris"}}"#)])])
+            let _ = c.reflect(later, back)?
+            assert c.memory(3)?.facts == r#"{"new":"Lima","old":"Oslo"}"# && c.check_facts()?.is_empty()
+            let bad = c.write(.Writer, fact(r#"{"city":"Paris"}"#, "They live in Paris", [said, replied]))?
+            assert [i.memory for i in c.check_facts()?] == [bad]
         }?
     }
 }

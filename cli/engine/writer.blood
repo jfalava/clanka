@@ -175,9 +175,32 @@ struct Spoken { said: Vec<Turn>, reply: i64, replied: str, grouped: bool, evenin
 
 fn Spoken.words_of(s: Spoken, who: clanka.core.words.Speaker) -> str { std.text.join([t.content.clone() for t in s.said if t.speaker == who], "\n") }
 
-/// The words a fact of a memory about `about` may be quoted from. In a group
-/// chat only its subject's own: the reply repeats what the others claimed.
-fn Spoken.evidence(s: Spoken, about: Option<str>) -> str { if s.grouped { s.words_of(speaker_about(about)) } else { "${s.words_of(.User)}\n${s.replied}" } }
+/// Keep the two voices separate. A private reply can back a memory of what
+/// the companion promised, but not a fact about the user. In a group the
+/// reply may be repeating another's claim and backs nothing.
+struct FactSource { own: str = "", reply: str = "" }
+
+fn Spoken.evidence(s: Spoken, about: Option<str>) -> FactSource {
+    FactSource { own: s.words_of(speaker_about(about)), reply: if s.grouped { "" } else { s.replied.clone() } }
+}
+
+fn FactSource.backs(s: FactSource, kind: clanka.core.words.Kind, key: str, words: str) -> bool {
+    if key != "user_name" { return said_verbatim(s.own, words) || !kind.is_told() && said_verbatim(s.reply, words) }
+    // A name used only to address someone ("Hi Ana", "No, Ana.") is
+    // theirs. Look at each occurrence: "Hi Ana, I'm Ana too" names both.
+    let name = spaced(words)
+    if clanka.core.text.is_blank(name) { return false }
+    for sentence in clanka.core.text.split(s.own, { c => c == '.' && !words.contains(".") || c == '!' || c == '?' || c == '\n' }) {
+        let parts = clanka.core.text.split(sentence, { c => c == ',' || c == '\u{ff0c}' })
+        for part in parts {
+            if !said_verbatim(part, words) || !spaced(part).contains(name) { continue }
+            if parts.len() > 1 && spaced(part) == name { continue }
+            if hailed(part.replace("@", "")).any({ n => spaced(n) == name }) { continue }
+            return true
+        }
+    }
+    false
+}
 
 /// Every turn of it, the reply last.
 fn Spoken.turns(s: Spoken) -> Vec<i64> {
@@ -201,6 +224,7 @@ fn Spoken.check_told(s: Spoken, kind: clanka.core.words.Kind, about: Option<str>
     let said = m.said ?? ""
     if said.is_empty() { fail invalid("in a group chat a ${kind.text()} needs `said`, $who's own words that say it, copied exactly; $hearsay") }
     if !said_verbatim(own, said) { fail invalid("a ${kind.text()} is what someone says of themselves, and this isn't $who's own words; $hearsay") }
+    if drops_denial(said, m.interpretation) { fail invalid("this says the opposite of $who's quoted words; keep the denial") }
     let text = m.interpretation.clone()
     for (_, value) in m.facts { text.push("\n${value.as_str() ?? clanka.core.json.encode(value)}") }
     if s.borrowed(about, text, "$earlier\n$before\n${std.text.join(names, " ")}", []) is .Some(words) { fail invalid("$words: another's words here, not $who's; tell only what $who said, as you would tell it of them, and $hearsay") }
@@ -229,8 +253,21 @@ fn Spoken.without_borrowed(s: Spoken, kind: clanka.core.words.Kind, about: Optio
         if borrows { if (try sentence.find(", so ")) is .Ok(i) {
             let fact = sentence[..i].clone()
             if quoted_in(fact, said, own, named) {
+                let consequence = sentence[i + 5..].clone()
                 cut.push(std.json.encode(sentence[i + 2..]))
                 sentence = fact
+                // If they gave the consequence themselves, keep their words
+                // for it. A peer may have used the paraphrase's verb about
+                // something else. Never guess that the verbs mean the same.
+                if (try said.find(", so I ")) is .Ok(start) {
+                    let quote = clanka.core.text.trim_where(said[start + 5..], { ch => ch == '.' || ch == '!' || std.text.is_whitespace(ch) })
+                    let shared = clanka.engine.lore.stems(quote, "")
+                    let proposed = clanka.engine.lore.stems(consequence, "")
+                    let statements = clanka.core.text.split(clanka.engine.lore.stated(own), { ch => ch == '.' || ch == '!' || ch == '\n' })
+                    if shared.any({ w => proposed.contains(w) }) && statements.any({ t => clanka.core.text.trim_end(t).ends_with(", so $quote") }) && !quote.contains("\"") {
+                        sentence.push(". They said ${std.json.encode(quote)}")
+                    }
+                }
             }
         } }
         kept.push(sentence)
@@ -452,6 +489,26 @@ fn denies(sentence: str) -> bool {
     let denial = clanka.core.text.words(DENIAL)
     let words = clanka.core.text.split(std.text.lower(sentence).replace("\u{2019}", "'"), { c => c != '\'' && !std.text.is_alphanumeric(c) })
     words.any({ w => w.ends_with("n't") || denial.contains(w) })
+}
+
+/// A direct restatement minus the negative. Compare the subject and predicate
+/// together: denying one thing about someone says nothing about another.
+fn drops_denial(source: str, interpretation: str) -> bool {
+    for sentence in clanka.core.text.split(clanka.engine.lore.stated(source), { c => c == '.' || c == '!' || c == '\n' }) {
+        if !denies(sentence) { continue }
+        let words = spaced(sentence).replace(" i ", " they ")
+        let positive = words.replace(" do not ", " ").replace(" don t ", " ").replace(" never ", " ").replace(" not ", " ")
+        if positive == words { continue }
+        // A denial of anything covers a specific object as well.
+        let general = positive.ends_with(" anything ")
+        if general { positive = positive.strip_suffix("anything ") ?? positive }
+        if clanka.core.text.words(positive).len() < 2 { continue }
+        for claim in clanka.core.text.split(clanka.engine.lore.stated(interpretation), { c => c == '.' || c == '!' || c == '\n' }) {
+            let line = spaced(claim)
+            if line == positive || general && line.starts_with(positive) && !denies(claim) { return true }
+        }
+    }
+    false
 }
 
 /// Whether `who` said all these stems in one sentence of the evening, before
@@ -827,7 +884,7 @@ priv fn Companion.run_tool(c: Companion, call: Call, spoken: Spoken, rumours: Ru
             let about = a.about(spoken)?
             let (m, cut) = spoken.without_borrowed(kind, about, m, "", "", c.names_here(spoken)?)
             spoken.check_voice(m.interpretation)?
-            let (draft, note) = m.draft(kind, level, spoken.turns(), spoken.evidence(about), .None)
+            let (draft, note) = m.draft(kind, level, spoken.turns(), spoken.evidence(about), .None)?
             spoken.check_told(kind, about, m, "", "", c.names_here(spoken)?)?
             if !kind.is_told() { spoken.check_named(m.interpretation, std.text.join(c.names_here(spoken)?, " "))? }
             // What a peer told of itself, `check_told` saw to.
@@ -842,11 +899,11 @@ priv fn Companion.run_tool(c: Companion, call: Call, spoken: Spoken, rumours: Ru
             let level = if m.level.is_empty() { old.level } else { level_named(m.level)? }
             // The old memory's facts were said in the turns it cites, not in
             // this exchange, and the model copies them over.
-            let earlier = c.source_text(old.id)?
-            let (m, cut) = spoken.without_borrowed(old.kind, old.about, m, old.interpretation, earlier, c.names_here(spoken)?)
+            let earlier = c.source_text(old)?
+            let (m, cut) = spoken.without_borrowed(old.kind, old.about, m, old.interpretation, earlier.own, c.names_here(spoken)?)
             spoken.check_voice(m.interpretation)?
-            let (draft, note) = m.draft(old.kind, level, spoken.turns(), spoken.evidence(old.about), .Some((old.turns.clone(), earlier.clone())))
-            spoken.check_told(old.kind, old.about, m, old.interpretation, earlier, c.names_here(spoken)?)?
+            let (draft, note) = m.draft(old.kind, level, spoken.turns(), spoken.evidence(old.about), .Some((old.turns.clone(), earlier.clone())))?
+            spoken.check_told(old.kind, old.about, m, old.interpretation, earlier.own, c.names_here(spoken)?)?
             if !old.kind.is_told() { spoken.check_named(m.interpretation, "${spoken.unnamed(old.interpretation)}\n${std.text.join(c.names_here(spoken)?, " ")}")? }
             // What a peer told of itself, `check_told` saw to.
             if !old.kind.is_told() || old.about is .None { rumours.check(m.interpretation, old.kind.is_told())? }
@@ -868,7 +925,7 @@ priv fn Companion.run_tool(c: Companion, call: Call, spoken: Spoken, rumours: Ru
             let urgency = a.text("urgency", .None)?
             let about = a.about(spoken)?
             spoken.check_voice(m.interpretation)?
-            let (draft, note) = m.draft(.OpenThread, level_named(m.level)?, spoken.turns(), spoken.evidence(about), .None)
+            let (draft, note) = m.draft(.OpenThread, level_named(m.level)?, spoken.turns(), spoken.evidence(about), .None)?
             spoken.check_named(m.interpretation, std.text.join(c.names_here(spoken)?, " "))?
             rumours.check(m.interpretation, false)?
             draft.about = about
@@ -1041,23 +1098,35 @@ const HELD: f64 = 0.5
 /// `replaced` is the turns a superseded memory cites and their text. A fact
 /// carried over from it was said there, so it stays, and the new memory then
 /// cites those turns as well.
-pub fn Written.draft(w: Written, kind: clanka.core.words.Kind, level: clanka.core.words.Level, exchange: Vec<i64>, spoken: str, replaced: Option<(Vec<i64>, str)>) -> (Draft, str) {
+fn Written.draft(w: Written, kind: clanka.core.words.Kind, level: clanka.core.words.Level, exchange: Vec<i64>, spoken: FactSource, replaced: Option<(Vec<i64>, FactSource)>) -> (Draft, str) fails { Error } {
     let facts: Vec<(str, std.json.Value)> = []
     let left_out: Vec<str> = []
     let turns = exchange.clone()
+    let name_note = ""
     for (key, value) in w.facts {
         let words = value.as_str() ?? clanka.core.json.encode(value)
-        let keep = said_verbatim(spoken, words)
+        let keep = spoken.backs(kind, key, words)
         if !keep { if replaced is .Some((cited, said)) {
-            if said_verbatim(said, words) {
+            if said.backs(kind, key, words) {
                 keep = true
                 for t in cited { if !turns.contains(t) { turns.push(t) } }
             }
         } }
-        if keep { facts.push((key.clone(), value.clone())) } else { left_out.push(std.json.encode(key)) }
+        if keep { facts.push((key.clone(), value.clone())); continue }
+        if key == "user_name" {
+            name_note = "; $LEFT_OUT \"user_name\": use only a name the user gave for themselves, not someone they addressed"
+            continue
+        }
+        // Dropping the field alone would still tell the companion its guess
+        // was true. Give the writer a chance to correct the sentence too.
+        let from_reply = said_verbatim(spoken.reply, words) || replaced is .Some((_, past)) && said_verbatim(past.reply, words)
+        if kind.is_told() && from_reply && said_verbatim(w.interpretation, words) {
+            fail invalid("${std.json.encode(words)} came from your reply; keep only what the user told you about themselves")
+        }
+        left_out.push(std.json.encode(key))
     }
     let note = if left_out.is_empty() { "" } else { "; $LEFT_OUT ${std.text.join(left_out, ", ")}: not the user's exact words" }
-    (Draft { kind, level, interpretation: w.interpretation.clone(), facts: clanka.core.json.encode(clanka.core.json.object(facts)), turns, strength: if kind == .Opinion { .Some(w.strength ?? HELD) } else { .None }, valence: w.valence }, note)
+    (Draft { kind, level, interpretation: w.interpretation.clone(), facts: clanka.core.json.encode(clanka.core.json.object(facts)), turns, strength: if kind == .Opinion { .Some(w.strength ?? HELD) } else { .None }, valence: w.valence }, "$note$name_note")
 }
 
 /// Whether `fact` was said in `spoken`, ignoring case, runs of whitespace, and

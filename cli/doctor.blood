@@ -55,7 +55,7 @@ pub fn check_facts(mut t: jfa_cli.Term, soul: str) needs { clanka.term.Machine, 
     let issues = clanka.done(try c.check_facts())?
     for issue in issues {
         if issue.fact is .Some((name, value)) {
-            t.print("#${issue.memory}: $name = ${clanka.quoted(value)} was not said in the turns it cites")
+            t.print("#${issue.memory}: the cited turns do not support $name = ${clanka.quoted(value)}")
         } else {
             t.print("#${issue.memory}: has facts but cites no turns")
         }
