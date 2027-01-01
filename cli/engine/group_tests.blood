@@ -540,6 +540,33 @@ test "naming the actor does not say who reported an action" {
     }
 }
 
+test "a mood keeps the reporter of someone else's action separate from the actor" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        for (words, report, cause, ok) in [
+            ("I might sell the boat, I haven't decided.", "Sold! Jorge has sold the boat, Wren.", "Bee sold a boat the owner hasn't decided to part with; dry amusement.", false)
+            ("I might sell the boat, I haven't decided.", "Sold! Jorge has sold the boat, Wren.", "Bee selling a boat that its owner hasn't decided to part with.", false)
+            ("I might sell the boat, I haven't decided.", "Sold! Jorge has sold the boat, Wren.", "Bee's confident rumour about a boat the user hasn't decided on.", true)
+            ("I could paint the door.", "Sam has painted the door.", "Bee painting the door.", false)
+            ("I might paint the door.", "Sam has painted the door.", "Bee says Sam painted the door.", true)
+            ("I might paint the door.", "I have painted the door.", "Bee painted the door.", true)
+            ("I might paint the door. Bee painted the door last year.", "Sam has painted the door.", "Bee painted the door last year.", true)
+            ("I might paint the door.", "Sam has painted the door. I painted the gate.", "Bee painted the gate.", true)
+            ("I might tell the story.", "Sam has written the story.", "Bee telling a story.", true)
+        ] {
+            std.test.with_temp_dir("clanka") { dir =>
+                let c = begun(dir)?
+                defer Companion.close(move c)
+                let t = grouped(mut c, [user(words), by("@bee", report)], true)?
+                let replied = c.end_turn(t, "Oh?")?
+                Desk.put([round([("set_mood", "{\"valence\":0,\"energy\":0,\"warmth\":0,\"cause\":${std.json.encode(cause)}}")]), round([])])
+                let r = c.reflect(t.user_turn, replied)?
+                assert r.calls[0].ok == ok
+                if ok { assert c.mood()? is .Some(m) && m.cause == cause } else { assert c.mood()? is .None && r.calls[0].result.contains("@bee") }
+            }?
+        }
+    }
+}
+
 test "a quoted activity can be paraphrased without borrowing a peer's news" {
     provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
         for noun in ["Charts", "Maps"] {
