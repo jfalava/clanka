@@ -35,9 +35,9 @@ pub fn Companion.check_facts(c: Companion) -> Vec<FactIssue> needs { std.sys.Fs 
             out.push(FactIssue { memory: m.id, fact: .None })
             continue
         }
-        let said = c.source_text(m.id)?
+        let said = c.source_text(m)?
         for (key, value) in m.known() {
-            if !said_verbatim(said, value) { out.push(FactIssue { memory: m.id, fact: .Some((key.clone(), value.clone())) }) }
+            if !said.backs(m.kind, key, value) { out.push(FactIssue { memory: m.id, fact: .Some((key.clone(), value.clone())) }) }
         }
     }
     out

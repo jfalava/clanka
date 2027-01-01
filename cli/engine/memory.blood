@@ -566,18 +566,20 @@ pub fn Companion.memory(c: Companion, id: i64) -> Memory needs { std.sys.Fs } fa
     m
 }
 
-/// What the turns a memory cites say, a line each, out of earshot included: an
-/// echo can reveal it, so a fact check reads it all. A model is shown
-/// `heard_for` instead. Of turns said in a group chat, only the words of whom
-/// the memory is about: nobody else's are evidence of it.
-pub fn Companion.source_text(c: Companion, id: i64) -> str needs { std.sys.Fs } fails { Error } {
-    let subject = speaker_about(c.memory(id)?.about)
-    let lines: Vec<str> = []
-    for r in rows(c.db, "SELECT t.role, t.peer, t.content, t.in_group FROM memory_sources s JOIN turns t ON t.id = s.turn_id WHERE s.memory_id = ? ORDER BY t.id", [.Int(id)])? {
-        let speaker = speaker_of(r)?
-        if int(r, 3)? == 0 || speaker == subject { lines.push(speaker.line("user", text(r, 2)?)) }
+/// Read the actual words, without speaker labels. Include asides here: an
+/// echo can reveal them. A model is shown `heard_for` instead.
+fn Companion.source_text(c: Companion, m: Memory) -> FactSource needs { std.sys.Fs } fails { Error } {
+    let source = FactSource {}
+    for r in rows(c.db, "SELECT t.role, t.peer, t.content, t.in_group FROM memory_sources s JOIN turns t ON t.id = s.turn_id WHERE s.memory_id = ? ORDER BY t.id", [.Int(m.id)])? {
+        source.include(speaker_about(m.about), r)?
     }
-    std.text.join(lines, "\n")
+    source
+}
+
+fn FactSource.include(mut s: FactSource, subject: clanka.core.words.Speaker, r: clanka.db.Row) fails { Error } {
+    let who = speaker_of(r)?
+    if who == subject { s.own.push("${text(r, 2)?}\n") }
+    if who == .Companion && int(r, 3)? == 0 { s.reply.push("${text(r, 2)?}\n") }
 }
 
 /// Every memory, the past included, oldest first.
