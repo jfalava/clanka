@@ -324,7 +324,7 @@ fn quoted_in(fact: str, said: str, own: str, names: str) -> bool {
 fn Spoken.check_named(s: Spoken, text: str, known: str) fails { Error } {
     let borrowed: Vec<str> = []
     let told = known.clone()
-    for (sentence, by) in sentences(text, s.peers()) {
+    for (sentence, by) in clauses(text, s.peers()) {
         let sources = [who.clone() for who in by if !s.as_actor(sentence, who)]
         if s.borrowed(.None, sentence, told, sources) is .Some(words) { borrowed.push(words) } else if !sources.is_empty() { told.push(" $sentence") }
     }
@@ -496,6 +496,35 @@ fn sentences(text: str, peers: Vec<str>) -> Vec<(str, Vec<str>)> {
         for who in before { if !either.contains(who) { either.push(who.clone()) } }
         out.push((sentence.clone(), either))
         before = here
+    }
+    out
+}
+
+/// In "X, and Bee says Y", Bee is a source for Y alone. Keep a trailing
+/// attribution ("X, as Bee says") with the claim it backs. Split only at
+/// a new report, and only when checking a draft: a stored rumour still
+/// needs its name on the whole sentence when it is read back.
+fn clauses(text: str, peers: Vec<str>) -> Vec<(str, Vec<str>)> {
+    let out: Vec<(str, Vec<str>)> = []
+    for (sentence, by) in sentences(text, peers) {
+        if by.is_empty() { out.push((sentence.clone(), [])); continue }
+        let from: u64 = 0
+        for (at, c) in sentence.char_indices() {
+            if c != ',' && c != ';' { continue }
+            let next = spaced(sentence[at + 1..])
+            let report = next.strip_prefix(" and ") ?? next.strip_prefix(" but ") ?? next.strip_prefix(" while ") ?? ""
+            if report.is_empty() { continue }
+            if !by.any({ who =>
+                let name = clanka.core.text.trim(spaced(who))
+                report.starts_with("$name says ") || report.starts_with("$name said ") || report.starts_with("$name told ") || report.starts_with("$name claims ")
+            }) { continue }
+            let left = sentence[from..at].clone()
+            // An earlier sentence can still identify a different speaker.
+            out.push((left.clone(), [who.clone() for who in by if names_peer(left, who) || from == 0 && !names_peer(sentence, who)]))
+            from = at + 1
+        }
+        let last = sentence[from..].clone()
+        out.push((last.clone(), [who.clone() for who in by if from == 0 || names_peer(last, who)]))
     }
     out
 }

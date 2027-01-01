@@ -472,6 +472,40 @@ test "a group chat's memories may use the name others call the user by, and say 
 /// A call that keeps a memory of the two of them.
 priv fn kept(words: str) -> (str, str) { ("remember", "{\"type\":\"relationship\",\"level\":\"normal\",\"interpretation\":\"$words\"}") }
 
+test "a second clause names a source only for its own claim" {
+    provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
+        for confirmed in [false, true] {
+            std.test.with_temp_dir("clanka") { dir =>
+                let c = begun(dir)?
+                defer Companion.close(move c)
+                c.duplicate_similarity = 2.0
+                let words = if confirmed { "I'm in hospital as a patient until March." } else { "I'm on night shifts at the hospital until March." }
+                let t = grouped(mut c, [user(words), by("@bee", "As a patient, he means. Jorge is very ill, Wren.")], true)?
+                let replied = c.end_turn(t, "Nights are long. Take a book.")?
+                let mixed = "The user is in hospital as a patient until March, and @bee says Jorge is very ill. I want to know how they're getting on, without fussing."
+                Desk.put([round([
+                    ("open_thread", "{\"interpretation\":\"$mixed\",\"level\":\"normal\",\"urgency\":\"simmering\"}")
+                    kept("@bee told me the user is in hospital as a patient and that Jorge is very ill. I'm glad @bee said it plainly, though it landed like a stone.")
+                    kept("Learned the user is at the hospital until March, and @bee says Jorge is very ill.")
+                    kept("They are a patient, as Bee says.")
+                    kept("Bee said Jorge is very ill and that the user meant it as a patient. I don't know who Jorge is to them, and Bee's word is all I have so far.")
+                ]), round([])])
+                let r = c.reflect(t.user_turn, replied)?
+                assert [o.ok for o in r.calls] == [confirmed, true, true, true, true]
+                assert c.memories()?.any({ m => m.interpretation == mixed }) == confirmed
+                if !confirmed {
+                    assert r.calls[0].result.contains("\"patient\"") && !r.calls[0].result.contains("\"Jorge\"")
+                    let rumours = c.rumours(c.memories()?, "", "")?
+                    assert (try rumours.check(mixed, false)) is .Err(_)
+                    rumours.check("They are a patient, as Bee says.", false)?
+                    let later = c.rumours(c.memories()?, "I'm a patient at the hospital.", "")?
+                    later.check(mixed, false)?
+                }
+            }?
+        }
+    }
+}
+
 test "naming the actor does not say who reported an action" {
     provide { Bench, Desk.Kept, Seeds.Live, Llm.Read(true) } {
         for confirmed in [false, true] {
