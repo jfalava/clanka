@@ -131,7 +131,7 @@ jobs:
           path: cli/vendor/onnxruntime
           key: onnxruntime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cli/blood.sh') }}
       # The Blood workspace.blood pins and the public packages package.lock pins.
-      - uses: anomalyco/blood/.github/actions/setup-blood@e81cbcb1b714fe58b5f7105029795fb684385674 # v0.0.29
+      - uses: anomalyco/blood/.github/actions/setup-blood@c28f09053cb2fdabfd3bd6ee6aa8222ad3614309 # v0.0.30
         with:
           cache-packages: "true"
       - run: cli/blood.sh check
@@ -161,7 +161,7 @@ jobs:
           key: onnxruntime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cli/blood.sh') }}
       # Skip on the owner's Mac: the action makes its Blood the one he runs everywhere, and the
       # cache would unpack over the packages he uses. cli/blood.sh installs what is missing there.
-      - uses: anomalyco/blood/.github/actions/setup-blood@e81cbcb1b714fe58b5f7105029795fb684385674 # v0.0.29
+      - uses: anomalyco/blood/.github/actions/setup-blood@c28f09053cb2fdabfd3bd6ee6aa8222ad3614309 # v0.0.30
         if: ${{ runner.environment == 'github-hosted' }}
         with:
           cache-packages: "true"
@@ -184,7 +184,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The Blood workspace.blood pins. Not on the owner's Mac: the action makes its Blood the one
       # he runs everywhere, so there the same version goes beside the others, for this job alone.
-      - uses: anomalyco/blood/.github/actions/setup-blood@e81cbcb1b714fe58b5f7105029795fb684385674 # v0.0.29
+      - uses: anomalyco/blood/.github/actions/setup-blood@c28f09053cb2fdabfd3bd6ee6aa8222ad3614309 # v0.0.30
         if: ${{ runner.environment == 'github-hosted' }}
       - name: Find or install Blood on the owner's Mac
         if: ${{ runner.environment == 'self-hosted' }}
