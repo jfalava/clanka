@@ -41,6 +41,7 @@
       },
       "ui": {
         "@hugeicons/core-free-icons": "4.5.2",
+        "@jfalava/ui-brand": "0.6.6",
         "@jfalava/ui-effect-ui": "0.25.0",
         "@jfalava/ui-look": "0.9.3"
       },

@@ -34,6 +34,7 @@ import { HubRoute } from "./routes";
 
 const SOURCE_HREF = "https://github.com/jfalava/clanka";
 const SIDEBAR_SHORTCUT = "Mod+B";
+const Signature = Html.customElement({ tag: "jfa-signature" });
 
 const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: HubRoute },
@@ -207,6 +208,16 @@ const onEmit = {
   ChangedAssistants: () => AppMessage.RequestedAssistants(),
 };
 
+const footerView = (h: H) =>
+  h.footer.class("px-4 sm:px-6 lg:px-8").children(
+    Signature(h).children(
+      h.button.attrs({
+        type: "button",
+        "aria-label": "Animate Jorge Fernando Álava’s signature",
+      }),
+    ),
+  );
+
 const pageView = (h: H, model: AppModel) => {
   const { route } = model;
   if (HubRoute.guards.Telemetry(route)) {
@@ -304,7 +315,12 @@ export const App = Html.component({
         closeLabel: "Close",
         children: h.div
           .class("min-h-dvh md:grid md:grid-cols-[auto_minmax(0,1fr)]")
-          .children(sidebarView(h, model), pageView(h, model)),
+          .children(
+            sidebarView(h, model),
+            h.div
+              .class("flex min-h-dvh min-w-0 flex-col")
+              .children(h.div.class("flex-1").children(pageView(h, model)), footerView(h)),
+          ),
       }),
   })
   .pipe(Component.provide(LoadAssistants.layer.pipe(Layer.provide(AdminClient.layer))));

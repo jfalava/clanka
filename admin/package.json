@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@hugeicons/core-free-icons": "catalog:ui",
+    "@jfalava/ui-brand": "catalog:ui",
     "@jfalava/ui-effect-ui": "catalog:ui",
     "@jfalava/ui-look": "catalog:ui",
     "effect": "catalog:effect"
