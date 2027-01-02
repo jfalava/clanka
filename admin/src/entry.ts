@@ -1,4 +1,6 @@
 import "./styles.css";
+import "@jfalava/ui-brand/signature.css";
+import "@jfalava/ui-brand/signature";
 import { readRailCollapsed, readThemeMode } from "@jfalava/ui-effect-ui/preferences";
 import { Effect, Layer } from "effect";
 import { Router } from "effect/ui";
