@@ -9,7 +9,6 @@ Long-term memory for AI, in two halves:
 
 [![skills.sh](https://skills.sh/b/jfalava/clanka)](https://skills.sh/jfalava/clanka)
 
-Documentation: <https://clanka.jfa.dev>
 
 ## Layout
 
